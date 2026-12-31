@@ -407,6 +407,12 @@ walks; no `Collider`: skipped; an infinite platform carrying a rider whose
 solid hat it never meets). The `velocity` a game sets in step n is read in
 n + 1 (queries are the start-of-step world).
 
+## Sounds (`sound.rs`)
+
+`Sound`, `Listener2D`, `Listener3D`, and `play sounds` (`PlaySounds`), which mails every step all that plays
+and who listens to the audio workstream ([design/audio.md](../design/audio.md)). Without an `audio` module
+nobody takes it. It reads the scene as the step began, so a sound is a step behind.
+
 ## Play (`play.rs`)
 
 The scene editor's ▶ (design/editor-blocks.md §4). With `paused` and

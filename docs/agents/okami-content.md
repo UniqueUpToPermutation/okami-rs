@@ -8,7 +8,7 @@ library and the `okami-content-builder` executable (`src/bin/`).
 
 - **The importers are in okami-asset** (`okami_asset::import`, owner
   2026-12-03, render-blocks.md V5): `Importer`, `ContentError`, `ktx`,
-  `TextureImporter`, `FontImporter`, `import::<I>()`; re-exported here
+  `TextureImporter`, `FontImporter`, `SoundImporter`, `import::<I>()`; re-exported here
   (`okami_content::font::build_atlas` still works). See
   [okami-asset.md](okami-asset.md).
 - `importer.rs`: `Importers` around okami-asset's `Importer` (`Params`, `Asset`, `KIND`, `CONFIG` = the

@@ -11,7 +11,7 @@
 mod effects;
 
 use okami_asset::{AssetKey, Material, Resource};
-use okami_ecs::{Component, Entity, Query, Shown, World};
+use okami_ecs::{Component, Entity, EvenDisabled, Query, Shown, World};
 
 use crate::{
     Camera, InstanceValues,
@@ -91,7 +91,7 @@ impl PostEffect {
 }
 
 /// Every [`PostProcess`], with its entity's own values.
-pub type PostQuery = Query<(PostProcess, Option<Shown<InstanceValues>>)>;
+pub type PostQuery = Query<EvenDisabled<(PostProcess, Option<Shown<InstanceValues>>)>>;
 
 /// An effect of a view's, this frame ([`FrameView::effects`](crate::FrameView::effects)).
 #[derive(Clone, Debug, PartialEq)]

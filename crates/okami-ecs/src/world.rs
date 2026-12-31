@@ -410,10 +410,19 @@ impl World {
         self.entities.iter()
     }
 
-    /// Whether `entity` isn't drawn: it or an ancestor is [`Hidden`](crate::Hidden),
-    /// or it's [disabled](Self::is_disabled). Cheap when nothing is.
+    /// Whether `entity` is neither seen nor heard: it or an ancestor is [`Hidden`](crate::Hidden),
+    /// or is a player nobody plays ([`PlayedBy`](crate::PlayedBy) and
+    /// [`Disabled`](crate::Disabled)). Cheap when nothing is.
     pub fn is_hidden(&self, entity: Entity) -> bool {
-        self.marked_by::<crate::Hidden>(entity).is_some() || self.is_disabled(entity)
+        self.marked_by::<crate::Hidden>(entity).is_some() || self.is_unplayed(entity)
+    }
+
+    /// Whether `entity` is a player nobody plays, or under one: its
+    /// [`PlayedBy`](crate::PlayedBy) is beside a [`Disabled`](crate::Disabled). It's neither
+    /// seen nor heard, and nobody looks through its camera or hears by its listener.
+    pub fn is_unplayed(&self, entity: Entity) -> bool {
+        let player = self.marked_by::<crate::PlayedBy>(entity);
+        player.is_some_and(|player| self.get::<crate::Disabled>(player).is_some() && self.is_disabled(player))
     }
 
     /// Whether `entity` is switched off: it or an ancestor is

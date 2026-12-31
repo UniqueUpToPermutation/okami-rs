@@ -5018,3 +5018,22 @@ The owner asked for a second depth buffer, so fog works with a weapon's layer
   on the CPU.
 - **Not a second `post`** before the weapon (O4), which would leave weapons out
   of the fog altogether; it may still come for effects that should.
+
+## 2026-12-31: Sounds, buses and listeners; `Disabled` is still seen and heard
+
+[design/audio.md](../design/audio.md). The owner asked for buses with stacks of filters, sounds as assets
+loaded whole, a `Sound` component naming its bus, and listeners whose filter places a bus's sounds.
+
+- **Each step says all that plays**, not what changed: the audio thread takes only the newest frame, and a
+  delta it missed would be lost.
+- **Buses are settings, sounds aren't nodes**: buses are made once out of `AudioEngine`'s nodes; a node per sound
+  would rebuild the audio graph each time one starts.
+- **A listener filter only first**: placing needs each sound apart, and after the first filter they're mixed.
+- **Decoded when content is built** (symphonia, MPL-2.0, in pure Rust), to 16-bit samples: no decoder in the
+  game, nothing to decode while it plays.
+- **`Disabled` isn't simulated, but is seen and heard; `Hidden` is invisible and silent** (owner). Replaces
+  2026-12-26's "not drawn". What shows the world asks for it (`EvenDisabled`) rather than every simulating
+  block leaving it out: forgetting that would run what's switched off.
+- **A player nobody plays stays hidden** (owner), by the rule rather than by a `Hidden` the `players` block
+  sets: scene files with only `Disabled` go on working, and a client's own hiding isn't mixed up with it.
+- **`Hidden` isn't sent to others playing**: one's own body is hidden from oneself only.

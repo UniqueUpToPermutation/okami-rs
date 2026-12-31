@@ -52,9 +52,13 @@ the renderer is blocks now, render-blocks.md).
   patch's floated-up node outputs to the output by ID. `Patch` is the
   data-defined composite: one `child_with_id(node's random BlockId)` per
   node, node-to-node wires via `connect_ids`.
-- **Nothing makes sound yet** (2026-12-26): the only source was a test synth
-  played by MIDI, and went with it ([decisions](decisions.md)). The nodes left
-  are effects; the next source is likely sound files. A future **sequencer will be a node** (on the audio thread), not
+- `sounds.rs`, `buses.rs`: **what plays, and where** ([design/audio.md](../design/audio.md)). `Buses`
+  (plain settings) → `build_buses(audio, &buses)` → nodes and the `AudioWorld` to submit, through the
+  public trait. Sounds aren't nodes: a `SoundFrame` (all that plays, and the listeners) is mailed to
+  `SOUNDS`, whose inbox keeps only the latest, and each bus's `NodeDesc::Sounds { bus, listener }`
+  (`BusSounds`) plays its own. Send frames through a `SoundKeeper`: it frees them, off the audio thread
+  (leftovers of one that's gone: `collect_garbage`). `BUSES`: which buses there are, for the sender.
+- A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).
 
 ### Adding a node kind
@@ -63,7 +67,8 @@ the renderer is blocks now, render-blocks.md).
    consts, state as `#[state]`).
 2. A `NodeDesc` variant and its `title`/`inputs`/`outputs`/`params` (names
    = field names) in `node.rs`; an arm in `Patch::register`.
-3. Use it in `tests/no_alloc.rs`; add it to the editor's `MENU`.
+3. Use it in `tests/no_alloc.rs`.
+4. If buses should have it: a `Filter` variant in `buses.rs`.
 
 ## Shape (underneath)
 
@@ -94,6 +99,8 @@ any thread ◀──StatsHandle (atomics)─────────────
 
 - `LowPass` (TPT SVF; `cutoff`, `resonance`), `Delay` (`time`,
   `feedback`, `mix`; lines allocated in `new`), `Gain` (`db`).
+- `ReceiveSounds` (the newest `SoundFrame`), `BusSounds` (a bus's voices: resampled by speed, volumes and
+  places gliding, a short fade when one stops; up to 128).
 - `AudioOut`: the sink (`input`, `merge = Sum`). Expose it from the root
   and give its input handle to `AudioDriver::new`. It also has a
   `should_loop` output (tag `SHOULD_LOOP`, always `true`; owner,
@@ -156,7 +163,8 @@ audio.submit(&world)?;                             // rewiring while it plays
 Tests: `src/engine_tests.rs` (public API, offline; in the crate for
 `NodeDesc::Constant`, a sound source that exists only in its tests), `tests/audio_engine_trait.rs`
 (a fake), `tests/no_alloc.rs` (public API), and block-level unit tests in
-`src/tests.rs` (custom blocks, knobs, speaker safety).
+`src/tests.rs` (custom blocks, knobs, speaker safety); `src/sound_tests.rs` (buses, sounds,
+listeners), and okami-sim's `tests/sound.rs` (from a scene to what's heard).
 
 ## Next
 

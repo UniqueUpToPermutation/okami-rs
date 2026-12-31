@@ -6,7 +6,7 @@ use okami_protocol::content::{ContentKind, ContentSchema, PropertyEditor, Proper
 use serde::Serialize;
 
 use okami_asset::import::{
-    BrushesImporter, FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter, SkeletonImporter,
+    BrushesImporter, FontImporter, GeneratorImporter, Importer, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter, SkeletonImporter, SoundImporter,
     TextureImporter,
 };
 
@@ -54,6 +54,13 @@ impl ImporterProperties for TextureImporter {
             .doc("max_size", "Scale down, keeping the aspect ratio, so neither side exceeds this. 0: no limit.")
             .label("srgb", "sRGB")
             .editor("max_size", PropertyEditor::Int { min: Some(0), max: Some(16384) })
+    }
+}
+
+impl ImporterProperties for SoundImporter {
+    fn properties() -> Vec<PropertySchema> {
+        infer_properties(&<Self as Importer>::Params::default())
+            .doc("mono", "Mix it down to one channel: half the memory. A bus with a listener filter hears every sound as one channel anyway.")
     }
 }
 
@@ -182,7 +189,7 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "font", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);

@@ -324,6 +324,9 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
         // VS Code's function/method symbol, in its purple (symbolIcon.functionForeground).
         return Some((icons::by_name("symbol-method")?, Color32::from_rgb(0xB1, 0x80, 0xD7)));
     }
+    if kind_of(&name) == "sound" {
+        return Some((icons::by_name("music")?, Color32::from_rgb(0x4E, 0xC9, 0xB0)));
+    }
     // A generator's, by what it makes, in its file icon's colour (the
     // extension's `media/icons`).
     if is_library(&name) {
@@ -584,6 +587,7 @@ pub fn kind_of(path: &str) -> String {
     let kind = match suffix.rsplit('.').next().unwrap_or("") {
         "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" => "texture",
         "ttf" | "otf" => "font",
+        "wav" | "ogg" | "mp3" | "flac" => "sound",
         "wgsl" => "shader",
         "toml" => match suffix.strip_suffix(".toml").and_then(|s| s.rsplit('.').next()) {
             Some(kind) if !kind.is_empty() => return kind.to_owned(),

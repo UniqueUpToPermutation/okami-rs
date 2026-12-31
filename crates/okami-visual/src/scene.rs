@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 
 use okami_asset::{AssetKey, Material, Resource};
-use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, Query, Shown, WorldTransform};
+use okami_ecs::{Component, ComponentError, ComponentRegistry, DatabaseDelta, EvenDisabled, Query, Shown, WorldTransform};
 use glam::Vec4;
 
 use crate::{
@@ -174,7 +174,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("TextDraw", "text-size"),
         ("TextString", "symbol-string"),
         ("Camera", "device-camera-video"),
-        ("CullCamera", "eye-closed"),
+        ("CullCamera", "exclude"),
         ("Sky", "cloud"),
         ("Light", "lightbulb"),
         ("Ambient", "color-mode"),
@@ -424,6 +424,8 @@ pub type RenderSet = (
     crate::View,
     okami_ecs::Disabled,
     okami_ecs::Hidden,
+    // A player nobody plays isn't drawn.
+    okami_ecs::PlayedBy,
     okami_ecs::Editing,
     CullCamera,
     Sky,
@@ -446,35 +448,36 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 //
 // What moves or fades is read as it's `Shown`: between a sim's last two ticks, if they're
 // fixed (docs/design/multiplayer.md §1). Else, and in any other world, as it is.
+// What's disabled is still seen, and through its cameras too.
 
 /// The scene-wide values (one match: the entity with them).
 pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
 /// Scenes' cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)): not layers' own.
-pub type CameraQuery = Query<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>;
+pub type CameraQuery = Query<EvenDisabled<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>>;
 /// Layers' own cameras, and where their entities are.
-pub type LayerCameraQuery = Query<crate::layers::LayerCameraData>;
+pub type LayerCameraQuery = Query<EvenDisabled<crate::layers::LayerCameraData>>;
 /// Cameras culled from instead of the scene's (the first is used).
-pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
+pub type CullCameraQuery = Query<EvenDisabled<(CullCamera, Option<Shown<WorldTransform>>)>>;
 /// Skies (the first is drawn).
-pub type SkyQuery = Query<(Sky,)>;
+pub type SkyQuery = Query<EvenDisabled<(Sky,)>>;
 /// Ambient lights (the first is used).
-pub type AmbientQuery = Query<(Ambient,)>;
+pub type AmbientQuery = Query<EvenDisabled<(Ambient,)>>;
 /// Lights, where their entities are.
-pub type LightQuery = Query<(Light, Option<Shown<WorldTransform>>)>;
+pub type LightQuery = Query<EvenDisabled<(Light, Option<Shown<WorldTransform>>)>>;
 /// Static meshes.
-pub type MeshQuery = Query<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type MeshQuery = Query<EvenDisabled<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What's moved in the transparent pass's order.
-pub type SortOffsetQuery = Query<(SortOffset,)>;
+pub type SortOffsetQuery = Query<EvenDisabled<(SortOffset,)>>;
 /// Skinned meshes.
 pub type SkinnedQuery =
-    Query<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>;
+    Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>>;
 /// Sprites.
-pub type SpriteQuery = Query<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What gives off particles.
-pub type EmitterQuery = Query<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// Texts (those that have a string).
-pub type TextQuery = Query<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>;
+pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 
 use crate::{AudioBuf, AudioConfig, AudioContext, CHANNELS, blocks::Smoothed};
 
-fn db_to_gain(db: f32) -> f32 {
+pub(super) fn db_to_gain(db: f32) -> f32 {
     if db <= -60.0 { 0.0 } else { 10f32.powf(db / 20.0) }
 }
 

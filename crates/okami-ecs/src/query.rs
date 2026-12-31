@@ -75,6 +75,27 @@ pub trait QueryData: 'static {
     fn matches(world: &World, entity: Entity) -> bool;
     /// The smallest set of entities that can match (`None`: all of them).
     fn candidates(world: &World) -> Option<&[Entity]>;
+    /// Whether what's [disabled](World::is_disabled) matches too ([`EvenDisabled`]).
+    const EVEN_DISABLED: bool = false;
+}
+
+/// `Query<EvenDisabled<(A, B)>>`: as `Query<(A, B)>`, with what's
+/// [`Disabled`](crate::Disabled) too: for what shows the world or makes it heard, not what
+/// runs it.
+pub struct EvenDisabled<Q>(PhantomData<fn() -> Q>);
+
+impl<Q: QueryData> QueryData for EvenDisabled<Q> {
+    type Item<'w> = Q::Item<'w>;
+    fn fetch(world: &World, entity: Entity) -> Option<Self::Item<'_>> {
+        Q::fetch(world, entity)
+    }
+    fn matches(world: &World, entity: Entity) -> bool {
+        Q::matches(world, entity)
+    }
+    fn candidates(world: &World) -> Option<&[Entity]> {
+        Q::candidates(world)
+    }
+    const EVEN_DISABLED: bool = true;
 }
 
 macro_rules! tuple_query {
@@ -160,8 +181,8 @@ impl<Q: QueryData> Query<Q> {
             self.ecs = Some(ecs.clone());
         }
         self.matches.clear();
-        // What's disabled, and scenes left out (World::exclude_scenes), aren't matched.
-        let keep = |e: Entity| Q::matches(world, e) && !world.is_left_out(e);
+        // What's disabled (but for `EvenDisabled`), and scenes left out (World::exclude_scenes), aren't matched.
+        let keep = |e: Entity| Q::matches(world, e) && !world.is_excluded(e) && (Q::EVEN_DISABLED || !world.is_disabled(e));
         match Q::candidates(world) {
             Some(candidates) => self.matches.extend(candidates.iter().copied().filter(|&e| keep(e))),
             None => self.matches.extend(world.entities().filter(|&e| keep(e))),

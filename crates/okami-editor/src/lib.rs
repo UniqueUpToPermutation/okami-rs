@@ -9,7 +9,7 @@
 //! In editor mode it runs the project's `content` and `sim` modules (so the
 //! game's components are registered, and what the scene names loads from
 //! the project's content), but not the sim's steps: **the game is paused**
-//! until ▶. The scene comes as text from the editor (saved or not), is
+//! until ▶ (its `audio` too, for that). The scene comes as text from the editor (saved or not), is
 //! placed in the world of the editor's workstream (an ECS workstream of
 //! blocks, [`blocks`], on the play's world: docs/design/editor-blocks.md)
 //! and drawn offscreen through the editor's orbit camera, the move gizmo
@@ -228,7 +228,7 @@ pub fn run_helper(
     input: Option<Box<dyn BufRead + Send>>,
     output: Box<dyn Write + Send>,
 ) -> ExitCode {
-    let (project, clear_color, render) = match editor_project(start, out) {
+    let (project, clear_color, render) = match editor_project(start, out, true) {
         Ok(found) => found,
         Err(message) => {
             eprintln!("error: the scene editor's helper didn't start: {message}");
@@ -249,7 +249,7 @@ pub fn run_helper(
 pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
     log::set_logger(&ERRORS).ok();
     log::set_max_level(log::LevelFilter::Warn);
-    let (project, clear_color, render) = match editor_project(start, None) {
+    let (project, clear_color, render) = match editor_project(start, None, false) {
         Ok(found) => found,
         Err(message) => {
             eprintln!("error: the scene thumbnails weren't drawn: {message}");
@@ -340,7 +340,9 @@ fn run_module(project: Project, mut registry: Registry, io: EditorIo, what: &str
 /// itself (the helper speaks through its pipes). And the sim's
 /// `clear_color` and the render module's settings (`[modules.render]`:
 /// its shadows), for the editor's view to draw as the game does.
-fn editor_project(start: &Path, out: Option<&Path>) -> Result<(Project, [f32; 3], RenderModule), String> {
+///
+/// With `sound`, its `audio` too, for Play to be heard.
+fn editor_project(start: &Path, out: Option<&Path>, sound: bool) -> Result<(Project, [f32; 3], RenderModule), String> {
     let project = Project::find(start).map_err(|err| err.to_string())?;
     let mut config: EngineConfig = project.engine().clone();
     let render = match config.modules.iter().find(|m| m.kind == "render") {
@@ -350,7 +352,7 @@ fn editor_project(start: &Path, out: Option<&Path>) -> Result<(Project, [f32; 3]
         },
         None => RenderModule::default(),
     };
-    config.modules.retain(|m| m.kind == "content" || m.kind == "sim");
+    config.modules.retain(|m| m.kind == "content" || m.kind == "sim" || (sound && m.kind == "audio"));
     let mut clear_color = [0.0; 3];
     for module in &mut config.modules {
         let mut table = module.settings.table().clone();
@@ -359,7 +361,7 @@ fn editor_project(start: &Path, out: Option<&Path>) -> Result<(Project, [f32; 3]
             if let Some(out) = out {
                 table.insert("out".into(), out.to_string_lossy().into_owned().into());
             }
-        } else {
+        } else if module.kind == "sim" {
             table.remove("scene");
             table.insert("paused".into(), true.into());
             // Waiting for the scene editor's Play.
@@ -611,7 +613,7 @@ impl Session {
     /// into `out` if given, else where its settings say), the scene's path
     /// in its content folder `scene` (what its `#gen.out` parts are of).
     pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
-        let (project, clear_color, render_settings) = editor_project(start, out)?;
+        let (project, clear_color, render_settings) = editor_project(start, out, false)?;
         let name = project.name().to_owned();
         let mut runtime = Runtime::start(project, registry);
         if let Some(failure) = runtime.failed().first() {

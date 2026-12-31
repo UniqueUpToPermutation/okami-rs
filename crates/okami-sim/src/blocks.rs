@@ -390,6 +390,8 @@ impl Block for SimParallel {
         r.child("nav keeper", crate::NavKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
+        // What plays, to the audio thread.
+        r.child("play sounds", crate::PlaySounds::default());
         // What's turned on in VS Code's Debugging tab.
         r.child("draw visualizers", crate::visualizers::DrawVisualizers::default());
         // The aggregator of debug drawing, and the late block linking every

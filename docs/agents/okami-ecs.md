@@ -43,10 +43,14 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `Changed` and deltas; keeps the order components are gone through; starts histories
   over. Cost: a clone of everything each time (nothing is shared yet).
 - `Disabled` (`hierarchy.rs`), below a scene's root: left out of queries, tags and signals
-  (`World::is_left_out`: it, or a scene left out), not drawn, not colliding. `Changed` and
+  (`World::is_left_out`: it, or a scene left out), not colliding. `Changed` and
   `QueryView::get` still give it. On a root only "not looked at". Nothing is disabled in a scene
   that's edited (`Editing` on its root: the scene editor's, but for Play; it goes to the
   renderer too, so it's drawn).
+  **What's disabled is still seen and heard**: `Query<EvenDisabled<(..)>>` matches it too, for what shows the
+  world, makes it heard, or makes what's seen (the renderer, `PlaySounds`, brushes and CSG objects). `Hidden`
+  (in scene files too; each program's own over the network) is what makes it invisible and silent. A player nobody
+  plays (`PlayedBy` beside `Disabled`: `World::is_unplayed`) is hidden without being marked.
 - `state.rs`: `StateWriter` (host) and `StateReader` (client): a scene's `Server` entities as bytes
   (`wire.rs`: TOML values, compactly), what's changed since the scene was made
   (design/multiplayer.md §8). `follow` must see the scene in its first step: it notes the stamps to

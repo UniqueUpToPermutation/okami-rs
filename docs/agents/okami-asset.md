@@ -475,6 +475,8 @@ depend on this crate and find each other by its tags.
   follow the redirect (the target must start with `@`; a part of what
   isn't a redirect, a missing part, or the bare name of what makes
   several without a `color` is an error naming the parts).
+  - `sound.rs`: `SoundImporter` (`wav`/`ogg`/`mp3`/`flac`, decoded by symphonia when content is built →
+    16-bit samples; `SoundParams { mono }`, `sounds.toml`) → `SoundClip` (`Arc<SoundSamples>`, okami-core's).
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

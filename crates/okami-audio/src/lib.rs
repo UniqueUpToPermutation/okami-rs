@@ -13,12 +13,15 @@
 //! * [`AudioEngine`] is the interface: node creation (returning IDs), named
 //!   parameters, and `submit`. [`BlockAudioEngine`] is the
 //!   implementation; [`OutputDevice`] picks the sound card it plays on.
-//! * **Nodes** ([`NodeDesc`]) are the resources: a filter, a
-//!   delay, a gain. (None makes sound of its own yet.) Created up front, referred to by `Copy` [`NodeId`]s.
+//! * **Nodes** ([`NodeDesc`]) are the resources: a bus's sounds, a filter, a
+//!   delay, a gain. Created up front, referred to by `Copy` [`NodeId`]s.
 //! * **Per tick**, the application describes the wiring and parameter
 //!   values in an [`AudioWorld`]: plain data. The engine works out what
 //!   changed. Wiring is a free graph: any output into any input of the same
 //!   [`Signal`], ending at [`NodeId::SPEAKERS`].
+//! * **Sounds** are a source node each bus has ([`NodeDesc::Sounds`]); what
+//!   plays is mailed from the game each step ([`SoundFrame`], to [`SOUNDS`]).
+//!   **Buses** ([`Buses`]) are settings made into nodes ([`build_buses`]).
 //! * **Named parameters**: [`AudioEngine::param`] gives a checked
 //!   [`Param`] handle, set per tick with [`AudioWorld::set_param`].
 //!
@@ -31,19 +34,24 @@
 
 mod blocks;
 mod buffer;
+mod buses;
 mod context;
 mod device;
 mod driver;
 mod engine;
 mod node;
 mod patch;
+mod sounds;
 mod world;
 
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
 mod tests;
 
+pub use buses::{BusError, BusSettings, Buses, Filter, MASTER, build_buses, bus_names};
 pub use context::AudioConfig;
 // Internal names, used by the blocks (`crate::AudioBuf`).
 pub(crate) use buffer::{AudioBuf, CHANNELS};
@@ -58,6 +66,7 @@ pub use node::{
     InputPin, NodeDesc, NodeId, OutputPin, Param, ParamInfo, ParamKey, ParamKind, ParamType, ParamValue, PinInfo,
     SPEAKER_INPUTS, Signal,
 };
+pub use sounds::{BUSES, BusId, Listener2d, Listener3d, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundKeeper};
 pub use world::{AudioWorld, ParamSetting};
 
 /// The audio engine interface.

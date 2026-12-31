@@ -109,6 +109,7 @@ editor's `apply edits` says so (not for ▶, where the scene's own time is back)
 - there is **one clock for every scene**, so an edit, which places the scene again, doesn't set materials back to 0;
 - an emitter **edited** is the same emitter (the editor puts the edited component on its entity, scene-editor.md), so its particles go
   on; one placed again, by an edit that has its scene made again, **goes on with the particles it had** (the nearest one gone in that frame, of the same effect).
+  What's `Disabled` itself gives off no more, and what it gave off stands still.
   A scene that isn't drawn (`Disabled` on its root) begins none: an edit's new scene is in the world a few frames before it's
   shown and the old one goes;
 - an effect that's **only a burst comes again**, half a second after it's over;

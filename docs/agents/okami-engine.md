@@ -108,11 +108,12 @@ runtime and its threads, the project template.
   `Runtime`, because a browser's loop outlives the call that starts it: there
   `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
   (design/web.md, step 3).
-- `modules/audio.rs`: `AudioModule` (`device`):
+- `modules/audio.rs`: `AudioModule` (`device`, `buses`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
-  silent, not a failure. It has no nodes, so it plays silence until
-  something creates them.
+  silent, not a failure. It makes the project's buses ([design/audio.md](../design/audio.md)) and mails
+  their names to `BUSES`; the sim mails what plays to `SOUNDS`. The scene editor's helper keeps the module
+  too, so Play is heard.
 - `template.rs` + `template/`: `create_project(dir, name, repository)`
   ([design/projects.md](../design/projects.md)). `{{name}}` substituted;
   `*.toml.in` → `*.toml`; then git: `init --initial-branch=main`, `-c

@@ -45,13 +45,15 @@ pub enum Signal {
 /// configuration of a live node is
 /// [`AudioEngine::update_node`](crate::AudioEngine::update_node).
 ///
-/// Nothing here makes sound yet, only changes it. Planned: sound files, and
-/// VST3 instruments and effects.
+/// Planned: VST3 instruments and effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeDesc {
     /// The sound source of this crate's own tests: 0.5 on both channels.
     #[cfg(test)]
     Constant,
+    /// The sounds the game plays on a bus ([`SOUNDS`](crate::SOUNDS)), mixed;
+    /// with a listener, each placed around it first.
+    Sounds { bus: BusId, listener: Option<ListenerKind> },
     /// Volume in decibels.
     Gain,
     /// A resonant low-pass filter.
@@ -138,6 +140,7 @@ const AUDIO_OUT: &[PinInfo] = &[pin("out", Signal::Audio)];
 /// The inputs of [`NodeId::SPEAKERS`].
 pub const SPEAKER_INPUTS: &[PinInfo] = AUDIO_IN;
 
+use crate::{BusId, ListenerKind};
 use crate::blocks::{Delay, Gain, LowPass};
 
 const GAIN_PARAMS: &[ParamInfo] = &[param("db", "volume", (-60.0, 12.0), Gain::DEFAULT_DB, " dB")];
@@ -156,6 +159,7 @@ impl NodeDesc {
         match self {
             #[cfg(test)]
             NodeDesc::Constant => "Constant",
+            NodeDesc::Sounds { .. } => "Sounds",
             NodeDesc::Gain => "Gain",
             NodeDesc::LowPass => "Low-pass filter",
             NodeDesc::Delay => "Delay",
@@ -167,6 +171,7 @@ impl NodeDesc {
         match self {
             #[cfg(test)]
             NodeDesc::Constant => &[],
+            NodeDesc::Sounds { .. } => &[],
             NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_IN,
         }
     }
@@ -176,12 +181,13 @@ impl NodeDesc {
         match self {
             #[cfg(test)]
             NodeDesc::Constant => AUDIO_OUT,
-            NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_OUT,
+            NodeDesc::Sounds { .. } | NodeDesc::Gain | NodeDesc::LowPass | NodeDesc::Delay => AUDIO_OUT,
         }
     }
 
     pub fn params(&self) -> &'static [ParamInfo] {
         match self {
+            NodeDesc::Sounds { .. } => &[],
             NodeDesc::Gain => GAIN_PARAMS,
             NodeDesc::LowPass => LOW_PASS_PARAMS,
             NodeDesc::Delay => DELAY_PARAMS,

@@ -50,7 +50,7 @@ use std::{
 
 use glam::{IVec3, UVec3};
 use okami_block::{Block, In, Io, LateScope, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Query};
+use okami_ecs::{Changed, Component, Entity, EvenDisabled, Query};
 use okami_visual::okami_asset::{ContentPort, import::BrushLibrary};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -351,7 +351,7 @@ pub struct ChunkGeneratorBlock<C: ChunkSettings, D: Dim = Voxels> {
     #[input(requests = <D as Dim>::CHANGES)]
     pub changes: In<DataChanges<D>>,
     #[input]
-    pub settings: In<Query<(C,)>>,
+    pub settings: In<Query<EvenDisabled<(C,)>>>,
     #[input]
     pub changed: In<Changed<C>>,
     #[output]

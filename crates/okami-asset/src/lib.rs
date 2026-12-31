@@ -36,6 +36,7 @@
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
+//! | [`SoundClip`]: its samples | `()` | `.wav`/`.ogg`/`.mp3`/`.flac` ([`import::SoundImporter`]), or code ([`SoundClip::insert`]) |
 //!
 //! A file can name other assets (a material its shader): loading it loads
 //! them through a [`LoadContext`](import::LoadContext), and its front end
@@ -66,6 +67,7 @@ mod registry;
 mod resource;
 mod shader;
 mod skeleton;
+mod sound;
 mod texture;
 mod transform;
 
@@ -80,6 +82,7 @@ pub use registry::{Registry, registry};
 pub use resource::{Asset, Dependency, LoadState, Resource, WeakResource};
 pub use shader::{Shader, ShaderData, ShaderKind};
 pub use skeleton::{Skeleton, SkeletonData};
+pub use sound::SoundClip;
 pub use texture::{Texture, TextureData, TextureDimension, TextureFormat};
 pub use transform::Transform;
 // The maths types in front ends (mesh bounds, rest poses, parameters).

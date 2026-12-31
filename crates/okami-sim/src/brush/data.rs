@@ -13,7 +13,7 @@ use std::{
 
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use glam::IVec3;
-use okami_ecs::{Changed, Component, Entity, Parent, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Parent, EvenDisabled, Query, Store};
 
 use okami_geometry::Channels;
 
@@ -309,9 +309,13 @@ pub(crate) fn channel_values(channels: &Channels, item: u32) -> Option<Channels>
 
 /// The entities something on data `D` made is under: those adopted, if
 /// their keeper hasn't seen them.
-pub fn adopted<D: Data>(made: &Query<(BrushMade,)>) -> HashSet<Entity> {
+pub fn adopted<D: Data>(made: &Query<EvenDisabled<(BrushMade,)>>) -> HashSet<Entity> {
     made.view().iter().filter(|(_, (m,))| D::made(&m.key)).map(|(_, (m,))| m.grid).collect()
 }
+
+// (What a disabled grid makes is seen too.)
+type GridQuery<D> = Query<EvenDisabled<(Grid<D>, Option<BrushSets>)>>;
+type OverrideQuery = Query<EvenDisabled<(BrushOverride, Parent, Option<BrushMade>)>>;
 
 /// Keeps every grid with its [`BrushSets`], and says what changed in either and which brushes that
 /// triggers: see the [module docs](super). Data it hasn't seen whose made
@@ -330,15 +334,15 @@ pub struct DataKeeper<D: Dim> {
     #[input]
     pub sets_changed: In<Changed<BrushSets>>,
     #[input]
-    pub data: In<Query<(Grid<D>, Option<BrushSets>)>>,
+    pub data: In<GridQuery<D>>,
     #[input]
-    pub made: In<Query<(BrushMade,)>>,
+    pub made: In<Query<EvenDisabled<(BrushMade,)>>>,
     #[input]
-    pub heard: In<Query<(Heard<D>,)>>,
+    pub heard: In<Query<EvenDisabled<(Heard<D>,)>>>,
     #[input]
     pub overrides_changed: In<Changed<BrushOverride>>,
     #[input]
-    pub overrides: In<Query<(BrushOverride, Parent, Option<BrushMade>)>>,
+    pub overrides: In<OverrideQuery>,
     #[output(provides = <D as Data>::CHANGES)]
     pub changes: Out<DataChanges<D>>,
     /// Those whose brushes heard something this step.

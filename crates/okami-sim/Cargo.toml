@@ -11,6 +11,8 @@ okami-block.workspace = true
 # The sim's world; database store makes the deltas it sends.
 okami-ecs.workspace = true
 okami-engine.workspace = true
+# What a scene's sounds are mailed as to the audio thread.
+okami-audio.workspace = true
 # The window's mouse events, for behaviours' `on_click` and `on_mouse_move`.
 okami-core.workspace = true
 # The scene's components (RenderSet) and the render workstream's tags (FRAME_DELTA, DRAWN). okami-engine

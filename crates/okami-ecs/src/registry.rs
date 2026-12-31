@@ -219,6 +219,8 @@ struct Entry {
     /// A dump leaves it out: what it makes is in the world already
     /// ([`set_generates`](ComponentRegistry::set_generates)).
     generates: bool,
+    /// Each program's own: not sent to others playing.
+    own: bool,
     sent: SentType,
     choices: fn() -> BTreeMap<String, Vec<String>>,
     /// Its newtype fields' type names (`field_types`).
@@ -285,7 +287,7 @@ impl ComponentRegistry {
         Self::default()
     }
 
-    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`.
+    /// okami-ecs's own types: `Transform`, `PrefabInstance`, `Tags`, `Client`, `Server`, `PlayedBy`, `Disabled`, `Hidden`.
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.add::<okami_asset::Transform>("Transform").expect("an empty registry");
@@ -298,6 +300,10 @@ impl ComponentRegistry {
         registry.add_with_defaults::<crate::Server>("Server").expect("an empty registry");
         registry.add_with_defaults::<crate::PlayedBy>("PlayedBy").expect("an empty registry");
         registry.add_with_defaults::<crate::Disabled>("Disabled").expect("an empty registry");
+        registry.add_with_defaults::<crate::Hidden>("Hidden").expect("an empty registry");
+        if let Some(hidden) = registry.by_name.get_mut("Hidden") {
+            hidden.own = true;
+        }
         let icons = [
             ("Transform", "move"),
             ("PrefabInstance", "extensions"),
@@ -306,6 +312,7 @@ impl ComponentRegistry {
             ("Server", "server"),
             ("PlayedBy", "person"),
             ("Disabled", "circle-slash"),
+            ("Hidden", "eye-closed"),
         ];
         registry.set_icons(&icons).expect("registered just now");
         registry.add_state::<crate::Jump>("Jump").expect("an empty registry");
@@ -338,7 +345,7 @@ impl ComponentRegistry {
     /// same in every program of the same build.
     pub(crate) fn sent() -> Vec<SentType> {
         let registry = Self::global().read().unwrap_or_else(|p| p.into_inner());
-        let mut all: Vec<SentType> = registry.by_name.values().map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
+        let mut all: Vec<SentType> = registry.by_name.values().filter(|e| !e.own).map(|e| &e.sent).chain(registry.state.values()).cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
         all
     }
@@ -388,6 +395,7 @@ impl ComponentRegistry {
             remove: remove::<T>,
             write: write::<T>,
             generates: false,
+            own: false,
             sent: SentType::of::<T>(name),
             choices: crate::field_choices::<T>,
             types: crate::field_types::<T>,

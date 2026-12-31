@@ -126,7 +126,7 @@ impl Layers {
     pub fn camera(
         &self,
         layer: usize,
-        cameras: &QueryView<'_, LayerCameraData>,
+        cameras: &QueryView<'_, okami_ecs::EvenDisabled<LayerCameraData>>,
         in_scene: impl Fn(Entity) -> bool,
         view: &PlacedCamera,
     ) -> Option<(PlacedCamera, LayerPlace)> {

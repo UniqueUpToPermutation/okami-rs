@@ -21,7 +21,7 @@ use std::{
 
 use glam::{DVec3, Vec3};
 use okami_block::{Block, In, Io, Out, Outbox, Ports, Tag};
-use okami_ecs::{Changed, Component, Entity, Hidden, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Hidden, EvenDisabled, Query, Store};
 use okami_geometry::{Channels, CsgPolygon, FaceId};
 use okami_visual::{
     Transform,
@@ -227,11 +227,11 @@ pub struct FaceKeeper {
     #[input(requests = COMPOSITES_MADE)]
     pub composed: In<CompositesMade>,
     #[input]
-    pub objects: In<Query<Objects>>,
+    pub objects: In<Query<EvenDisabled<Objects>>>,
     #[input]
-    pub made: In<Query<(BrushMade,)>>,
+    pub made: In<Query<EvenDisabled<(BrushMade,)>>>,
     #[input]
-    pub heard: In<Query<(Heard<Faces>,)>>,
+    pub heard: In<Query<EvenDisabled<(Heard<Faces>,)>>>,
     #[output(provides = Faces::CHANGES)]
     pub changes: Out<DataChanges<Faces>>,
     #[output(name = "heard", initial = Store::derived())]
@@ -324,7 +324,7 @@ pub struct FaceBrushes {
     #[input(requests = Faces::CHANGES)]
     pub changes: In<DataChanges<Faces>>,
     #[input]
-    pub looks: In<Query<(FaceLooks,)>>,
+    pub looks: In<Query<EvenDisabled<(FaceLooks,)>>>,
     /// Objects whose face brushes' entities are made hidden ([`HIDE_BRUSH_MADE`]).
     #[input(requests = HIDE_BRUSH_MADE)]
     pub hide: In<Vec<Entity>>,
@@ -474,7 +474,7 @@ impl Block for FaceBrushes {
                 let FaceOutput::Replace(FaceMade { look, mut entities }) = output else { continue };
                 looks.insert(id, look);
                 if hide.contains(&object) {
-                    entities = entities.into_iter().map(|e| e.with(Hidden)).collect();
+                    entities = entities.into_iter().map(|e| e.with(Hidden {})).collect();
                 }
                 made.push(Made { grid: object, key: Faces::key(id), entities });
             }
@@ -525,9 +525,9 @@ pub struct CsgMeshes {
     #[input(requests = LOOKS_MADE)]
     pub looks_made: In<LooksMade>,
     #[input]
-    pub looks: In<Query<(FaceLooks,)>>,
+    pub looks: In<Query<EvenDisabled<(FaceLooks,)>>>,
     #[input]
-    pub heard: In<Query<(Heard<Faces>,)>>,
+    pub heard: In<Query<EvenDisabled<(Heard<Faces>,)>>>,
     #[output]
     pub made: Out<BrushOutputs>,
     /// The meshes made, to content (which mails them to the renderer).
@@ -614,11 +614,11 @@ pub struct CsgCollider {
     #[input]
     pub objects_changed: In<Changed<Csg>>,
     #[input]
-    pub objects: In<Query<(Csg,)>>,
+    pub objects: In<Query<EvenDisabled<(Csg,)>>>,
     #[input]
-    pub heard: In<Query<(Heard<Faces>,)>>,
+    pub heard: In<Query<EvenDisabled<(Heard<Faces>,)>>>,
     #[input]
-    pub colliders: In<Query<(BrushMade, Collider)>>,
+    pub colliders: In<Query<EvenDisabled<(BrushMade, Collider)>>>,
     #[output]
     pub made: Out<BrushOutputs>,
     /// The colliders' triangles, to content (which says when they're

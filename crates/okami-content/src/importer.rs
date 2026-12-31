@@ -27,7 +27,7 @@ impl Importers {
     }
 
     /// okami's importers: textures (`png`, `jpg`, `jpeg`), fonts (`ttf`,
-    /// `otf`), shaders (no sources: the registry's, `@shaders/`), materials
+    /// `otf`), sounds (`wav`, `ogg`, `mp3`, `flac`), shaders (no sources: the registry's, `@shaders/`), materials
     /// (`material.toml`, graphs), meshes, brush sets and particles (generators' outputs),
     /// (`mesh.toml`), skeletons (`skeleton.toml`), scenes
     /// (`scene.toml`) and glTF scenes (`glb`, `gltf`).
@@ -35,6 +35,7 @@ impl Importers {
         let mut importers = Self::new();
         importers.add::<okami_asset::import::TextureImporter>();
         importers.add::<okami_asset::import::FontImporter>();
+        importers.add::<okami_asset::import::SoundImporter>();
         importers.add::<okami_asset::import::ShaderImporter>();
         importers.add::<okami_asset::import::MaterialImporter>();
         importers.add::<okami_asset::import::GeneratorImporter>();
