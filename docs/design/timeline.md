@@ -262,6 +262,9 @@ every one at that time.
 - Properties shows the file's (base) values, not the values at the
   playhead, for now.
 
+**A particle effect's tracks** (owner, 2026-12-31) are shown here too, over a particle's life, while the effect is the inspector in
+front: [particles](particles.md), *Tracks*.
+
 ## 6. Not yet
 
 Dragging a key up and down its curve; a curve view with handle editing; tracks on nested prefabs' entities; beats

@@ -15,6 +15,8 @@
 //! field = "f0"
 //! default = 0.8
 //! ```
+//!
+//! and `tracks = [[...], ...]`: its functions' tracks, as the shader reads them.
 
 use std::collections::BTreeSet;
 
@@ -41,6 +43,8 @@ struct ParticlesFile {
     burst: u32,
     lifetime: [f32; 2],
     source: String,
+    #[serde(default)]
+    tracks: Vec<[f32; 4]>,
     #[serde(default, rename = "value")]
     values: Vec<ValueEntry>,
 }
@@ -70,7 +74,7 @@ impl Importer for ParticlesImporter {
     /// None: they're generators' outputs.
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "particles";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2; // 2: tracks
     const READS: &'static [&'static str] = &["wgsl"];
 
     fn compile(_source: &[u8], _params: &ParticlesParams) -> Result<Vec<u8>, ContentError> {
@@ -107,7 +111,7 @@ impl ParticlesFile {
             let default = param(&value.name, &value.default)?;
             values.push((value.name, value.field, default));
         }
-        let system = ParticleSystem { material, rate: file.rate, burst: file.burst, lifetime: file.lifetime, values };
+        let system = ParticleSystem { material, rate: file.rate, burst: file.burst, lifetime: file.lifetime, values, tracks: file.tracks };
         let data = system.data(file.source);
         Ok((system, data))
     }
@@ -136,6 +140,7 @@ pub(crate) fn share_particles(
         burst: particles.burst,
         lifetime: particles.lifetime,
         source: compiled.wgsl,
+        tracks: compiled.tracks,
         values: compiled
             .values
             .into_iter()

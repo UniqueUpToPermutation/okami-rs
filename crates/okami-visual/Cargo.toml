@@ -121,6 +121,11 @@ test = true
 name = "layers"
 test = true
 
+# Particles sampling tracks keyed over their lives.
+[[example]]
+name = "particle_tracks"
+test = true
+
 # Post-processing: fog and a vignette from a `PostProcess` under the camera.
 [[example]]
 name = "post"

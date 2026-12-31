@@ -378,6 +378,7 @@ impl Block for ParticlePrep {
             gpu.queue.write_buffer(&emission.uniform, 0, bytemuck::bytes_of(&uniform));
             pass.set_pipeline(&system.pipeline);
             pass.set_bind_group(0, &emission.step, &[]);
+            pass.set_bind_group(1, &system.tracks, &[]);
             pass.dispatch_workgroups(emission.births.capacity.div_ceil(64), 1, 1);
 
             let seen = visible.mask(entity) & frame.camera_frustums();

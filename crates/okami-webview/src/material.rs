@@ -157,6 +157,12 @@ pub enum MaterialMessage {
     TileEdit {
         edit: crate::tileset::TileEdit,
     },
+    /// The Timeline changed an effect's tracks: the file's text, before and
+    /// after, one change made here (so Ctrl+Z takes it back).
+    PutText {
+        before: String,
+        after: String,
+    },
     /// Go to tile `tile` of the output's `tileset` node (the Brush
     /// Palette's double-click): the node selected on the Graph tab once
     /// it's drawn, the tile selected in its tile grid in Properties
@@ -218,6 +224,10 @@ pub enum MaterialRequest {
     },
     /// A node or block was double-clicked: open the Properties tab on it.
     ShowProperties,
+    /// Bring the Timeline forward: it shows this effect's tracks.
+    Timeline,
+    /// The Timeline's change wasn't made: it had an older text.
+    TimelineStale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -586,6 +596,16 @@ impl MaterialInspector {
                 self.blocks.select(&block);
             }
             Ok(MaterialMessage::TileEdit { edit }) => self.change_file(None, FileChange::Tile(edit)),
+            Ok(MaterialMessage::PutText { before, after }) => {
+                if self.text.as_ref() == Some(&before) {
+                    self.text = Some(after.clone());
+                    self.made(Change { file: None, before: before.clone(), after: after.clone() });
+                    self.post(&MaterialRequest::Edit { path: None, before, after });
+                } else {
+                    // Changed here meanwhile: the Timeline gets it as it is.
+                    self.post(&MaterialRequest::TimelineStale);
+                }
+            }
             Ok(MaterialMessage::SelectTile { tile, output }) => self.wanted_tile = Some((tile, output)),
             Ok(MaterialMessage::Unsaved { unsaved }) => self.unsaved = unsaved,
             Ok(MaterialMessage::Unknown) => {}
@@ -1006,6 +1026,7 @@ impl MaterialInspector {
         let errors = inspection.errors.len();
         let function = inspection.function.is_some();
         let (output, outputs) = (inspection.output.clone(), inspection.outputs.clone());
+        let effect = inspection.kind == "particles";
         let mut picked = None;
         icons::install(ui.ctx());
         ui.horizontal(|ui| {
@@ -1039,6 +1060,9 @@ impl MaterialInspector {
                 }
                 if icon_button(ui, "go-to-file", "Open the file in a text editor").clicked() {
                     self.post(&MaterialRequest::OpenFile { path: path.clone() });
+                }
+                if effect && icon_button(ui, "graph-line", "Its tracks in the Timeline: what's keyed over each particle's life").clicked() {
+                    self.post(&MaterialRequest::Timeline);
                 }
                 if self.live.is_on() {
                     let open = self.live.open_mut();
@@ -2484,6 +2508,24 @@ mod tests {
         app.receive(r#"{"type":"unsaved","unsaved":false}"#);
         assert!(!app.unsaved);
         frame(&ctx, &mut app);
+    }
+
+    /// The Timeline's change to an effect's tracks is one made here.
+    #[test]
+    fn the_timelines_change_is_one_of_the_inspectors() {
+        let mut app = MaterialInspector::new();
+        let message = serde_json::json!({"type": "inspection", "inspection": { "path": "a.particles.toml", "kind": "particles" }, "text": "one"});
+        app.receive(&message.to_string());
+        app.take_outgoing();
+        let put = |app: &mut MaterialInspector, before: &str, after: &str| {
+            app.receive(&serde_json::json!({"type": "put_text", "before": before, "after": after}).to_string());
+            app.take_outgoing()
+        };
+        assert_eq!(put(&mut app, "one", "two"), [r#"{"type":"edit","before":"one","after":"two"}"#]);
+        // Of an older text: not made, and said.
+        assert_eq!(put(&mut app, "one", "three"), [r#"{"type":"timeline_stale"}"#]);
+        app.receive(r#"{"type":"undo"}"#);
+        assert_eq!(app.take_outgoing(), [r#"{"type":"edit","before":"two","after":"one"}"#]);
     }
 
     #[test]

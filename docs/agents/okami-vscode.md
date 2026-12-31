@@ -1807,7 +1807,21 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   A field's icon is its type's (`entity.rs`, `FieldType`): Properties tells it by
   the value, choices and layers (`of`), the Timeline by the keys (`field_type`).
   A right-click on a track or a key opens `track_menu` (delete it).
-- **Reads only.** `read` parses the text as a `toml::Table`, each `track`
+- **A particle effect's tracks** (design/particles.md, *Tracks*): `effect
+  { file, output, text, tracks }` instead of `scene`, while
+  `effectTracks.js` has one: the inspector in front puts its own there
+  (`materialPanel.js`, `showTracks`; `tracks` from the inspection), a scene
+  editor in front takes it away. `Effect` holds the file's text; a track is
+  a `Row` of field `life.<name>` in one animation of length 1, `fps` 100, so
+  rows, keys and curves are the same code; `effect_bar` instead of the
+  animation's. Here the view **makes the edits itself** (`effect_tracks.rs`,
+  `toml_edit`): `effect_edit { before, after }` goes to the inspector's view
+  as `put_text`, one of its own changes (its undo, its `edit`). Its texts
+  come back late, so `Effect::sent` tells an echo from an undo. The inspector
+  hidden is asleep: the document is changed directly. `undo`/`redo` from
+  here are passed on only when the inspector isn't the active tab: when it
+  is, package.json's keys have reached it already.
+- **Reads only** (a scene's). `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a
   row with its error; the `[[animation]]`s and `[timeline]` are checked as

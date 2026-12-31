@@ -6,7 +6,9 @@
 // playhead. The view only reads; what it changes comes back by kind and is
 // asked of the scene editor's helper, which holds the scene and makes it
 // (okami-editor `scene::animations`), as one edit of the scene editor's
-// document (its undo, its save).
+// document (its undo, its save). With a particle effect in the inspector
+// in front (effectTracks.js), it shows that effect's tracks instead, and
+// makes those edits itself, in the file's text; the inspector applies them.
 //
 //   Timeline ──time { seconds, animation }──▶ the editor's playhead (its helper draws that animation there)
 //            ──track_edit { edit }───────────▶ the helper's `track` change
@@ -15,6 +17,8 @@
 //            ──fps { fps }───────────────────▶ `fps`
 //            ──undo · redo───────────────────▶ the scene editor's undo
 //            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons } · clear── whenever the editor or its scene changes
+//            ◀─effect { file, output, text, tracks }── an effect's, instead of `scene`
+//            ──effect_edit { before, after }─▶ the inspector's `put_text` (its undo, its save)
 //                (`text`: its tracks and animations; `marks`: which fields are colours or have a range, from the helper;
 //                the icons: Codicons, the entities' as in the scene tree)
 "use strict";
@@ -22,6 +26,7 @@
 const vscode = require("vscode");
 const path = require("path");
 const { webviewHtml } = require("./webviewHtml");
+const effectTracks = require("./effectTracks");
 const sceneEditor = require("./sceneEditor");
 const sceneModel = require("./sceneModel");
 const sceneParts = require("./sceneParts");
@@ -58,8 +63,14 @@ function attach(view, log) {
   const post = (message) => {
     if (ready) view.webview.postMessage(message);
   };
-  /** The scene the view shows, or `clear`. */
+  /** The effect or scene the view shows, or `clear`. */
   const send = () => {
+    const effect = effectTracks.current();
+    if (effect) {
+      const { file, output, text, tracks } = effect;
+      post({ type: "effect", file, output, text, tracks });
+      return;
+    }
     const editor = sceneEditor.currentEditor();
     if (!editor) {
       post({ type: "clear" });
@@ -85,6 +96,8 @@ function attach(view, log) {
   const asking = sceneParts.onDidRequest(send);
   view.onDidDispose(() => asking.dispose());
   view.onDidDispose(() => following.dispose());
+  const effects = effectTracks.onDidChange(send);
+  view.onDidDispose(() => effects.dispose());
 
   view.webview.onDidReceiveMessage(async (message) => {
     if (!message || typeof message.type !== "string") return;
@@ -96,6 +109,15 @@ function attach(view, log) {
     if (message.type === "error") {
       log.appendLine(`timeline: ${message.message}`);
       require("./notify").errors().error("timeline", `the Timeline: ${message.message}`);
+      return;
+    }
+    const effect = effectTracks.current();
+    if (effect) {
+      if (message.type === "effect_edit" && typeof message.before === "string" && typeof message.after === "string") {
+        effect.edit(message.before, message.after);
+      } else if (message.type === "undo" || message.type === "redo") {
+        effect.history(message.type);
+      }
       return;
     }
     const editor = sceneEditor.currentEditor();
