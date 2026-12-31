@@ -7,14 +7,17 @@
 //!
 //! Layout: one horizontal **lane per workstream**, stacked. Lanes start
 //! **collapsed** to their title bar; clicking the title (or
-//! [`GraphView::show_workstream`]) opens one. In an open lane, blocks that
-//! do work (leaves, or blocks with interfaces of their own) are boxes;
-//! pure composites aren't drawn (VS Code's Workstreams view shows the
-//! block tree).
-//! A block's **column** is its depth along port links (a block sits right
-//! of everything it reads), and within a column blocks follow execution
-//! order. A workstream with **phases** is drawn as three bands, Begin,
-//! Parallel and End, left to right, each holding its phase's blocks.
+//! [`GraphView::show_workstream`]) opens one. In an open lane, the block
+//! tree is drawn nested: a block with children is a **frame** around them,
+//! or, contracted (its chevron), one box standing for all of them, with a
+//! pin for what links them to blocks outside it (alike ones as one pin,
+//! `events ×6`). Until opened or closed, the outermost are open and those
+//! inside them contracted.
+//! Within its parent, a block's **column** is its depth along port links (a
+//! block sits right of everything it reads), and within a column blocks
+//! follow execution order. A workstream with **phases** is drawn as three
+//! bands, Begin, Parallel and End, left to right, each holding its phase's
+//! blocks (the parent holding a phase's blocks is the band itself).
 //! Port links are solid curves; mailbox links are dashed, and those the
 //! engine made between workstreams are drawn in the accent colour (to a
 //! collapsed lane's title bar when its end is hidden).
@@ -45,6 +48,11 @@ const NODE_GAP: f32 = 24.0;
 const LANE_TITLE: f32 = 30.0;
 const LANE_GAP: f32 = 50.0;
 const BAND_TITLE: f32 = 22.0;
+/// An open parent's title bar, and the room around its children.
+const GROUP_TITLE: f32 = 26.0;
+const GROUP_PAD: f32 = 14.0;
+/// What to click to open or contract a parent.
+const CHEVRON: f32 = 20.0;
 const COLLAPSED_WIDTH: f32 = 420.0;
 /// A block's tooltip: its description.
 const TIP_WIDTH: f32 = 420.0;
@@ -71,8 +79,23 @@ pub struct GraphView {
     jump: Option<String>,
     /// A type whose source was asked for in the details (see `take_open_type`).
     open_type: Option<String>,
+    folds: Folds,
+}
+
+/// What's open and what isn't.
+#[derive(Debug, Clone, Default)]
+struct Folds {
     /// Workstreams (by ID) the user closed; the rest are open.
     closed: HashSet<u32>,
+    /// Blocks with children the user opened (`true`) or contracted; the
+    /// rest are open if no parent drawn as a frame is around them.
+    blocks: HashMap<String, bool>,
+}
+
+impl Folds {
+    fn is_open(&self, block: &BlockNode, depth: usize) -> bool {
+        self.blocks.get(&block.id).copied().unwrap_or(depth == 0)
+    }
 }
 
 impl Default for GraphView {
@@ -87,7 +110,7 @@ impl Default for GraphView {
             double_clicked: false,
             jump: None,
             open_type: None,
-            closed: HashSet::new(),
+            folds: Folds::default(),
         }
     }
 }
@@ -101,7 +124,7 @@ impl GraphView {
     /// where they still make sense; the first graph is fitted to the view.
     pub fn set_graph(&mut self, graph: EngineGraph) {
         self.fit |= self.graph.is_none();
-        self.layout = GraphLayout::new(&graph, &self.closed);
+        self.layout = GraphLayout::new(&graph, &self.folds);
         if let Some(id) = &self.selected
             && !graph.workstreams.iter().any(|w| w.blocks.iter().any(|b| &b.id == id))
         {
@@ -126,15 +149,42 @@ impl GraphView {
 
     /// Whether workstream `id` is shown open.
     pub fn is_expanded(&self, id: u32) -> bool {
-        !self.closed.contains(&id)
+        !self.folds.closed.contains(&id)
     }
 
     /// Open or close workstream `id`'s lane.
     pub fn set_expanded(&mut self, id: u32, expanded: bool) {
-        let changed = if expanded { self.closed.remove(&id) } else { self.closed.insert(id) };
-        if changed && let Some(graph) = &self.graph {
-            self.layout = GraphLayout::new(graph, &self.closed);
+        let changed = if expanded { self.folds.closed.remove(&id) } else { self.folds.closed.insert(id) };
+        if changed {
+            self.lay_out();
         }
+    }
+
+    fn lay_out(&mut self) {
+        if let Some(graph) = &self.graph {
+            self.layout = GraphLayout::new(graph, &self.folds);
+        }
+    }
+
+    /// Whether `block`, one with children, is drawn open (a frame around
+    /// them). `false` too for one inside a contracted parent or closed lane.
+    pub fn is_block_open(&self, block: &str) -> bool {
+        self.layout.groups.iter().any(|g| g.block == block)
+    }
+
+    /// Open `block` (one with children) into a frame around them, or
+    /// contract it to one box.
+    pub fn set_block_open(&mut self, block: &str, open: bool) {
+        self.folds.blocks.insert(block.to_owned(), open);
+        self.lay_out();
+    }
+
+    /// Open, or contract, every block with children.
+    pub fn set_all_blocks_open(&mut self, open: bool) {
+        let Some(graph) = &self.graph else { return };
+        let parents = graph.workstreams.iter().flat_map(|w| &w.blocks).filter(|b| !b.children.is_empty());
+        self.folds.blocks = parents.map(|b| (b.id.clone(), open)).collect();
+        self.lay_out();
     }
 
     /// Open workstream `id` and bring its lane into view (e.g. clicked in
@@ -147,22 +197,29 @@ impl GraphView {
         }
     }
 
-    /// Select a block by ID and bring it into view (opening its workstream).
+    /// Select a block by ID and bring it into view (opening its workstream,
+    /// and the parents it's in).
     pub fn select(&mut self, block: &str) {
-        let workstream = self
-            .graph
-            .as_ref()
-            .and_then(|g| g.workstreams.iter().find(|w| w.blocks.iter().any(|b| b.id == block)))
-            .map(|w| w.id);
-        if let Some(id) = workstream {
-            self.set_expanded(id, true);
+        let Some(graph) = &self.graph else { return };
+        if let Some(ws) = graph.workstreams.iter().find(|w| w.blocks.iter().any(|b| b.id == block)) {
+            self.folds.closed.remove(&ws.id);
+            let parent = |id: &str| ws.blocks.iter().find(|b| b.id == id)?.parent.clone();
+            let mut at = parent(block);
+            while let Some(id) = at {
+                at = parent(&id);
+                self.folds.blocks.insert(id, true);
+            }
+            self.lay_out();
         }
         self.selected = Some(block.to_owned());
-        if let Some(node) = self.layout.nodes.iter().find(|n| n.block == block) {
+        let node = self.layout.nodes.iter().find(|n| n.block == block).map(|n| n.rect);
+        // An open parent: its title, whatever the frame's size.
+        let group = || self.layout.groups.iter().find(|g| g.block == block).map(|g| g.header);
+        if let Some(rect) = node.or_else(group) {
             // Same zoom, centred on the block.
             let view = self.canvas.view_rect();
-            let size = if view.is_positive() { view.size() } else { node.rect.size() * 3.0 };
-            self.canvas.set_view_rect(Rect::from_center_size(node.rect.center(), size));
+            let size = if view.is_positive() { view.size() } else { rect.size() * 3.0 };
+            self.canvas.set_view_rect(Rect::from_center_size(rect.center(), size));
         }
     }
 
@@ -190,6 +247,8 @@ impl GraphView {
         }
         let blocks: HashMap<&str, &BlockNode> =
             graph.workstreams.iter().flat_map(|w| &w.blocks).map(|b| (b.id.as_str(), b)).collect();
+        let interfaces: HashMap<&str, &InterfaceNode> =
+            blocks.values().flat_map(|b| &b.interfaces).map(|i| (i.id.as_str(), i)).collect();
         let layout = &self.layout;
         let selected = self.selected.as_deref();
         // The boxes, and where each interface's pin is: (node, input?, index).
@@ -201,17 +260,22 @@ impl GraphView {
             let k = nodes.len();
             let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
             for pin in &node.pins {
-                let Some(interface) = block.interfaces.iter().find(|i| i.id == pin.interface) else { continue };
+                let of: Vec<&InterfaceNode> = pin.interfaces.iter().filter_map(|i| interfaces.get(i.as_str()).copied()).collect();
+                if of.is_empty() {
+                    continue;
+                }
                 let side = if pin.input { &mut inputs } else { &mut outputs };
-                ends.insert(&pin.interface, (k, pin.input, side.len()));
-                side.push(interface);
+                for interface in &of {
+                    ends.insert(&interface.id, (k, pin.input, side.len()));
+                }
+                side.push(of);
             }
             let mut canvas_node =
-                CanvasNode::new(egui::Id::unique(("okami-graph-block", &node.block)), node.rect.min, inputs.len(), outputs.len());
+                CanvasNode::new(egui::Id::unique(("okami-graph-block", node.contains, &node.block)), node.rect.min, inputs.len(), outputs.len());
             canvas_node.min_size = node.rect.size();
             canvas_node.selected = selected == Some(node.block.as_str());
             nodes.push(canvas_node);
-            drawn.push(DrawnBlock { block, inputs, outputs });
+            drawn.push(DrawnBlock { block, contains: node.contains, inputs, outputs });
         }
         let weak = ui.visuals().weak_text_color();
         let wires: Vec<CanvasWire> = layout
@@ -237,11 +301,12 @@ impl GraphView {
                 }
             })
             .collect();
-        let mut viewer = BlockViewer { layout, blocks: &drawn, toggled: None };
+        let mut viewer = BlockViewer { layout, by_id: &blocks, blocks: &drawn, selected, toggled: None, opened: None, picked: None };
         let response = self.canvas.show(ui, &mut nodes, &wires, &mut viewer);
-        let toggled = viewer.toggled;
+        let (toggled, opened, picked) = (viewer.toggled, viewer.opened, viewer.picked);
         let clicked = response.clicked.map(|(k, _)| drawn[k].block.id.clone());
-        self.double_clicked = response.double_clicked.is_some();
+        self.double_clicked = response.double_clicked.is_some() || picked.as_ref().is_some_and(|(_, double)| *double);
+        let clicked = clicked.or(picked.map(|(block, _)| block));
         if let Some(block) = clicked {
             self.selected = Some(block);
         } else if response.background_clicked {
@@ -249,6 +314,9 @@ impl GraphView {
         }
         if let Some((id, expanded)) = toggled {
             self.set_expanded(id, expanded);
+        }
+        if let Some((block, open)) = opened {
+            self.set_block_open(&block, open);
         }
     }
 
@@ -330,6 +398,17 @@ impl GraphView {
             block.interfaces.iter().partition(|i| is_input(&i.kind));
         interface_table(ui, "Input", &inputs, &links);
         interface_table(ui, "Output", &outputs, &links);
+        if !block.children.is_empty() {
+            ui.add_space(8.0);
+            ui.strong("Blocks");
+            for child in block.children.iter().filter_map(|id| ws.blocks.iter().find(|b| &b.id == id)) {
+                let text = egui::RichText::new(format!("{} {}", block_icon(child, None), title(child)));
+                let row = ui.add(egui::Label::new(text).sense(Sense::click()));
+                if row.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to it").clicked() {
+                    *links.jump.borrow_mut() = Some(child.id.clone());
+                }
+            }
+        }
 
         // A type was clicked: its source, for whoever shows this to open.
         if let Some(name) = links.open_type.into_inner() {
@@ -782,10 +861,12 @@ fn other_end(ui: &mut Ui, end: Option<End<'_>>, here: &str, jump: &RefCell<Optio
 }
 
 /// A block's pin and the row it labels: a mailbox's square, a knob's
-/// ring, a port's dot in its type's colour.
-fn pin_row(ui: &mut Ui, words: &CanvasText, interface: &InterfaceNode) -> PinLook {
+/// ring, a port's dot in its type's colour. Of a contracted block, one for
+/// all the interfaces alike in it.
+fn pin_row(ui: &mut Ui, words: &CanvasText, of: &[&InterfaceNode]) -> PinLook {
+    let interface = of[0];
     let (text, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
-    let label = fold_params(&interface.label).0;
+    let label = pin_label(&interface.label, of.len());
     words.label(ui, &label, FontId::proportional(PIN_LABEL_SIZE), if interface.knob { weak } else { text });
     let color = if interface.knob { weak } else { type_color(&interface.type_name) };
     let look = if interface.kind == "inbox" || interface.kind == "outbox" {
@@ -795,22 +876,42 @@ fn pin_row(ui: &mut Ui, words: &CanvasText, interface: &InterfaceNode) -> PinLoo
     } else {
         PinLook::filled(PinShape::Circle, color)
     };
-    look.with_tip(interface_tooltip(interface))
+    let mut tip = interface_tooltip(interface);
+    if of.len() > 1 {
+        let paths: Vec<&str> = of.iter().map(|i| i.path.as_str()).collect();
+        tip = format!("{} of these:\n{}\n\n{tip}", of.len(), paths.join("\n"));
+    }
+    look.with_tip(tip)
+}
+
+/// `events`, or `events ×6` where a pin stands for several.
+fn pin_label(label: &str, count: usize) -> String {
+    let label = fold_params(label).0;
+    if count > 1 { format!("{label} ×{count}") } else { label }
 }
 
 /// A drawn block and its interfaces, inputs and outputs in row order.
 struct DrawnBlock<'a> {
     block: &'a BlockNode,
-    inputs: Vec<&'a InterfaceNode>,
-    outputs: Vec<&'a InterfaceNode>,
+    /// Contracted: how many blocks it stands for (0: only itself).
+    contains: usize,
+    /// Each pin's interfaces: several where a contracted block has alike ones.
+    inputs: Vec<Vec<&'a InterfaceNode>>,
+    outputs: Vec<Vec<&'a InterfaceNode>>,
 }
 
 /// The workstream viewer's configuration of the canvas.
 struct BlockViewer<'a> {
     layout: &'a GraphLayout,
+    by_id: &'a HashMap<&'a str, &'a BlockNode>,
     blocks: &'a [DrawnBlock<'a>],
+    selected: Option<&'a str>,
     /// A lane whose title was clicked: open or close it.
     toggled: Option<(u32, bool)>,
+    /// A block whose chevron was clicked: open or contract it.
+    opened: Option<(String, bool)>,
+    /// An open parent whose title was clicked, and whether twice.
+    picked: Option<(String, bool)>,
 }
 
 impl CanvasViewer for BlockViewer<'_> {
@@ -820,19 +921,29 @@ impl CanvasViewer for BlockViewer<'_> {
 
     fn header(&mut self, node: usize, ui: &mut Ui, words: &CanvasText) {
         let block = self.blocks[node].block;
-        let subtitle = format!("{} · #{}", fold_params(&short_type(&block.type_name)).0, block.order);
-        let title = title(block);
-        let header = NodeHeader { icon: block_icon(block, None), title: &title, subtitle: &subtitle };
+        let type_name = fold_params(&short_type(&block.type_name)).0;
+        let contains = self.blocks[node].contains;
+        let (mut icon, mut title) = (block_icon(block, None), title(block));
+        let mut subtitle = format!("{type_name} · #{}", block.order);
+        if contains > 0 {
+            title = format!("{icon} {title}");
+            icon = crate::icons::CHEVRON_RIGHT;
+            subtitle = format!("{type_name} · {contains} blocks");
+        }
+        let header = NodeHeader { icon, title: &title, subtitle: &subtitle };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
+        if contains > 0 && chevron(ui, Rect::from_min_size(rect.min, vec2(CHEVRON, CHEVRON)), &block.id, "Show the blocks in it") {
+            self.opened = Some((block.id.clone(), true));
+        }
         header.draw(words, rect.min, ui.visuals().text_color(), ui.visuals().weak_text_color());
     }
 
     fn input(&mut self, node: usize, input: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
-        pin_row(ui, words, self.blocks[node].inputs[input])
+        pin_row(ui, words, &self.blocks[node].inputs[input])
     }
 
     fn output(&mut self, node: usize, output: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
-        pin_row(ui, words, self.blocks[node].outputs[output])
+        pin_row(ui, words, &self.blocks[node].outputs[output])
     }
 
     fn has_tip(&mut self, node: usize) -> bool {
@@ -881,15 +992,58 @@ impl CanvasViewer for BlockViewer<'_> {
                 words.text(band.rect.left_top() + vec2(PAD, 4.0), Align2::LEFT_TOP, band.title, FontId::proportional(12.0), weak);
             }
         }
+        // The open parents, outermost first: a frame, and a title to click
+        // (the chevron contracts it, the rest selects it).
+        for group in &self.layout.groups {
+            let Some(block) = self.by_id.get(group.block.as_str()) else { continue };
+            let id = egui::Id::unique(("okami-graph-group", &group.block));
+            let mut bar = ui.interact(group.header, id, Sense::click());
+            if !block.doc.is_empty() {
+                bar = bar.on_hover_ui(|ui| {
+                    ui.set_max_width(TIP_WIDTH);
+                    if crate::doc_text::show_opening(ui, &block.doc) {
+                        ui.weak("Double-click for the rest.");
+                    }
+                });
+            }
+            if bar.clicked() {
+                self.picked = Some((group.block.clone(), bar.double_clicked()));
+            }
+            let stroke = node_stroke(&visuals, self.selected == Some(group.block.as_str()), bar.hovered());
+            painter.rect(group.rect, 6.0, visuals.faint_bg_color, stroke, egui::StrokeKind::Inside);
+            let at = Rect::from_min_size(group.header.min + vec2(PAD * 0.5, (GROUP_TITLE - CHEVRON) / 2.0), vec2(CHEVRON, CHEVRON));
+            if chevron(ui, at, &group.block, "Contract it to one box") {
+                self.opened = Some((group.block.clone(), false));
+            }
+            words.text(
+                pos2(group.header.left() + PAD, group.header.center().y),
+                Align2::LEFT_CENTER,
+                format!("{} {}", crate::icons::CHEVRON_DOWN, group.title),
+                FontId::proportional(13.0),
+                text,
+            );
+        }
     }
 
-    /// `host` at the end of a link to a listener outside the engine.
+    /// The open parents' title bars, over the wires that cross them (their
+    /// text is above all this), and `host` at the end of a link to a
+    /// listener outside the engine.
     fn foreground(&mut self, ui: &mut Ui, words: &CanvasText) {
+        for group in &self.layout.groups {
+            ui.painter().rect_filled(group.header.shrink(2.0), 4.0, ui.visuals().window_fill);
+        }
         let weak = ui.visuals().weak_text_color();
         for edge in self.layout.edges.iter().filter(|e| e.listener) {
             words.text(edge.to, Align2::LEFT_CENTER, " host", FontId::proportional(11.0), weak);
         }
     }
+}
+
+/// The place to click to open or contract `block` (its chevron is drawn
+/// with the title's text). Whether it was.
+fn chevron(ui: &Ui, rect: Rect, block: &str, hint: &str) -> bool {
+    let response = ui.interact(rect, egui::Id::unique(("okami-graph-chevron", block)), Sense::click());
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
 }
 
 fn interface_tooltip(i: &InterfaceNode) -> String {
@@ -1042,6 +1196,8 @@ fn split_top_level(text: &str) -> Vec<String> {
 #[derive(Debug)]
 struct GraphLayout {
     lanes: Vec<LaneBox>,
+    /// The open parents, each before those inside it.
+    groups: Vec<GroupBox>,
     nodes: Vec<NodeBox>,
     edges: Vec<EdgeLine>,
     bounds: Rect,
@@ -1049,7 +1205,7 @@ struct GraphLayout {
 
 impl Default for GraphLayout {
     fn default() -> Self {
-        Self { lanes: Vec::new(), nodes: Vec::new(), edges: Vec::new(), bounds: Rect::NOTHING }
+        Self { lanes: Vec::new(), groups: Vec::new(), nodes: Vec::new(), edges: Vec::new(), bounds: Rect::NOTHING }
     }
 }
 
@@ -1071,9 +1227,23 @@ struct BandBox {
     rect: Rect,
 }
 
+/// An open parent: a frame around its children.
+#[derive(Debug)]
+struct GroupBox {
+    block: String,
+    /// Its icon, name, type and how many blocks are in it.
+    title: String,
+    rect: Rect,
+    /// The title bar.
+    header: Rect,
+}
+
 #[derive(Debug)]
 struct NodeBox {
     block: String,
+    /// Contracted: how many blocks it stands for (0: only itself).
+    contains: usize,
+    /// Its column in its parent.
     #[cfg_attr(not(test), allow(dead_code))] // checked by the tests
     column: usize,
     rect: Rect,
@@ -1082,12 +1252,13 @@ struct NodeBox {
 
 #[derive(Debug)]
 struct PinBox {
-    interface: String,
+    /// Several on a contracted block, where it has alike ones.
+    interfaces: Vec<String>,
     input: bool,
     pos: Pos2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum EdgeKind {
     Port,
     Mail,
@@ -1113,16 +1284,11 @@ fn is_input(kind: &str) -> bool {
     kind == "in" || kind == "inbox"
 }
 
-/// Blocks drawn as boxes: those doing work, not pure composites.
-fn drawn(block: &BlockNode) -> bool {
-    !block.interfaces.is_empty() || (block.children.is_empty() && block.parent.is_some())
-}
-
 /// The phases, in order, as the protocol names them, and their band titles.
 const PHASES: [(&str, &str); 3] = [("begin", "Begin"), ("parallel", "Parallel"), ("end", "End")];
 
 impl GraphLayout {
-    fn new(graph: &EngineGraph, closed: &HashSet<u32>) -> Self {
+    fn new(graph: &EngineGraph, folds: &Folds) -> Self {
         let mut layout = GraphLayout::default();
         // Interface ID → (block ID, input?, type).
         let mut owner: HashMap<&str, (&str, &InterfaceNode)> = HashMap::new();
@@ -1131,13 +1297,16 @@ impl GraphLayout {
                 owner.insert(&i.id, (&block.id, i));
             }
         }
+        // The interfaces linked to another workstream, or to a listener.
+        let outside: HashSet<&str> =
+            graph.mail_links.iter().flat_map(|l| [Some(l.from.as_str()), l.to.as_deref()]).flatten().collect();
         // Where links end whose interface is in a collapsed lane: its title
         // bar (inputs on the left, outputs on the right).
         let mut anchors: HashMap<&str, Pos2> = HashMap::new();
 
         let mut top = 0.0;
         for ws in &graph.workstreams {
-            let open = !closed.contains(&ws.id);
+            let open = !folds.closed.contains(&ws.id);
             let phased = ws.blocks.iter().any(|b| b.phase.is_some());
             let icon = crate::icons::workstream(ws.icon.as_deref(), ws.realtime);
             let realtime = if ws.realtime { " · real-time" } else { "" };
@@ -1166,119 +1335,64 @@ impl GraphLayout {
                 continue;
             }
 
-            let mut blocks: Vec<&BlockNode> = ws.blocks.iter().filter(|b| drawn(b)).collect();
-            blocks.sort_by_key(|b| b.order);
-            // Column = depth along port links, and never left of the
-            // block's phase band. Execution order puts every source (and
-            // every earlier phase) first, so one pass suffices.
-            let rank = |b: &BlockNode| PHASES.iter().position(|(p, _)| b.phase.as_deref() == Some(*p));
-            let mut column: HashMap<&str, usize> = HashMap::new();
-            // Per phase: the first and last column used.
-            let mut band_columns: [Option<(usize, usize)>; 3] = [None; 3];
-            let mut next_band = 0;
-            let mut current = None;
-            for block in &blocks {
-                let phase = rank(block);
-                if phased && phase != current {
-                    // A new band starts right of everything so far.
-                    next_band = column.values().max().map_or(0, |c| c + 1);
-                    current = phase;
-                }
-                let depth = ws
-                    .links
-                    .iter()
-                    .filter(|l| block.interfaces.iter().any(|i| i.id == l.to))
-                    .filter_map(|l| column.get(owner.get(l.from.as_str())?.0).map(|c| c + 1))
-                    .max()
-                    .unwrap_or(0)
-                    .max(if phased { next_band } else { 0 });
-                column.insert(&block.id, depth);
-                if let Some(p) = phase {
-                    let band = band_columns[p].get_or_insert((depth, depth));
-                    *band = (band.0.min(depth), band.1.max(depth));
-                }
-            }
-            // An empty phase still gets a (narrow) band, so Begin and End
-            // always show.
-            let mut columns = column.values().max().map_or(0, |c| c + 1);
-            if phased {
-                for p in 0..3 {
-                    if band_columns[p].is_none() {
-                        let at = band_columns[..p].iter().flatten().map(|b| b.1 + 1).max().unwrap_or(0);
-                        // Shift later columns right to make room.
-                        for c in column.values_mut() {
-                            if *c >= at {
-                                *c += 1;
-                            }
-                        }
-                        for band in band_columns.iter_mut().flatten() {
-                            if band.0 >= at {
-                                *band = (band.0 + 1, band.1 + 1);
-                            }
-                        }
-                        band_columns[p] = Some((at, at));
-                        columns += 1;
+            let tree = Tree::new(ws, &owner, &outside, folds);
+            // What's drawn side by side: the workstream's blocks, or with
+            // phases a band each. A parent holding a phase's blocks is the
+            // band itself. (An empty phase still gets a narrow one, so Begin
+            // and End always show.)
+            let root = tree.block(&ws.root).or_else(|| ws.blocks.iter().find(|b| b.parent.is_none()));
+            let mut sections: Vec<(Option<&'static str>, Vec<Piece<'_>>)> = Vec::new();
+            if let Some(root) = root {
+                let own = (!root.interfaces.is_empty()).then_some(Piece::Own(root));
+                let children = || tree.children(root);
+                if phased {
+                    let unphased = children().filter(|b| !PHASES.iter().any(|(p, _)| b.phase.as_deref() == Some(*p)));
+                    let first: Vec<_> = own.into_iter().chain(unphased.map(Piece::Tree)).collect();
+                    if !first.is_empty() {
+                        sections.push((None, first));
                     }
+                    for (phase, name) in PHASES {
+                        let mut pieces = Vec::new();
+                        for block in children().filter(|b| b.phase.as_deref() == Some(phase)) {
+                            if block.children.is_empty() {
+                                pieces.push(Piece::Tree(block));
+                            } else {
+                                pieces.extend((!block.interfaces.is_empty()).then_some(Piece::Own(block)));
+                                pieces.extend(tree.children(block).map(Piece::Tree));
+                            }
+                        }
+                        sections.push((Some(name), pieces));
+                    }
+                } else {
+                    sections.push((None, own.into_iter().chain(children().map(Piece::Tree)).collect()));
                 }
-            }
-            let width = |b: &BlockNode| {
-                let label = |i: &InterfaceNode| fold_params(&i.label).0.chars().count();
-                let longest_in = b.interfaces.iter().filter(|i| is_input(&i.kind)).map(label).max();
-                let longest_out = b.interfaces.iter().filter(|i| !is_input(&i.kind)).map(label).max();
-                let pins = (longest_in.unwrap_or(0) + longest_out.unwrap_or(0)) as f32 * CHAR + 50.0;
-                let type_name = fold_params(&short_type(&b.type_name)).0;
-                let header = (title(b).len() + 2).max(type_name.chars().count() + 5) as f32 * CHAR + 2.0 * PAD;
-                pins.max(header).max(MIN_WIDTH)
-            };
-            let mut column_width = vec![if phased { 60.0f32 } else { 0.0 }; columns];
-            for b in &blocks {
-                column_width[column[b.id.as_str()]] = column_width[column[b.id.as_str()]].max(width(b));
-            }
-            let mut column_x = Vec::with_capacity(columns);
-            let mut x = PAD * 2.0;
-            for w in &column_width {
-                column_x.push(x);
-                x += w + COLUMN_GAP;
             }
 
             let blocks_top = lane_top + LANE_TITLE + PAD + if phased { BAND_TITLE } else { 0.0 };
-            let mut column_y = vec![blocks_top; columns];
-            for b in &blocks {
-                let c = column[b.id.as_str()];
-                let inputs: Vec<&InterfaceNode> = b.interfaces.iter().filter(|i| is_input(&i.kind)).collect();
-                let outputs: Vec<&InterfaceNode> = b.interfaces.iter().filter(|i| !is_input(&i.kind)).collect();
-                let rows = inputs.len().max(outputs.len()) as f32;
-                let rect = Rect::from_min_size(
-                    pos2(column_x[c], column_y[c]),
-                    vec2(column_width[c], HEADER + rows * ROW + PAD),
-                );
-                column_y[c] = rect.bottom() + NODE_GAP;
-                let pin = |(row, i): (usize, &&InterfaceNode), input: bool| PinBox {
-                    interface: i.id.clone(),
-                    input,
-                    pos: pos2(
-                        if input { rect.left() } else { rect.right() },
-                        rect.top() + HEADER + (row as f32 + 0.5) * ROW,
-                    ),
-                };
-                let mut pins: Vec<PinBox> = inputs.iter().enumerate().map(|p| pin(p, true)).collect();
-                pins.extend(outputs.iter().enumerate().map(|p| pin(p, false)));
-                layout.nodes.push(NodeBox { block: b.id.clone(), column: c, rect, pins });
+            let mut x = PAD * 2.0;
+            let mut lane_bottom = lane_top + LANE_TITLE + 40.0;
+            let mut bands = Vec::new();
+            for (band, pieces) in sections {
+                let arranged = tree.arrange(pieces, 0);
+                let width = if band.is_some() { arranged.size.x.max(60.0) } else { arranged.size.x };
+                let bottom = blocks_top + arranged.size.y + NODE_GAP;
+                lane_bottom = lane_bottom.max(bottom);
+                arranged.place(pos2(x, blocks_top), &mut layout);
+                bands.extend(band.map(|title| (title, x, x + width)));
+                x += width + COLUMN_GAP;
             }
-            let lane_bottom = column_y.iter().copied().fold(lane_top + LANE_TITLE + 40.0, f32::max);
-            let right = x.max(MIN_WIDTH + 4.0 * PAD) - COLUMN_GAP + 2.0 * PAD;
-            let rect = Rect::from_min_max(pos2(0.0, lane_top), pos2(right.max(COLLAPSED_WIDTH), lane_bottom));
-            let bands = band_columns
-                .iter()
-                .zip(PHASES)
-                .filter_map(|(columns, (_, name))| {
-                    let (first, last) = (*columns)?;
-                    let left = column_x[first] - PAD * 1.5;
-                    let right = column_x[last] + column_width[last] + PAD * 1.5;
-                    let rect = Rect::from_min_max(pos2(left, lane_top + LANE_TITLE), pos2(right, lane_bottom - PAD));
-                    Some(BandBox { title: name, rect })
+            let bands = bands
+                .into_iter()
+                .map(|(title, left, right)| BandBox {
+                    title,
+                    rect: Rect::from_min_max(
+                        pos2(left - PAD * 1.5, lane_top + LANE_TITLE),
+                        pos2(right + PAD * 1.5, lane_bottom - PAD),
+                    ),
                 })
                 .collect();
+            let right = x.max(MIN_WIDTH + 4.0 * PAD) - COLUMN_GAP + 2.0 * PAD;
+            let rect = Rect::from_min_max(pos2(0.0, lane_top), pos2(right.max(COLLAPSED_WIDTH), lane_bottom));
             layout.lanes.push(LaneBox {
                 workstream: ws.id,
                 title: lane_title,
@@ -1293,8 +1407,13 @@ impl GraphLayout {
         let pins: HashMap<&str, (Pos2, &str)> = layout
             .nodes
             .iter()
-            .flat_map(|n| n.pins.iter().map(move |p| (p.interface.as_str(), (p.pos, n.block.as_str()))))
+            .flat_map(|n| n.pins.iter().map(move |p| (p, n.block.as_str())))
+            .flat_map(|(p, block)| p.interfaces.iter().map(move |i| (i.as_str(), (p.pos, block))))
             .collect();
+        let contracted: HashSet<&str> = layout.nodes.iter().filter(|n| n.contains > 0).map(|n| n.block.as_str()).collect();
+        // Links between the same two pins are drawn once.
+        let mut drawn = HashSet::new();
+        let place = |p: Pos2| (p.x.to_bits(), p.y.to_bits());
         let mut edge = |from: &str, to: Option<&str>, kind: EdgeKind| {
             // An end in an open lane is its pin; in a closed one, the lane's
             // title bar. A link with both ends in the same closed lane
@@ -1302,11 +1421,21 @@ impl GraphLayout {
             let start = pins.get(from).map(|&(p, b)| (p, Some(b))).or_else(|| Some((*anchors.get(from)?, None)));
             let Some((start, from_block)) = start else { return };
             let end = to.and_then(|to| pins.get(to).map(|&(p, b)| (p, Some(b))).or_else(|| Some((*anchors.get(to)?, None))));
+            // To a block inside a contracted one, from inside it.
+            if to.is_some() && end.is_none() {
+                return;
+            }
+            if from_block.is_some_and(|b| contracted.contains(b) && end.is_some_and(|(_, to)| to == Some(b))) {
+                return;
+            }
             if from_block.is_none() && end.is_some_and(|(p, b)| b.is_none() && p.y == start.y) {
                 return;
             }
             if from_block.is_none() && to.is_none() {
                 return; // a listener on a closed lane
+            }
+            if !drawn.insert((place(start), end.map(|(p, _)| place(p)), kind)) {
+                return;
             }
             let type_name = owner.get(from).map(|(_, i)| i.type_name.clone()).unwrap_or_default();
             layout.edges.push(EdgeLine {
@@ -1335,6 +1464,246 @@ impl GraphLayout {
 
         layout.bounds = layout.lanes.iter().map(|l| l.rect).reduce(|a, b| a.union(b)).unwrap_or(Rect::NOTHING);
         layout
+    }
+}
+
+/// One workstream's block tree, as it's folded, being laid out.
+struct Tree<'a> {
+    blocks: HashMap<&'a str, &'a BlockNode>,
+    /// Links by the blocks at their ends: ports.
+    links: Vec<(&'a str, &'a str)>,
+    /// Links by the interfaces at their ends, each with its block: ports and mail.
+    ends: Vec<[(&'a str, &'a str); 2]>,
+    /// Interfaces linked outside the workstream.
+    outside: &'a HashSet<&'a str>,
+    folds: &'a Folds,
+}
+
+/// A thing to place in a parent.
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    /// A block, with what's in it.
+    Tree(&'a BlockNode),
+    /// A parent's own interfaces: a box beside its children.
+    Own(&'a BlockNode),
+}
+
+/// A piece laid out: its size, and what to draw from its top left.
+struct Laid<'a> {
+    size: egui::Vec2,
+    kind: LaidKind<'a>,
+}
+
+enum LaidKind<'a> {
+    Node { block: &'a BlockNode, contains: usize, inputs: Vec<Vec<&'a InterfaceNode>>, outputs: Vec<Vec<&'a InterfaceNode>> },
+    Group { block: &'a BlockNode, contains: usize, inside: Arranged<'a> },
+}
+
+/// Pieces in columns: each with its place and column.
+struct Arranged<'a> {
+    size: egui::Vec2,
+    pieces: Vec<(egui::Vec2, usize, Laid<'a>)>,
+}
+
+impl<'a> Tree<'a> {
+    fn new(
+        ws: &'a WorkstreamGraph,
+        owner: &HashMap<&'a str, (&'a str, &'a InterfaceNode)>,
+        outside: &'a HashSet<&'a str>,
+        folds: &'a Folds,
+    ) -> Self {
+        let block = |interface: &str| owner.get(interface).map(|&(block, _)| block);
+        let links = ws.links.iter().filter_map(|l| Some((block(&l.from)?, block(&l.to)?))).collect();
+        let ends = (ws.links.iter().chain(&ws.mail_links))
+            .filter_map(|l| Some([(l.from.as_str(), block(&l.from)?), (l.to.as_str(), block(&l.to)?)]))
+            .collect();
+        Self { blocks: ws.blocks.iter().map(|b| (b.id.as_str(), b)).collect(), links, ends, outside, folds }
+    }
+
+    fn block(&self, id: &str) -> Option<&'a BlockNode> {
+        self.blocks.get(id).copied()
+    }
+
+    fn children(&self, block: &'a BlockNode) -> impl Iterator<Item = &'a BlockNode> + '_ {
+        block.children.iter().filter_map(|id| self.block(id))
+    }
+
+    /// `block` and everything in it.
+    fn within(&self, block: &'a BlockNode) -> Vec<&'a BlockNode> {
+        let mut all = vec![block];
+        let mut at = 0;
+        while let Some(&next) = all.get(at) {
+            all.extend(self.children(next));
+            at += 1;
+        }
+        all
+    }
+
+    /// `pieces` in columns by their depth along the links between them;
+    /// `depth`: how many frames they're in.
+    fn arrange(&self, pieces: Vec<Piece<'a>>, depth: usize) -> Arranged<'a> {
+        // Which piece each block is in, and when each piece first runs.
+        let mut piece_of: HashMap<&str, usize> = HashMap::new();
+        let mut order = Vec::with_capacity(pieces.len());
+        for (k, piece) in pieces.iter().enumerate() {
+            let blocks = match *piece {
+                Piece::Own(block) => vec![block],
+                Piece::Tree(block) => self.within(block),
+            };
+            piece_of.extend(blocks.iter().map(|b| (b.id.as_str(), k)));
+            // (One without interfaces, a parent or a linking block, does no work.)
+            let runs = blocks.iter().filter(|b| !b.interfaces.is_empty()).map(|b| b.order).min();
+            order.push(runs.unwrap_or(blocks[0].order));
+        }
+        let mut before: Vec<HashSet<usize>> = vec![HashSet::new(); pieces.len()];
+        for (from, to) in &self.links {
+            if let (Some(&from), Some(&to)) = (piece_of.get(from), piece_of.get(to))
+                && from != to
+            {
+                before[to].insert(from);
+            }
+        }
+        // Each after all it reads, in execution order where that leaves a
+        // choice. Two parents can each read from the other (a kind's
+        // passes run at different times): then the first to run goes first,
+        // and the links back to it run leftwards.
+        let mut left: Vec<usize> = (0..pieces.len()).collect();
+        left.sort_by_key(|&k| order[k]);
+        let mut column: Vec<Option<usize>> = vec![None; pieces.len()];
+        let mut sequence = Vec::with_capacity(pieces.len());
+        while !left.is_empty() {
+            let ready = left.iter().position(|&k| before[k].iter().all(|&b| column[b].is_some())).unwrap_or(0);
+            let k = left.remove(ready);
+            column[k] = Some(before[k].iter().filter_map(|&b| column[b]).max().map_or(0, |c| c + 1));
+            sequence.push(k);
+        }
+        sequence.sort_by_key(|&k| order[k]);
+
+        let columns = column.iter().flatten().max().map_or(0, |c| c + 1);
+        let laid: Vec<(usize, Laid<'a>)> =
+            sequence.into_iter().map(|k| (column[k].unwrap_or(0), self.lay_out(pieces[k], depth))).collect();
+        // Boxes in a column are as wide as the widest box; a frame has its own width.
+        let (mut box_width, mut width) = (vec![0.0f32; columns], vec![0.0f32; columns]);
+        for (c, piece) in &laid {
+            width[*c] = width[*c].max(piece.size.x);
+            if matches!(piece.kind, LaidKind::Node { .. }) {
+                box_width[*c] = box_width[*c].max(piece.size.x);
+            }
+        }
+        let mut left = Vec::with_capacity(columns);
+        let mut x = 0.0;
+        for w in &width {
+            left.push(x);
+            x += w + COLUMN_GAP;
+        }
+        let mut y = vec![0.0f32; columns];
+        let mut out = Arranged { size: vec2((x - COLUMN_GAP).max(0.0), 0.0), pieces: Vec::with_capacity(laid.len()) };
+        for (c, mut piece) in laid {
+            if matches!(piece.kind, LaidKind::Node { .. }) {
+                piece.size.x = box_width[c];
+            }
+            let at = vec2(left[c], y[c]);
+            out.size.y = out.size.y.max(at.y + piece.size.y);
+            y[c] += piece.size.y + NODE_GAP;
+            out.pieces.push((at, c, piece));
+        }
+        out
+    }
+
+    fn lay_out(&self, piece: Piece<'a>, depth: usize) -> Laid<'a> {
+        let block = match piece {
+            Piece::Tree(block) if !block.children.is_empty() => block,
+            Piece::Tree(block) | Piece::Own(block) => {
+                let pins = |input| block.interfaces.iter().filter(|i| is_input(&i.kind) == input).map(|i| vec![i]).collect();
+                return Self::node(block, 0, pins(true), pins(false));
+            }
+        };
+        let within = self.within(block);
+        let contains = within.len() - 1;
+        if self.folds.is_open(block, depth) {
+            let own = (!block.interfaces.is_empty()).then_some(Piece::Own(block));
+            let inside = self.arrange(own.into_iter().chain(self.children(block).map(Piece::Tree)).collect(), depth + 1);
+            let title = group_title(block, contains).chars().count() as f32 * CHAR + 2.0 * CHEVRON;
+            let size = vec2(inside.size.x.max(title) + 2.0 * GROUP_PAD, inside.size.y + GROUP_TITLE + 2.0 * GROUP_PAD);
+            return Laid { size, kind: LaidKind::Group { block, contains, inside } };
+        }
+        // Contracted: a pin for each kind of thing linked to a block outside it.
+        let inside: HashSet<&str> = within.iter().map(|b| b.id.as_str()).collect();
+        let mut linked: HashSet<&str> = HashSet::new();
+        for [(from, from_block), (to, to_block)] in &self.ends {
+            if inside.contains(from_block) != inside.contains(to_block) {
+                linked.extend([from, to]);
+            }
+        }
+        let mut within = within;
+        within.sort_by_key(|b| b.order);
+        let (mut inputs, mut outputs): (Vec<Vec<&InterfaceNode>>, Vec<Vec<&InterfaceNode>>) = (Vec::new(), Vec::new());
+        for i in within.iter().flat_map(|b| &b.interfaces) {
+            if !linked.contains(i.id.as_str()) && !self.outside.contains(i.id.as_str()) {
+                continue;
+            }
+            let side = if is_input(&i.kind) { &mut inputs } else { &mut outputs };
+            let alike = |of: &&mut Vec<&InterfaceNode>| (&of[0].kind, &of[0].label, &of[0].type_name) == (&i.kind, &i.label, &i.type_name);
+            match side.iter_mut().find(alike) {
+                Some(of) => of.push(i),
+                None => side.push(vec![i]),
+            }
+        }
+        Self::node(block, contains, inputs, outputs)
+    }
+
+    /// A box, as wide as its text needs.
+    fn node(block: &'a BlockNode, contains: usize, inputs: Vec<Vec<&'a InterfaceNode>>, outputs: Vec<Vec<&'a InterfaceNode>>) -> Laid<'a> {
+        let longest = |pins: &[Vec<&InterfaceNode>]| {
+            pins.iter().map(|of| pin_label(&of[0].label, of.len()).chars().count()).max().unwrap_or(0)
+        };
+        let pins = (longest(&inputs) + longest(&outputs)) as f32 * CHAR + 50.0;
+        let type_name = fold_params(&short_type(&block.type_name)).0.chars().count();
+        // Its icon (a contracted one's chevron too); `· #12`, `· 12 blocks`.
+        let (icons, counts) = if contains > 0 { (5, 12) } else { (2, 5) };
+        let header = (title(block).chars().count() + icons).max(type_name + counts) as f32 * CHAR + 2.0 * PAD;
+        let rows = inputs.len().max(outputs.len()) as f32;
+        let size = vec2(pins.max(header).max(MIN_WIDTH), HEADER + rows * ROW + PAD);
+        Laid { size, kind: LaidKind::Node { block, contains, inputs, outputs } }
+    }
+}
+
+/// An open parent's title, without its chevron.
+fn group_title(block: &BlockNode, contains: usize) -> String {
+    let type_name = fold_params(&short_type(&block.type_name)).0;
+    format!("{} {} · {type_name} · {contains} blocks", block_icon(block, None), title(block))
+}
+
+impl Arranged<'_> {
+    /// Add them to `layout`, their top left at `at`.
+    fn place(self, at: Pos2, layout: &mut GraphLayout) {
+        for (offset, column, piece) in self.pieces {
+            let rect = Rect::from_min_size(at + offset, piece.size);
+            match piece.kind {
+                LaidKind::Node { block, contains, inputs, outputs } => {
+                    let pin = |(row, of): (usize, &Vec<&InterfaceNode>), input: bool| PinBox {
+                        interfaces: of.iter().map(|i| i.id.clone()).collect(),
+                        input,
+                        pos: pos2(
+                            if input { rect.left() } else { rect.right() },
+                            rect.top() + HEADER + (row as f32 + 0.5) * ROW,
+                        ),
+                    };
+                    let mut pins: Vec<PinBox> = inputs.iter().enumerate().map(|p| pin(p, true)).collect();
+                    pins.extend(outputs.iter().enumerate().map(|p| pin(p, false)));
+                    layout.nodes.push(NodeBox { block: block.id.clone(), contains, column, rect, pins });
+                }
+                LaidKind::Group { block, contains, inside } => {
+                    layout.groups.push(GroupBox {
+                        block: block.id.clone(),
+                        title: group_title(block, contains),
+                        rect,
+                        header: Rect::from_min_size(rect.min, vec2(rect.width(), GROUP_TITLE)),
+                    });
+                    inside.place(rect.min + vec2(GROUP_PAD, GROUP_TITLE + GROUP_PAD), layout);
+                }
+            }
+        }
     }
 }
 
@@ -1410,6 +1779,10 @@ mod tests {
         graph.workstreams.iter().map(|w| w.id).collect()
     }
 
+    fn closed(lanes: HashSet<u32>) -> Folds {
+        Folds { closed: lanes, ..Default::default() }
+    }
+
     /// Zoomed in, the canvas's text is laid out at its zoomed size (sharp),
     /// not laid out at zoom 1 and stretched by the scene's transform.
     #[test]
@@ -1469,7 +1842,7 @@ mod tests {
     #[test]
     fn layout_columns_lanes_and_edges() {
         let graph = graph();
-        let layout = GraphLayout::new(&graph, &HashSet::new());
+        let layout = GraphLayout::new(&graph, &Folds::default());
         let node = |id: &str| layout.nodes.iter().find(|n| n.block == id).unwrap();
         // The pure composite root isn't a box; the root of `render` is (it
         // has interfaces).
@@ -1578,7 +1951,7 @@ mod tests {
 
     #[test]
     fn a_closed_lanes_links_end_at_its_title() {
-        let layout = GraphLayout::new(&graph(), &all(&graph()));
+        let layout = GraphLayout::new(&graph(), &closed(all(&graph())));
         // No boxes, just two title bars.
         assert!(layout.nodes.is_empty());
         assert_eq!(layout.lanes.len(), 2);
@@ -1592,9 +1965,144 @@ mod tests {
         assert_eq!(edge.to, layout.lanes[1].rect.left_center());
 
         // Opening one: its blocks appear, the mail link starts at b's pin.
-        let layout = GraphLayout::new(&graph(), &HashSet::from([1]));
+        let layout = GraphLayout::new(&graph(), &closed(HashSet::from([1])));
         assert_eq!(layout.nodes.len(), 2);
         assert!(layout.edges.iter().any(|e| e.kind == EdgeKind::Engine && e.from_block.as_deref() == Some("b")));
+    }
+
+    /// root → (src → group (x → y, mid (z)) → sink): `group`'s x and z both
+    /// read src, y goes to sink.
+    fn nested() -> EngineGraph {
+        let tree = [("root", None, vec!["src", "group", "sink"]), ("group", Some("root"), vec!["x", "y", "mid"]), ("mid", Some("group"), vec!["z"])];
+        let leaf = |id: &str, parent: &str, order, pins: &[&str]| {
+            let pin = |p: &&str| {
+                let mut i = interface(&format!("{id}.{p}"), if p.starts_with("in") { "in" } else { "out" });
+                i.label = p.to_string();
+                i
+            };
+            block(id, Some(parent), order, pins.iter().map(pin).collect())
+        };
+        let mut blocks: Vec<BlockNode> = tree
+            .into_iter()
+            .map(|(id, parent, children)| {
+                let mut b = block(id, parent, 0, Vec::new());
+                b.children = children.into_iter().map(Into::into).collect();
+                b
+            })
+            .collect();
+        blocks.extend([
+            leaf("src", "root", 1, &["out"]),
+            leaf("x", "group", 2, &["in", "out"]),
+            leaf("y", "group", 3, &["in", "out"]),
+            leaf("z", "mid", 4, &["in"]),
+            leaf("sink", "root", 5, &["in"]),
+        ]);
+        let link = |from: &str, to: &str| Link { from: from.into(), to: to.into(), by_tag: true };
+        let mut graph = graph();
+        graph.mail_links.clear();
+        graph.workstreams.truncate(1);
+        graph.workstreams[0].blocks = blocks;
+        graph.workstreams[0].links =
+            vec![link("src.out", "x.in"), link("src.out", "z.in"), link("x.out", "y.in"), link("y.out", "sink.in")];
+        graph
+    }
+
+    fn names(layout: &GraphLayout) -> Vec<&str> {
+        let mut names: Vec<&str> = layout.nodes.iter().map(|n| n.block.as_str()).collect();
+        names.sort();
+        names
+    }
+
+    /// An open parent is a frame around its children, in its parent's
+    /// columns; a parent inside it starts contracted.
+    #[test]
+    fn parents_are_frames_around_their_children() {
+        let layout = GraphLayout::new(&nested(), &Folds::default());
+        assert_eq!(names(&layout), ["mid", "sink", "src", "x", "y"]);
+        let node = |id: &str| layout.nodes.iter().find(|n| n.block == id).unwrap();
+        let [group] = layout.groups.as_slice() else { panic!("{:?}", layout.groups) };
+        assert_eq!(group.block, "group");
+        for inside in ["x", "y", "mid"] {
+            assert!(group.rect.contains_rect(node(inside).rect), "{inside}");
+            assert!(!group.header.intersects(node(inside).rect), "{inside}");
+        }
+        assert!(node("src").rect.right() < group.rect.left() && group.rect.right() < node("sink").rect.left());
+        assert_eq!((node("x").column, node("y").column, node("mid").contains), (0, 1, 1));
+        // Boxes never overlap.
+        for (i, a) in layout.nodes.iter().enumerate() {
+            assert!(layout.nodes[i + 1..].iter().all(|b| !a.rect.intersects(b.rect)));
+        }
+    }
+
+    /// A contracted parent is one box: a pin for what's linked outside it,
+    /// one for alike ones; links inside it, and the same link twice, aren't drawn.
+    #[test]
+    fn a_contracted_parent_is_one_box() {
+        let folds = Folds { blocks: HashMap::from([("group".into(), false)]), ..Default::default() };
+        let layout = GraphLayout::new(&nested(), &folds);
+        assert_eq!(names(&layout), ["group", "sink", "src"]);
+        assert!(layout.groups.is_empty());
+        let group = layout.nodes.iter().find(|n| n.block == "group").unwrap();
+        assert_eq!((group.contains, group.column), (4, 1));
+        let pins: Vec<_> = group.pins.iter().map(|p| (p.input, p.interfaces.join(" "))).collect();
+        assert_eq!(pins, [(true, "x.in z.in".to_owned()), (false, "y.out".to_owned())]);
+        let edges: Vec<_> =
+            layout.edges.iter().map(|e| (e.from_block.as_deref().unwrap(), e.to_block.as_deref().unwrap())).collect();
+        assert_eq!(edges, [("src", "group"), ("group", "sink")]);
+    }
+
+    /// Two parents that read from each other are still laid out side by side.
+    #[test]
+    fn parents_that_read_from_each_other_are_laid_out() {
+        let mut graph = nested();
+        let ws = &mut graph.workstreams[0];
+        ws.links.push(Link { from: "sink.out".into(), to: "z.in".into(), by_tag: true });
+        ws.blocks.iter_mut().find(|b| b.id == "sink").unwrap().interfaces.push(interface("sink.out", "out"));
+        let layout = GraphLayout::new(&graph, &Folds::default());
+        assert_eq!(names(&layout), ["mid", "sink", "src", "x", "y"]);
+        assert!(layout.edges.iter().any(|e| e.from.x > e.to.x), "one link runs back");
+    }
+
+    /// The chevrons open and contract; a frame's title selects its block;
+    /// going to a hidden block opens what it's in.
+    #[test]
+    fn blocks_open_and_contract_by_their_chevrons() {
+        let ctx = egui::Context::default();
+        let mut view = GraphView::new();
+        view.set_graph(nested());
+        let origin = pos2(-50.0, -50.0);
+        let size = vec2(2000.0, 1000.0);
+        view.canvas.set_view_rect(Rect::from_min_size(origin, size));
+        view.fit = false;
+        let click = |view: &mut GraphView, at: Pos2| {
+            let pos = at - origin.to_vec2();
+            let button =
+                |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![], vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+                let mut out = ctx.run_ui(egui::RawInput { events, screen_rect, ..Default::default() }, |ui| view.show(ui));
+                out.textures_delta.clear();
+            }
+        };
+        let header = view.layout.groups[0].header;
+        click(&mut view, header.center());
+        assert_eq!(view.selected(), Some("group"), "its title selects it");
+        assert!(view.is_block_open("group"));
+        click(&mut view, header.left_center() + vec2(PAD * 0.5 + CHEVRON / 2.0, 0.0));
+        assert!(!view.is_block_open("group"));
+        assert_eq!(names(&view.layout), ["group", "sink", "src"]);
+        // A new snapshot keeps it so.
+        view.set_graph(nested());
+        assert!(!view.is_block_open("group"));
+        let node = view.layout.nodes.iter().find(|n| n.block == "group").unwrap().rect;
+        click(&mut view, node.min + vec2(crate::canvas::NODE_INSET + 6.0, crate::canvas::TITLE_TOP + 6.0));
+        assert!(view.is_block_open("group") && !view.is_block_open("mid"));
+
+        view.set_all_blocks_open(false);
+        assert_eq!(names(&view.layout), ["group", "sink", "src"]);
+        view.select("z");
+        assert!(view.is_block_open("group") && view.is_block_open("mid"), "gone to: what it's in opens");
+        assert!(view.layout.nodes.iter().any(|n| n.block == "z"));
     }
 
     /// One workstream with phases: begin (a leaf), work (x → y), end (a leaf).
@@ -1631,7 +2139,7 @@ mod tests {
 
     #[test]
     fn phases_are_bands_begin_work_end() {
-        let layout = GraphLayout::new(&phased(), &HashSet::new());
+        let layout = GraphLayout::new(&phased(), &Folds::default());
         let lane = &layout.lanes[0];
         let titles: Vec<&str> = lane.bands.iter().map(|b| b.title).collect();
         assert_eq!(titles, ["Begin", "Parallel", "End"]);

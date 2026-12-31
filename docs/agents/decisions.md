@@ -5067,3 +5067,19 @@ with the field put in, through serde.
   assets' paths, which behaviours could set before.
 - **A `set` of a field that can't be is an error when the scene loads**, not
   skipped in silence; a value that doesn't fit is said once.
+
+## 2026-12-31: The game's brushes under one block; the graph view shows the tree
+
+The owner: every brush type a game registers had a block of its own beside the
+engine's; "it would be better if we had them be children of a custom brushes
+block", and the graph viewer should show the hierarchy, its parents opened and
+contracted.
+
+- **`custom brushes`** holds them (brush types and chunk generators). Only a
+  parent: each is still a block, linked by tags, run in parallel. It isn't there
+  for a game that has none. The game's face, point and edge brush types were
+  already functions run by one engine block each.
+- **A contracted parent has only the pins that link out of it, alike ones as
+  one**: twenty brushes reading `events` are one `events ×20`.
+- **The outermost parents start open, those in them contracted** (agent's
+  choice): the sim and the renderer read as a list of their parts.

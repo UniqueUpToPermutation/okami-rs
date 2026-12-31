@@ -553,7 +553,7 @@ block that says so). The game adds types through `Game::voxel_brush`
 `chunk_generator::<C>` (a function of its component and a `BuildChunk`);
 `voxel_brush_output` is a function that answers its neighbours' changes too
 (`Output::Keep` or `Replace`); they become `BrushTypes`, factories so each workstream makes its own
-blocks.
+blocks, children of `custom brushes` (`CustomBrushes`, there only if the game has any).
 
 **Pixel grids** (design/2d.md step 1): everything below is generic over a
 `Dim` (`dim.rs`: `Voxels`, `Pixels`: the cell and size types, the

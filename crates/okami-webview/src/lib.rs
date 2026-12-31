@@ -341,6 +341,12 @@ impl Inspector {
                     if ui.button("Fit").on_hover_text("Show the whole graph").clicked() {
                         self.view.fit();
                     }
+                    if ui.button("Contract all").on_hover_text("Every block with others in it as one box").clicked() {
+                        self.view.set_all_blocks_open(false);
+                    }
+                    if ui.button("Expand all").on_hover_text("Show the blocks in every block").clicked() {
+                        self.view.set_all_blocks_open(true);
+                    }
                 });
             });
         });
