@@ -29,8 +29,14 @@ struct Glow {
     color: [f32; 3],
 }
 
-fn register_glow() {
-    ComponentRegistry::global().write().unwrap().add::<Glow>("Glow").unwrap();
+/// Every type of this file's, at once: the tests run side by side, and a
+/// host and a guest name components by their place among all registered. (A
+/// game registers its before it starts.)
+fn register() {
+    let mut registry = ComponentRegistry::global().write().unwrap();
+    registry.add::<Glow>("Glow").unwrap();
+    registry.add::<Hint>("Hint").unwrap();
+    registry.add::<Kinds>("Kinds").unwrap();
 }
 
 /// `cube` moving up over two seconds (its Transform's translation only) and
@@ -105,7 +111,7 @@ fn tracks_are_checked_when_the_scene_builds_and_kept() {
 
 #[test]
 fn loading_makes_an_animator_for_the_scenes_entities() {
-    register_glow();
+    register();
     let (scene, data) = load(SCENE).unwrap();
     assert_eq!(scene.entities.len(), 2, "the animator isn't one of the file's entities");
     let ids: Vec<Entity> = data.entities().collect();
@@ -137,7 +143,7 @@ fn loading_makes_an_animator_for_the_scenes_entities() {
 
 #[test]
 fn a_track_the_component_refuses_fails_the_load() {
-    register_glow();
+    register();
     let bad = "[[entity]]\nname = \"a\"\n[entity.Glow]\nlevel = 1\n\
                [[track]]\nentity = \"a\"\nfield = \"Glow.level\"\nkeys = [{ time = 0, value = [1, 2] }]\n";
     let err = load(bad).unwrap_err();
@@ -152,7 +158,7 @@ fn a_track_the_component_refuses_fails_the_load() {
 
 #[test]
 fn playback_is_controlled_by_name() {
-    register_glow();
+    register();
     let (_, data) = load(SCENE).unwrap();
     let (_, mut animator) = animator_of(&data);
     let (pulse, main) = (0, 1);
@@ -203,7 +209,7 @@ impl Block for PlaceTwo {
 
 #[test]
 fn each_instance_animates_its_own_entities() {
-    register_glow();
+    register();
     let (_, data) = load(SCENE).unwrap();
     let registry = Registry::new();
     let ecs = Ecs::new();
@@ -256,7 +262,7 @@ impl Block for WriteGlow {
 
 #[test]
 fn a_dynamic_store_writes_a_type_chosen_at_run_time() {
-    register_glow();
+    register();
     let ecs = Ecs::new();
     let target = ecs.world_mut().spawn();
     let block = WriteGlow { target: Some(target), ..WriteGlow::default() };
@@ -319,7 +325,7 @@ duration = 1.0
 
 #[test]
 fn a_machine_plays_its_state_and_blends_on_a_trigger() {
-    register_glow();
+    register();
     let (_, data) = load(MACHINE).unwrap();
     let (_, mut animator) = animator_of(&data);
     let lamp = data.entities().find(|&e| data.get::<Name>(e).is_some_and(|n| n.as_str() == "lamp")).unwrap();
@@ -345,7 +351,7 @@ fn a_machine_plays_its_state_and_blends_on_a_trigger() {
 /// The host's machine enters another state: its clients' are in it too, and go on from there alike.
 #[test]
 fn a_shared_machine_is_in_the_same_state_everywhere() {
-    register_glow();
+    register();
     let (_, data) = load(MACHINE).unwrap();
     let scene = |player: u32| {
         let mut world = World::new();
@@ -417,7 +423,7 @@ impl Default for Hint {
 
 #[test]
 fn a_states_animation_sets_a_bool() {
-    ComponentRegistry::global().write().unwrap().add::<Hint>("Hint").unwrap();
+    register();
     let text = r#"
 [[entity]]
 name = "a"
@@ -478,6 +484,7 @@ duration = 1.0
 /// same tick, else the host's takes its place.
 #[test]
 fn a_timeline_is_sent_and_not_what_it_moves() {
+    register();
     let timeline = |target: Entity, height: f32| {
         let poses: Vec<_> = (0..=20).map(|i| (i as f32 * 0.05, Vec3::new(i as f32 / 3.0, height, 0.0), Quat::from_rotation_y(i as f32 / 7.0))).collect();
         Animator::through(target, &poses, Vec3::ONE).unwrap()
@@ -566,23 +573,25 @@ fn a_timeline_is_sent_and_not_what_it_moves() {
     }
 }
 
+/// A field of each type a track may set, and one it may not.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize, Component)]
+#[serde(default)]
+struct Kinds {
+    number: f64,
+    #[serde(rename = "pair")]
+    two: [f32; 2],
+    maybe: Option<f32>,
+    on: bool,
+    count: u32,
+    label: String,
+}
+
 /// Played, a component is what the scene's own reading of the file gives
 /// with the animated fields replaced; what a track can't set is refused as
 /// the scene loads, naming the field.
 #[test]
 fn a_track_sets_its_field_of_the_component_the_file_has() {
-    #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize, Component)]
-    #[serde(default)]
-    struct Kinds {
-        number: f64,
-        #[serde(rename = "pair")]
-        two: [f32; 2],
-        maybe: Option<f32>,
-        on: bool,
-        count: u32,
-        label: String,
-    }
-    ComponentRegistry::global().write().unwrap().add::<Kinds>("Kinds").unwrap();
+    register();
     let scene = |tracks: &[(&str, &str)]| {
         let mut text = "[[entity]]\nname = \"a\"\n[entity.Kinds]\ncount = 7\nlabel = \"kept\"\nnumber = 9\n".to_owned();
         for (field, value) in tracks {
@@ -612,7 +621,7 @@ fn a_track_sets_its_field_of_the_component_the_file_has() {
 /// track's first key gives it.
 #[test]
 fn a_track_gives_a_field_the_component_needs() {
-    register_glow();
+    register();
     let text = "[[entity]]\nname = \"a\"\n[[track]]\nentity = \"a\"\nfield = \"Glow.level\"\n\
                 keys = [{ time = 0, value = 1 }, { time = 2, value = 3 }]\n";
     let (_, data) = load(text).unwrap();
