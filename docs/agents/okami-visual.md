@@ -225,7 +225,7 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
   - **Parallel, `RenderParallel`:** `Frame` → the kinds' prep blocks
     (side by side, each uploads its instances and lists its draws in a
     `DrawList`; the mesh kinds' shadow sub-blocks then draw theirs into
-    the shadow map, which `Frame` cleared) → the stack's passes (`scene color`, `scene transparent`)
+    the shadow map, which `Frame` cleared) → the stack's passes (`scene color pass`, `scene transparent pass`)
     → `HdrPasses` (one render pass into the HDR image) →
     `PostEffects` → `TonemapPass` (into the target) → `PostEffects` (those
     after it) → `DisplayPasses` (the stack's passes after `post`) → `Present`, and
@@ -591,6 +591,14 @@ globals + parts length. Mapping them back to the user file is a known TODO.
   scale), `anchor` (0..1 pivot; (0.5, 0) for things standing on the
   ground), `spin` (in-plane radians), `uv_rect` (sprite-sheet frame), colour,
   `billboard`.
+- It names a `material`, or only a `texture` (`SpriteFile`): shown by the
+  engine's sprite material (okami-asset `engine::sprite_material`), alpha
+  blended; neither: a plain square; both: refused. The component has a
+  `material` either way, so nothing else knows; written back
+  (`Serialize`: dumps, shared state) it's the `texture` again. From Rust:
+  `SpriteDraw::textured(path, &cx)`. In Properties both fields show, and
+  choosing one takes the other out (`sceneModel.withSpriteLooks`,
+  `sceneEdits.js`).
 - `sprite_corner()` in the prelude builds the quad from `vertex_index`:
   - `Fixed` (0): `model * (offset, 0, 1)`: the transform's XY plane.
   - `Camera` (1): `center + camera_right * x + camera_up * y`, from the
@@ -602,7 +610,10 @@ globals + parts length. Mapping them back to the user file is a known TODO.
   - Billboards use only the transform's position and per-axis scale
     (column lengths), not its rotation.
 - Texture = material `texture0` (Repeat sampler: keep texture borders
-  transparent). Cut-outs: `discard` + `BlendMode::Opaque` (depth-correct).
+  transparent). A texture parameter's `filter = "nearest"` (`TextureFilter`) keeps
+  pixel art sharp: `RenderContext` has two samplers every material shares, and
+  each texture slot binds one (`sampler0..3`), same pipelines;
+  only magnified, as skipping texels would shimmer. Cut-outs: `discard` + `BlendMode::Opaque` (depth-correct).
   Soft sprites: Alpha/Additive. **Blended things draw back to front**,
   every kind among the others, after the opaque ones (`TransparentSort`),
   by how far in front of the camera the middle of each is; a `SortOffset`

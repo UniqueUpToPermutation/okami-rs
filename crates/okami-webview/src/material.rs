@@ -65,6 +65,9 @@
 //! `starting` shows it, a button in the header hides it. The values of
 //! Bindings' parameters can be changed here for the preview (not the file).
 //!
+//! **A particle effect** has no graph: two tabs of its own, *Parameters*
+//! (its tracks under them) and *Particle function* (`effect.rs`).
+//!
 //! **The graph tab** is okami-ui's [`MaterialGraphView`] (on okami-ui's graph
 //! canvas): every
 //! pin with its type's icon and colour; every value's source a node of its
@@ -101,6 +104,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::code_text;
 use crate::content::output_name;
+use crate::effect::{Asked, EffectView, Role};
 use crate::live_preview::{LivePreview, PreviewCommand, PreviewEvent, Showing, editable, value_editor};
 use crate::preview::{Preview, Previews};
 
@@ -156,12 +160,6 @@ pub enum MaterialMessage {
     /// written into the node's `tiles` table, as an edit of the file.
     TileEdit {
         edit: crate::tileset::TileEdit,
-    },
-    /// The Timeline changed an effect's tracks: the file's text, before and
-    /// after, one change made here (so Ctrl+Z takes it back).
-    PutText {
-        before: String,
-        after: String,
     },
     /// Go to tile `tile` of the output's `tileset` node (the Brush
     /// Palette's double-click): the node selected on the Graph tab once
@@ -224,10 +222,6 @@ pub enum MaterialRequest {
     },
     /// A node or block was double-clicked: open the Properties tab on it.
     ShowProperties,
-    /// Bring the Timeline forward: it shows this effect's tracks.
-    Timeline,
-    /// The Timeline's change wasn't made: it had an older text.
-    TimelineStale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,6 +233,9 @@ enum Tab {
     Bindings,
     Shader,
     Errors,
+    /// A particle effect's functions ([`EffectView`]): with `Bindings`, the
+    /// only ones it has.
+    Function,
 }
 
 /// Which graph is shown: the authored one or a compiled stage (by index).
@@ -327,6 +324,8 @@ pub struct MaterialInspector {
     chosen_tile: Option<u32>,
     /// A node to select once the graph is drawn (`select_node`).
     wanted_node: Option<String>,
+    /// A particle effect's tracks and functions, while one is inspected.
+    effect: EffectView,
 }
 
 /// One change made to a file here: its text before and after.
@@ -371,6 +370,8 @@ enum FileChange {
     },
     /// A `tileset` node's tile, in its `tiles` table.
     Tile(crate::tileset::TileEdit),
+    /// Which function a particle effect starts or moves its particles by.
+    Function { role: Role, path: String },
 }
 
 impl FileChange {
@@ -393,6 +394,10 @@ impl FileChange {
                 Some(generator) => crate::tileset::with_tile(text, generator, edit),
                 None => Err("a tileset is a generator's node".into()),
             },
+            FileChange::Function { role, path } => {
+                let generator = tables.generator.as_deref().unwrap_or_default();
+                crate::effect_tracks::with_setting(text, &format!("{generator}.{}", tables.output), role.word(), path)
+            }
         }
     }
 }
@@ -509,6 +514,7 @@ impl Default for MaterialInspector {
             wanted_tile: None,
             chosen_tile: None,
             wanted_node: None,
+            effect: EffectView::default(),
         }
     }
 }
@@ -548,6 +554,14 @@ impl MaterialInspector {
                     self.redo.clear();
                 }
                 self.show_blocks(inspection.blocks.clone(), same);
+                let effect = inspection.effect.is_some();
+                self.live.usual_side(effect);
+                match (effect, self.tab) {
+                    (true, Tab::Bindings | Tab::Function) => {}
+                    (true, _) => self.tab = Tab::Bindings,
+                    (false, Tab::Function) => self.tab = Tab::Graph,
+                    (false, _) => {}
+                }
                 self.inspection = Some(*inspection);
                 self.stale = true;
                 self.keep_values();
@@ -596,16 +610,6 @@ impl MaterialInspector {
                 self.blocks.select(&block);
             }
             Ok(MaterialMessage::TileEdit { edit }) => self.change_file(None, FileChange::Tile(edit)),
-            Ok(MaterialMessage::PutText { before, after }) => {
-                if self.text.as_ref() == Some(&before) {
-                    self.text = Some(after.clone());
-                    self.made(Change { file: None, before: before.clone(), after: after.clone() });
-                    self.post(&MaterialRequest::Edit { path: None, before, after });
-                } else {
-                    // Changed here meanwhile: the Timeline gets it as it is.
-                    self.post(&MaterialRequest::TimelineStale);
-                }
-            }
             Ok(MaterialMessage::SelectTile { tile, output }) => self.wanted_tile = Some((tile, output)),
             Ok(MaterialMessage::Unsaved { unsaved }) => self.unsaved = unsaved,
             Ok(MaterialMessage::Unknown) => {}
@@ -766,11 +770,7 @@ impl MaterialInspector {
                 ui.label(RichText::new(code.get(places[i].clone()).unwrap_or_default()).monospace());
                 if self.variables()[i].repeats {
                     ui.label("the");
-                    let mut nth = time + 1;
-                    let count = egui::DragValue::new(&mut nth).range(1..=999).speed(0.05).custom_formatter(|n, _| ordinal(n as u32));
-                    ui.add(count.custom_parser(|t| t.trim_end_matches(char::is_alphabetic).parse().ok()))
-                        .on_hover_text("This code runs more than once (a loop, or a helper): which time to show");
-                    time = nth.max(1) - 1;
+                    nth_time(ui, &mut time);
                     ui.label("time it's reached.");
                 }
                 ui.weak("Magenta: not reached.");
@@ -838,7 +838,13 @@ impl MaterialInspector {
                 }
                 return;
             }
+            if self.inspection.as_ref().is_some_and(|i| i.effect.is_some()) {
+                within = self.effect_ui(ui);
+                return;
+            }
             match self.tab {
+                // (An effect's.)
+                Tab::Function => {}
                 Tab::Graph => within.min.y = self.graph_tab(ui),
                 Tab::Blocks => self.blocks_tab(ui),
                 Tab::Bindings => {
@@ -855,6 +861,53 @@ impl MaterialInspector {
         if self.live.window(ui.ctx(), within) {
             self.post(&MaterialRequest::PreviewStart);
         }
+    }
+
+    /// A particle effect: its tab, what's wrong with it above. Returns what
+    /// the preview is pinned in.
+    fn effect_ui(&mut self, ui: &mut Ui) -> egui::Rect {
+        let Some(inspection) = self.inspection.take() else { return egui::Rect::NOTHING };
+        let mut edits = Vec::new();
+        if self.tab == Tab::Bindings
+            && let Some(text) = &self.text
+        {
+            self.effect.tracks.show_effect(&inspection.path, &inspection.output, text, &inspection.tracks);
+            egui::Panel::bottom("effect-tracks").resizable(true).default_size(EFFECT_TRACKS).show(ui, |ui| {
+                ui.add_space(4.0);
+                self.effect.tracks.contents(ui);
+            });
+            edits = self.effect.tracks.take_edits();
+        }
+        let within = ui.available_rect_before_wrap();
+        let mut asked = None;
+        ui.scope(|ui| {
+            // Beside the preview, not under it.
+            ui.set_max_width((ui.available_width() - self.live.covers()).max(200.0));
+            for error in &inspection.errors {
+                ui.add(egui::Label::new(RichText::new(&error.message).color(ui.visuals().error_fg_color)).wrap());
+            }
+            if self.tab == Tab::Function {
+                asked = self.effect.function_tab(ui, &inspection, self.text.as_deref(), &mut self.live, &mut self.previews);
+            }
+        });
+        self.inspection = Some(inspection);
+        if self.tab == Tab::Bindings {
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - self.live.covers()).max(200.0));
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.bindings_tab(ui));
+            });
+        }
+        match asked {
+            Some(Asked::Use { role, path }) => self.change_file(None, FileChange::Function { role, path }),
+            Some(Asked::Open(path)) => self.post(&MaterialRequest::OpenFile { path }),
+            None => {}
+        }
+        for (before, after) in edits {
+            self.text = Some(after.clone());
+            self.made(Change { file: None, before: before.clone(), after: after.clone() });
+            self.post(&MaterialRequest::Edit { path: None, before, after });
+        }
+        within
     }
 
     /// What a node of the graph shown is previewed as, before its id: ``
@@ -911,6 +964,8 @@ impl MaterialInspector {
                 (block, preview, tileset)
             }
             Tab::Blocks => (self.blocks.selected().map(str::to_owned), None, None),
+            Tab::Function => (None, self.inspection.as_ref().and_then(|i| self.effect.showing(i)), None),
+            Tab::Bindings if self.inspection.as_ref().is_some_and(|i| i.effect.is_some()) => (None, None, None),
             _ => return,
         };
         self.live.pin(preview);
@@ -1026,7 +1081,7 @@ impl MaterialInspector {
         let errors = inspection.errors.len();
         let function = inspection.function.is_some();
         let (output, outputs) = (inspection.output.clone(), inspection.outputs.clone());
-        let effect = inspection.kind == "particles";
+        let effect = inspection.effect.is_some();
         let mut picked = None;
         icons::install(ui.ctx());
         ui.horizontal(|ui| {
@@ -1061,9 +1116,6 @@ impl MaterialInspector {
                 if icon_button(ui, "go-to-file", "Open the file in a text editor").clicked() {
                     self.post(&MaterialRequest::OpenFile { path: path.clone() });
                 }
-                if effect && icon_button(ui, "graph-line", "Its tracks in the Timeline: what's keyed over each particle's life").clicked() {
-                    self.post(&MaterialRequest::Timeline);
-                }
                 if self.live.is_on() {
                     let open = self.live.open_mut();
                     let (name, tip) = if *open { ("eye", "Hide the preview") } else { ("eye-closed", "Show the preview") };
@@ -1086,34 +1138,39 @@ impl MaterialInspector {
             self.busy = true;
             self.post(&MaterialRequest::Output { output });
         }
-        // The tabs: icons, named on hover (owner, 2026-12-07).
+        // The tabs: an icon and its name (owner, 2026-12-30: "I like these
+        // expanded tabs with words").
         ui.horizontal(|ui| {
             let tab = |ui: &mut Ui, now: &mut Tab, to: Tab, text: RichText, tip: &str| {
                 ui.selectable_value(now, to, text).on_hover_text(tip);
             };
-            let glyph = |name: &str| RichText::new(icon(name).to_string()).size(TAB_ICON);
-            tab(ui, &mut self.tab, Tab::Graph, glyph("type-hierarchy-sub"), "Graph: the graph as written, or as compiled");
+            let named = |name: &str, text: &str| RichText::new(format!("{} {text}", icon(name)));
+            if effect {
+                tab(ui, &mut self.tab, Tab::Bindings, named("symbol-parameter", "Parameters"), "Its settings, and what's keyed over a particle's life");
+                tab(ui, &mut self.tab, Tab::Function, named("symbol-method", "Particle function"), "The WGSL that runs for each particle");
+                return;
+            }
+            tab(ui, &mut self.tab, Tab::Graph, named("type-hierarchy-sub", "Graph"), "The graph as written, or as compiled");
             tab(
                 ui,
                 &mut self.tab,
                 Tab::Blocks,
-                glyph("extensions"),
-                "Blocks: the blocks making it, a block per node (a function call's and a for_each's holding \
+                named("extensions", "Blocks"),
+                "The blocks making it, a block per node (a function call's and a for_each's holding \
                  their graphs' blocks), stepped once",
             );
             if function {
-                tab(ui, &mut self.tab, Tab::Bindings, glyph("arrow-swap"), "Inputs and outputs");
+                tab(ui, &mut self.tab, Tab::Bindings, named("arrow-swap", "Inputs and outputs"), "What it takes and gives");
             } else {
-                tab(ui, &mut self.tab, Tab::Bindings, glyph("symbol-parameter"), "Bindings: its parameters, textures and slots");
-                tab(ui, &mut self.tab, Tab::Shader, glyph("code"), "Shader: the WGSL it compiles to");
+                tab(ui, &mut self.tab, Tab::Bindings, named("symbol-parameter", "Bindings"), "Its parameters, textures and slots");
+                tab(ui, &mut self.tab, Tab::Shader, named("code", "Shader"), "The WGSL it compiles to");
             }
-            let text = if errors == 0 {
-                glyph("pass")
+            let (text, tip) = if errors == 0 {
+                (named("pass", "Errors"), "None")
             } else {
-                RichText::new(format!("{} {errors}", icon("error"))).size(TAB_ICON).color(ui.visuals().error_fg_color)
+                (named("error", &format!("Errors ({errors})")).color(ui.visuals().error_fg_color), "What's wrong with it")
             };
-            let tip = if errors == 0 { "Errors: none".to_owned() } else { format!("Errors: {errors}") };
-            tab(ui, &mut self.tab, Tab::Errors, text, &tip);
+            tab(ui, &mut self.tab, Tab::Errors, text, tip);
         });
     }
 
@@ -1670,12 +1727,19 @@ impl MaterialInspector {
                     }
                     _ => {
                         ui.monospace(if p.default.is_empty() { "(white)" } else { &p.default });
-                        ui.weak(if p.per == "instance" { "per instance" } else { "" });
+                        ui.weak(match (p.per.as_str(), p.sharp) {
+                            ("instance", _) => "per instance",
+                            (_, true) => "sharp pixels",
+                            _ => "",
+                        });
                     }
                 }
                 ui.end_row();
             }
         });
+        if inspection.effect.is_some() {
+            return; // (its functions' WGSL is all there is)
+        }
         ui.add_space(8.0);
         ui.heading("Slots");
         let Some(compiled) = &inspection.compiled else {
@@ -1923,12 +1987,23 @@ fn places_in(text: &str, tables: &Tables) -> Option<Places> {
     Some((layout, comments))
 }
 
+/// How tall an effect's tracks are, until dragged (points).
+const EFFECT_TRACKS: f32 = 240.0;
 /// How big a tab's icon is (points).
 const TAB_ICON: f32 = 15.0;
 
 /// Codicon `name`'s glyph (`?` if the font lacks it).
 fn icon(name: &str) -> char {
     icons::by_name(name).unwrap_or('?')
+}
+
+/// Which time a place in code is reached (from 0), to change.
+pub(crate) fn nth_time(ui: &mut Ui, time: &mut u32) {
+    let mut nth = *time + 1;
+    let count = egui::DragValue::new(&mut nth).range(1..=999).speed(0.05).custom_formatter(|n, _| ordinal(n as u32));
+    ui.add(count.custom_parser(|t| t.trim_end_matches(char::is_alphabetic).parse().ok()))
+        .on_hover_text("This code runs more than once (a loop, or a helper): which time to show");
+    *time = nth.max(1) - 1;
 }
 
 /// `1st`, `2nd`, `11th`.
@@ -2510,22 +2585,75 @@ mod tests {
         frame(&ctx, &mut app);
     }
 
-    /// The Timeline's change to an effect's tracks is one made here.
-    #[test]
-    fn the_timelines_change_is_one_of_the_inspectors() {
+    const EFFECT: &str = "[generators.a.outputs.particles]\nop = \"particles\"\nupdate = \"fx/swirl\"\n";
+
+    /// An effect moved by a function with two places to see, one in a loop.
+    fn effect() -> MaterialInspector {
+        let code = "fn swirl(p: Particle, dt: f32) -> Particle { return p; }";
+        let variables = serde_json::json!([{ "id": "swirl:p.age#0", "start": 9, "end": 10 }, { "id": "swirl:dt#0", "start": 22, "end": 24, "repeats": true }]);
+        let inspection = serde_json::json!({ "path": "a.particles.toml", "output": "a.particles", "kind": "particles",
+            "effect": { "start": "engine:particles/start", "update": "fx/swirl" },
+            "tracks": [{ "name": "size", "ty": "f32", "keys": [{ "time": 0.0, "value": 1.0 }] }],
+            "functions": [{ "path": "engine:particles/start", "code": "" }, { "path": "engine:particles/update", "code": "" },
+                          { "path": "fx/swirl", "code": code, "variables": variables }] });
         let mut app = MaterialInspector::new();
-        let message = serde_json::json!({"type": "inspection", "inspection": { "path": "a.particles.toml", "kind": "particles" }, "text": "one"});
-        app.receive(&message.to_string());
+        app.receive(&serde_json::json!({ "type": "inspection", "inspection": inspection, "text": EFFECT }).to_string());
+        app
+    }
+
+    /// An effect has its own two tabs, and goes back to the graph with another output.
+    #[test]
+    fn an_effect_has_two_tabs() {
+        let ctx = egui::Context::default();
+        let mut app = effect();
+        assert_eq!(app.tab, Tab::Bindings);
+        frame(&ctx, &mut app);
+        app.receive(r#"{"type":"preview","event":{"type":"starting"}}"#);
+        let bigger = app.live.covers();
+        app.tab = Tab::Function;
+        frame(&ctx, &mut app);
+        app.receive(&serde_json::json!({ "type": "inspection", "inspection": { "path": "b.material.toml", "kind": "material" }, "text": "" }).to_string());
+        assert_eq!(app.tab, Tab::Graph);
+        assert!(bigger > app.live.covers());
+    }
+
+    /// Its tracks and functions change its text here: changes to undo, as any other.
+    #[test]
+    fn an_effects_tracks_and_functions_are_edited_here() {
+        let ctx = egui::Context::default();
+        let mut app = effect();
+        frame(&ctx, &mut app);
         app.take_outgoing();
-        let put = |app: &mut MaterialInspector, before: &str, after: &str| {
-            app.receive(&serde_json::json!({"type": "put_text", "before": before, "after": after}).to_string());
-            app.take_outgoing()
-        };
-        assert_eq!(put(&mut app, "one", "two"), [r#"{"type":"edit","before":"one","after":"two"}"#]);
-        // Of an older text: not made, and said.
-        assert_eq!(put(&mut app, "one", "three"), [r#"{"type":"timeline_stale"}"#]);
+        app.change_file(None, FileChange::Function { role: Role::Update, path: "engine:particles/update".into() });
+        let after = EFFECT.replace("fx/swirl", "engine:particles/update");
+        assert_eq!(app.text.as_ref(), Some(&after));
+        let sent: serde_json::Value = serde_json::from_str(&app.take_outgoing()[0]).unwrap();
+        assert_eq!((sent["type"].as_str(), sent["after"].as_str()), (Some("edit"), Some(after.as_str())));
         app.receive(r#"{"type":"undo"}"#);
-        assert_eq!(app.take_outgoing(), [r#"{"type":"edit","before":"two","after":"one"}"#]);
+        assert_eq!(app.text.as_deref(), Some(EFFECT));
+    }
+
+    /// A variable of the function that's saved is what the preview shows, until another tab, or function.
+    #[test]
+    fn a_variable_of_an_effect_is_previewed() {
+        let ctx = egui::Context::default();
+        let mut app = effect();
+        app.receive(r#"{"type":"preview","event":{"type":"starting"}}"#);
+        app.tab = Tab::Function;
+        app.effect.see("fx/swirl", "swirl:dt#0", 2);
+        frame(&ctx, &mut app);
+        let sent = app.take_outgoing().join("\n");
+        assert!(sent.contains(r#""node":"update/swirl:dt#0@2""#), "{sent}");
+        // Its range isn't a parameter: kept when it's inspected again, and by a reset.
+        app.live.set("okami_high", vec![3.0]);
+        app.keep_values();
+        app.live.reset(None);
+        assert_eq!(app.live.value("okami_high"), Some(&[3.0][..]));
+        assert!(!app.live.has_values());
+        app.tab = Tab::Bindings;
+        app.take_outgoing();
+        frame(&ctx, &mut app);
+        assert!(app.take_outgoing().join("\n").contains(r#""command":{"type":"show"}"#));
     }
 
     #[test]
@@ -2780,7 +2908,7 @@ mod tests {
             slot("i0", Some("age"), None, "0.0"),
         ];
         let textures = [InspectedTexture { field: "texture0".into(), parameter: "albedo".into(), default: None }];
-        let wgsl = "struct Material {\n    s1: f32,\n    s10: f32,\n};\n    let v0 = material.s1 * material.s10 + inst.i0;\n    let t = textureSample(texture0, material_sampler, in.uv);";
+        let wgsl = "struct Material {\n    s1: f32,\n    s10: f32,\n};\n    let v0 = material.s1 * material.s10 + inst.i0;\n    let t = textureSample(texture0, sampler0, in.uv);";
         let text = annotate_wgsl(wgsl, &slots, &textures);
         assert!(text.contains("    s1: f32,  // tint = 0.5\n"), "{text}");
         assert!(text.contains("    s10: f32,  // lit.power (default) = 3.0\n"), "{text}");
@@ -2788,7 +2916,7 @@ mod tests {
             text.contains("material.s1/* tint */ * material.s10/* lit.power (default) */ + inst.i0/* age */"),
             "{text}"
         );
-        assert!(text.contains("textureSample(texture0/* albedo */, material_sampler, in.uv)"), "{text}");
+        assert!(text.contains("textureSample(texture0/* albedo */, sampler0, in.uv)"), "{text}");
     }
 
     #[test]

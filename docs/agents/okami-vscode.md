@@ -249,6 +249,8 @@ phases (`BlockNode::phase`) is laid out in three bands, **Begin**,
 one's columns; an empty phase gets a narrow band of its own). Blocks
 drawn as boxes are leaves, contracted parents, and an open parent's own interfaces
 (beside its children); the parent holding a phase's blocks is its band, not a frame.
+They're titled by their label alone, a parent's with how many blocks it holds (the type is in the
+details; so a sub-block's label says whose it is: `mesh color pass`, not `color pass`).
 Column = depth along the port links between a parent's children; rows by execution order. Drawing in an `egui::Scene`
 (pan/zoom). **Canvas text is kept sharp** (`CanvasText`): the Scene zooms
 by scaling its layer's finished shapes, which stretches glyphs laid out
@@ -1083,10 +1085,11 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   older builder's inspection, without blocks: nothing to show, an empty
   Blocks tab.
 - **The app** (`MaterialInspector`): tabs Graph / Blocks / Bindings /
-  Shader / Errors, drawn as Codicons (owner, 2026-12-07:
+  Shader / Errors (an effect's: Parameters / Particle function), each a
+  Codicon and its name (owner, 2026-12-30:
   `type-hierarchy-sub`, `extensions`, `symbol-parameter` (a function's
   Inputs and outputs: `arrow-swap`), `code`, `pass` or `error` and the
-  count), each named on hover; the header's *Open file* (`go-to-file`)
+  count); the header's *Open file* (`go-to-file`)
   and *Refresh* (`refresh`) and the graph bar's *Reset layout*
   (`discard`), *Fit* (`screen-full`) and a function crumb's *Inspect*
   (`inspect`) are frameless icon buttons (`icon_button`, the glyph by
@@ -1451,7 +1454,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart);
-  **views** (`#views`, top left: `#side-free`, `-top`, `-bottom`, `-side`,
+  **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
   `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
   side, split, wireframe }` on change and on `ready`; the sides locked while
   playing; `#pane-names` over the four panes; the camera button on a side goes
@@ -1812,7 +1815,10 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   before and at each key (a constant key's jump). `marks` is the helper's
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
   colours as `Field::color` (`sceneModel.withColors`). While a key is
-  dragged the track drawn is `dragged(…)`.
+  dragged the track drawn is `dragged(…)`. A number's key dragged up or down
+  (`KeyDrag { upright, by, raise }`) changes its value: `graph` still reads the row's own
+  keys, so the scale holds; let go, `move_keys` asks for a `set_key` per number, then `move_keys` if
+  the time changed too (the values first: their keys are still at their indexes).
 - **The rows are a tree** (design T13): `lines()` gives each entity, its
   components, their tracks (a `Transform`, all one track, is a line beside the
   components); `closed` holds what's closed, by name, until another scene is
@@ -1822,20 +1828,18 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   A field's icon is its type's (`entity.rs`, `FieldType`): Properties tells it by
   the value, choices and layers (`of`), the Timeline by the keys (`field_type`).
   A right-click on a track or a key opens `track_menu` (delete it).
-- **A particle effect's tracks** (design/particles.md, *Tracks*): `effect
-  { file, output, text, tracks }` instead of `scene`, while
-  `effectTracks.js` has one: the inspector in front puts its own there
-  (`materialPanel.js`, `showTracks`; `tracks` from the inspection), a scene
-  editor in front takes it away. `Effect` holds the file's text; a track is
+- **A particle effect's tracks** (design/particles.md, *Tracks*) are shown by
+  the same `TimelineApp` (`playhead: false`: a particle has a time of its own, so no playhead, nothing that moves it, no *+ Key*: a double-click
+  on a row makes one), inside the inspector (`material.rs`, `effect_ui`:
+  `show_effect` with the file's text, `contents`, `take_edits`). A track is
   a `Row` of field `life.<name>` in one animation of length 1, `fps` 100, so
   rows, keys and curves are the same code; `effect_bar` instead of the
   animation's. Here the view **makes the edits itself** (`effect_tracks.rs`,
-  `toml_edit`): `effect_edit { before, after }` goes to the inspector's view
-  as `put_text`, one of its own changes (its undo, its `edit`). Its texts
-  come back late, so `Effect::sent` tells an echo from an undo. The inspector
-  hidden is asleep: the document is changed directly. `undo`/`redo` from
-  here are passed on only when the inspector isn't the active tab: when it
-  is, package.json's keys have reached it already.
+  `toml_edit`); each is one of the inspector's own changes (its undo, its
+  `edit`). The inspector's two tabs for an effect are `effect.rs`: the
+  functions come with the inspection (`functions`, those of the file as
+  saved named by `effect`), all of them with their code, so one chosen is
+  shown before it's saved; the preview, and the places to click, wait for that.
 - **Reads only** (a scene's). `read` parses the text as a `toml::Table`, each `track`
   item into an okami-animation `Track` (then `check`), keeping its
   animation, entity and field even when it fails, so a broken track is a
@@ -1849,6 +1853,11 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   flight with the old name would otherwise flip it back), unless its
   animation is gone (renamed in the text, deleted): then the first, posted
   as `time`. `pick` starts it from 0 and fits the window to its length.
+- **Selected keys** (`keys`: track and index): a box (`box_select`, a drag of
+  what's behind the rows, over the keys' places as drawn), or clicks. Moved
+  (`MoveKeys`) and deleted (`DeleteKeys`) as one `track_edits` message, the last track's edit
+  first, since a track whose last key goes moves those after it: one step to
+  undo. Found again in the next text by track and time (`selection`, `settle_selection`).
 - **Snap** (`snap`, on): `snap(t, fps, frames)`; Shift inverts it while
   dragging a key, scrubbing or double-clicking. The length field is drawn
   with its value raised into its range (a `DragValue` clamps a 0 shown and
@@ -1865,8 +1874,8 @@ Design: [design/timeline.md](../design/timeline.md) §5.
 - **Asks by kind:** `time { seconds, animation }` (the editor's
   `setTime`: sent to the helper as `time`, again when it restarts; a
   switch redraws Properties, whose `animated` marks are per animation),
-  `track_edit { edit: { kind: set_key | delete_key | delete_track, track,
-  entity, field, … } }`, `key { edit: { animation, entity,
+  `track_edits { edits: [{ kind: set_key | move_keys | delete_keys | delete_track, track,
+  entity, field, … }] }`, `key { edit: { animation, entity,
   field, time, value } }`, `animation_edit { edit:
   { kind: add | set | rename | delete, name, … } }`
   `fps { fps }`, `undo`
@@ -1892,7 +1901,7 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   Transform (from okami-animation's `Track::sample`, else the entity's own;
   a rotation written near the nearest rotation key by `near_degrees`,
   so slerp's 180° rule holds; a scale fitted to the track's shape);
-  `track_edit`'s `set_key` takes `part` with `value`. The view's key bar
+  `track_edits`' `set_key` takes `part` with `value`. The view's key bar
   shows a Transform key's parts (*Move*, *Turn °*, *Scale*) and, on one
   written by hand without all three, *+ Whole Transform*. The view asks
   for one part when it keys a Transform (one edit, one undo). Every key is a diamond; a linear
@@ -1903,7 +1912,9 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `entity_change { kind: key }`. In the scene editor, `key` and a `set` of
   an animated field go to `keyTrack` at the playhead, in `editor.animation` (a `set` still waits
   `COMMIT_MS`), and a gizmo `moved` keys the animated `Transform` parts
-  and writes the rest. Properties shows the base values.
+  and writes the rest. The model carries the `playhead` (time, animation, the
+  tracks' text) when a field is animated: `EntityView::sample` shows such fields' values there
+  (`Read::values_at`), and a light `playhead { time }` message follows it.
 - **Screenshot:** `cargo run -p okami-webview --example screenshot --
   timeline <file.scene.toml> <out.png> [x,y …]` (playhead at 0.5 s).
 

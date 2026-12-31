@@ -15,6 +15,12 @@
 //! - Click a key to select it (its time, value and interpolation in the
 //!   bar, edited there); drag it in time; Delete removes it. Double-click a
 //!   row to key its value there.
+//! - Drag a number's key up or down to change its value: a drag goes the way it
+//!   began, in time or value; Alt, both. The lane's scale stays as it was until it's
+//!   let go, and past its edge the value goes on (not out of a field's range).
+//! - Drag a box from anywhere in the lanes to select every key in it, on any
+//!   track; Ctrl/Cmd adds to those selected, and Ctrl/Cmd-click takes one in
+//!   or out. Several are dragged, and deleted, together: one edit to undo.
 //! - A number shows its curve, in a taller row with its keys on it, over the
 //!   range its field is marked with (`ComponentRegistry::set_range`) or what
 //!   it goes through in the animation; so does a vector with a range, a line
@@ -32,25 +38,21 @@
 //! ```text
 //! extension ──scene { file, text, time, animation, marks,
 //!           │   entity_icons, component_icons } · clear──▶ Timeline
-//!           ◀──time { seconds, animation } · track_edit { edit } · key { edit }
+//!           ◀──time { seconds, animation } · track_edits { edits } · key { edit }
 //!              · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
 //!
 //! **A particle effect's tracks** too (docs/design/particles.md, *Tracks*),
-//! of the one open in the inspector: over a particle's life, 0% to 100%, so
-//! there's nothing to play and no animation to pick, and tracks are added
-//! from those its functions take. Those edits are made here, in the file's
-//! text (`effect_tracks`), and become changes of the inspector's:
-//!
-//! ```text
-//! extension ──effect { file, output, text, tracks }──▶ Timeline
-//!           ◀──effect_edit { before, after } · undo · redo──
-//! ```
+//! inside its inspector ([`crate::material`], which gives them with
+//! `show_effect`): over a particle's life, 0% to 100%, so there's nothing to
+//! play and no animation to pick, and tracks are added from those its
+//! functions take. Those edits are made here, in the file's text
+//! (`effect_tracks`), and become changes of the inspector's (`take_edits`).
 //!
 //! Changes show at once in the view's copy where they're dragged; the
 //! extension sends the text again once it has them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
@@ -101,15 +103,6 @@ pub enum TimelineMessage {
         #[serde(default)]
         component_icons: BTreeMap<String, String>,
     },
-    /// A particle effect open in the inspector: its file and output
-    /// (`embers.particles`), the file's text, the tracks its functions take.
-    Effect {
-        file: String,
-        output: String,
-        text: String,
-        #[serde(default)]
-        tracks: Vec<InspectedTrack>,
-    },
     /// No scene editor is open.
     Clear,
     /// Show this animation (the content browser asked).
@@ -125,13 +118,12 @@ pub enum TimelineRequest {
     /// The playhead moved, or another animation was picked (the scene
     /// editor draws that animation there, and keys into it).
     Time { seconds: f32, animation: String },
-    TrackEdit { edit: TrackEdit },
+    /// Made in this order, as one step to undo.
+    TrackEdits { edits: Vec<TrackEdit> },
     Key { edit: KeyEdit },
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
-    /// The effect's file changed.
-    EffectEdit { before: String, after: String },
 }
 
 /// The particle effect shown.
@@ -142,8 +134,8 @@ struct Effect {
     text: String,
     /// What its functions take.
     tracks: Vec<InspectedTrack>,
-    /// The texts made here that haven't come back yet, oldest first.
-    sent: Vec<String>,
+    /// The changes made here, not taken yet: the text before and after.
+    edits: Vec<(String, String)>,
 }
 
 /// An effect's ruler counts hundredths of a life.
@@ -159,7 +151,15 @@ struct Row {
     track: Result<Track, String>,
 }
 
-/// What the view reads of a scene's text (the State Machines view too).
+impl Row {
+    fn name(&self) -> TrackName {
+        (self.animation.clone(), self.entity.clone(), self.field.clone())
+    }
+}
+
+/// What the view reads of a scene's text (the State Machines view and
+/// Properties too).
+#[derive(Debug, Clone)]
 pub(crate) struct Read {
     rows: Vec<Row>,
     /// Every animation with its rows (indices) and length.
@@ -217,6 +217,64 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
     Ok(Read { rows, clips, fps: tracks.fps() })
 }
 
+/// Track `track`'s value at `time`, as its animation (of `clips`) plays it.
+fn value_at(clips: &[Clip], track: &Track, time: f32) -> Option<Sample> {
+    match clips.iter().find(|c| c.animation.name == track.animation) {
+        Some(clip) => clip.value_at(track, time),
+        None => track.sample(time, None),
+    }
+}
+
+/// Track `track`'s parts at `time`, as its animation (of `clips`) plays it
+/// and as keys write them (a rotation in degrees near the nearest rotation
+/// key's), each with the field it keys (`Light.intensity`;
+/// `Transform.translation`).
+fn keyable(clips: &[Clip], track: &Track, time: f32) -> Vec<(Part, String, TrackValue)> {
+    let Some(sample) = value_at(clips, track, time) else { return Vec::new() };
+    match sample {
+        Sample::Value(value) => vec![(Part::Value, track.field.clone(), value)],
+        Sample::Pose(pose) => {
+            let field = |part: Part| format!("{}.{}", track.field, part.word());
+            let three = |v: [f32; 3]| TrackValue::vector(&v).expect("3 numbers");
+            let mut out = Vec::new();
+            if let Some(t) = pose.translation {
+                out.push((Part::Translation, field(Part::Translation), three(t.to_array())));
+            }
+            if let Some(q) = pose.rotation {
+                let nearest = track
+                    .keys
+                    .iter()
+                    .filter_map(|k| k.rotation_degrees.map(|d| (k.time, d)))
+                    .min_by(|a, b| (a.0 - time).abs().total_cmp(&(b.0 - time).abs()))
+                    .map_or([0.0; 3], |(_, d)| d);
+                out.push((Part::Rotation, field(Part::Rotation), three(degrees_near(q, nearest))));
+            }
+            if let Some(s) = pose.scale {
+                out.push((Part::Scale, field(Part::Scale), s));
+            }
+            out
+        }
+    }
+}
+
+impl Read {
+    /// What the tracks of `entity` in `animation` make its fields at `time`
+    /// (`Light.intensity`, `Transform.translation`). On a key, that key's
+    /// values as written: at a loop's end it plays its start, but an edit
+    /// there goes to the key at the end.
+    pub(crate) fn values_at(&self, animation: &str, entity: &str, time: f32) -> Vec<(String, TrackValue)> {
+        let tracks = self.rows.iter().filter(|r| r.animation == animation && r.entity == entity).filter_map(|r| r.track.as_ref().ok());
+        tracks
+            .flat_map(|track| {
+                let key = track.keys.iter().find(|k| (k.time - time).abs() < 1e-3);
+                keyable(&self.clips, track, time)
+                    .into_iter()
+                    .map(move |(part, field, value)| (field, key.and_then(|k| k.part(part)).unwrap_or(value)))
+            })
+            .collect()
+    }
+}
+
 /// An entity in the rows, or (with its name) one of its components.
 type Group = (String, Option<String>);
 
@@ -255,7 +313,7 @@ fn graph(track: &Track, clip: Option<&Clip>, marks: &FieldMarks) -> Option<Graph
     }
     let (component, field) = track.field.split_once('.')?;
     let mark = marks.get(component).and_then(|fields| fields.get(field));
-    if let Some(&FieldMark::Range { min, max }) = mark {
+    if let Some((min, max)) = range_of(track, marks) {
         return Some(Graph::Curve { min, max });
     }
     if first.is_number() {
@@ -269,6 +327,31 @@ fn graph(track: &Track, clip: Option<&Clip>, marks: &FieldMarks) -> Option<Graph
         return (min <= max).then_some(Graph::Curve { min, max });
     }
     ((mark.is_some() || crate::entity::is_color(field)) && first.len() >= 3).then_some(Graph::Gradient)
+}
+
+/// The least and most `track`'s field is marked to be.
+fn range_of(track: &Track, marks: &FieldMarks) -> Option<(f32, f32)> {
+    let (component, field) = track.field.split_once('.')?;
+    match marks.get(component)?.get(field)? {
+        &FieldMark::Range { min, max } => Some((min, max)),
+        _ => None,
+    }
+}
+
+/// The least `track`'s numbers can be set to: 0 for an effect's `size` (the
+/// renderer draws a particle of less as one of none).
+fn least_of(track: &Track) -> f32 {
+    if track.field == "life.size" { 0.0 } else { f32::MIN }
+}
+
+/// What a lane showing `min` to `max` is dragged over: one that never
+/// changes has its value in the middle, with as much room as it's big.
+fn drag_scale(min: f32, max: f32) -> (f32, f32) {
+    if min < max {
+        return (min, max);
+    }
+    let half = if min == 0.0 { 0.5 } else { min.abs() / 2.0 };
+    (min - half, min + half)
 }
 
 /// What `track`'s field holds, by its keys: as Properties tells it.
@@ -286,17 +369,67 @@ fn field_type(track: &Track, marks: &FieldMarks) -> FieldType {
     FieldType::of_numbers(value.len(), marked || crate::entity::is_color(field))
 }
 
-/// `track` as it is with key `key` dragged to `time`: a key already there
-/// replaced, as letting go of it will.
-fn dragged(track: &Track, key: usize, time: f32) -> Track {
+/// Where a key at `time` moved by `by` is: on a frame, if it's by one (one
+/// moved a whole number of frames stays on them, whatever the adding rounds).
+fn moved_time(time: f32, by: f32, fps: f32) -> f32 {
+    let time = (time + by).max(0.0);
+    let frame = snap(time, fps, true);
+    if (frame - time).abs() < 1e-3 { frame } else { snap(time, fps, false) }
+}
+
+/// `track` with `keys` moved, each to its time: one that lands on another
+/// takes its place, as letting go of them will.
+fn moved(track: &Track, keys: &[(usize, f32)]) -> Track {
     let mut track = track.clone();
-    let mut moved = track.keys.remove(key);
-    moved.time = time;
-    track.keys.retain(|k| (k.time - time).abs() > 1e-4);
-    let at = track.keys.partition_point(|k| k.time < time);
-    track.keys.insert(at, moved);
+    let goes = |k: usize| keys.iter().find(|(key, _)| *key == k).map(|(_, time)| *time);
+    let (mut moving, mut staying) = (Vec::new(), Vec::new());
+    for (k, key) in track.keys.iter().enumerate() {
+        match goes(k) {
+            Some(time) => moving.push(Key { time, ..*key }),
+            None => staying.push(*key),
+        }
+    }
+    staying.retain(|k| moving.iter().all(|m| (k.time - m.time).abs() > 1e-4));
+    staying.extend(moving);
+    staying.sort_by(|a, b| a.time.total_cmp(&b.time));
+    track.keys = staying;
     track
 }
+
+/// `kind` of a particle effect's track, its keys `keys`. One moved onto another takes its place: it's
+/// put last ([`effect_tracks::edit`]).
+fn edit_keys(keys: &mut Vec<Key>, kind: TrackEditKind) {
+    match kind {
+        TrackEditKind::DeleteTrack => keys.clear(),
+        TrackEditKind::DeleteKeys { keys: gone } => {
+            let mut at = 0..;
+            keys.retain(|_| !at.next().is_some_and(|k| gone.contains(&k)));
+        }
+        TrackEditKind::SetKey { key, time, value, interpolation, .. } if key < keys.len() => {
+            let mut key = keys.remove(key);
+            key.time = time.unwrap_or(key.time).clamp(0.0, 1.0);
+            key.value = value.or(key.value);
+            key.interpolation = interpolation.unwrap_or(key.interpolation);
+            keys.push(key);
+        }
+        TrackEditKind::MoveKeys { keys: moves } => {
+            let goes = |k: usize| moves.iter().find(|(key, _)| *key == k).map(|(_, time)| time.clamp(0.0, 1.0));
+            let (mut staying, mut moving) = (Vec::new(), Vec::new());
+            for (k, key) in keys.drain(..).enumerate() {
+                match goes(k) {
+                    Some(time) => moving.push(Key { time, ..key }),
+                    None => staying.push(key),
+                }
+            }
+            *keys = staying;
+            keys.append(&mut moving);
+        }
+        _ => {}
+    }
+}
+
+/// The selected key's diamond: yellow, in every theme.
+const SELECTED_KEY: Color32 = Color32::from_rgb(255, 204, 0);
 
 /// A colour's numbers (linear) as the screen shows them.
 fn screen_color(value: TrackValue) -> Color32 {
@@ -376,13 +509,68 @@ impl Window {
     }
 }
 
-/// A key being dragged: where it is now.
+/// The selected keys being dragged, by one of them (`key` of `track`), and
+/// how far.
 #[derive(Debug, Clone, Copy)]
 struct KeyDrag {
     track: usize,
     key: usize,
-    time: f32,
+    /// It began upwards or downwards: numbers' values change, not times.
+    upright: bool,
+    by: f32,
+    raise: Raise,
 }
+
+/// How much is added to dragged keys' numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Raise {
+    by: f32,
+    /// Rounded to this many decimals: about a pixel's worth.
+    digits: i32,
+}
+
+impl Raise {
+    /// `by`, so that a key at `value` lands on a round number, a pixel being `pixel`.
+    fn new(value: f32, by: f32, pixel: f32) -> Self {
+        let digits = (-pixel.log10()).ceil().clamp(-6.0, 6.0) as i32;
+        let by = rounded(value + by, digits) - value;
+        // (A key or a range too large for a pixel's worth to mean anything: it stays.)
+        Self { by: if by.is_finite() { by } else { 0.0 }, digits }
+    }
+
+    /// `value`, a dragged key's, raised (a number; any other as it is).
+    fn of(self, value: TrackValue) -> TrackValue {
+        if self.by == 0.0 || !value.is_number() {
+            return value;
+        }
+        // (Two more: another's own decimals, not what adding them rounds.)
+        // (And 0, not -0.)
+        TrackValue::number(rounded(value.as_slice()[0] + self.by, self.digits + 2) + 0.0)
+    }
+}
+
+/// `x` to `digits` decimals (fewer than 0: to tens, hundreds...).
+fn rounded(x: f32, digits: i32) -> f32 {
+    let scale = 10f64.powi(digits);
+    ((f64::from(x) * scale).round() / scale) as f32
+}
+
+/// A box being dragged over the lanes: the corner it began at (seconds, and
+/// from the top of the rows, so it holds as they scroll), and the keys
+/// selected already, when it adds to them.
+#[derive(Debug, Clone)]
+struct KeyBox {
+    time: f32,
+    y: f32,
+    base: Keys,
+}
+
+/// Keys, each its track (a row) and its place on it.
+type Keys = BTreeSet<(usize, usize)>;
+
+/// A track by what it animates (`animation`, `entity`, `field`): its row
+/// moves when others come and go.
+type TrackName = (String, String, String);
 
 /// The Timeline view.
 pub struct TimelineApp {
@@ -401,14 +589,19 @@ pub struct TimelineApp {
     animation: String,
     time: f32,
     playing: bool,
+    /// Whether there's one time everything is at: the playhead, and what
+    /// moves it, plays or keys at it. An effect has none: each particle is at its own.
+    playhead: bool,
     /// Keys and the playhead snap to frames (Shift: the other way).
     snap: bool,
-    /// The selected track (a row) and key.
+    /// The selected track (a row).
     track: Option<usize>,
-    key: Option<usize>,
-    /// After a move: the key to select once the text comes back (its time).
-    reselect: Option<(usize, f32)>,
+    /// The selected keys, all of tracks shown. One alone: `track` is its.
+    keys: Keys,
     drag: Option<KeyDrag>,
+    boxed: Option<KeyBox>,
+    /// Where each key was drawn this frame (what a box takes).
+    centers: Vec<((usize, usize), Pos2)>,
     /// The entities and components closed: their tracks aren't shown.
     closed: HashSet<Group>,
     /// Values being typed or dragged in the bars (sent once let go).
@@ -440,11 +633,13 @@ impl Default for TimelineApp {
             animation: MAIN.to_owned(),
             time: 0.0,
             playing: false,
+            playhead: true,
             snap: true,
             track: None,
-            key: None,
-            reselect: None,
+            keys: Keys::new(),
             drag: None,
+            boxed: None,
+            centers: Vec::new(),
             closed: HashSet::new(),
             value_edit: None,
             name_edit: None,
@@ -474,7 +669,7 @@ impl TimelineApp {
                 self.marks = marks;
                 self.entity_icons = entity_icons;
                 self.component_icons = component_icons;
-                let new_file = self.effect.take().is_some() || self.file.as_ref() != Some(&file);
+                let new_file = self.file.as_ref() != Some(&file);
                 if new_file {
                     self.new_file();
                 }
@@ -482,6 +677,7 @@ impl TimelineApp {
                     self.time = time.max(0.0);
                 }
                 self.file = Some(file);
+                let selection = self.selection();
                 match read(&text) {
                     Ok(read) => {
                         self.rows = read.rows;
@@ -500,9 +696,8 @@ impl TimelineApp {
                     let name = self.clips[0].animation.name.clone();
                     self.pick(name);
                 }
-                self.settle_selection();
+                self.settle_selection(selection);
             }
-            TimelineMessage::Effect { file, output, text, tracks } => self.receive_effect(file, output, text, tracks),
             TimelineMessage::Clear => {
                 *self = Self { window: self.window, names_width: self.names_width, snap: self.snap, ..Self::default() }
             }
@@ -518,46 +713,52 @@ impl TimelineApp {
     /// What's selected and closed was another file's.
     fn new_file(&mut self) {
         self.track = None;
-        self.key = None;
-        self.reselect = None;
+        self.keys.clear();
         self.drag = None;
+        self.boxed = None;
         self.closed.clear();
         self.playing = false;
         self.fit = true;
     }
 
-    fn receive_effect(&mut self, file: String, output: String, text: String, tracks: Vec<InspectedTrack>) {
-        let same = self.file.as_ref() == Some(&file) && self.effect.as_ref().is_some_and(|e| e.output == output);
+    /// Show the tracks of particle effect `output` (`embers.particles`) of
+    /// `file`, whose text is `text`; `tracks`: those its functions take.
+    pub(crate) fn show_effect(&mut self, file: &str, output: &str, text: &str, tracks: &[InspectedTrack]) {
+        let same = self.file.as_deref() == Some(file);
         match &mut self.effect {
-            Some(effect) if same => {
-                effect.tracks = tracks;
-                // One of the changes made here, with later ones on their way.
-                if effect.sent.first() == Some(&text) {
-                    effect.sent.remove(0);
-                    if !effect.sent.is_empty() {
-                        return;
-                    }
-                } else if effect.text == text || effect.sent.contains(&text) {
+            Some(effect) if same && effect.output == output => {
+                if effect.tracks != tracks {
+                    effect.tracks = tracks.to_vec();
+                }
+                if effect.text == text {
                     return;
                 }
-                effect.sent.clear();
-                effect.text = text;
+                effect.text = text.to_owned();
             }
             _ => {
                 self.new_file();
                 self.time = 0.0;
-                self.file = Some(file);
+                self.playhead = false;
+                self.file = Some(file.to_owned());
                 self.animation = MAIN.to_owned();
                 self.marks = FieldMarks::new();
                 self.fps = HUNDREDTHS;
-                self.effect = Some(Effect { output, text, tracks, sent: Vec::new() });
+                self.effect = Some(Effect { output: output.to_owned(), text: text.to_owned(), tracks: tracks.to_vec(), edits: Vec::new() });
             }
         }
         self.read_effect();
     }
 
+    /// The changes made to the effect's text since the last call: it before
+    /// and after each, one step to undo.
+    pub(crate) fn take_edits(&mut self) -> Vec<(String, String)> {
+        self.outgoing.clear();
+        self.effect.as_mut().map(|e| std::mem::take(&mut e.edits)).unwrap_or_default()
+    }
+
     /// The rows, from the effect's text.
     fn read_effect(&mut self) {
+        let selection = self.selection();
         let Some(effect) = &self.effect else { return };
         match effect_tracks::read(&effect.text, &effect.output) {
             Ok(tracks) => {
@@ -569,39 +770,36 @@ impl TimelineApp {
         }
         let life = Animation { length: Some(1.0), ..Animation::new(MAIN) };
         self.clips = vec![Clip { animation: life, tracks: (0..self.rows.len()).collect(), length: 1.0 }];
-        self.settle_selection();
+        self.settle_selection(selection);
     }
 
     /// Change the keys of the effect's track `name`, in its file's text.
     fn change_effect(&mut self, name: &str, change: impl FnOnce(&mut Vec<Key>)) {
+        let Some(effect) = &self.effect else { return };
+        self.rewrite_effect(effect_tracks::edit(&effect.text, &effect.output, name, change));
+    }
+
+    /// The effect's text is `after` now: one step to undo.
+    fn rewrite_effect(&mut self, after: Result<String, String>) {
         let Some(effect) = &mut self.effect else { return };
-        match effect_tracks::edit(&effect.text, &effect.output, name, change) {
+        match after {
             Ok(after) if after == effect.text => {}
             Ok(after) => {
                 let before = std::mem::replace(&mut effect.text, after.clone());
-                effect.sent.push(after.clone());
-                self.post(&TimelineRequest::EffectEdit { before, after });
+                effect.edits.push((before, after));
                 self.read_effect();
             }
             Err(error) => self.error = Some(error),
         }
     }
 
-    /// `kind` of one of the effect's tracks.
-    fn edit_effect(&mut self, name: &str, kind: TrackEditKind) {
-        self.change_effect(name, |keys| match kind {
-            TrackEditKind::DeleteTrack => keys.clear(),
-            TrackEditKind::DeleteKey { key } if key < keys.len() => _ = keys.remove(key),
-            TrackEditKind::SetKey { key, time, value, interpolation, .. } if key < keys.len() => {
-                // Moved onto another key, it takes that one's place: it's last.
-                let mut key = keys.remove(key);
-                key.time = time.unwrap_or(key.time).clamp(0.0, 1.0);
-                key.value = value.or(key.value);
-                key.interpolation = interpolation.unwrap_or(key.interpolation);
-                keys.push(key);
-            }
-            _ => {}
+    /// Each of `kinds` on the effect's track it names, together.
+    fn edit_effect(&mut self, kinds: Vec<(String, TrackEditKind)>) {
+        let Some(effect) = &self.effect else { return };
+        let after = kinds.into_iter().try_fold(effect.text.clone(), |text, (name, kind)| {
+            effect_tracks::edit(&text, &effect.output, &name, |keys| edit_keys(keys, kind))
         });
+        self.rewrite_effect(after);
     }
 
     pub fn take_outgoing(&mut self) -> Vec<String> {
@@ -625,28 +823,36 @@ impl TimelineApp {
         self.time = 0.0;
         self.playing = false;
         self.track = None;
-        self.key = None;
+        self.keys.clear();
         self.name_edit = None;
         self.length_edit = None;
         self.fit = true;
         self.post(&TimelineRequest::Time { seconds: 0.0, animation: self.animation.clone() });
     }
 
-    /// The selection still pointing at a track (of the animation shown) and
-    /// key the rows have (a moved key found again by its time).
-    fn settle_selection(&mut self) {
-        if let Some((track, time)) = self.reselect.take()
-            && let Some(Ok(t)) = self.rows.get(track).map(|r| r.track.as_ref())
-        {
-            self.track = Some(track);
-            self.key = t.keys.iter().position(|k| (k.time - time).abs() < 1e-3);
-        }
-        if self.track.is_some_and(|t| self.rows.get(t).is_none_or(|r| r.animation != self.animation)) {
-            self.track = None;
-        }
-        let keys = self.selected_track().map_or(0, |t| t.keys.len());
-        if self.key.is_some_and(|k| k >= keys) {
-            self.key = None;
+    /// The selected track, and the selected keys by their times: what they
+    /// are in the text that comes next.
+    fn selection(&self) -> (Option<TrackName>, Vec<(TrackName, f32)>) {
+        let name = |track: usize| self.rows.get(track).map(Row::name);
+        let time = |(track, key): (usize, usize)| Some(self.rows.get(track)?.track.as_ref().ok()?.keys.get(key)?.time);
+        (self.track.and_then(name), self.keys.iter().filter_map(|&at| Some((name(at.0)?, time(at)?))).collect())
+    }
+
+    /// `selection` found in the rows as they are now (of the animation shown).
+    fn settle_selection(&mut self, (track, keys): (Option<TrackName>, Vec<(TrackName, f32)>)) {
+        let row = |name: &TrackName| self.rows.iter().position(|r| r.animation == self.animation && r.name() == *name);
+        let track = track.and_then(|name| row(&name));
+        let found = keys.iter().filter_map(|(name, time)| {
+            let track = row(name)?;
+            let keys = &self.rows[track].track.as_ref().ok()?.keys;
+            Some((track, keys.iter().position(|k| (k.time - time).abs() < 1e-3)?))
+        });
+        let found: Keys = found.collect();
+        self.track = track;
+        if !found.is_empty() {
+            self.select(found);
+        } else {
+            self.keys.clear();
         }
         self.value_edit = None;
         self.length_edit = None;
@@ -658,69 +864,110 @@ impl TimelineApp {
     }
 
     fn set_time(&mut self, seconds: f32) {
-        let seconds = seconds.clamp(0.0, self.latest());
-        if seconds != self.time {
+        let seconds = seconds.max(0.0);
+        if self.playhead && seconds != self.time {
             self.time = seconds;
-            if self.effect.is_some() {
-                return; // no one time: each particle is at its own
-            }
             self.post(&TimelineRequest::Time { seconds, animation: self.animation.clone() });
         }
     }
 
     /// Ask for `kind` on track `track`.
     fn edit(&mut self, track: usize, kind: TrackEditKind) {
-        let Some(row) = self.rows.get(track) else { return };
+        self.edit_all(vec![(track, kind)]);
+    }
+
+    /// Ask for each of `kinds` on its track, as one step to undo.
+    fn edit_all(&mut self, mut kinds: Vec<(usize, TrackEditKind)>) {
         if self.effect.is_some() {
-            let name = parts_of(&row.field).1.unwrap_or_default().to_owned();
-            self.edit_effect(&name, kind);
+            let name = |track: usize| Some(parts_of(&self.rows.get(track)?.field).1.unwrap_or_default().to_owned());
+            let kinds = kinds.into_iter().filter_map(|(track, kind)| Some((name(track)?, kind))).collect();
+            self.edit_effect(kinds);
             return;
         }
-        let edit = TrackEdit { kind, track, entity: row.entity.clone(), field: row.field.clone() };
-        self.post(&TimelineRequest::TrackEdit { edit });
+        // The last track first: one that goes (its last key deleted) moves
+        // only those after it.
+        kinds.sort_by_key(|(track, _)| std::cmp::Reverse(*track));
+        let edits: Vec<TrackEdit> = kinds
+            .into_iter()
+            .filter_map(|(track, kind)| {
+                let row = self.rows.get(track)?;
+                Some(TrackEdit { kind, track, entity: row.entity.clone(), field: row.field.clone() })
+            })
+            .collect();
+        if !edits.is_empty() {
+            self.post(&TimelineRequest::TrackEdits { edits });
+        }
+    }
+
+    /// Select `keys` (their track too, if it's one), and nothing else.
+    fn select(&mut self, keys: Keys) {
+        let mut tracks: Vec<usize> = keys.iter().map(|&(track, _)| track).collect();
+        tracks.dedup();
+        self.track = if let [track] = tracks[..] { Some(track) } else { None };
+        if keys != self.keys {
+            self.value_edit = None;
+        }
+        self.keys = keys;
+    }
+
+    /// The selected key, when it's the only one: its track, and itself.
+    fn only_key(&self) -> Option<(usize, usize)> {
+        self.keys.first().copied().filter(|_| self.keys.len() == 1)
+    }
+
+    /// The selected keys of each track that has some.
+    fn keys_by_track(&self) -> BTreeMap<usize, BTreeSet<usize>> {
+        let mut tracks: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for &(track, key) in &self.keys {
+            tracks.entry(track).or_default().insert(key);
+        }
+        tracks
+    }
+
+    fn delete_keys(&mut self) {
+        let kinds = self.keys_by_track().into_iter().map(|(track, keys)| (track, TrackEditKind::DeleteKeys { keys: keys.into_iter().collect() }));
+        self.edit_all(kinds.collect());
+        self.keys.clear();
+    }
+
+    /// The selected keys moved by `by` and their numbers raised by `raise`, let
+    /// go: asked for, and so in the view's copy (still selected) until the
+    /// text comes back.
+    fn move_keys(&mut self, by: f32, raise: Raise) {
+        let (mut kinds, mut selected) = (Vec::new(), Keys::new());
+        for (track, keys) in self.keys_by_track() {
+            let fps = self.fps;
+            let Some(Ok(t)) = self.rows.get_mut(track).map(|r| r.track.as_mut()) else { continue };
+            // Their values first, while each is where it was.
+            for &k in keys.iter().filter(|_| raise.by != 0.0) {
+                if let Some(key) = t.keys.get_mut(k)
+                    && let Some(value) = key.value.filter(TrackValue::is_number)
+                {
+                    let value = raise.of(value);
+                    key.value = Some(value);
+                    kinds.push((track, TrackEditKind::SetKey { key: k, time: None, value: Some(value), part: None, interpolation: None }));
+                }
+            }
+            if by == 0.0 {
+                selected.extend(keys.into_iter().map(|k| (track, k)));
+                continue;
+            }
+            let keys: Vec<(usize, f32)> = keys.into_iter().filter_map(|k| Some((k, moved_time(t.keys.get(k)?.time, by, fps)))).collect();
+            *t = moved(t, &keys);
+            selected.extend(keys.iter().filter_map(|&(_, time)| Some((track, t.keys.iter().position(|k| k.time == time)?))));
+            kinds.push((track, TrackEditKind::MoveKeys { keys }));
+        }
+        self.edit_all(kinds);
+        self.select(selected);
     }
 
     fn edit_animation(&mut self, edit: AnimationEdit) {
         self.post(&TimelineRequest::AnimationEdit { edit });
     }
 
-    /// Track `track`'s value at `time`, as its animation plays it.
-    fn value_at(&self, track: &Track, time: f32) -> Option<Sample> {
-        match self.clips.iter().find(|c| c.animation.name == track.animation) {
-            Some(clip) => clip.value_at(track, time),
-            None => track.sample(time, None),
-        }
-    }
-
-    /// Track `track`'s parts at `time` as keys write them (a rotation in
-    /// degrees near the nearest rotation key's), each with the field it
-    /// keys (`Light.intensity`; `Transform.translation`).
+    /// [`keyable`] of `track` at `time`.
     fn keyable_at(&self, track: &Track, time: f32) -> Vec<(Part, String, TrackValue)> {
-        let Some(sample) = self.value_at(track, time) else { return Vec::new() };
-        match sample {
-            Sample::Value(value) => vec![(Part::Value, track.field.clone(), value)],
-            Sample::Pose(pose) => {
-                let field = |part: Part| format!("{}.{}", track.field, part.word());
-                let three = |v: [f32; 3]| TrackValue::vector(&v).expect("3 numbers");
-                let mut out = Vec::new();
-                if let Some(t) = pose.translation {
-                    out.push((Part::Translation, field(Part::Translation), three(t.to_array())));
-                }
-                if let Some(q) = pose.rotation {
-                    let nearest = track
-                        .keys
-                        .iter()
-                        .filter_map(|k| k.rotation_degrees.map(|d| (k.time, d)))
-                        .min_by(|a, b| (a.0 - time).abs().total_cmp(&(b.0 - time).abs()))
-                        .map_or([0.0; 3], |(_, d)| d);
-                    out.push((Part::Rotation, field(Part::Rotation), three(degrees_near(q, nearest))));
-                }
-                if let Some(s) = pose.scale {
-                    out.push((Part::Scale, field(Part::Scale), s));
-                }
-                out
-            }
-        }
+        keyable(&self.clips, track, time)
     }
 
     /// Key track `track`'s own value at `time` (a key where there was
@@ -734,8 +981,11 @@ impl TimelineApp {
             let name = parts_of(&field).1.unwrap_or_default().to_owned();
             let before = t.keys.iter().rev().find(|k| k.time <= time).or(t.keys.first());
             let key = Key::new(time.clamp(0.0, 1.0), value, before.map_or(Interpolation::default(), |k| k.interpolation));
-            self.reselect = Some((track, key.time));
             self.change_effect(&name, |keys| keys.push(key));
+            let keys = self.rows.get(track).and_then(|r| r.track.as_ref().ok()).map(|t| &t.keys);
+            if let Some(at) = keys.and_then(|keys| keys.iter().position(|k| (k.time - key.time).abs() < 1e-3)) {
+                self.select(Keys::from([(track, at)]));
+            }
             return;
         }
         let request = TimelineRequest::Key { edit: KeyEdit { animation: row.animation.clone(), entity: row.entity.clone(), field, time, value } };
@@ -770,41 +1020,44 @@ impl TimelineApp {
             (_, true) => self.outgoing.push(json(&HistoryRequest::Redo)),
             _ => {}
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.file.is_none() {
-                ui.weak("Open a scene (a .scene.toml) to see its animations, or a particle effect to see its tracks.");
-                return;
-            }
-            self.play(ui);
-            self.keys_pressed(ui);
-            match self.effect.is_some() {
-                true => self.effect_bar(ui),
-                false => self.animation_bar(ui),
-            }
-            self.toolbar(ui);
-            ui.separator();
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().warn_fg_color, format!("{} {error}", icons::WARNING));
-            }
-            if self.effect.is_some() && self.rows.is_empty() {
-                ui.weak("No tracks yet: add one the effect's functions take.");
-                return;
-            }
-            if !self.rows.iter().any(|r| r.animation == self.animation) {
-                ui.weak(format!(
-                    "No tracks in `{}`. Select an entity and press the diamond beside a value in the Properties view to key it at the playhead.",
-                    self.animation
-                ));
-                return;
-            }
-            self.tracks(ui);
-        });
+        egui::CentralPanel::default().show(ui, |ui| self.contents(ui));
+    }
+
+    /// All of it, filling `ui` (an effect's in its inspector).
+    pub(crate) fn contents(&mut self, ui: &mut Ui) {
+        if self.file.is_none() {
+            ui.weak("Open a scene (a .scene.toml) to see its animations.");
+            return;
+        }
+        self.play(ui);
+        self.keys_pressed(ui);
+        match self.effect.is_some() {
+            true => self.effect_bar(ui),
+            false => self.animation_bar(ui),
+        }
+        self.toolbar(ui);
+        ui.separator();
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("{} {error}", icons::WARNING));
+        }
+        if self.effect.is_some() && self.rows.is_empty() {
+            ui.weak("No tracks yet: add one the effect's functions take.");
+            return;
+        }
+        if !self.rows.iter().any(|r| r.animation == self.animation) {
+            ui.weak(format!(
+                "No tracks in `{}`. Select an entity and press the diamond beside a value in the Properties view to key it at the playhead.",
+                self.animation
+            ));
+            return;
+        }
+        self.tracks(ui);
     }
 
     /// Play or pause; played at the end of one that doesn't loop: again
     /// from the start.
     fn toggle_play(&mut self) {
-        if self.effect.is_some() {
+        if !self.playhead {
             return;
         }
         if !self.playing && let Some(clip) = self.clip()
@@ -837,7 +1090,7 @@ impl TimelineApp {
         ui.ctx().request_repaint();
     }
 
-    /// Space: play/pause; Delete: the selected key; Home: to the start;
+    /// Space: play/pause; Delete: the selected keys; Home: to the start;
     /// ←/→: a frame back or on.
     fn keys_pressed(&mut self, ui: &Ui) {
         if ui.ctx().egui_wants_keyboard_input() {
@@ -862,9 +1115,8 @@ impl TimelineApp {
             let frame = (self.time * self.fps).round() + if right { 1.0 } else { -1.0 };
             self.set_time(frame / self.fps);
         }
-        if delete && let (Some(track), Some(key)) = (self.track, self.key) {
-            self.edit(track, TrackEditKind::DeleteKey { key });
-            self.key = None;
+        if delete {
+            self.delete_keys();
         }
     }
 
@@ -875,7 +1127,7 @@ impl TimelineApp {
         let offered: Vec<InspectedTrack> = effect.tracks.iter().filter(|t| !taken(&t.name)).cloned().collect();
         let output = effect.output.clone();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(output).strong()).on_hover_text("The particle effect open in the inspector");
+            ui.label(RichText::new(output).strong());
             ui.weak("over a particle's life");
             ui.separator();
             let mut added = None;
@@ -896,10 +1148,10 @@ impl TimelineApp {
             if let Some(track) = added {
                 self.change_effect(&track.name, |keys| *keys = track.keys);
                 self.track = self.rows.iter().position(|r| parts_of(&r.field).1 == Some(track.name.as_str()));
-                self.key = None;
+                self.keys.clear();
             }
             ui.separator();
-            let tip = "Snap keys and the playhead to hundredths of a life. Shift while dragging: the other way";
+            let tip = "Snap keys to hundredths of a life. Shift while dragging: the other way";
             ui.toggle_value(&mut self.snap, format!("{} Snap", icon("magnet", '⌗'))).on_hover_text(tip);
         });
     }
@@ -1013,49 +1265,61 @@ impl TimelineApp {
     fn toolbar(&mut self, ui: &mut Ui) {
         // A whole Transform's key is wide: on to a second line when it must.
         ui.horizontal_wrapped(|ui| {
-            let start = icon("debug-reverse-continue", '⏮');
-            if ui.button(start.to_string()).on_hover_text("To the start (Home)").clicked() {
-                self.set_time(0.0);
-            }
-            let (glyph, tip) =
-                if self.playing { (icon("debug-pause", '⏸'), "Pause (Space)") } else { (icon("play", '▶'), "Play (Space)") };
-            if self.effect.is_none() && ui.button(glyph.to_string()).on_hover_text(tip).clicked() {
-                self.toggle_play();
-            }
-            let mut t = self.time;
-            let drag = egui::DragValue::new(&mut t).speed(0.01).range(0.0..=self.latest()).max_decimals(3).suffix(self.unit());
-            if steady(ui, "00.000 s", drag).on_hover_text("The playhead").changed() {
-                self.set_time(t);
-            }
-            if self.effect.is_none() {
-                let frame = egui::Label::new(RichText::new(format!("frame {}", (self.time * self.fps).round() as i64)).weak());
-                steady(ui, "frame 0000", frame).on_hover_text("←/→: a frame back or on");
+            if self.playhead {
+                self.playhead_controls(ui);
             }
             if ui.button(icon("screen-full", '⛶').to_string()).on_hover_text("Fit the animation in view").clicked() {
                 self.fit = true;
-            }
-            let add = ui
-                .add_enabled(self.selected_track().is_some(), egui::Button::new(format!("{} Key", icons::ADD)))
-                .on_hover_text("Key the selected track's value at the playhead")
-                .on_disabled_hover_text("Select a track (its row) to key it");
-            if add.clicked()
-                && let Some(track) = self.track
-            {
-                self.key_at(track, self.time);
             }
             ui.separator();
             self.key_bar(ui);
         });
     }
 
+    /// To the start, play or pause, the time, a key there.
+    fn playhead_controls(&mut self, ui: &mut Ui) {
+        let start = icon("debug-reverse-continue", '⏮');
+        if ui.button(start.to_string()).on_hover_text("To the start (Home)").clicked() {
+            self.set_time(0.0);
+        }
+        let (glyph, tip) =
+            if self.playing { (icon("debug-pause", '⏸'), "Pause (Space)") } else { (icon("play", '▶'), "Play (Space)") };
+        if ui.button(glyph.to_string()).on_hover_text(tip).clicked() {
+            self.toggle_play();
+        }
+        let mut t = self.time;
+        let drag = egui::DragValue::new(&mut t).speed(0.01).range(0.0..=f32::MAX).max_decimals(3).suffix(" s");
+        if steady(ui, "00.000 s", drag).on_hover_text("The playhead").changed() {
+            self.set_time(t);
+        }
+        let frame = egui::Label::new(RichText::new(format!("frame {}", (self.time * self.fps).round() as i64)).weak());
+        steady(ui, "frame 0000", frame).on_hover_text("←/→: a frame back or on");
+        let add = ui
+            .add_enabled(self.selected_track().is_some(), egui::Button::new(format!("{} Key", icons::ADD)))
+            .on_hover_text("Key the selected track's value at the playhead")
+            .on_disabled_hover_text("Select a track (its row) to key it");
+        if add.clicked()
+            && let Some(track) = self.track
+        {
+            self.key_at(track, self.time);
+        }
+    }
 
     /// The selected key: its time, value and interpolation, edited; delete.
     fn key_bar(&mut self, ui: &mut Ui) {
-        let (Some(track), Some(k)) = (self.track, self.key) else {
-            ui.weak("Click a key to edit it.");
+        let Some((track, k)) = self.only_key() else {
+            if self.keys.is_empty() {
+                ui.weak("Double-click a row to add a key. Click a key to edit it, or drag a box to select several.");
+                return;
+            }
+            ui.label(RichText::new(format!("{} keys selected", self.keys.len())).strong());
+            if ui.button(icons::TRASH.to_string()).on_hover_text("Delete these keys (Delete)").clicked() {
+                self.delete_keys();
+            }
             return;
         };
-        let Some(key) = self.selected_track().and_then(|t| t.keys.get(k)).copied() else { return };
+        let Some(shown) = self.rows.get(track).and_then(|r| r.track.as_ref().ok()) else { return };
+        let Some(key) = shown.keys.get(k).copied() else { return };
         let field = &self.rows[track].field;
         let field = if self.effect.is_some() { parts_of(field).1.unwrap_or(field) } else { field };
         ui.label(RichText::new(field).strong());
@@ -1067,7 +1331,6 @@ impl TimelineApp {
         }
         if (response.changed() && !response.dragged()) || response.drag_stopped() {
             let time = self.selected_track().and_then(|t| t.keys.get(k)).map_or(time, |key| key.time);
-            self.reselect = Some((track, time));
             self.edit(track, TrackEditKind::SetKey { key: k, time: Some(time), value: None, part: None, interpolation: None });
         }
         let Some(t) = self.selected_track().cloned() else { return };
@@ -1095,7 +1358,9 @@ impl TimelineApp {
             let (mut changed, mut done) = (false, false);
             for v in &mut values {
                 let speed = if part == Part::Rotation { 0.5 } else { 0.01 };
-                let response = steady(ui, "-000.000", egui::DragValue::new(v).speed(speed).max_decimals(4));
+                // (One the file has below it is shown as it is.)
+                let drag = egui::DragValue::new(v).speed(speed).max_decimals(4).range(least_of(&t)..=f32::MAX).clamp_existing_to_range(false);
+                let response = steady(ui, "-000.000", drag);
                 changed |= response.changed();
                 done |= (response.changed() && !response.dragged()) || response.drag_stopped();
             }
@@ -1140,8 +1405,7 @@ impl TimelineApp {
             self.edit(track, TrackEditKind::SetKey { key: k, time: None, value: None, part: None, interpolation: Some(way) });
         }
         if ui.button(icons::TRASH.to_string()).on_hover_text("Delete this key (Delete)").clicked() {
-            self.edit(track, TrackEditKind::DeleteKey { key: k });
-            self.key = None;
+            self.delete_keys();
         }
     }
 
@@ -1172,7 +1436,7 @@ impl TimelineApp {
         // The ruler.
         let (ruler, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
         let ruler = Rect::from_min_max(pos2(lanes_left, ruler.top()), pos2(lanes_left + lanes_width, ruler.bottom()));
-        let scrub = ui.interact(ruler, ui.make_persistent_id("ruler"), Sense::click_and_drag());
+        let scrub = ui.interact(ruler, ui.make_persistent_id("ruler"), if self.playhead { Sense::click_and_drag() } else { Sense::hover() });
         if (scrub.clicked() || scrub.dragged())
             && let Some(at) = scrub.interact_pointer_pos()
         {
@@ -1191,6 +1455,10 @@ impl TimelineApp {
             let view = ui.clip_rect();
             let lanes = Rect::from_min_max(pos2(lanes_left, view.top()), pos2(lanes_left + lanes_width, view.bottom()));
             self.draw_bands(ui.painter(), lanes, ui.visuals());
+            // Under the rows: their keys and lanes take their own clicks.
+            let ground = ui.interact(lanes, ui.make_persistent_id("lanes"), Sense::click_and_drag());
+            let top = ui.min_rect().top();
+            self.centers.clear();
             let rows = self.rows.clone();
             for line in &lines {
                 match line {
@@ -1198,6 +1466,7 @@ impl TimelineApp {
                     Line::Track(i) => self.row(ui, *i, &rows[*i], width, lanes_left, lanes_width),
                 }
             }
+            self.box_select(ui, &ground, lanes, top);
         });
         let bottom = ui.max_rect().bottom().max(lanes_top);
         // The names column's edge: drag to widen or narrow it.
@@ -1217,7 +1486,7 @@ impl TimelineApp {
         ui.painter().line_segment([pos2(lanes_left, ruler.top()), pos2(lanes_left, bottom)], stroke);
         // The playhead, over the ruler and every row.
         let x = self.window.x(ruler, self.time);
-        if (ruler.left()..=ruler.right()).contains(&x) {
+        if self.playhead && (ruler.left()..=ruler.right()).contains(&x) {
             let color = ui.visuals().selection.stroke.color;
             let painter = ui.painter_at(Rect::from_min_max(ruler.min, pos2(ruler.right(), bottom)));
             painter.line_segment([pos2(x, ruler.top()), pos2(x, bottom)], Stroke::new(1.5, color));
@@ -1226,6 +1495,34 @@ impl TimelineApp {
                 color,
                 Stroke::NONE,
             ));
+        }
+    }
+
+    /// A drag from `ground` (the lanes, behind the rows, whose first is at
+    /// `top`): a box, the keys in it selected. A click there: none.
+    fn box_select(&mut self, ui: &Ui, ground: &egui::Response, lanes: Rect, top: f32) {
+        let adding = ui.input(|i| i.modifiers.command);
+        if ground.clicked() && !adding {
+            self.keys.clear();
+        }
+        // From where it was pressed: the drag is told some pixels later.
+        if ground.drag_started()
+            && let Some(at) = ui.input(|i| i.pointer.press_origin())
+        {
+            let base = if adding { self.keys.clone() } else { Keys::new() };
+            self.boxed = Some(KeyBox { time: self.window.time(lanes, at.x), y: at.y - top, base });
+        }
+        let Some(boxed) = &self.boxed else { return };
+        if let Some(at) = ground.interact_pointer_pos() {
+            let area = Rect::from_two_pos(pos2(self.window.x(lanes, boxed.time), top + boxed.y), at);
+            let mut keys = boxed.base.clone();
+            keys.extend(self.centers.iter().filter(|(_, center)| area.contains(*center)).map(|(key, _)| *key));
+            self.select(keys);
+            let color = ui.visuals().selection.stroke.color;
+            ui.painter_at(lanes).rect(area, 0.0, color.gamma_multiply(0.12), Stroke::new(1.0, color), egui::StrokeKind::Inside);
+        }
+        if !ground.dragged() {
+            self.boxed = None;
         }
     }
 
@@ -1288,8 +1585,9 @@ impl TimelineApp {
             && !self.lines().contains(&Line::Track(track))
         {
             self.track = None;
-            self.key = None;
         }
+        let lines = self.lines();
+        self.keys.retain(|&(track, _)| lines.contains(&Line::Track(track)));
     }
 
     /// An entity's or a component's line: a click closes or opens it.
@@ -1427,7 +1725,7 @@ impl TimelineApp {
         let pick = ui.interact(names, ui.make_persistent_id(("track", i)), Sense::click());
         if pick.clicked() || pick.secondary_clicked() {
             self.track = Some(i);
-            self.key = None;
+            self.keys.clear();
         }
         self.track_menu(&pick, i, None);
         let error = row.track.as_ref().err().cloned();
@@ -1473,8 +1771,9 @@ impl TimelineApp {
             } else {
                 ui.add(egui::Label::new(name).truncate())
             };
-            if let Ok(track) = &row.track
-                && let Some(value) = self.value_at(track, self.time)
+            if self.playhead
+                && let Ok(track) = &row.track
+                && let Some(value) = value_at(&self.clips, track, self.time)
             {
                 label.on_hover_text(format!("{} at the playhead", sample_text(&value)));
             }
@@ -1490,10 +1789,30 @@ impl TimelineApp {
             }
             return;
         };
+        // Values dragged: one that never changed gets a scale to move over.
+        let raising = self.drag.is_some_and(|d| d.upright || d.raise.by != 0.0) && self.keys.iter().any(|(t, _)| *t == i);
+        let graph = match graph {
+            Some(Graph::Curve { min, max }) if raising => {
+                let (min, max) = drag_scale(min, max);
+                Some(Graph::Curve { min, max })
+            }
+            graph => graph,
+        };
         if let Some(graph) = graph {
             // As it will be, while a key is dragged.
-            let moved = self.drag.filter(|d| d.track == i && d.key < track.keys.len()).map(|d| dragged(track, d.key, d.time));
-            self.draw_graph(&painter, lane, moved.as_ref().unwrap_or(track), graph, &visuals);
+            let dragged = self.drag.map(|drag| {
+                let mut raised = track.clone();
+                let on = |k: usize| self.keys.contains(&(i, k));
+                for (_, key) in raised.keys.iter_mut().enumerate().filter(|(k, _)| on(*k)) {
+                    key.value = key.value.map(|v| drag.raise.of(v));
+                }
+                if drag.by == 0.0 {
+                    return raised;
+                }
+                let keys = track.keys.iter().enumerate().filter(|(k, _)| on(*k));
+                moved(&raised, &keys.map(|(k, key)| (k, moved_time(key.time, drag.by, self.fps))).collect::<Vec<_>>())
+            });
+            self.draw_graph(&painter, lane, dragged.as_ref().unwrap_or(track), graph, &visuals);
         }
         self.shade_past_end(&painter, lane, &visuals);
         let mid = lane.center().y;
@@ -1501,7 +1820,7 @@ impl TimelineApp {
         let background = ui.interact(lane, ui.make_persistent_id(("lane", i)), Sense::click());
         if background.clicked() || background.secondary_clicked() {
             self.track = Some(i);
-            self.key = None;
+            self.keys.clear();
         }
         self.track_menu(&background, i, None);
         if background.double_clicked()
@@ -1530,36 +1849,66 @@ impl TimelineApp {
             }
         }
         for (k, key) in track.keys.iter().enumerate() {
-            let dragging = self.drag.filter(|d| d.track == i && d.key == k);
-            let time = dragging.map_or(key.time, |d| d.time);
+            let on = self.keys.contains(&(i, k));
+            let drag = self.drag.filter(|_| on);
+            let time = drag.filter(|d| d.by != 0.0).map_or(key.time, |d| moved_time(key.time, d.by, self.fps));
+            let value = key.value.map(|v| drag.map_or(v, |d| d.raise.of(v)));
             // On its curve, if there's one (of several, in the middle).
-            let y = match (graph, key.value) {
+            let y = match (graph, value) {
                 (Some(Graph::Curve { min, max }), Some(value)) if value.is_number() => curve_y(lane, value.as_slice()[0], min, max),
                 _ => mid,
             };
             let center = pos2(self.window.x(lane, time), y);
+            self.centers.push(((i, k), center));
             let hit = Rect::from_center_size(center, Vec2::splat(MARK * 2.0 + 4.0));
             let response = ui.interact(hit, ui.make_persistent_id(("key", i, k)), Sense::click_and_drag());
-            if response.clicked() || response.secondary_clicked() || response.drag_started() {
-                self.track = Some(i);
-                self.key = Some(k);
-                self.value_edit = None;
+            let adding = ui.input(|input| input.modifiers.command);
+            if response.clicked() && adding {
+                let mut keys = self.keys.clone();
+                if !keys.remove(&(i, k)) {
+                    keys.insert((i, k));
+                }
+                self.select(keys);
+            } else if response.clicked() || ((response.secondary_clicked() || response.drag_started()) && !on) {
+                // (One of those selected takes the rest with it.)
+                let mut keys = if adding { self.keys.clone() } else { Keys::new() };
+                keys.insert((i, k));
+                self.select(keys);
             }
             self.track_menu(&response, i, Some(k));
             if response.dragged()
                 && let Some(at) = response.interact_pointer_pos()
             {
-                let shift = ui.input(|i| i.modifiers.shift);
+                let (shift, both, from) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.press_origin()));
+                let went = at - from.unwrap_or(at);
+                // A number on its curve: the way it began.
+                let scale = match (graph, key.value.filter(TrackValue::is_number)) {
+                    (Some(Graph::Curve { min, max }), Some(value)) => Some((drag_scale(min, max), value.as_slice()[0])),
+                    _ => None,
+                };
+                let upright = scale.is_some()
+                    && self.drag.filter(|d| (d.track, d.key) == (i, k)).map_or(went.y.abs() > went.x.abs(), |d| d.upright);
+                let raise = scale.filter(|_| upright || both).map_or(Raise::default(), |((min, max), value)| {
+                    let pixel = (max - min) / curve_height(lane);
+                    let (least, most) = self.raise_limits();
+                    // (Clamped again: rounding may have gone past.)
+                    let mut raise = Raise::new(value, (-went.y * pixel).clamp(least, most), pixel);
+                    raise.by = raise.by.clamp(least, most);
+                    raise
+                });
                 let t = self.snap(self.window.time(lane, at.x), shift).max(0.0);
-                self.drag = Some(KeyDrag { track: i, key: k, time: t });
+                // Each as far as the one dragged; none before the start, or after the end of a life.
+                let times = self.keys.iter().filter_map(|&(t, k)| Some(self.rows.get(t)?.track.as_ref().ok()?.keys.get(k)?.time));
+                let (first, last) = times.fold((key.time, key.time), |(first, last), t| (first.min(t), last.max(t)));
+                let by = (t - key.time).min(self.latest() - last).max(-first);
+                let by = if upright && !both { 0.0 } else { by };
+                self.drag = Some(KeyDrag { track: i, key: k, upright, by, raise });
             }
             if response.drag_stopped()
-                && let Some(drag) = self.drag.take()
-                && drag.time != key.time
+                && let Some(drag) = self.drag.take_if(|d| (d.track, d.key) == (i, k))
+                && (drag.by != 0.0 || drag.raise.by != 0.0)
             {
-                self.set_key_local(i, k, |key| key.time = drag.time);
-                self.reselect = Some((i, drag.time));
-                self.edit(i, TrackEditKind::SetKey { key: k, time: Some(drag.time), value: None, part: None, interpolation: None });
+                self.move_keys(drag.by, drag.raise);
             }
             let when = match self.effect.is_some() {
                 true => format!("{}% of its life", trim(time * HUNDREDTHS)),
@@ -1570,21 +1919,51 @@ impl TimelineApp {
                 key.interpolation.word(),
                 key_text(key)
             ));
-            let on = selected && self.key == Some(k);
-            let fill = if on { visuals.selection.stroke.color } else if response.hovered() { visuals.strong_text_color() } else { visuals.text_color() };
-            mark(&painter, center, fill, visuals.extreme_bg_color);
+            let fill = if on { SELECTED_KEY } else if response.hovered() { visuals.strong_text_color() } else { visuals.text_color() };
+            // Yellow on a light theme's white needs the dark edge.
+            let edge = if on { Color32::from_gray(40) } else { visuals.extreme_bg_color };
+            mark(&painter, center, fill, edge);
+            // What it's dragged to, beside it (it may be past the lane's edge).
+            if let Some(value) = value.filter(|_| drag.is_some_and(|d| (d.track, d.key) == (i, k) && (d.upright || d.raise.by != 0.0))) {
+                let text = painter.layout_no_wrap(value_text(value), FontId::proportional(11.0), visuals.strong_text_color());
+                let right = center.x + MARK + 6.0;
+                let x = if right + text.size().x > lane.right() { center.x - MARK - 6.0 - text.size().x } else { right };
+                let y = (center.y - text.size().y / 2.0).clamp(lane.top(), lane.bottom() - text.size().y);
+                let at = pos2(x, y);
+                painter.rect_filled(Rect::from_min_size(at, text.size()).expand(2.0), 2.0, visuals.window_fill);
+                painter.galley(at, text, visuals.strong_text_color());
+            }
         }
+    }
+
+    /// How far the selected numbers can go together, down and up, none past
+    /// what its field is marked to be.
+    fn raise_limits(&self) -> (f32, f32) {
+        let mut limits = (f32::MIN, f32::MAX);
+        for &(track, key) in &self.keys {
+            let Some(Ok(t)) = self.rows.get(track).map(|r| r.track.as_ref()) else { continue };
+            let value = t.keys.get(key).and_then(|k| k.value).filter(TrackValue::is_number);
+            if let Some(value) = value {
+                let (min, max) = range_of(t, &self.marks).unwrap_or((least_of(t), f32::MAX));
+                let value = value.as_slice()[0];
+                // (One that's outside already may stay there.)
+                limits = (limits.0.max((min - value).min(0.0)), limits.1.min((max - value).max(0.0)));
+            }
+        }
+        limits
     }
 
     /// The menu a right-click on `response` opens: delete track `i`, or first
     /// its key `key`, if that's what was clicked.
     fn track_menu(&mut self, response: &egui::Response, i: usize, key: Option<usize>) {
         response.context_menu(|ui| {
-            if let Some(key) = key
-                && ui.button(format!("{} Delete key", icons::TRASH)).clicked()
+            // (The click that opened it selected the key, if it wasn't.)
+            let several = self.keys.len();
+            let what = if several > 1 { format!("{several} keys") } else { "key".to_owned() };
+            if key.is_some_and(|k| self.keys.contains(&(i, k)))
+                && ui.button(format!("{} Delete {what}", icons::TRASH)).clicked()
             {
-                self.edit(i, TrackEditKind::DeleteKey { key });
-                self.key = None;
+                self.delete_keys();
                 ui.close();
             }
             if ui.button(format!("{} Delete track", icons::TRASH)).clicked() {
@@ -1662,8 +2041,13 @@ fn curve_y(lane: Rect, value: f32, min: f32, max: f32) -> f32 {
     if min >= max {
         return lane.center().y;
     }
-    let room = MARK + 2.0;
+    let room = (lane.height() - curve_height(lane)) / 2.0;
     egui::remap_clamp(value, min..=max, (lane.bottom() - room)..=(lane.top() + room))
+}
+
+/// How far its least and most are apart there.
+fn curve_height(lane: Rect) -> f32 {
+    lane.height() - 2.0 * (MARK + 2.0)
 }
 
 /// Upright columns (x, top, bottom, colour), blended each into the next.
@@ -1897,8 +2281,8 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         assert_eq!(
             app.take_outgoing(),
             [
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}}"#,
-                r#"{"type":"track_edit","edit":{"kind":"set_key","key":1,"value":[0.0,45.0,0.0],"part":"rotation_degrees","track":0,"entity":"cube","field":"Transform"}}"#,
+                r#"{"type":"track_edits","edits":[{"kind":"set_key","key":1,"time":1.5,"track":0,"entity":"cube","field":"Transform"}]}"#,
+                r#"{"type":"track_edits","edits":[{"kind":"set_key","key":1,"value":[0.0,45.0,0.0],"part":"rotation_degrees","track":0,"entity":"cube","field":"Transform"}]}"#,
                 // A Transform keyed: one part, as it is there; the helper adds the rest.
                 r#"{"type":"key","edit":{"animation":"bounce","entity":"cube","field":"Transform.translation","time":1.0,"value":[0.0,0.5,0.0]}}"#,
                 r#"{"type":"time","seconds":0.25,"animation":"bounce"}"#,
@@ -1915,19 +2299,206 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         let mut app = TimelineApp::new();
         app.receive(&scene(SCENE, 0.0));
         app.pick("bounce".into());
-        app.track = Some(0);
-        app.key = Some(0);
-        app.reselect = Some((0, 3.0));
+        app.select(Keys::from([(0, 0)]));
+        app.move_keys(3.0, Raise::default());
         let moved = SCENE.replace("{ time = 0, translation = [0, 0, 0] },\n  { time = 2, translation = [0, 1, 0], rotation_degrees = [0, 90, 0], interpolation = \"linear\" },",
             "{ time = 2, translation = [0, 1, 0], rotation_degrees = [0, 90, 0], interpolation = \"linear\" },\n  { time = 3, translation = [0, 0, 0] },");
         app.receive(&scene(&moved, 0.0));
-        assert_eq!((app.track, app.key), (Some(0), Some(1)));
+        assert_eq!((app.track, app.only_key()), (Some(0), Some((0, 1))));
         // Another animation: its track isn't selectable here.
         app.pick("main".into());
-        assert_eq!((app.track, app.key), (None, None));
+        assert_eq!((app.track, app.only_key()), (None, None));
         app.track = Some(0);
         app.receive(&scene(&moved, 0.0));
         assert_eq!(app.track, None);
+    }
+
+    /// A box dragged over the lanes selects the keys in it on every track;
+    /// one of them dragged takes the rest along; Delete deletes them all.
+    #[test]
+    fn a_box_selects_keys_that_move_and_go_together() {
+        const TWO: &str = r#"
+[timeline]
+fps = 10
+[[track]]
+entity = "a"
+field = "Light.intensity"
+keys = [{ time = 0, value = 1 }, { time = 0.5, value = 2 }, { time = 1, value = 3 }]
+[[track]]
+entity = "a"
+field = "Light.radius"
+keys = [{ time = 0.5, value = 1 }, { time = 1, value = 2 }]
+"#;
+        let mut app = TimelineApp::new();
+        app.receive(&scene(TWO, 0.0));
+        let ctx = egui::Context::default();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 400.0)));
+        let now = std::cell::Cell::new(0.0);
+        let step = |app: &mut TimelineApp, modifiers: egui::Modifiers, events: Vec<egui::Event>| {
+            // (Far enough apart that two clicks aren't a double-click.)
+            now.set(now.get() + 0.2);
+            let events = [vec![egui::Event::ModifiersChanged(modifiers)], events].concat();
+            let input = egui::RawInput { events, screen_rect, time: Some(now.get()), ..Default::default() };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        };
+        let (none, command) = (egui::Modifiers::NONE, egui::Modifiers::COMMAND);
+        let button = |pos, pressed, modifiers| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+        let drag = |app: &mut TimelineApp, modifiers, from: Pos2, to: Pos2| {
+            step(app, modifiers, vec![egui::Event::PointerMoved(from)]);
+            step(app, modifiers, vec![button(from, true, modifiers)]);
+            step(app, modifiers, vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
+            step(app, modifiers, vec![egui::Event::PointerMoved(to)]);
+            step(app, modifiers, vec![button(to, false, modifiers)]);
+            step(app, modifiers, Vec::new());
+        };
+        step(&mut app, none, Vec::new());
+        step(&mut app, none, Vec::new());
+        let at = |app: &TimelineApp, key| app.centers.iter().find(|(k, _)| *k == key).expect("drawn").1;
+
+        // From beside a key on the first lane to below the last row.
+        // (On a curve, the last key of the first is at its lane's top.)
+        let (from, to) = (pos2(at(&app, (0, 1)).x - 20.0, at(&app, (0, 2)).y - 2.0), at(&app, (1, 1)) + vec2(20.0, 60.0));
+        drag(&mut app, none, from, to);
+        let four = Keys::from([(0, 1), (0, 2), (1, 0), (1, 1)]);
+        assert_eq!(app.keys, four);
+        // From below the rows, back up to the middle keys: those alone.
+        let below = at(&app, (1, 0)) + vec2(-20.0, 80.0);
+        let above = at(&app, (0, 1)) + vec2(20.0, -10.0);
+        drag(&mut app, none, below, above);
+        assert_eq!(app.keys, Keys::from([(0, 1), (1, 0)]));
+        // With Ctrl/Cmd, added to; clicked with it, one taken out and put back.
+        let (from, to) = (at(&app, (0, 2)) + vec2(-20.0, -2.0), at(&app, (1, 1)) + vec2(20.0, 60.0));
+        drag(&mut app, command, from, to);
+        assert_eq!(app.keys, four);
+        let first = at(&app, (0, 1));
+        drag(&mut app, command, first, first);
+        assert_eq!(app.keys.len(), 3);
+        drag(&mut app, command, first, first);
+        assert_eq!(app.keys, four);
+        assert_eq!(app.take_outgoing(), Vec::<String>::new(), "selecting changes nothing");
+
+        // One dragged two frames on: all four, each on its frame.
+        let to = first + vec2(0.2 * app.window.px_per_s, 0.0);
+        drag(&mut app, none, first, to);
+        assert_eq!(
+            app.take_outgoing(),
+            [r#"{"type":"track_edits","edits":[{"kind":"move_keys","keys":[[0,0.7],[1,1.2]],"track":1,"entity":"a","field":"Light.radius"},{"kind":"move_keys","keys":[[1,0.7],[2,1.2]],"track":0,"entity":"a","field":"Light.intensity"}]}"#]
+        );
+        assert_eq!(app.keys, four);
+        // The text comes back: the same are selected.
+        app.receive(&scene(&TWO.replace("time = 0.5", "time = 0.7").replace("time = 1,", "time = 1.2,"), 0.0));
+        assert_eq!(app.keys, four);
+        // Far before the start: the first stops there, the rest keep their distance.
+        let first = at(&app, (0, 1));
+        let to = first - vec2(1.5 * app.window.px_per_s, 0.0);
+        drag(&mut app, none, first, to);
+        assert!(app.take_outgoing()[0].contains(r#""keys":[[0,0.0],[1,0.5]]"#));
+        assert_eq!(app.keys, Keys::from([(0, 0), (0, 1), (1, 0), (1, 1)]), "it took the place of the one there");
+
+        let delete = egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: none };
+        step(&mut app, none, vec![delete]);
+        assert_eq!(
+            app.take_outgoing(),
+            [r#"{"type":"track_edits","edits":[{"kind":"delete_keys","keys":[0,1],"track":1,"entity":"a","field":"Light.radius"},{"kind":"delete_keys","keys":[0,1],"track":0,"entity":"a","field":"Light.intensity"}]}"#]
+        );
+        assert!(app.keys.is_empty());
+        // A click beside the keys selects none; one on a key, it alone.
+        app.receive(&scene(TWO, 0.0));
+        app.select(four);
+        step(&mut app, none, Vec::new());
+        let key = at(&app, (1, 0));
+        drag(&mut app, none, key, key);
+        assert_eq!(app.only_key(), Some((1, 0)));
+        drag(&mut app, none, key + vec2(30.0, 0.0), key + vec2(30.0, 0.0));
+        assert!(app.keys.is_empty());
+        assert_eq!(app.take_outgoing(), Vec::<String>::new());
+    }
+
+    /// A number's key dragged up or down changes its value, not its time; along, its time; with Alt both.
+    #[test]
+    fn a_numbers_key_is_dragged_up_and_down() {
+        const THREE: &str = r#"
+[timeline]
+fps = 10
+[[track]]
+entity = "a"
+field = "Light.intensity"
+keys = [{ time = 0, value = 1 }, { time = 0.5, value = 2 }, { time = 1, value = 3 }]
+[[track]]
+entity = "a"
+field = "Light.radius"
+keys = [{ time = 0.5, value = 4 }]
+[[track]]
+entity = "a"
+field = "SpriteDraw.fade"
+keys = [{ time = 0.5, value = 0.5 }, { time = 1, value = 0.75 }]
+"#;
+        let message = |text: &str| {
+            let marks = serde_json::json!({ "SpriteDraw": { "fade": { "kind": "range", "min": 0, "max": 1 } } });
+            serde_json::json!({ "type": "scene", "file": "a.scene.toml", "text": text, "time": 0.0, "marks": marks }).to_string()
+        };
+        let mut app = TimelineApp::new();
+        app.receive(&message(THREE));
+        let ctx = egui::Context::default();
+        let now = std::cell::Cell::new(0.0);
+        let step = |app: &mut TimelineApp, modifiers: egui::Modifiers, events: Vec<egui::Event>| {
+            now.set(now.get() + 0.2);
+            let events = [vec![egui::Event::ModifiersChanged(modifiers)], events].concat();
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 400.0)));
+            let input = egui::RawInput { events, screen_rect, time: Some(now.get()), ..Default::default() };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        };
+        let none = egui::Modifiers::NONE;
+        // The key dragged by each of `by` in turn, from where it was: what's asked, on one line a kind.
+        let drag = |app: &mut TimelineApp, modifiers, key, by: &[Vec2]| -> Vec<serde_json::Value> {
+            app.receive(&message(THREE));
+            if !app.keys.contains(&key) {
+                app.keys.clear();
+            }
+            step(app, none, vec![]);
+            step(app, none, vec![]);
+            let from = app.centers.iter().find(|(k, _)| *k == key).expect("drawn").1;
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+            step(app, modifiers, vec![egui::Event::PointerMoved(from)]);
+            step(app, modifiers, vec![button(from, true)]);
+            for &by in by {
+                step(app, modifiers, vec![egui::Event::PointerMoved(from + by)]);
+            }
+            step(app, modifiers, vec![button(from + by[by.len() - 1], false)]);
+            step(app, none, vec![]);
+            let sent = app.take_outgoing();
+            assert!(sent.len() <= 1, "one step to undo: {sent:?}");
+            sent.first().map_or(vec![], |s| serde_json::from_str::<serde_json::Value>(s).unwrap()["edits"].as_array().unwrap().clone())
+        };
+        let height = CURVE_ROW - 2.0 * (MARK + 2.0);
+        let close = |edit: &serde_json::Value, value: f64| {
+            assert_eq!(edit["kind"], "set_key", "{edit}");
+            assert!(edit.get("time").is_none(), "{edit}");
+            assert!((edit["value"].as_f64().unwrap() - value).abs() < 0.08, "{edit}: {value}");
+        };
+        // Up half the lane, though it strays along: 1 of the 2 it shows.
+        let up = drag(&mut app, none, (0, 1), &[vec2(0.0, -10.0), vec2(40.0, -height / 2.0)]);
+        assert_eq!(up.len(), 1);
+        close(&up[0], 3.0);
+        assert_eq!(app.only_key(), Some((0, 1)));
+        // Past the lane's top it goes on.
+        close(&drag(&mut app, none, (0, 1), &[vec2(0.0, -10.0), vec2(0.0, -height * 2.0)])[0], 6.0);
+        // Along first: its time, though it strays up.
+        let frames = 0.2 * app.window.px_per_s;
+        let along = drag(&mut app, none, (0, 1), &[vec2(10.0, 0.0), vec2(frames, -30.0)]);
+        assert_eq!((along.len(), &along[0]["kind"]), (1, &serde_json::json!("move_keys")));
+        // Alt: both, the value first.
+        let both = drag(&mut app, egui::Modifiers::ALT, (0, 1), &[vec2(10.0, 0.0), vec2(frames, -height / 2.0)]);
+        close(&both[0], 3.0);
+        assert_eq!((both.len(), &both[1]["keys"]), (2, &serde_json::json!([[1, 0.7]])));
+        // One alone, that never changes: from the middle to the top, half as much again.
+        close(&drag(&mut app, none, (1, 0), &[vec2(0.0, -10.0), vec2(0.0, -height / 2.0)])[0], 6.0);
+        // Two together, as far as the first to reach the field's range.
+        app.select(Keys::from([(2, 0), (2, 1)]));
+        let two = drag(&mut app, none, (2, 0), &[vec2(0.0, -10.0), vec2(0.0, -height * 3.0)]);
+        assert_eq!((two.len(), two[0]["value"].as_f64(), two[1]["value"].as_f64()), (2, Some(0.75), Some(1.0)));
+        // There and back: nothing asked.
+        assert!(drag(&mut app, none, (0, 1), &[vec2(0.0, -20.0), vec2(0.0, 0.0)]).is_empty());
     }
 
     /// Playing moves the playhead and says so, round at the length of one
@@ -2064,9 +2635,9 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
     fn a_dragged_keys_curve_is_as_it_will_be() {
         let t = track("Light.intensity", "{ time = 0, value = 0 }, { time = 1, value = 5 }, { time = 2, value = 2 }");
         let times = |t: &Track| t.keys.iter().map(|k| (k.time, k.value.unwrap().as_slice()[0])).collect::<Vec<_>>();
-        assert_eq!(times(&dragged(&t, 0, 1.5)), [(1.0, 5.0), (1.5, 0.0), (2.0, 2.0)]);
-        assert_eq!(times(&dragged(&t, 1, 2.0)), [(0.0, 0.0), (2.0, 5.0)], "onto another: replaced");
-        assert!(dragged(&t, 1, 2.0).check().is_ok());
+        assert_eq!(times(&moved(&t, &[(0, 1.5)])), [(1.0, 5.0), (1.5, 0.0), (2.0, 2.0)]);
+        assert_eq!(times(&moved(&t, &[(1, 2.0)])), [(0.0, 0.0), (2.0, 5.0)], "onto another: replaced");
+        assert!(moved(&t, &[(1, 2.0)]).check().is_ok());
     }
 
     /// Drawn at any zoom and place, changing nothing.
@@ -2132,11 +2703,11 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
         let lamp = [line("lamp", None, &[0, 2, 3]), line("lamp", Some("Light"), &[0, 3])];
         assert_eq!(app.lines(), [&lamp[..], &[Line::Track(0), Line::Track(3), Line::Track(2)], &sign].concat());
 
-        (app.track, app.key) = (Some(3), Some(0));
+        app.select(Keys::from([(3, 0)]));
         app.toggle(&group("sign", None));
-        assert_eq!((app.track, app.key), (Some(3), Some(0)), "still shown");
+        assert_eq!((app.track, app.only_key()), (Some(3), Some((3, 0))), "still shown");
         app.toggle(&group("lamp", Some("Light")));
-        assert_eq!((app.track, app.key), (None, None), "hidden");
+        assert_eq!((app.track, app.only_key()), (None, None), "hidden");
         assert_eq!(app.lines(), [&lamp[..], &[Line::Track(2)], &sign[..1]].concat());
         frame(&mut app, egui::RawInput::default());
         app.receive(&scene(&text, 1.0));
@@ -2196,59 +2767,159 @@ keys = [{ time = 1, value = 3 }, { time = 0.5, value = 1 }]
 
     const EMBERS: &str = "[generators.embers.outputs.particles]\nop = \"particles\"\n\n[generators.embers.outputs.particles.tracks]\nsize = [{ time = 0, value = 0 }, { time = 0.5, value = 2 }]\n";
 
-    fn effect(text: &str) -> String {
-        let keys = serde_json::json!([{ "time": 0.0, "value": [1, 1, 1, 1] }, { "time": 1.0, "value": [1, 1, 1, 0] }]);
-        let tracks = serde_json::json!([{ "name": "size", "ty": "f32", "keys": [] }, { "name": "color", "ty": "vec4", "keys": keys }]);
-        serde_json::json!({ "type": "effect", "file": "embers.particles.toml", "output": "embers.particles", "text": text, "tracks": tracks }).to_string()
+    fn show(app: &mut TimelineApp, text: &str) {
+        let key = |time, value: &[f32]| Key::new(time, TrackValue::vector(value).unwrap(), Interpolation::default());
+        let color = vec![key(0.0, &[1.0; 4]), key(1.0, &[1.0, 1.0, 1.0, 0.0])];
+        let track = |name: &str, ty: &str, keys| InspectedTrack { name: name.into(), ty: ty.into(), keys };
+        app.show_effect("embers.particles.toml", "embers.particles", text, &[track("size", "f32", vec![]), track("color", "vec4", color)]);
     }
 
     /// The last change made to the effect's text: its text after.
     fn edited(app: &mut TimelineApp) -> String {
-        let sent = app.take_outgoing();
-        let last: serde_json::Value = serde_json::from_str(sent.last().expect("an edit")).unwrap();
-        assert_eq!(last["type"], "effect_edit");
-        last["after"].as_str().unwrap().to_owned()
+        app.take_edits().pop().expect("an edit").1
     }
 
     #[test]
     fn an_effects_tracks_are_edited_in_its_text() {
         let mut app = TimelineApp::new();
-        app.receive(&scene(SCENE, 3.0));
-        app.receive(&effect(EMBERS));
+        show(&mut app, EMBERS);
         assert_eq!((app.lines(), app.length(), app.time), (vec![Line::Track(0)], 1.0, 0.0));
-        app.take_outgoing();
 
-        // The playhead stays here, within a life.
-        app.set_time(4.0);
-        assert_eq!((app.time, app.take_outgoing().len()), (1.0, 0));
+        // There's no playhead: nothing moves it.
+        app.set_time(0.5);
+        app.toggle_play();
+        assert_eq!((app.time, app.playing), (0.0, false));
         app.key_at(0, 1.0);
         let one = edited(&mut app);
         assert!(one.contains("{ time = 1.0, value = 2.0 }"), "{one}");
-        assert_eq!(app.key, Some(2), "the new key is selected");
+        assert_eq!(app.keys, Keys::from([(0, 2)]), "the new key is selected");
         app.edit(0, TrackEditKind::SetKey { key: 1, time: Some(0.25), value: Some(TrackValue::number(3.0)), part: None, interpolation: Some(Interpolation::Linear) });
         let two = edited(&mut app);
         assert!(two.contains("{ time = 0.25, value = 3.0, interpolation = \"linear\" }"), "{two}");
 
-        // The first change comes back after the second was made: not undone.
-        app.receive(&effect(&one));
+        // The inspector has what was made here; then an undo.
+        show(&mut app, &two);
         assert_eq!(app.rows[0].track.as_ref().unwrap().keys[1].time, 0.25);
-        app.receive(&effect(&two));
-        // An undo is.
-        app.receive(&effect(&one));
+        show(&mut app, &one);
         assert_eq!(app.rows[0].track.as_ref().unwrap().keys[1].time, 0.5);
 
         app.edit(0, TrackEditKind::DeleteTrack);
         assert!(!edited(&mut app).contains("tracks"));
-        // Back to the scene: its own animation and rows.
-        app.receive(&scene(SCENE, 3.0));
-        assert!(app.effect.is_none() && app.rows.len() == 2);
-        assert_eq!((app.time, app.fps), (3.0, 10.0));
+    }
+
+    /// Several of an effect's keys, on two tracks, moved and deleted: one change to its text each time.
+    #[test]
+    fn an_effects_keys_are_moved_and_deleted_together() {
+        let mut app = TimelineApp::new();
+        show(&mut app, EMBERS);
+        app.change_effect("speed", |keys| keys.extend([0.25, 0.75].map(|t| Key::new(t, TrackValue::number(t), Interpolation::Linear))));
+        app.take_edits();
+        let times = |app: &TimelineApp, row: usize| -> Vec<f32> {
+            app.rows[row].track.as_ref().unwrap().keys.iter().map(|k| k.time).collect()
+        };
+        app.select(Keys::from([(0, 1), (1, 0)]));
+        app.move_keys(0.25, Raise::default());
+        assert_eq!(app.effect.as_ref().unwrap().edits.len(), 1, "one step to undo");
+        // Those moved are still selected.
+        assert_eq!((times(&app, 0), times(&app, 1)), (vec![0.0, 0.75], vec![0.5, 0.75]));
+        assert_eq!(app.keys, Keys::from([(0, 1), (1, 0)]));
+        let moved = edited(&mut app);
+        show(&mut app, &moved);
+        assert_eq!(app.keys, Keys::from([(0, 1), (1, 0)]), "after the text came back");
+        // Raised and moved at once: the numbers go up, the rest stay as they are.
+        let values = |app: &TimelineApp, row: usize| -> Vec<Option<TrackValue>> {
+            app.rows[row].track.as_ref().unwrap().keys.iter().map(|k| k.value).collect()
+        };
+        let before = [values(&app, 0), values(&app, 1)];
+        app.move_keys(0.125, Raise { by: 0.5, digits: 2 });
+        let moved = edited(&mut app);
+        show(&mut app, &moved);
+        assert_eq!((times(&app, 0), times(&app, 1)), (vec![0.0, 0.875], vec![0.625, 0.75]));
+        for (row, key) in [(0, 1), (1, 0)] {
+            let mut raised = before[row].clone();
+            raised[key] = raised[key].map(|v| if v.is_number() { TrackValue::number(v.as_slice()[0] + 0.5) } else { v });
+            assert_eq!(values(&app, row), raised);
+        }
+        app.delete_keys();
+        assert_eq!((app.take_edits().len(), times(&app, 0), times(&app, 1)), (1, vec![0.0], vec![0.75]));
+        assert!(app.keys.is_empty());
+    }
+
+    /// Two quick clicks on a lane, as a person makes them: a key there, on a curve and on a gradient.
+    #[test]
+    fn a_double_click_makes_a_key() {
+        let mut app = TimelineApp::new();
+        show(&mut app, EMBERS);
+        app.change_effect("color", |keys| *keys = vec![Key::new(0.0, TrackValue::vector(&[1.0; 4]).unwrap(), Interpolation::Linear)]);
+        app.take_edits();
+        let ctx = egui::Context::default();
+        crate::use_system_double_click(&ctx);
+        let now = std::cell::Cell::new(0.0);
+        // (0.4 s from one click to the next: slower than egui allows by itself.)
+        let step = |app: &mut TimelineApp, events: Vec<egui::Event>| {
+            now.set(now.get() + 0.1);
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 400.0)));
+            let input = egui::RawInput { events, screen_rect, time: Some(now.get()), ..Default::default() };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for (row, wobble) in [(0, 0.0), (1, 0.0), (0, 2.0), (1, 2.0)] {
+            step(&mut app, vec![]);
+            step(&mut app, vec![]);
+            let count = app.rows[row].track.as_ref().unwrap().keys.len();
+            let first = app.centers.iter().find(|(k, _)| *k == (row, 0)).unwrap().1;
+            let at = first + vec2((0.7 + wobble / 10.0) * app.window.px_per_s, 0.0);
+            now.set(now.get() + 1.0);
+            step(&mut app, vec![egui::Event::PointerMoved(at)]);
+            for n in 0..2 {
+                let at = at + vec2(wobble * n as f32, 0.0);
+                step(&mut app, vec![egui::Event::PointerMoved(at), button(at, true)]);
+                step(&mut app, vec![]);
+                step(&mut app, vec![button(at, false)]);
+                step(&mut app, vec![]);
+            }
+            assert_eq!(app.rows[row].track.as_ref().unwrap().keys.len(), count + 1, "row {row}, {wobble}");
+            assert_eq!(app.take_edits().len(), 1);
+        }
+    }
+
+    /// A particle's size stops at 0: dragged down, or typed.
+    #[test]
+    fn an_effects_size_is_never_below_0() {
+        let mut app = TimelineApp::new();
+        show(&mut app, EMBERS);
+        app.select(Keys::from([(0, 1)]));
+        assert_eq!(app.raise_limits().0, -2.0, "down to 0, and no further");
+        let ctx = egui::Context::default();
+        let now = std::cell::Cell::new(0.0);
+        let step = |app: &mut TimelineApp, events: Vec<egui::Event>| {
+            now.set(now.get() + 0.6);
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 400.0)));
+            let input = egui::RawInput { events, screen_rect, time: Some(now.get()), ..Default::default() };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        step(&mut app, vec![]);
+        step(&mut app, vec![]);
+        let from = app.centers.iter().find(|(k, _)| *k == (0, 1)).unwrap().1;
+        step(&mut app, vec![egui::Event::PointerMoved(from), button(from, true)]);
+        for down in [10.0, 300.0] {
+            step(&mut app, vec![egui::Event::PointerMoved(from + vec2(0.0, down))]);
+        }
+        step(&mut app, vec![button(from + vec2(0.0, 300.0), false)]);
+        step(&mut app, vec![]);
+        assert!(edited(&mut app).contains("{ time = 0.5, value = 0.0 }"));
+        // Any other track may go below.
+        app.change_effect("speed", |keys| keys.push(Key::new(0.0, TrackValue::number(1.0), Interpolation::Linear)));
+        let speed = app.rows.iter().position(|r| r.field == "life.speed").unwrap();
+        app.select(Keys::from([(speed, 0)]));
+        assert!(app.raise_limits().0 < -1e6);
     }
 
     #[test]
     fn an_effect_is_drawn_with_colours_as_gradients() {
         let mut app = TimelineApp::new();
-        app.receive(&effect(EMBERS));
+        show(&mut app, EMBERS);
         frame(&mut app, egui::RawInput::default());
         app.change_effect("color", |keys| keys.push(Key::new(0.0, TrackValue::vector(&[1.0, 0.5, 0.0, 1.0]).unwrap(), Interpolation::Linear)));
         let track = app.rows[1].track.as_ref().unwrap();

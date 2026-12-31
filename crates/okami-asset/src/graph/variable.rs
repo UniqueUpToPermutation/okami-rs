@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 use super::{
     FunctionGraph, OUT, Type, WgslFunction,
     wgsl::wgsl_type,
-    wgsl_function::{Kind, Token, check, tokens},
+    wgsl_function::{Kind, Token, check, sampler_of, tokens},
 };
 
 /// Shown where the code doesn't get to the place looked at: magenta.
@@ -112,20 +112,20 @@ impl WgslFunction {
     /// `time`th time (from 0) its place is reached: a function of the same
     /// inputs with one output, a vec3.
     pub(super) fn seeing(&self, function: &FunctionGraph, id: &str, time: u32) -> Result<FunctionGraph, String> {
-        let found = self.found();
-        let Some((_, spots)) = found.iter().find(|(v, _)| v.id == id) else {
-            let name = id.split_once(':').map_or(id, |(_, what)| what);
-            return Err(format!("`{}` isn't in the code any more", name.split('#').next().unwrap_or(name)));
-        };
         let [r, g, b] = NOT_REACHED;
-        let parameters: Vec<String> = function.inputs.iter().map(|i| format!("{}: {}", i.name, wgsl_type(i.ty))).collect();
-        let arguments: Vec<&str> = function.inputs.iter().map(|i| i.name.as_str()).collect();
+        // A texture's sampler comes after it.
+        let (mut parameters, mut arguments) = (Vec::new(), Vec::new());
+        for input in &function.inputs {
+            parameters.push(format!("{}: {}", input.name, wgsl_type(input.ty)));
+            arguments.push(input.name.clone());
+            if input.ty == Type::Texture {
+                parameters.push(format!("{}: sampler", sampler_of(&input.name)));
+                arguments.push(sampler_of(&input.name));
+            }
+        }
         let name = format!("{}_view", self.name);
         let around = format!(
-            "
-var<private> okami_view_value: vec3<f32>;
-var<private> okami_view_left: i32;
-fn {name}({}) -> vec3<f32> {{
+            "fn {name}({}) -> vec3<f32> {{
     okami_view_value = vec3<f32>({r:?}, {g:?}, {b:?});
     okami_view_left = {time};
     _ = {}({});
@@ -136,6 +136,24 @@ fn {name}({}) -> vec3<f32> {{
             self.name,
             arguments.join(", ")
         );
+        let text = self.recording(id, &around, &|text| check(text).is_ok())?;
+        let wgsl = WgslFunction { name, text, source: self.source.clone(), cpu: None, returns_struct: false, ..*self };
+        Ok(FunctionGraph {
+            outputs: vec![(OUT.to_owned(), Type::Vec3)],
+            wgsl: Some(std::sync::Arc::new(wgsl)),
+            ..function.clone()
+        })
+    }
+
+    /// Its text, recording as a colour what variable `id` is whenever its
+    /// place is reached, with `around` after it, which says how many times
+    /// to pass over first ([`RECORDED`]). `takes`: whether a text is right.
+    pub(super) fn recording(&self, id: &str, around: &str, takes: &dyn Fn(&str) -> bool) -> Result<String, String> {
+        let found = self.found();
+        let Some((_, spots)) = found.iter().find(|(v, _)| v.id == id) else {
+            let name = id.split_once(':').map_or(id, |(_, what)| what);
+            return Err(format!("`{}` isn't in the code any more", name.split('#').next().unwrap_or(name)));
+        };
         // As a colour: a number (or a bool, 0 or 1) grey, a vec2 red and
         // green, a vec4's rgb. The first naga takes is the one for its type.
         const COLORS: [fn(&str) -> String; 4] = [
@@ -158,21 +176,24 @@ fn {name}({}) -> vec3<f32> {{
                 kept = *at;
             }
             text += &self.text[kept..];
-            text += &around;
-            check(&text).is_ok().then_some(text)
+            text += RECORDED;
+            text += around;
+            takes(&text).then_some(text)
         });
-        let text = text.ok_or_else(|| {
+        text.ok_or_else(|| {
             let what = spots.first().map(|(_, value)| value.as_str()).unwrap_or(id);
             format!("`{what}` isn't a number, a vector or a bool: pick one of its fields, where it's read")
-        })?;
-        let wgsl = WgslFunction { name, text, source: self.source.clone(), cpu: None, returns_struct: false, ..*self };
-        Ok(FunctionGraph {
-            outputs: vec![(OUT.to_owned(), Type::Vec3)],
-            wgsl: Some(std::sync::Arc::new(wgsl)),
-            ..function.clone()
         })
     }
 }
+
+/// What a text made by [`WgslFunction::recording`] has besides: the value
+/// recorded, and how many times its place is still to be passed over (less
+/// than 0: it's recorded).
+const RECORDED: &str = "
+var<private> okami_view_value: vec3<f32>;
+var<private> okami_view_left: i32;
+";
 
 /// Code cut into words, with where each word's value would be recorded.
 struct Code<'a> {

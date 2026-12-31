@@ -150,7 +150,7 @@ impl Scope<'_> {
 /// pointer, never turns; Home frames the scene, or the scene's camera, from
 /// in front; a drop lands on the plane z = 0.
 ///
-/// From a side ([`Panes::side`]: from the top, the bottom or the side, or the
+/// From a side ([`Panes::side`]: from the top, the front or the side, or the
 /// pane the pointer is in), the view is as a flat one is, along that side's
 /// axis. Each side keeps its place; Home frames the scene in all of them.
 /// Where they all are goes to `pane cameras` ([`PANE_VIEWS`]).
@@ -363,8 +363,8 @@ impl ViewState {
 
     /// Something dropped at pixel (`x`, `y`): where its ray meets the
     /// ground (y = 0; flat: the plane z = 0), else in front of the camera
-    /// (as far as what it turns around). From the side: level with the middle
-    /// of the view, where the pointer is.
+    /// (as far as what it turns around). From the front or the side: level with
+    /// the middle of the view, where the pointer is.
     fn drop_point(&self, x: f32, y: f32, size: Vec2, placed: &Placed, scene: &Scope) -> Vec3 {
         let camera = self.view;
         let inverse = camera.view_proj(size.x / size.y.max(1.0)).inverse();
@@ -375,7 +375,9 @@ impl ViewState {
         let onto = |on: f32, near: f32, ray: f32| (ray.abs() > 1e-3).then_some((on - near) / ray);
         let across = match self.side {
             ViewSide::Free => None,
-            ViewSide::Top | ViewSide::Bottom => onto(0.0, near.y, ray.y),
+            ViewSide::Top => onto(0.0, near.y, ray.y),
+            // (A 2D scene's things are on z = 0.)
+            ViewSide::Front => onto(if orbit.flat { 0.0 } else { orbit.target.z }, near.z, ray.z),
             ViewSide::Side => onto(orbit.target.x, near.x, ray.x),
         };
         if let Some(point) = across.map(|t| near + ray * t).filter(|p| p.is_finite()) {

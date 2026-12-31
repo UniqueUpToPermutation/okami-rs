@@ -1,7 +1,8 @@
 //! A particle effect's tracks (docs/design/particles.md, *Tracks*) read from
 //! and written into its generator file's text, keeping the rest of it:
 //! `[generators.embers.outputs.particles.tracks]`, a list of keys by name.
-//! The [`TimelineApp`](crate::TimelineApp) shows and edits them.
+//! The [`TimelineApp`](crate::TimelineApp) in its inspector shows and edits them.
+//! Its functions too ([`setting`], [`with_setting`]).
 
 use okami_animation::{Interpolation, Key, MAIN, Track};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
@@ -83,6 +84,30 @@ pub(crate) fn edit(text: &str, output: &str, name: &str, change: impl FnOnce(&mu
             *had.decor_mut() = round;
         }
         None => _ = tracks.insert(name, Item::Value(written)),
+    }
+    Ok(doc.to_string())
+}
+
+/// The text `output`'s setting `key` is in the file `text` (`update`: its
+/// function's path); `None`: it says none.
+pub(crate) fn setting(text: &str, output: &str, key: &str) -> Result<Option<String>, String> {
+    let mut doc = parse(text)?;
+    let particles = particles(&mut doc, output).ok_or_else(|| format!("the file has no `{output}`"))?;
+    Ok(particles.get(key).and_then(Item::as_str).map(str::to_owned))
+}
+
+/// `text` with it set to `value`.
+pub(crate) fn with_setting(text: &str, output: &str, key: &str, value: &str) -> Result<String, String> {
+    let mut doc = parse(text)?;
+    let particles = particles(&mut doc, output).ok_or_else(|| format!("the file has no `{output}`"))?;
+    match particles.get_mut(key).and_then(Item::as_value_mut) {
+        // (A comment after it stays.)
+        Some(had) => {
+            let round = had.decor().clone();
+            *had = value.into();
+            *had.decor_mut() = round;
+        }
+        None => _ = particles.insert(key, Item::Value(value.into())),
     }
     Ok(doc.to_string())
 }
@@ -184,6 +209,18 @@ op = \"material\"
         assert_eq!(read(&moved.unwrap(), "embers.particles").unwrap()[0].1.as_ref().unwrap().keys, [key(1.0, 0.1)]);
         // The last key gone, the track and its table are.
         assert_eq!(edit(&one, "embers.particles", "size", Vec::clear).unwrap(), EMBERS);
+    }
+
+    #[test]
+    fn a_function_is_chosen_keeping_the_file() {
+        assert_eq!(setting(EMBERS, "embers.particles", "update"), Ok(None));
+        let one = with_setting(EMBERS, "embers.particles", "update", "particles/swirl").unwrap();
+        assert_eq!(one, EMBERS.replace("material = \"material\"\n", "material = \"material\"\nupdate = \"particles/swirl\"\n"));
+        let noted = one.replace("swirl\"", "swirl\"  # round");
+        let two = with_setting(&noted, "embers.particles", "update", "engine:particles/over_life").unwrap();
+        assert_eq!(two, noted.replace("particles/swirl", "engine:particles/over_life"));
+        assert_eq!(setting(&two, "embers.particles", "update").unwrap().as_deref(), Some("engine:particles/over_life"));
+        assert!(with_setting(EMBERS, "embers.other", "update", "x").is_err());
     }
 
     #[test]

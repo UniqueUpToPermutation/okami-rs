@@ -480,7 +480,11 @@ function entityChange(copy, entity, change, context) {
       if (animated) return [...changes, key()];
       const written = entries(own?.text ?? "").find((e) => e.key === change.key)?.text;
       const value = formatValue(change.value, written ?? context.defaults[component]?.find((d) => d.field === change.key)?.value ?? "");
-      return value === null ? null : [...changes, setField(id, component, [change.key], value)];
+      if (value === null) return null;
+      // A sprite's texture and material take each other's place.
+      const other = component === sceneModel.SPRITE && sceneModel.SPRITE_LOOKS.includes(change.key) && sceneModel.SPRITE_LOOKS.find((key) => key !== change.key);
+      if (other && entries(own?.text ?? "").some((e) => e.key === other)) changes.push(setField(id, component, [other], null));
+      return [...changes, setField(id, component, [change.key], value)];
     }
     case "behaviours": {
       const set = setBehaviours(copy, id, change.runs);

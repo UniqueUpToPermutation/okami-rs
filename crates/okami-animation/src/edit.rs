@@ -47,8 +47,10 @@ pub enum TrackEditKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         interpolation: Option<Interpolation>,
     },
-    /// Its last one: the track goes.
-    DeleteKey { key: usize },
+    /// These keys, each to its time (one on another's takes its place).
+    MoveKeys { keys: Vec<(usize, f32)> },
+    /// The last ones: the track goes.
+    DeleteKeys { keys: Vec<usize> },
     DeleteTrack,
 }
 

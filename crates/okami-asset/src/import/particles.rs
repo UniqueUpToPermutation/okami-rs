@@ -96,6 +96,20 @@ impl ParticlesImporter {
     pub fn load_drawn_with(compiled: &[u8], material: Resource<Material>) -> Result<(ParticleSystem, ParticleSystemData), ContentError> {
         ParticlesFile::read(compiled)?.system(material)
     }
+
+    /// `compiled` with its particles coloured by a variable of its functions
+    /// ([`graph::see_particles`]), read from `functions`: a preview's.
+    pub fn seeing(
+        compiled: &[u8],
+        particles: &ParticlesOutput,
+        parameters: &[Parameter],
+        functions: &dyn graph::FunctionSource,
+        seen: &str,
+    ) -> Result<Vec<u8>, ContentError> {
+        let made = graph::see_particles(particles, parameters, functions, seen).map_err(ContentError::Invalid)?;
+        let file = ParticlesFile { source: made.wgsl, tracks: made.tracks, values: entries(made.values), ..ParticlesFile::read(compiled)? };
+        toml::to_string(&file).map(String::into_bytes).map_err(|err| ContentError::Invalid(err.to_string()))
+    }
 }
 
 impl ParticlesFile {
@@ -115,6 +129,10 @@ impl ParticlesFile {
         let data = system.data(file.source);
         Ok((system, data))
     }
+}
+
+fn entries(values: Vec<graph::ParticleValue>) -> Vec<ValueEntry> {
+    values.into_iter().map(|v| ValueEntry { default: toml_value(&v.default), name: v.name, field: v.field }).collect()
 }
 
 /// A `particles` output compiled and shared: its path. `parameters`: its
@@ -141,11 +159,7 @@ pub(crate) fn share_particles(
         lifetime: particles.lifetime,
         source: compiled.wgsl,
         tracks: compiled.tracks,
-        values: compiled
-            .values
-            .into_iter()
-            .map(|v| ValueEntry { default: toml_value(&v.default), name: v.name, field: v.field })
-            .collect(),
+        values: entries(compiled.values),
     };
     let text = toml::to_string(&file).map_err(|err| bad(err.to_string()))?;
     let path = format!("{PARTICLES}/{:016x}.toml", graph::fnv1a(text.as_bytes()));

@@ -197,7 +197,7 @@ View (scene editor) → helper, through the extension: `scene { text }`,
 `pointer { kind, x, y, button, shift }` (down,
 move, up, wheel with `delta`), `resize { width, height }`, `frame` (shown:
 the next), `home` (frame the scene again), `view { side, split, wireframe }`
-(from the top, the bottom or the side, four panes at once, meshes as
+(from the top, the front or the side, four panes at once, meshes as
 wireframes), `quit`.
 
 Helper → view: `ready { components }` (every registered component name),

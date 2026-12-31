@@ -7,13 +7,17 @@
 //! * [`Billboard::Upright`]: turns only around the world's vertical axis, so
 //!   it stays standing when seen from above (trees, posts, characters).
 //!
+//! A sprite names its material, or only a texture, shown by the engine's.
 //! The texture is the material's `texture0`; sprite shaders are written
 //! against [`PRELUDE`], whose `sprite_corner()` does the billboard maths.
 
 mod prep;
 mod renderer;
 
-use okami_asset::{Material, Resource};
+use okami_asset::{
+    Material, Resource,
+    import::{ContentError, LoadContext, check_path, engine},
+};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use okami_geometry::Aabb;
 
@@ -60,11 +64,13 @@ impl Billboard {
 /// [`Billboard::Fixed`], rotation). Its fields reach the shader as
 /// `SpriteIn` (see [`PRELUDE`]).
 ///
-/// In a scene file: `[entity.SpriteDraw]` with `material` (a path); the
+/// In a scene file: `[entity.SpriteDraw]` with a `texture` (a path: drawn in
+/// the engine's sprite material, [`textured`](Self::textured)) or, for a look
+/// of its own, a `material`, not both; neither is a plain square. The
 /// rest as [`new`](Self::new) sets them unless given (`billboard =
 /// "fixed" | "camera" | "upright"`).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
-#[serde(deny_unknown_fields, from = "SpriteFile")]
+#[serde(deny_unknown_fields, try_from = "SpriteFile", into = "SpriteFile")]
 pub struct SpriteDraw {
     /// Its shader must be of kind `sprite`.
     pub material: Resource<Material>,
@@ -84,10 +90,13 @@ pub struct SpriteDraw {
 }
 
 /// [`SpriteDraw`] as a scene file has it: unset fields as `new` sets them.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct SpriteFile {
-    material: Resource<Material>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texture: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<Resource<Material>>,
     size: Option<Vec2>,
     anchor: Option<Vec2>,
     spin: Option<f32>,
@@ -96,10 +105,26 @@ struct SpriteFile {
     billboard: Option<Billboard>,
 }
 
-impl From<SpriteFile> for SpriteDraw {
-    fn from(file: SpriteFile) -> Self {
-        let new = Self::new(file.material);
-        Self {
+impl TryFrom<SpriteFile> for SpriteDraw {
+    type Error = String;
+
+    /// A texture's material is loaded through the file's context, as any
+    /// path it names is.
+    fn try_from(file: SpriteFile) -> Result<Self, String> {
+        let load = |texture: Option<&str>| {
+            let cx = LoadContext::current().ok_or("a sprite's texture, read with no LoadContext entered")?;
+            match texture {
+                Some(texture) => Self::textured(texture, &cx),
+                None => cx.load(engine::SPRITE_MATERIAL).map(Self::new),
+            }
+            .map_err(|err| err.to_string())
+        };
+        let new = match (file.texture, file.material) {
+            (Some(_), Some(_)) => return Err("a sprite has a `texture` or a `material`, not both".into()),
+            (None, Some(material)) => Self::new(material),
+            (texture, None) => load(texture.as_deref())?,
+        };
+        Ok(Self {
             size: file.size.unwrap_or(new.size),
             anchor: file.anchor.unwrap_or(new.anchor),
             spin: file.spin.unwrap_or(new.spin),
@@ -107,6 +132,25 @@ impl From<SpriteFile> for SpriteDraw {
             color: file.color.unwrap_or(new.color),
             billboard: file.billboard.unwrap_or(new.billboard),
             material: new.material,
+        })
+    }
+}
+
+impl From<SpriteDraw> for SpriteFile {
+    /// The texture again, not the engine's material showing it.
+    fn from(sprite: SpriteDraw) -> Self {
+        let path = sprite.material.path();
+        let texture = engine::sprite_texture(path).map(str::to_owned);
+        let own = texture.is_none() && path != engine::SPRITE_MATERIAL;
+        Self {
+            texture,
+            material: own.then_some(sprite.material),
+            size: Some(sprite.size),
+            anchor: Some(sprite.anchor),
+            spin: Some(sprite.spin),
+            uv_rect: Some(sprite.uv_rect),
+            color: Some(sprite.color),
+            billboard: Some(sprite.billboard),
         }
     }
 }
@@ -123,6 +167,17 @@ impl SpriteDraw {
     /// (a sphere through its farthest corner).
     pub fn world_bounds(&self, world: Mat4) -> Aabb {
         quad_bounds(self.size, self.anchor, self.spin, self.billboard, world)
+    }
+
+    /// A sprite showing the texture at `texture` (a path, as a file names
+    /// one), loaded through `cx`: in the engine's
+    /// [sprite material](engine::SPRITE_MATERIAL), which tints it by the
+    /// sprite's colour and is see-through where the texture is.
+    pub fn textured(texture: &str, cx: &LoadContext) -> Result<Self, ContentError> {
+        // The whole path: the material is loaded elsewhere, where a `#part` says nothing.
+        let texture = if texture.starts_with('#') { LoadContext::resolve(texture)? } else { texture.to_owned() };
+        check_path(&texture)?;
+        cx.load(&engine::sprite_material(&texture)).map(Self::new)
     }
 
     pub fn new(material: Resource<Material>) -> Self {

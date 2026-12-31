@@ -165,7 +165,7 @@ fn a_function_reads_a_texture() {
         compile(&text, &files).unwrap().wgsl
     };
     let pixel = material("color = \"color3\"");
-    assert!(pixel.contains("(texture0, in.uv)") && !pixel.contains("_vertex("), "{pixel}");
+    assert!(pixel.contains("(texture0, sampler0, in.uv)") && !pixel.contains("_vertex("), "{pixel}");
     let both = material("color = \"color3\"\noffset = \"color3\"");
     let vertex = &both[both.find("fn vs_main").unwrap()..both.find("fn fs_main").unwrap()];
     assert!(vertex.contains("_vertex(texture0") && both.matches("_vertex(").count() == 4, "two, called once each: {both}");
@@ -285,4 +285,37 @@ fn the_engines_variables_are_seen() {
         let set = |v: &&okami_asset::graph::Variable| ["let ", "let mut "].iter().any(|l| code.source[..v.start].ends_with(l));
         assert_eq!(variables.iter().filter(set).count(), sets, "{path}: every `let`");
     }
+}
+
+/// Each texture goes with its own slot's sampler: through the file's own
+/// functions, whatever the layout, and to WGSL's `textureSample`.
+#[test]
+fn a_functions_textures_each_have_their_sampler() {
+    let mix = "// `pick(map, at)` in a comment is only words.
+fn mix2(a: texture_2d<f32>, // one
+        b: texture_2d<f32>, //= nothing to do with it
+        at: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(b));
+    return pick(b, max(at, 1.0 / size)) + pick( a /* the first */ , at) + textureSample(a, material_sampler, at).rgb;
+}
+fn pick(map: texture_2d<f32>, at: vec2<f32>,) -> vec3<f32> { return okami_sample(map, at).rgb; }
+fn last(at: vec2<f32>, map: texture_2d<f32>) -> vec3<f32> { return pick(map, at); }
+";
+    let mix = mix.replace(" //= nothing to do with it", "");
+    let files = [("functions/mix2.wgsl", mix.as_str())];
+    let text = "domain = \"mesh\"\n[parameters]\nx = { type = \"texture\" }\ny = { type = \"texture\", filter = \"nearest\" }\n[output]\ncolor = { op = \"functions/mix2\", a = \"y\", b = \"x\", at = \"uv\" }\n";
+    let made = compile(text, &files).unwrap();
+    let wgsl = &made.wgsl;
+    let slot = |name: &str| made.textures.iter().position(|t| t.parameter == name).unwrap();
+    let (x, y) = (slot("x"), slot("y"));
+    assert!(wgsl.contains(&format!("(texture{y}, sampler{y}, texture{x}, sampler{x}, in.uv)")), "{wgsl}");
+    for given in ["(b, okami_sampler_b, max(", "( a, okami_sampler_a /*", "textureSample(a, okami_sampler_a, at)", "textureDimensions(b)", "map: texture_2d<f32>, okami_sampler_map: sampler) ->"] {
+        assert!(wgsl.contains(given), "{given}: {wgsl}");
+    }
+    assert!(!wgsl.contains("material_sampler"), "{wgsl}");
+    assert_eq!((made.textures[x].filter, made.textures[y].filter), (okami_asset::TextureFilter::Linear, okami_asset::TextureFilter::Nearest));
+
+    let sampler_alone = "fn glow(map: texture_2d<f32>, at: vec2<f32>) -> f32 { return part(material_sampler, map, at); }\nfn part(s: sampler, m: texture_2d<f32>, at: vec2<f32>) -> f32 { return textureSample(m, s, at).r; }";
+    let err = parse(sampler_alone).unwrap_err();
+    assert!(format!("{err:?}").contains("right after a texture"), "{err:?}");
 }

@@ -88,6 +88,20 @@ pub struct EntityModel {
     /// until it stops.
     #[serde(default)]
     pub playing: bool,
+    /// The Timeline's playhead, when a track may animate it: animated
+    /// fields show their value there, not the file's.
+    #[serde(default)]
+    pub playhead: Option<PlayheadModel>,
+}
+
+/// Where the Timeline is, and the scene's tracks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayheadModel {
+    /// Seconds.
+    pub time: f32,
+    pub animation: String,
+    /// The scene's `[timeline]`, `[[animation]]` and `[[track]]` tables.
+    pub text: String,
 }
 
 /// One of the scene's behaviours: its name and its variables (each one's
@@ -177,6 +191,11 @@ pub struct Field {
     /// A field of brush sets: what there is to add (the extension adds it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brush_sets: Option<crate::brush_sets::SetOptions>,
+    /// Empty, but it can name an asset of this kind (a sprite's `texture`
+    /// while it has a `material`, and the other way round): a field to
+    /// choose one, which takes the other's place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 impl Field {
@@ -312,6 +331,8 @@ pub struct EntityView {
     /// The asset fields as last drawn (where a dragged file can drop), by
     /// [`zone`] key.
     zones: Vec<(Rect, String)>,
+    /// The scene's tracks, read ([`EntityModel::playhead`]).
+    tracks: Option<crate::timeline::Read>,
     /// Where a drag from outside is (highlights the field under it).
     drag_hover: Option<Pos2>,
 }
@@ -334,7 +355,32 @@ fn zone(component: &str, key: &str) -> String {
 
 impl EntityView {
     pub fn new(model: Option<EntityModel>) -> Self {
-        Self { model, ..Self::default() }
+        let mut view = Self::default();
+        view.set_model(model);
+        view
+    }
+
+    /// The playhead moved: the animated fields show their values there.
+    pub fn set_time(&mut self, time: f32) {
+        if let Some(playhead) = self.model.as_mut().and_then(|m| m.playhead.as_mut()) {
+            playhead.time = time;
+            self.sample();
+        }
+    }
+
+    /// Each animated field's value at the playhead, in place of the file's:
+    /// it's what's drawn, what an edit there changes and what its button keys.
+    fn sample(&mut self) {
+        let (Some(model), Some(tracks)) = (&mut self.model, &self.tracks) else { return };
+        let (Some(playhead), Some(name)) = (&model.playhead, &model.name) else { return };
+        for (path, value) in tracks.values_at(&playhead.animation, name, playhead.time) {
+            let Some((component, key)) = path.split_once('.') else { continue };
+            let fields = model.components.iter_mut().filter(|c| c.name == component).flat_map(|c| &mut c.fields);
+            for field in fields.filter(|f| f.key == key && f.animated) {
+                field.value = Some(json_of(&value));
+                field.default = false;
+            }
+        }
     }
 
     pub fn model(&self) -> Option<&EntityModel> {
@@ -348,7 +394,10 @@ impl EntityView {
         if !same {
             self.name = None;
         }
+        // (Tracks that don't read: the file's values.)
+        self.tracks = model.as_ref().and_then(|m| crate::timeline::read(&m.playhead.as_ref()?.text).ok());
         self.model = model;
+        self.sample();
     }
 
     /// Where asset fields can take a dropped file (rect → zone key).
@@ -367,16 +416,15 @@ impl EntityView {
     pub fn drop_asset(&mut self, zone_key: &str, path: &str, listing: &Listing) -> Result<(), String> {
         let Some((component, key)) = zone_key.split_once('\u{1f}') else { return Err("not an asset field".into()) };
         let scene = self.model.as_ref().map(|m| m.scene.clone()).unwrap_or_default();
-        let current = self
+        let field = self
             .model
             .as_ref()
             .and_then(|m| m.components.iter().find(|c| c.name == component))
-            .and_then(|c| c.fields.iter().find(|f| f.key == key))
-            .and_then(|f| f.value.as_ref())
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+            .and_then(|c| c.fields.iter().find(|f| f.key == key));
+        let current = field.and_then(|f| f.value.as_ref()).and_then(Value::as_str).unwrap_or_default();
+        let empty = field.and_then(|f| f.asset.clone()).filter(|_| current.is_empty());
         let kind = |value: &str| AssetRef::of(value, listing, &scene).map(|a| a.kind(listing)).unwrap_or_default();
-        let (want, got) = (kind(current), kind(path));
+        let (want, got) = (empty.unwrap_or_else(|| kind(current)), kind(path));
         if want != got {
             return Err(format!("{key} takes a {want}, and {path} is a {}", if got.is_empty() { "file" } else { &got }));
         }
@@ -584,7 +632,7 @@ impl EntityView {
                         // A value naming an asset (a file, or a generator's
                         // output) is a tile opening the picker, never text.
                         let asset = match (&field.value, assets.listing) {
-                            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, &scene).is_some() => {
+                            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, &scene).is_some() || field.asset.is_some() => {
                                 Some((value.clone(), listing))
                             }
                             _ => None,
@@ -593,7 +641,7 @@ impl EntityView {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if field.animatable() {
                                 let tip = if field.animated {
-                                    "Animated: key this value at the playhead (edits are keyed there too)"
+                                    "Animated: its value at the playhead. Click to key it there (edits are keyed there too)"
                                 } else {
                                     "Key this value at the playhead (a new animation track)"
                                 };
@@ -621,7 +669,9 @@ impl EntityView {
                             } else if field.default {
                                 ui.label(RichText::new(label).weak()).on_hover_ui(|ui| {
                                     ui.label(RichText::new(&field.key).monospace());
-                                    ui.label(if field.inherited {
+                                    ui.label(if field.asset.is_some() {
+                                        "Not set. Choosing one takes the other's place: a sprite has a texture or a material."
+                                    } else if field.inherited {
                                         "The effect's own value. Editing it gives this emitter its own."
                                     } else {
                                         "Not in the file: the default. Editing it writes it there."
@@ -671,6 +721,7 @@ impl EntityView {
                                 let shown = assets::asset_field(
                                     ui,
                                     &value,
+                                    field.asset.as_deref().filter(|_| value.is_empty()),
                                     &scene,
                                     listing,
                                     assets.previews,
@@ -749,6 +800,7 @@ impl EntityView {
                             warning: None,
                             layers: None,
                             brush_sets: None,
+                            asset: None,
                         };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -1004,6 +1056,16 @@ fn number(v: f64) -> Value {
     serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number)
 }
 
+/// A track's value as JSON, its numbers as short as they're written (0.1,
+/// not the 0.10000000149 an `f32` widens to).
+fn json_of(value: &okami_animation::Value) -> Value {
+    if let Some(on) = value.as_bool() {
+        return Value::Bool(on);
+    }
+    let short = |x: &f32| number(x.to_string().parse().unwrap_or(f64::from(*x)));
+    if value.is_number() { short(&value.as_slice()[0]) } else { Value::Array(value.as_slice().iter().map(short).collect()) }
+}
+
 /// `1.0`, `2e3`: a float in the file, though whole.
 fn written_as_float(text: &str) -> bool {
     text.contains(['.', 'e', 'E'])
@@ -1043,7 +1105,11 @@ fn color_button(ui: &mut Ui, values: &mut [f64]) -> bool {
         rgba[..3].copy_from_slice(&rgb);
         response
     };
-    if !response.changed() || rgba == before {
+    // An open picker turns the colour into its own terms and back each frame,
+    // and says it changed when only that rounded it: a colour animated under
+    // it would be keyed every frame. (A step of 1 in 255 is at least 3e-4.)
+    let picked = rgba.iter().zip(&before).any(|(a, b)| (a - b).abs() > 1e-4);
+    if !response.changed() || !picked {
         return false;
     }
     for (i, v) in values.iter_mut().enumerate().take(4) {
@@ -1116,6 +1182,14 @@ mod tests {
         let value = Value::String("meshes/ball.mesh.toml".into());
         let set = EntityChange::Set { component: "MeshDraw".into(), key: "mesh".into(), value };
         assert_eq!(view.take_changes(), Some((1, vec![set])));
+        // An empty one takes the kind it says it does.
+        let mut empty = model();
+        let field = &mut empty.components[1].fields[0];
+        (field.value, field.asset) = (Some(Value::String(String::new())), Some("texture".into()));
+        let mut view = EntityView::new(Some(empty));
+        assert!(view.drop_asset(&mesh, "meshes/ball.mesh.toml", &listing).unwrap_err().contains("takes a texture"));
+        view.drop_asset(&mesh, "textures/logo.png", &listing).unwrap();
+        assert!(view.take_changes().is_some());
     }
 
     /// A set value shows at once; a value dragged sends only its latest.
@@ -1130,6 +1204,81 @@ mod tests {
         assert_eq!(field.value, Some(number(3.0)));
         assert_eq!(view.take_changes(), Some((1, vec![set(3.0), EntityChange::Rename { name: "box".into() }])));
         assert_eq!(view.take_changes(), None);
+    }
+
+    /// The owner's report: a key set and its colour changed, Properties went
+    /// back to the file's red, and keying again wrote that.
+    #[test]
+    fn an_animated_field_shows_its_value_at_the_playhead() {
+        let mut model = model();
+        model.components[1].fields[1].animated = true;
+        model.playhead = Some(PlayheadModel {
+            time: 1.0,
+            animation: "idle".into(),
+            text: r#"
+                [[animation]]
+                name = "idle"
+                length = 2
+                loop = true
+                [[track]]
+                animation = "idle"
+                entity = "cube"
+                field = "MeshDraw.color"
+                keys = [{ time = 0, value = [0, 0, 1, 1] }, { time = 1, value = [0.1, 1, 0, 1], interpolation = "linear" }, { time = 2, value = [0.5, 0, 0, 1] }]
+            "#
+            .into(),
+        });
+        let color = |view: &EntityView| view.model().unwrap().components[1].fields[1].value.clone().unwrap();
+        let mut view = EntityView::new(Some(model.clone()));
+        assert_eq!(color(&view), serde_json::json!([0.1, 1.0, 0.0, 1.0]), "the key's, not the file's red");
+        view.set_time(1.5);
+        let between = color(&view);
+        assert!((between[0].as_f64().unwrap() - 0.3).abs() < 1e-4 && between[1] == 0.5, "{between}");
+        view.set_time(2.0);
+        assert_eq!(color(&view)[0], 0.5, "the key at a loop's end, though it plays the start there");
+        // Another animation, without a track of it: the file's.
+        model.playhead.as_mut().unwrap().animation = "roll".into();
+        view.set_model(Some(model));
+        assert_eq!(color(&view), serde_json::json!([1, 0, 0, 1]));
+    }
+
+    /// The owner's report: the Timeline played with the swatch's picker
+    /// open, a key was made every frame.
+    #[test]
+    fn an_open_picker_over_an_animated_colour_changes_nothing() {
+        for alpha in [true, false] {
+            let ctx = egui::Context::default();
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 600.0)));
+            let mut button = Rect::NOTHING;
+            let mut run = |events: Vec<egui::Event>, values: &mut [f64]| {
+                let mut changed = false;
+                let input = egui::RawInput { events, screen_rect, ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    button = Rect::from_min_size(ui.next_widget_position(), ui.spacing().interact_size);
+                    changed = color_button(ui, values);
+                })
+                .textures_delta
+                .clear();
+                (changed, button.center())
+            };
+            // (None of these goes through the picker's terms and back exactly.)
+            let at = |t: f64| [0.85 - 0.79 * t, 0.08 + 0.141 * t, 0.06 + 0.79 * t, 1.0][..if alpha { 4 } else { 3 }].to_vec();
+            let (_, pos) = run(Vec::new(), &mut at(0.0));
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            run(vec![egui::Event::PointerMoved(pos), press(pos, true)], &mut at(0.0));
+            run(vec![press(pos, false)], &mut at(0.0));
+            assert!(egui::Popup::is_any_open(&ctx), "the picker is open");
+            for frame in 0..100 {
+                let mut values = at(f64::from(frame) / 100.0);
+                assert!(!run(Vec::new(), &mut values).0, "frame {frame}, alpha {alpha}: {values:?}");
+            }
+            // Picked in it: a change.
+            let inside = pos + egui::vec2(60.0, 150.0);
+            let mut values = at(0.5);
+            run(vec![egui::Event::PointerMoved(inside)], &mut values);
+            let pressed = run(vec![press(inside, true)], &mut values).0;
+            assert!(pressed | run(Vec::new(), &mut values).0, "a click in the picker picks, alpha {alpha}");
+        }
     }
 
     #[test]

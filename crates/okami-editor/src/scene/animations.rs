@@ -273,9 +273,26 @@ pub fn track(parts: &mut Table, edit: &TrackEdit) -> Result<(), String> {
     let has = |keys: &[Value], key: usize| if key < keys.len() { Ok(()) } else { Err("the keys changed meanwhile".to_owned()) };
     match &edit.kind {
         TrackEditKind::DeleteTrack => {}
-        TrackEditKind::DeleteKey { key } => {
-            has(&keys, *key)?;
-            keys.remove(*key);
+        TrackEditKind::MoveKeys { keys: to } => {
+            // Taken out first, so that none lands on another before that has
+            // moved too; then last, to take the place of any there.
+            let mut moving = Vec::new();
+            for &(at, time) in to {
+                has(&keys, at)?;
+                let mut key = keys[at].clone();
+                if let Some(table) = key.as_table_mut() {
+                    table.insert("time".into(), check_time(time)?);
+                }
+                moving.push(key);
+            }
+            let mut at = 0..;
+            keys.retain(|_| at.next().is_some_and(|at| to.iter().all(|(k, _)| *k != at)));
+            keys.append(&mut moving);
+        }
+        TrackEditKind::DeleteKeys { keys: gone } => {
+            gone.iter().try_for_each(|&key| has(&keys, key))?;
+            let mut at = 0..;
+            keys.retain(|_| at.next().is_some_and(|at| !gone.contains(&at)));
         }
         TrackEditKind::SetKey { key: at, time, value, part, interpolation } => {
             has(&keys, *at)?;

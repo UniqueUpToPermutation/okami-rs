@@ -74,7 +74,7 @@ use super::{
     Comment, Domain, Functions, ParticlesOutput, Graph, GraphError, Input, MaterialGraph, Node, ParamDefault, Parameter, Per,
     Ref, TextureOverride, TextureSettings, Type, check_material, is_identifier,
 };
-use crate::{BlendMode, ShaderKind};
+use crate::{BlendMode, ShaderKind, TextureFilter};
 
 /// A generator file: generators and the parameters they read. See the
 /// [module docs](self).
@@ -188,7 +188,11 @@ impl OutputKind {
     /// a texture's.
     pub fn of_op(op: &str) -> Self {
         match (op, super::ops::builtin(op).and_then(|o| o.makes())) {
-            (MATERIAL, _) => Self::Material { domain: ShaderKind::Mesh, blend: BlendMode::default(), double_sided: false },
+            (MATERIAL, _) => Self::Material {
+                domain: ShaderKind::Mesh,
+                blend: BlendMode::default(),
+                double_sided: false,
+            },
             (PARTICLES, _) => Self::Particles,
             (_, Some(Type::Mesh)) => Self::Mesh,
             // (A tileset alone is refused, saying what it needs.)
@@ -1107,6 +1111,7 @@ impl GeneratorFile {
                         range: None,
                         per: Per::Material,
                         smooth: false,
+                        filter: TextureFilter::default(),
                     });
                 }
             }

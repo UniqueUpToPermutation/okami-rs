@@ -16,6 +16,7 @@
 //!                                                     selected node, if it's one)
 //!                    entity { model?, source }       (a scene editor's selected entity;
 //!                                                     `source` names that editor)
+//!                    playhead { time, source }       (its Timeline's playhead moved)
 //!                    assets { listing }              (its content folder: root, dirs, files;
 //!                                                     for asset fields and their pickers)
 //!                    machine { item? }               (the State Machines view's selected state
@@ -95,6 +96,12 @@ pub enum PropertiesMessage {
         #[serde(default)]
         model: Option<EntityModel>,
         /// The scene editor it's from (the extension's name for it).
+        #[serde(default)]
+        source: String,
+    },
+    /// The playhead moved in the scene editor whose entity is shown.
+    Playhead {
+        time: f32,
         #[serde(default)]
         source: String,
     },
@@ -270,6 +277,13 @@ impl PropertiesApp {
                 Shown::Entity(view, shown) if *shown == source => view.set_model(model),
                 _ => self.shown = Shown::Entity(Box::new(EntityView::new(model)), source),
             },
+            Ok(PropertiesMessage::Playhead { time, source }) => {
+                if let Shown::Entity(view, shown) = &mut self.shown
+                    && *shown == source
+                {
+                    view.set_time(time);
+                }
+            }
             Ok(PropertiesMessage::Settings { title, file, sections, text, source, note }) => {
                 match &mut self.shown {
                     Shown::Settings(view, shown) if *shown == source => view.set(title, sections, text, note),

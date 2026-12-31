@@ -94,6 +94,8 @@ pub(crate) struct Props {
     /// What a mesh output is drawn with: static, skinned.
     pub clay: Material,
     pub clay_skinned: Material,
+    /// What an effect's particles are drawn with while a variable is seen.
+    pub value: Material,
 }
 
 impl Props {
@@ -106,6 +108,7 @@ impl Props {
             ball: assets.mesh("ball", material_ball()),
             clay: compile("clay.material")?,
             clay_skinned: compile("clay.skinned")?,
+            value: compile("value.material")?,
         })
     }
 }

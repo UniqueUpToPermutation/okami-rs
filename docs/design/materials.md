@@ -353,6 +353,10 @@ offset = "up"            # vertex: added to the object-space position
   tick's to the next's; `smooth = false` makes one change at once (a
   picture's number, a time), as a `bool` always does. It isn't part of the
   shader's key: the material says it (`at_once`), the shader is shared.
+  A texture's `filter` is how it looks magnified: `"linear"`, smooth, or
+  `"nearest"`, sharp pixels, for pixel art. Not in the key either: the renderer
+  has one sampler for each, shared by every material, and a texture's slot
+  is bound with the one it asks for.
 - **Constants** (`metallic = 0.0`, `x = 0.0`) are code (M9), as a
   function's are (π, the 0.04 in Fresnel): written into the shader as
   literals. A value meant to differ between materials sharing a shader
@@ -516,9 +520,11 @@ fn wrapped(
   `okami_light_direction`, `okami_light_attenuation`), `okami_ambient`,
   `okami_env_brdf` and `okami_shadow`. Not bindings.
 - **A texture is an input** (`map: texture_2d<f32>`, given a texture
-  parameter), read with `okami_sample(map, uv)`; `triplanar` is one. Never
+  parameter), read with `okami_sample(map, uv)`, by that parameter's `filter`
+  (the compiler passes its sampler along); `triplanar` is one. Never
   put inside a `branch`; per vertex the top mip is read, by a copy of the
-  function. WGSL's own `textureSample` is per pixel only.
+  function. WGSL's own `textureSample(map, material_sampler, uv)` is per pixel
+  only (`material_sampler`, right after a texture: that texture's).
 - **Called as any function**, by the same path, from materials and graph
   functions. Both files at one path is an error. It can't call a graph.
 - **Checked by naga**, the parser wgpu itself uses, when the content is
@@ -722,7 +728,7 @@ models and `triplanar` in WGSL (§2.4; `content/functions/`), the rest in Rust (
 - **Primitives:**
   - `fresnel_schlick`;
   - `normal_from_map` (tangent space, M12);
-  - `rim`, `triplanar`, `remap`, `rotate_uv`;
+  - `rim`, `triplanar`, `sample_inside`, `remap`, `rotate_uv`;
   - `noise` (value and gradient);
   - `srgb_to_linear` and back.
 

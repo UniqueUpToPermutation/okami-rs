@@ -42,6 +42,7 @@ use std::collections::BTreeMap;
 use okami_animation::{Interpolation, Key, MAIN, Track, Value};
 
 use super::{
+    NOT_REACHED, Variable,
     Constant, ENGINE, FunctionSource, FunctionText, GraphError, InputDefault, ParamDefault, Parameter, Type, compile::fnv1a,
     wgsl_function::{self, ParticleInput},
 };
@@ -191,13 +192,90 @@ pub struct ParticleValue {
 /// A compiled effect: see [`compile_particles`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledParticles {
-    /// The functions, [`HELPERS`], `struct OkamiValues`, `okami_start` and
-    /// `okami_update`.
+    /// The functions, [`HELPERS`], `struct OkamiValues`, `okami_start`,
+    /// `okami_update` and `okami_shown`.
     pub wgsl: String,
     pub values: Vec<ParticleValue>,
     /// What `okami_tracks` holds: per piece of each track, its start, then
     /// its four terms.
     pub tracks: Vec<[f32; 4]>,
+}
+
+/// What the values of a variable being seen go from (black) and to (white):
+/// an emitter's settings, while one is ([`see_particles`]).
+pub const SEEN_RANGE: [&str; 2] = ["okami_low", "okami_high"];
+/// A side of a particle while a variable is seen: all alike.
+const SEEN_SIZE: f32 = 0.07;
+
+/// A particles' function, to be read ([`particle_function`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParticleCode {
+    /// The file's text.
+    pub code: Option<String>,
+    /// What it takes after the particle, by name, and their types as WGSL names them.
+    pub inputs: Vec<(String, String)>,
+    /// The places in it whose values can be seen ([`see_particles`]).
+    pub variables: Vec<Variable>,
+    pub error: Option<String>,
+}
+
+/// The function at `path`, as far as it reads.
+pub fn particle_function(path: &str, source: &dyn FunctionSource) -> ParticleCode {
+    let code = read(path, source).map(|text| text.replace("\r\n", "\n")).ok();
+    let function = match function(path, source) {
+        Ok(function) => function,
+        Err(error) => return ParticleCode { code, error: Some(error), ..Default::default() },
+    };
+    let inputs = function.inputs.iter().map(|input| match input {
+        ParticleInput::Value(input) => (input.name.clone(), input.ty.to_string()),
+        ParticleInput::Track { name, ty, .. } => {
+            (name.clone(), wgsl_function::TRACK_TYPES.iter().find(|(_, t)| t == ty).map_or("TrackF32", |(name, _)| name).to_owned())
+        }
+    });
+    // A whole particle or a track isn't a value: asked of naga once for
+    // each name.
+    let mut seen: BTreeMap<String, bool> = BTreeMap::new();
+    let mut variables = function.code.variables();
+    variables.retain(|v| {
+        let name = v.id.split('#').next().unwrap_or(&v.id).to_owned();
+        *seen.entry(name).or_insert_with(|| function.code.recording(&v.id, "", &wgsl_function::takes_particle).is_ok())
+    });
+    ParticleCode { code: Some(function.code.source.clone()), inputs: inputs.collect(), variables, error: None }
+}
+
+/// As [`compile_particles`], but every particle a dot of one size, coloured
+/// by what a variable is for it: `seen` is `start/` or `update/`, the
+/// variable's [`id`](Variable::id), then perhaps which time it's reached in
+/// a frame, from 0 (`update/embers_update:push#0@1`). A number is grey, a
+/// vector red, green and blue, black to white over [`SEEN_RANGE`]
+/// (0 to 1); [`NOT_REACHED`] where the code doesn't get there. They go the
+/// way they went.
+pub fn see_particles(
+    particles: &ParticlesOutput,
+    parameters: &[Parameter],
+    source: &dyn FunctionSource,
+    seen: &str,
+) -> Result<CompiledParticles, String> {
+    let (role, variable) = seen.split_once('/').ok_or_else(|| format!("`{seen}` names no function"))?;
+    let (id, time) = match variable.split_once('@') {
+        Some((id, time)) => (id, time.parse().map_err(|_| format!("`{time}` isn't a count"))?),
+        None => (variable, 0),
+    };
+    let path = match role {
+        "start" => &particles.start,
+        "update" => &particles.update,
+        _ => return Err(format!("`{role}` isn't one of an effect's functions")),
+    };
+    compile(particles, parameters, source, Some(&Seen { start: role == "start", path, id, time })).map_err(|e| list(&e))
+}
+
+/// The variable seen.
+struct Seen<'a> {
+    /// In `start` (else `update`), the function at `path`.
+    start: bool,
+    path: &'a str,
+    id: &'a str,
+    time: u32,
 }
 
 /// Inputs the engine gives, all f32.
@@ -209,6 +287,15 @@ pub fn compile_particles(
     particles: &ParticlesOutput,
     parameters: &[Parameter],
     source: &dyn FunctionSource,
+) -> Result<CompiledParticles, Vec<GraphError>> {
+    compile(particles, parameters, source, None)
+}
+
+fn compile(
+    particles: &ParticlesOutput,
+    parameters: &[Parameter],
+    source: &dyn FunctionSource,
+    seen: Option<&Seen>,
 ) -> Result<CompiledParticles, Vec<GraphError>> {
     let mut errors = Vec::new();
     let mut texts: Vec<String> = Vec::new();
@@ -225,8 +312,16 @@ pub fn compile_particles(
                 continue;
             }
         };
-        if !texts.contains(&function.text) {
-            texts.push(function.text.clone());
+        let recorded = seen.filter(|seen| seen.path == path.as_str());
+        let text = match recorded {
+            None => function.text.clone(),
+            Some(seen) => match function.code.recording(seen.id, "", &wgsl_function::takes_particle) {
+                Ok(text) => text,
+                Err(message) => return Err(vec![GraphError::file(message)]),
+            },
+        };
+        if !texts.contains(&text) {
+            texts.push(text);
         }
         let mut arguments = vec!["p".to_owned()];
         for input in function.inputs {
@@ -297,7 +392,7 @@ pub fn compile_particles(
                 }
             }
         }
-        calls.push((role, function.name, arguments));
+        calls.push((role, function.name, arguments, recorded.map(|seen| seen.time)));
     }
     for parameter in parameters.iter().filter(|p| GIVEN.contains(&p.name.as_str())) {
         errors.push(GraphError::file(format!("parameter `{}`: the engine gives particles that: another name", parameter.name)));
@@ -319,6 +414,12 @@ pub fn compile_particles(
     }
     if !errors.is_empty() {
         return Err(errors);
+    }
+
+    if seen.is_some() {
+        for (name, value) in SEEN_RANGE.iter().zip([0.0, 1.0]) {
+            inputs.insert((*name).to_owned(), (Type::F32, Constant::F32(value), String::new()));
+        }
     }
 
     // Each track's pieces, one after the other: where, and how many.
@@ -356,7 +457,7 @@ pub fn compile_particles(
         wgsl.push_str("    _none: vec4<f32>,\n"); // a struct isn't empty
     }
     wgsl.push_str("};\n");
-    for (role, function, arguments) in calls {
+    for (role, function, arguments, recorded) in calls {
         let arguments: Vec<String> = arguments
             .into_iter()
             .map(|name| match values.iter().find(|v| v.name == name) {
@@ -365,14 +466,39 @@ pub fn compile_particles(
                 None => places.get(&name).cloned().unwrap_or(name),
             })
             .collect();
+        let begins = recorded.map_or(String::new(), |time| {
+            format!("    okami_view_value = vec3<f32>(0.0);\n    okami_view_left = {time};\n")
+        });
         wgsl.push_str(&format!(
-            "fn okami_{role}(p: Particle, dt: f32, time: f32, v: OkamiValues) -> Particle {{\n    return {function}({});\n}}\n",
+            "fn okami_{role}(p: Particle, dt: f32, time: f32, v: OkamiValues) -> Particle {{\n{begins}    return {function}({});\n}}\n",
             arguments.join(", ")
         ));
     }
+    wgsl.push_str(&shown(seen, &values));
     // As the renderer will compile it: in a compute stage.
     wgsl_function::check_whole(&format!("{wgsl}{STAGE}")).map_err(|message| vec![GraphError::file(message)])?;
     Ok(CompiledParticles { wgsl, values, tracks: pieces })
+}
+
+/// `okami_shown`: a particle just moved, as it's drawn. `born`: as it was
+/// given to `start`.
+fn shown(seen: Option<&Seen>, values: &[ParticleValue]) -> String {
+    const HEAD: &str = "fn okami_shown(p: Particle, born: Particle, time: f32, v: OkamiValues) -> Particle {\n";
+    let Some(seen) = seen else { return format!("{HEAD}    return p;\n}}\n") };
+    // `start` was long ago: once more, as it was then.
+    let again = if seen.start { "    _ = okami_start(born, 0.0, time - p.age, v);\n" } else { "" };
+    let field = |name: &str| values.iter().find(|v| v.name == name).map_or("", |v| v.field.as_str());
+    let ([low, high], [r, g, b]) = (SEEN_RANGE.map(field), NOT_REACHED);
+    format!(
+        "{HEAD}{again}    let span = v.{high} - v.{low};
+    let value = (okami_view_value - v.{low}) / select(span, 1e-6, abs(span) < 1e-6);
+    var q = p;
+    q.color = vec4<f32>(select(vec3<f32>({r:?}, {g:?}, {b:?}), clamp(value, vec3<f32>(0.0), vec3<f32>(1.0)), okami_view_left < 0), 1.0);
+    q.size = {SEEN_SIZE:?};
+    return q;
+}}
+"
+    )
 }
 
 /// Stands for the renderer's entry point, for checking.
@@ -381,7 +507,8 @@ const STAGE: &str = "
 @group(0) @binding(1) var<uniform> okami_values: OkamiValues;
 @compute @workgroup_size(1)
 fn okami_check() {
-    okami_checked = okami_update(okami_start(okami_checked, 0.0, 0.0, okami_values), 0.0, 0.0, okami_values);
+    let moved = okami_update(okami_start(okami_checked, 0.0, 0.0, okami_values), 0.0, 0.0, okami_values);
+    okami_checked = okami_shown(moved, okami_checked, 0.0, okami_values);
 }
 ";
 
@@ -430,7 +557,7 @@ mod tests {
     }
 
     fn parameter(name: &str, value: Constant) -> Parameter {
-        Parameter { name: name.into(), ty: value.ty(), default: ParamDefault::Value(value), range: None, per: Default::default(), smooth: true }
+        Parameter { name: name.into(), ty: value.ty(), default: ParamDefault::Value(value), range: None, per: Default::default(), smooth: true, filter: Default::default() }
     }
 
     #[test]
@@ -491,6 +618,35 @@ mod tests {
         says("size = []", "no keys");
         says("size = [{ time = 0, value = 1 }]\nspin = [{ time = 0, value = 1 }]", "nothing reads it");
         says("size = [{ time = 0, value = 1 }]\nradius = [{ time = 0, value = 1 }]", "`radius: TrackF32`");
+    }
+
+    /// Every place offered can be seen, in both functions, and nothing else changes: the same settings and tracks.
+    #[test]
+    fn a_variable_is_seen() {
+        let output = ParticlesOutput { update: "engine:particles/over_life".into(), ..Default::default() };
+        let source = functions(&[]);
+        let made = compile_particles(&output, &[], &source).unwrap();
+        assert!(made.wgsl.contains("return p;") && !made.wgsl.contains("okami_view"));
+        for (role, path) in [("start", &output.start), ("update", &output.update)] {
+            let read = particle_function(path, &source);
+            let code = read.code.unwrap();
+            assert!(!read.variables.is_empty() && read.error.is_none());
+            for v in &read.variables {
+                let seen = see_particles(&output, &[], &source, &format!("{role}/{}", v.id)).unwrap_or_else(|e| panic!("{}: {e}", v.id));
+                assert_eq!((seen.values.len(), &seen.tracks), (made.values.len() + 2, &made.tracks));
+            }
+            let named: Vec<&str> = read.variables.iter().map(|v| &code[v.start..v.end]).collect();
+            // Not the particle itself, nor a track: its fields are.
+            assert!(named.contains(&"position") && named.contains(&"seed") == (role == "start"), "{named:?}");
+            assert!(!named.contains(&"q") && !named.contains(&"size") || role == "update", "{named:?}");
+        }
+        let read = particle_function(&output.update, &source);
+        assert!(!read.variables.iter().any(|v| v.id.starts_with("over_life:size#") || v.id.starts_with("over_life:q#")));
+        assert!(read.inputs.contains(&("size".into(), "TrackF32".into())));
+        for (seen, what) in [("update/over_life:gone#0", "any more"), ("dot", "no function"), ("draw/x:y#0", "isn't one of")] {
+            assert!(see_particles(&output, &[], &source, seen).unwrap_err().contains(what));
+        }
+        assert!(particle_function("fx/no", &source).error.is_some());
     }
 
     /// The engine's, with nothing said.

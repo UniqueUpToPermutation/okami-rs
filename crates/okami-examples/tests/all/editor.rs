@@ -122,6 +122,29 @@ fn project() -> PathBuf {
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
     let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nop = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
     std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
+    // Green, its right half see-through.
+    let half = image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([0, 255, 0, if x < 8 { 255 } else { 0 }]));
+    half.save(to.join("content/textures/half.png")).unwrap();
+    // It again, twice in one material, one of them with sharp pixels: the
+    // colour is one's (the other's, read where it's solid, only tints it).
+    let twice = |color: &str| {
+        format!(
+            "[generators.twice.parameters]\npixels = {{ type = \"texture\", default = \"textures/half.png\", filter = \"nearest\" }}\n\
+             smooth = {{ type = \"texture\", default = \"textures/half.png\" }}\n\
+             [generators.twice.outputs.material]\nop = \"material\"\ndomain = \"sprite\"\nblend = \"alpha\"\ncolor = {color}\n"
+        )
+    };
+    let sample = |op: &str, texture: &str, uv: &str| format!("{{ op = \"{op}\", texture = \"{texture}\", uv = {uv} }}");
+    for (name, op, shown, other) in [
+        ("sharp", "sample", "pixels", "smooth"),
+        ("smooth", "sample", "smooth", "pixels"),
+        // Through a function, which is given the sampler too.
+        ("sharp_inside", "engine:functions/sample_inside", "pixels", "smooth"),
+        ("smooth_inside", "engine:functions/sample_inside", "smooth", "pixels"),
+    ] {
+        let color = format!("{{ op = \"mul\", a = {}, b = {} }}", sample(op, shown, "\"uv\""), sample("sample", other, "[0.25, 0.5]"));
+        std::fs::write(to.join(format!("content/{name}.material.toml")), twice(&color)).unwrap();
+    }
     to
 }
 
@@ -492,6 +515,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
+    sprites_show_a_texture(&mut session);
     components_are_put_on_their_entities(&mut session);
     visualizers_in_play(&mut session);
     voxels_in_the_editor_and_play(&mut session);
@@ -553,7 +577,7 @@ fn views_and_panes(session: &mut Session) {
     // One side at a time: orthographic, on the scene; the free view as it was after.
     for (name, side, forward) in [
         ("top", ViewSide::Top, okami_visual::glam::Vec3::NEG_Y),
-        ("bottom", ViewSide::Bottom, okami_visual::glam::Vec3::Y),
+        ("front", ViewSide::Front, okami_visual::glam::Vec3::NEG_Z),
         ("side", ViewSide::Side, okami_visual::glam::Vec3::NEG_X),
     ] {
         look(session, side, false, false);
@@ -1544,6 +1568,74 @@ fn components_are_put_on_their_entities(session: &mut Session) {
     let after = all(session);
     assert_eq!(after, before);
     assert!(session.world().get::<SpriteDraw>(after[2]).is_none());
+}
+
+/// A sprite naming only a texture is drawn in the engine's sprite material:
+/// tinted, see-through (to a click too) where the texture is; one naming
+/// nothing, a plain square.
+fn sprites_show_a_texture(session: &mut Session) {
+    let scene = |look: &str| {
+        format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 0, 4]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"behind\"\n[entity.Transform]\ntranslation = [0, 0, -1]\n[entity.SpriteDraw]\ncolor = [1, 0, 0, 1]\nsize = [3, 3]\n\n\
+             [[entity]]\nname = \"front\"\n[entity.Transform]\n[entity.SpriteDraw]\nsize = [2, 2]\n{look}\n"
+        )
+    };
+    let (left, right) = (Vec2::new(WIDTH as f32 / 2.0 - 12.0, HEIGHT as f32 / 2.0), Vec2::new(WIDTH as f32 / 2.0 + 12.0, HEIGHT as f32 / 2.0));
+    let last_image = std::cell::RefCell::new(session.render().unwrap());
+    let mut shows = |look: &str, expected: fn([u8; 3], [u8; 3]) -> bool| {
+        assert_eq!(session.scene(&scene(look)), Ok(3));
+        session.select(None);
+        session.home();
+        let mut last = Default::default();
+        let drawn = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            let image = session.render().expect("a frame");
+            last = (pixel(&image, left), pixel(&image, right));
+            if let Ok(path) = std::env::var("OKAMI_SAVE_SPRITE") {
+                image::save_buffer(path, &image.pixels, image.width, image.height, image::ColorType::Rgba8).unwrap();
+            }
+            // From its middle on all red: no line of its other side at its edge.
+            let clear = (102..135).all(|x| is(pixel(&image, Vec2::new(x as f32, right.y)), [true, false, false]));
+            *last_image.borrow_mut() = image;
+            expected(last.0, last.1) && (clear || !look.starts_with("texture"))
+        });
+        assert!(drawn, "{look}: {last:?}");
+        [left, right].map(|at| {
+            // (What the last one selected has a gizmo in the way.)
+            session.select(None);
+            session.pointer(pointer(PointerKind::Down, at));
+            session.pointer(pointer(PointerKind::Up, at));
+            let answered = (0..100).any(|_| {
+                session.render().unwrap();
+                !session.picks.is_empty()
+            });
+            assert!(answered, "{look}: no answer to a click at {at}");
+            std::mem::take(&mut session.picks)[0]
+        })
+    };
+    fn is([r, g, b]: [u8; 3], want: [bool; 3]) -> bool {
+        [r, g, b].iter().zip(want).all(|(&c, on)| if on { c > 180 } else { c < 60 })
+    }
+    let picked = shows("texture = \"textures/half.png\"", |l, r| is(l, [false, true, false]) && is(r, [true, false, false]));
+    assert_eq!(picked, [Some(2), Some(1)], "through its clear half, the one behind");
+    // A material may ask for sharp pixels of one texture: no mix where the two
+    // halves meet, and still one in its other texture.
+    let row = |image: &Image| -> Vec<[u8; 3]> { (75..125).map(|x| pixel(image, Vec2::new(x as f32, HEIGHT as f32 / 2.0))).collect() };
+    let mixed = |row: &[[u8; 3]]| row.iter().filter(|p| !is(**p, [false, true, false]) && !is(**p, [true, false, false])).count();
+    for (look, sharp) in [
+        ("material = \"sharp.material.toml\"", true),
+        ("material = \"smooth.material.toml\"", false),
+        ("material = \"sharp_inside.material.toml\"", true),
+        ("material = \"smooth_inside.material.toml\"", false),
+        ("texture = \"textures/half.png\"", false),
+    ] {
+        shows(look, |l, r| is(l, [false, true, false]) && is(r, [true, false, false]));
+        let mixed = mixed(&row(&last_image.borrow()));
+        assert_eq!(mixed == 0, sharp, "{look}: {mixed} mixed pixels");
+    }
+    let picked = shows("color = [0, 0, 1, 1]", |l, r| is(l, [false, false, true]) && is(r, [false, false, true]));
+    assert_eq!(picked, [Some(2), Some(2)]);
 }
 
 /// An entity with an `EditorIcon` (here behind the cube) is drawn as it, in

@@ -1,0 +1,20 @@
+# The engine's sprite material (`engine:materials/sprite.material.toml`): what
+# a `SpriteDraw` with a `texture` and no material of its own is drawn in, its
+# `image` that texture. With no texture either, a plain square of its colour.
+
+[generators.sprite]
+
+[generators.sprite.parameters]
+image = { type = "texture" }
+
+[generators.sprite.nodes]
+texel = { op = "mul", a = { op = "engine:functions/sample_inside", texture = "image" }, b = "vertex_color" }
+
+[generators.sprite.comments]
+what = { text = "The engine's sprite material: a texture, tinted by the sprite's colour and as see-through as it is." }
+
+[generators.sprite.outputs.material]
+op = "material"
+domain = "sprite"
+blend = "alpha"
+color = "texel"

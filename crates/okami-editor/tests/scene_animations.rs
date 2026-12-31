@@ -158,9 +158,15 @@ fn the_timeline_edits_keys_and_tracks() {
     assert_eq!(keys(&onto, 1), table("keys = [{ time = 1, value = 1 }]"));
     let smooth = edit(&scene, 0, set(1, None, Some(v(&[1.0, 1.0, 1.0])), Some(Interpolation::Bezier))).unwrap();
     assert_eq!(keys(&smooth, 0)["keys"][1], table("time = 2\nvalue = [1, 1, 1]"));
+    // Several at once: neither replaces the other on its way.
+    let along = edit(&scene, 1, T::MoveKeys { keys: vec![(0, 1.0), (1, 2.0)] }).unwrap();
+    assert_eq!(keys(&along, 1), table("keys = [{ time = 1, value = 1 }, { time = 2, value = 3 }]"));
+    assert!(edit(&scene, 1, T::MoveKeys { keys: vec![(0, 1.0), (7, 2.0)] }).is_err());
+    assert!(edit(&scene, 1, T::DeleteKeys { keys: vec![7] }).is_err());
+    assert_eq!(all(&edit(&scene, 0, T::DeleteKeys { keys: vec![0, 1] }).unwrap(), "track", "entity"), ["lamp"]);
     // The last key takes the track; the last track, the list.
-    let fewer = edit(&scene, 0, T::DeleteKey { key: 0 }).unwrap();
-    let none = edit(&fewer, 0, T::DeleteKey { key: 0 }).unwrap();
+    let fewer = edit(&scene, 0, T::DeleteKeys { keys: vec![0] }).unwrap();
+    let none = edit(&fewer, 0, T::DeleteKeys { keys: vec![0] }).unwrap();
     assert_eq!(all(&none, "track", "entity"), ["lamp"]);
     let lamp = TrackEdit { kind: T::DeleteTrack, track: 0, entity: "lamp".into(), field: "Light.intensity".into() };
     assert!(!done(&none, Change::Track(lamp.clone())).unwrap().parts.contains_key("track"));

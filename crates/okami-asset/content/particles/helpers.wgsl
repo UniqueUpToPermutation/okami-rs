@@ -12,7 +12,7 @@ struct Particle {
     seed: u32,            // its own, for `okami_random`
 };
 
-// A track: numbers animated by keys, made in the Timeline. A `start` or
+// A track: numbers animated by keys, made in the effect's inspector. A `start` or
 // `update` takes one as an input (`size: TrackF32`), its keys the effect's.
 struct TrackF32 { first: u32, count: u32 };
 struct TrackVec2 { first: u32, count: u32 };

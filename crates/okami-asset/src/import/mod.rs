@@ -21,6 +21,7 @@ pub mod shader;
 pub mod skeleton;
 pub mod sound;
 pub mod texture;
+mod unsaved;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -43,6 +44,7 @@ pub use shader::{ShaderImporter, ShaderParams};
 pub use skeleton::{SkeletonImporter, SkeletonParams};
 pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
+pub use unsaved::{Unsaved, UnsavedFolder};
 
 /// Anything that can go wrong compiling or loading content.
 #[derive(Debug, thiserror::Error)]
@@ -305,9 +307,8 @@ pub fn load_file<I: Importer>(
         })?;
         return I::load(&bytes, cx);
     }
-    let file = root.join(path);
-    let source = std::fs::read(&file).map_err(ContentError::io(&file))?;
-    let compile = CompileContext::new(root);
+    let source = cx.unsaved().read(root, path)?;
+    let compile = CompileContext::new(root).with_unsaved(cx.unsaved().clone());
     // Generators are compiled as such, whatever is loaded from them.
     let compiled = if reads_generators(path, part, I::KIND) && I::KIND != GeneratorImporter::KIND {
         GeneratorImporter::compile_in(&source, &GeneratorParams::default(), &compile)?

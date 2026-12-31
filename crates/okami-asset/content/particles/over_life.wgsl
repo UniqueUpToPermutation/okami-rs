@@ -1,5 +1,5 @@
 // As the engine's `update`, but size and colour are tracks, keyed over each
-// particle's life in the Timeline.
+// particle's life in the effect's inspector.
 // `engine:particles/over_life`.
 fn over_life(
     p: Particle,

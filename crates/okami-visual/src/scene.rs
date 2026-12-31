@@ -524,6 +524,14 @@ mod tests {
             let mesh = "mesh = \"a.mesh\"\nmaterial = \"a.material\"";
             assert_eq!(with("MeshDraw", mesh).try_into::<MeshDraw>().unwrap(), bare(mesh).try_into::<MeshDraw>().unwrap());
             let sprite = "material = \"a.material\"";
+            // One with a texture is written with it again, not with the material showing it.
+            for sprite in ["texture = \"a.png\"", ""] {
+                let read = bare(sprite).try_into::<SpriteDraw>().unwrap();
+                assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), read);
+                let written = toml::Value::try_from(&read).unwrap();
+                assert_eq!((written.get("texture").and_then(|t| t.as_str()), written.get("material")), ((!sprite.is_empty()).then_some("a.png"), None));
+                assert_eq!(written.try_into::<SpriteDraw>().unwrap(), read);
+            }
             assert_eq!(with("SpriteDraw", sprite).try_into::<SpriteDraw>().unwrap(), bare(sprite).try_into::<SpriteDraw>().unwrap());
             let embers = "particles = \"embers.particles.toml\"\nvalues = { lift = 2, tint = [1.0, 0.5, 0.0] }";
             let emitter = bare(embers).try_into::<ParticleEmitter>().unwrap();

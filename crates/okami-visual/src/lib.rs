@@ -112,7 +112,7 @@ pub use camera::{
     looked_through_entity,
 };
 pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
-pub use okami_asset::{BlendMode, Transform};
+pub use okami_asset::{BlendMode, TextureFilter, Transform};
 pub use editor_icon::{EditorIcon, Icon};
 pub use error::RenderError;
 pub use debug::{DEBUG_DRAW, DebugDraw, DebugLayer, DebugText, SceneDraw, ScreenLayer, TextPlace};

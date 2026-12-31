@@ -49,6 +49,12 @@ material = "assets.gen.toml#ground.material"
 size = [500.0, 300.0]
 
 [[entity]]
+name = "badge"
+[entity.SpriteDraw]
+texture = "icons/badge.png"
+size = [2.0, 1.0]
+
+[[entity]]
 name = "title"
 [entity.TextDraw]
 font = "fonts/noto.ttf"
@@ -90,6 +96,8 @@ fn draws_read_from_a_scene_file() {
         (land.heightmap.path(), land.size, land.height, land.detail),
         ("hills.heightmap.png", Vec2::new(500.0, 300.0), 100.0, 1.0)
     );
+    let badge = data.get::<SpriteDraw>(id("badge")).unwrap();
+    assert_eq!((badge.material.path(), badge.size), ("engine:sprite/icons/badge.png", Vec2::new(2.0, 1.0)));
     let title = data.get::<TextDraw>(id("title")).unwrap();
     assert_eq!((title.size, title.align, title.color), (1.6, TextAlign::Center, Vec4::ONE));
     assert_eq!(data.get::<TextString>(id("title")), Some(&TextString::new("okami")));
@@ -98,4 +106,9 @@ fn draws_read_from_a_scene_file() {
     let compiled = PrefabImporter::compile(typo.as_bytes(), &PrefabParams::default()).unwrap();
     let err = PrefabImporter::load(&compiled, &cx).unwrap_err().to_string();
     assert!(err.contains("colour"), "{err}");
+
+    let both = "[[entity]]\n[entity.SpriteDraw]\ntexture = \"a.png\"\nmaterial = \"a.gen.toml#b.material\"\n";
+    let compiled = PrefabImporter::compile(both.as_bytes(), &PrefabParams::default()).unwrap();
+    let err = PrefabImporter::load(&compiled, &cx).unwrap_err().to_string();
+    assert!(err.contains("not both"), "{err}");
 }

@@ -91,7 +91,7 @@ pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, 
 pub(crate) use bake::srgb_to_linear;
 pub(crate) use compile::fnv1a;
 pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
-pub use particles::{CompiledParticles, ENGINE_PARTICLE_FUNCTIONS, ParticleTrack, ParticleValue, ParticlesOutput, compile_particles, particle_tracks};
+pub use particles::{CompiledParticles, ENGINE_PARTICLE_FUNCTIONS, ParticleCode, ParticleTrack, SEEN_RANGE, particle_function, see_particles, ParticleValue, ParticlesOutput, compile_particles, particle_tracks};
 pub use types::{Constant, Type};
 pub use variable::{NOT_REACHED, Variable};
 pub use view::{VARIABLE, inline_call, is_variable, view_node, view_variable};

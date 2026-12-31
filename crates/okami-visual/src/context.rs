@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use okami_asset::ShaderKind;
+use okami_asset::{ShaderKind, TextureFilter};
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 
@@ -50,7 +50,7 @@ pub struct Inner {
     pub(crate) depth_format: wgpu::TextureFormat,
     /// `@group(0)`: the frame's globals.
     pub(crate) globals_layout: wgpu::BindGroupLayout,
-    /// `@group(1)`: a material's uniform buffer, sampler and textures.
+    /// `@group(1)`: a material's uniform buffer, textures and their samplers.
     pub(crate) material_layout: wgpu::BindGroupLayout,
     /// A storage buffer segment of `struct Instance` blocks.
     pub(crate) instance_params_layout: wgpu::BindGroupLayout,
@@ -69,7 +69,10 @@ pub struct Inner {
     pub(crate) particles_layout: wgpu::BindGroupLayout,
     /// And its effect's tracks (`okami_tracks`).
     pub(crate) particle_tracks_layout: wgpu::BindGroupLayout,
+    /// The materials' samplers, which all of them share: smooth, sharp
+    /// ([`sampler`](Self::sampler)).
     pub(crate) material_sampler: wgpu::Sampler,
+    pub(crate) sharp_sampler: wgpu::Sampler,
     pub(crate) font_sampler: wgpu::Sampler,
     /// A comparison sampler for the shadow map.
     pub(crate) shadow_sampler: wgpu::Sampler,
@@ -118,6 +121,14 @@ pub(crate) struct GlobalsUniform {
 }
 
 impl RenderContext {
+    /// The shared sampler for a material's texture with `filter`.
+    pub(crate) fn sampler(&self, filter: TextureFilter) -> &wgpu::Sampler {
+        match filter {
+            TextureFilter::Linear => &self.material_sampler,
+            TextureFilter::Nearest => &self.sharp_sampler,
+        }
+    }
+
     /// Everything shared, for drawing into targets of `output_format`.
     pub fn new(gpu: Gpu, output_format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
@@ -199,6 +210,9 @@ impl RenderContext {
                 texture(3, both),
                 texture(4, both),
                 texture(5, both),
+                sampler(6, both),
+                sampler(7, both),
+                sampler(8, both),
             ],
         );
         // Differs per shader: sized by its `struct Instance`.
@@ -259,14 +273,18 @@ impl RenderContext {
         let particle_tracks_layout =
             layout("particle tracks layout", &[compute(0, wgpu::BufferBindingType::Storage { read_only: true })]);
 
-        let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("material sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let material_sampler = |label, magnified| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some(label),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: magnified,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            })
+        };
+        let sharp_sampler = material_sampler("material sampler (nearest)", wgpu::FilterMode::Nearest);
+        let material_sampler = material_sampler("material sampler", wgpu::FilterMode::Linear);
         let font_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("font sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -369,6 +387,7 @@ impl RenderContext {
             particles_layout,
             particle_tracks_layout,
             material_sampler,
+            sharp_sampler,
             font_sampler,
             shadow_sampler,
             no_shadow_map,

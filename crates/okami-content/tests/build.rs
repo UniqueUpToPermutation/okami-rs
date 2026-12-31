@@ -419,6 +419,32 @@ fn generators_build_materials_and_meshes_and_load_what_they_name() {
     assert!(ball.get().unwrap_or_else(|| panic!("{:?}", ball.error())).indices > 36);
 }
 
+/// An effect's inspection has its functions, and those it could have instead.
+#[test]
+fn an_effect_is_inspected_with_the_functions_there_are() {
+    let (content, out) = project("effect-functions");
+    let update = "fn drift(p: Particle, dt: f32, push: f32) -> Particle {\n    var q = p;\n    q.position.y += push * dt;\n    return q;\n}\n";
+    write(&content.join("fx/drift.wgsl"), update);
+    write(&content.join("fx/dot.wgsl"), "fn dot_of(at: vec2<f32>) -> f32 { return at.x; }\n");
+    let effect = "[generators.fizz.outputs.particles]\nop = \"particles\"\nmaterial = \"a.material.toml\"\nupdate = \"fx/drift\"\n\
+                  [generators.fizz.parameters]\npush = { type = \"f32\", default = 1.0 }\n";
+    write(&content.join("fizz.particles.toml"), effect);
+    let inspect = || okami_content::inspect_generator(&content, &out, "fizz.particles.toml");
+    let found = inspect();
+    let used = found.effect.expect("an effect");
+    assert_eq!((used.start.as_str(), used.update.as_str()), ("engine:particles/start", "fx/drift"));
+    let paths: Vec<_> = found.functions.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["engine:particles/start", "engine:particles/update", "engine:particles/over_life", "fx/drift"], "not the dot");
+    let drift = &found.functions[3];
+    assert_eq!(drift.code.as_deref(), Some(update));
+    assert!(drift.variables.iter().any(|v| &update[v.start..v.end] == "push"));
+    assert_eq!(okami_protocol::material::SEEN_RANGE, okami_asset::graph::SEEN_RANGE);
+    // Its own, broken: there still, saying why.
+    write(&content.join("fx/drift.wgsl"), "nonsense");
+    let found = inspect();
+    assert!(found.functions.iter().any(|f| f.path == "fx/drift" && f.error.is_some() && f.code.is_some()));
+}
+
 #[test]
 fn scenes_build_and_load_the_scenes_they_nest() {
     use okami_ecs::{Name, PrefabInstance, Prefab};

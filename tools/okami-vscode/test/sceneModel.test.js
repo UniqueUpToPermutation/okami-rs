@@ -112,6 +112,7 @@ test("what tracks animate is marked, in their animation", () => {
   assert.deepEqual(animated("main"), [["tint", true]]);
   assert.deepEqual(animated("fly"), [["translation", false]]);
   assert.equal(animated(undefined).length, 2);
+  assert.ok(model.isAnimated(model.entityModel(copy, 0, "fly")) && !model.isAnimated(model.entityModel(copy, 0, "walk")));
 });
 
 test("the scene's behaviours and their variables; those an entity runs, in either form", () => {
@@ -158,6 +159,17 @@ test("fields of collision layers are given the project's; those a tool writes ar
   const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
   assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
   assert.deepEqual(model.withColors(lamp, {}), lamp);
+});
+
+test("a sprite shows both its texture and its material, the one it hasn't got empty", () => {
+  const looks = (text) => {
+    const [sprite, light] = model.withSpriteLooks(model.entityModel(scene([["it", null, { SpriteDraw: text, Light: "" }]]), 0)).components;
+    assert.deepEqual(light.fields, []);
+    return sprite.fields.map((f) => [f.key, f.value, f.asset]);
+  };
+  assert.deepEqual(looks('size = [1, 2]\nmaterial = "a.material.toml"'), [["texture", "", "texture"], ["material", "a.material.toml", undefined], ["size", [1, 2], undefined]]);
+  assert.deepEqual(looks('texture = "a.png"'), [["texture", "a.png", undefined], ["material", "", "material"]]);
+  assert.deepEqual(looks("").map(([key]) => key), ["texture", "material"]);
 });
 
 test("an entity has the same icon in Properties as in the scene tree", () => {

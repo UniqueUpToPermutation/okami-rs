@@ -245,6 +245,8 @@ struct Tab {
     failed: Option<Vec<(PathBuf, Option<SystemTime>)>>,
     /// Commands that came before it was built, for once it is.
     held: Vec<Command>,
+    /// The unsaved files it was told of before it was built.
+    unsaved: BTreeMap<String, String>,
 }
 
 /// Every open inspector's [`Preview`]: its stand-in scene, the values and
@@ -371,7 +373,7 @@ impl Previews {
                 let texture = Arc::new(OffscreenTarget::new(&self.viewport.gpu, SIZE, SIZE, format));
                 io.send(self.targets, TargetMail::Add { name: target_name(&tab), texture: texture.clone(), on_demand: true });
                 let start = Instant::now();
-                self.tabs.insert(tab, Tab { path, start, texture, side: SIZE, preview: None, failed: None, held: Vec::new() });
+                self.tabs.insert(tab, Tab { path, start, texture, side: SIZE, preview: None, failed: None, held: Vec::new(), unsaved: BTreeMap::new() });
             }
             Command::Close => self.close(io, &tab, gone),
             command => {
@@ -388,6 +390,12 @@ impl Previews {
                             let file = open.path.split('#').next().unwrap_or_default();
                             open.path = format!("{file}#{output}");
                             open.failed = None;
+                        }
+                        // (Perhaps what mends it.)
+                        if let Command::Unsaved { files } = command {
+                            open.failed = None;
+                            open.unsaved = files;
+                            return;
                         }
                         open.held.push(command);
                     }
@@ -412,7 +420,7 @@ impl Previews {
         // Its files before it loads them: a change while it loads is seen.
         let files = watch(&self.content, &tab.path);
         self.say(io, name, Event::Working);
-        match Preview::new_beside(mail, &self.content, &tab.path, target_name(name)) {
+        match Preview::new_beside(mail, &self.content, &tab.path, target_name(name), tab.unsaved.clone()) {
             Ok(mut preview) => {
                 self.say(io, name, preview.loaded());
                 for command in tab.held.drain(..) {

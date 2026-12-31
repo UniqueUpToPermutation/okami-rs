@@ -217,7 +217,12 @@ every one at that time.
   interpolation.
   Keys are dragged in time (snapped to frames; Shift: the other way),
   deleted (Delete), added at the playhead (*+ Key*) or by double-clicking
-  a row. The names column's edge drags. A track that doesn't check shows
+  a row. A box dragged over the lanes selects keys on any track (Ctrl/Cmd
+  adds; Ctrl/Cmd-click takes one in or out); several selected are dragged
+  and deleted together. A number's key is dragged up and down too, its value: a
+  drag goes the way it began, in time or value (Alt: both), the numbers selected
+  all by as much, one step to undo. The lane's scale is what it was until it's let go;
+  past its edge the value goes on, but not out of a field's marked range. The names column's edge drags. A track that doesn't check shows
   why on its row. A scene newly shown opens on the editor's animation if
   the file has it, else its first.
 - **Curves and gradients** (T12). The marks are the component registry's
@@ -239,7 +244,7 @@ every one at that time.
   it).
 - **The view only reads** (the text with `toml`, sampled with
   okami-animation). **The scene editor's helper makes the edits** it asks for by kind
-  (`track_edit`, `key`, `animation_edit`, `fps`; okami-editor `scene::animations`), as one
+  (`track_edits`, `key`, `animation_edit`, `fps`; okami-editor `scene::animations`), as one
   edit of the document (VS Code's undo and save). Each edit names its
   track's entity and field, so one made against an older scene is refused.
   Every scene edit is made there, so keying from Properties and the gizmo
@@ -259,22 +264,23 @@ every one at that time.
   track plays them, else the entity's own).
 - Renaming an entity renames it in its tracks; deleting an entity or
   removing a component deletes their tracks.
-- Properties shows the file's (base) values, not the values at the
-  playhead, for now.
+- Properties shows an animated field's value **at the playhead**, sampled by
+  the view with okami-animation (on a key: that key's, also at a loop's end);
+  the rest are the file's. It showed the file's for all at first: the value
+  went back to it after every edit, and the key button then keyed that.
 
-**A particle effect's tracks** (owner, 2026-12-31) are shown here too, over a particle's life, while the effect is the inspector in
-front: [particles](particles.md), *Tracks*.
+**A particle effect's tracks** are edited by the same view, inside the effect's inspector, over a particle's life:
+[particles](particles.md), *Tracks*.
 
 ## 6. Not yet
 
-Dragging a key up and down its curve; a curve view with handle editing; tracks on nested prefabs' entities; beats
+A curve view with handle editing; tracks on nested prefabs' entities; beats
 as a clock; events/markers; blending several tracks on one field;
 animating other types (integers, assets) with `constant` keys.
 
 ## 7. Open
 
-- Whether `Properties` should show values at the playhead (Blender does,
-  tinted).
+Nothing at the moment.
 
 ## 8. Build order
 

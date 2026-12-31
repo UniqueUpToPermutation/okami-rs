@@ -533,17 +533,21 @@ fn material_backend(
         contents: &default_bytes,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
+    let sampler = |i: usize| wgpu::BindingResource::Sampler(ctx.sampler(data.filters.get(i).copied().unwrap_or_default()));
     let view = |i: usize| wgpu::BindingResource::TextureView(&views[i]);
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material"),
         layout: &ctx.material_layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&ctx.material_sampler) },
+            wgpu::BindGroupEntry { binding: 1, resource: sampler(0) },
             wgpu::BindGroupEntry { binding: 2, resource: view(0) },
             wgpu::BindGroupEntry { binding: 3, resource: view(1) },
             wgpu::BindGroupEntry { binding: 4, resource: view(2) },
             wgpu::BindGroupEntry { binding: 5, resource: view(3) },
+            wgpu::BindGroupEntry { binding: 6, resource: sampler(1) },
+            wgpu::BindGroupEntry { binding: 7, resource: sampler(2) },
+            wgpu::BindGroupEntry { binding: 8, resource: sampler(3) },
         ],
     });
     Ok(MaterialBackend {

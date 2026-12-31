@@ -26,6 +26,20 @@ pub enum BlendMode {
     Additive,
 }
 
+/// How a texture looks in a material, drawn larger than it is: a texture
+/// parameter's `filter`, `"linear"` or `"nearest"`. The renderer has one
+/// sampler for each, which every material shares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextureFilter {
+    /// Smooth: between two texels, a mix of them.
+    #[default]
+    Linear,
+    /// Each texel a square of its own colour: pixel art. (Drawn smaller than
+    /// they are, still smooth: skipping texels would shimmer.)
+    Nearest,
+}
+
 /// A value for a field of the shader's `struct Material`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParamValue {
@@ -79,6 +93,8 @@ pub struct Material {
     pub blend: BlendMode,
     /// Draw back faces too (no culling).
     pub double_sided: bool,
+    /// By slot, as `textures`; a slot not in it is `Linear`.
+    pub filters: Vec<TextureFilter>,
     /// Values for `struct Material` fields when a frame doesn't set them,
     /// by name (a field's, or a parameter's). Checked against the shader by
     /// the renderer.
@@ -98,13 +114,14 @@ pub struct Material {
 }
 
 impl Material {
-    /// Opaque, single-sided, no textures, no defaults.
+    /// Opaque, single-sided, smooth, no textures, no defaults.
     pub fn new(shader: Resource<Shader>) -> Self {
         Self {
             shader,
             textures: Vec::new(),
             blend: BlendMode::Opaque,
             double_sided: false,
+            filters: Vec::new(),
             defaults: Vec::new(),
             instance_defaults: Vec::new(),
             parameters: Vec::new(),
@@ -139,6 +156,12 @@ impl Material {
 
     pub fn with_double_sided(mut self, yes: bool) -> Self {
         self.double_sided = yes;
+        self
+    }
+
+    /// How the textures look magnified, by slot.
+    pub fn with_filters(mut self, filters: Vec<TextureFilter>) -> Self {
+        self.filters = filters;
         self
     }
 
@@ -184,6 +207,7 @@ impl Material {
             textures: self.textures.iter().map(|t| t.as_ref().map(Resource::key)).collect(),
             blend: self.blend,
             double_sided: self.double_sided,
+            filters: self.filters.clone(),
             defaults: self.defaults.clone(),
             instance_defaults: self.instance_defaults.clone(),
             parameters: self.parameters.clone(),
@@ -209,6 +233,7 @@ pub struct MaterialData {
     pub textures: Vec<Option<AssetKey>>,
     pub blend: BlendMode,
     pub double_sided: bool,
+    pub filters: Vec<TextureFilter>,
     pub defaults: Vec<(String, ParamValue)>,
     pub instance_defaults: Vec<(String, ParamValue)>,
     pub parameters: Vec<(String, String)>,

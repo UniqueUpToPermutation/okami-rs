@@ -662,7 +662,7 @@ setSnap(snap);
 
 // ---- how the scene is shown -------------------------------------------------------------
 
-const SIDES = ["free", "top", "bottom", "side"];
+const SIDES = ["free", "top", "front", "side"];
 /**
  * How the viewport shows the scene (the helper's `view` command): seen from
  * `side`, or all of them at once in four panes (`split`); its meshes as

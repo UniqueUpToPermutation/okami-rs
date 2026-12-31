@@ -137,10 +137,12 @@ fn embers_update(p: Particle, dt: f32, size: TrackF32, tint: TrackVec3, //= [1.0
   shader finds the piece and works it out, so a particle has the value the Timeline draws, jumps included. They're a storage buffer of
   the `ParticleBackend`'s (group 1, `okami_tracks`), apart from the WGSL, so moving a key doesn't change the shader's text.
 
-**In the Timeline** (okami-webview `timeline.rs`, *effect*; `tools/okami-vscode/effectTracks.js`): open an effect in the inspector and the
-Timeline shows its tracks, 0% to 100% of a life; the inspector's Timeline button brings it forward. *+ Track* lists the ones its functions
-take and don't have keys yet. A scene editor coming in front gives the Timeline back to its scene. Edits are the inspector's: its
-Ctrl+Z, and Ctrl+S saves them, when the preview shows them (the particles in the air going on).
+**In the inspector** (okami-webview `timeline.rs`, `show_effect`): an effect's tracks are under its parameters, 0% to 100% of a life,
+with no playhead (owner, 2026-12-30: it "has no effect"; every particle is at a time of its own).
+A track called `size` can't be set below 0 there (`least_of`): the step draws a smaller one as 0.
+*+ Track* lists the ones its functions take and don't have keys yet. Edits are the inspector's: its Ctrl+Z, and Ctrl+S saves them. The
+preview shows them at once, unsaved (`PreviewCommand::Unsaved`, its WGSL too; the particles in the air going on). They were in the bottom panel's Timeline at first, which had to be given
+back to a scene each time; the owner wanted them "underneath the parameters" (2026-12-30).
 
 The `particle_tracks` example: a column where height is age, and particles along a keyed way.
 
@@ -165,7 +167,14 @@ editor's `apply edits` says so (not for ▶, where the scene's own time is back)
 
 - **The inspector's preview**: the effect rising from a checkered floor in a dim room, its functions' settings and its material's
   parameters in Bindings; read again as the file, its WGSL or its material is saved, the particles in the air going on. A node of
-  its material is shown on a sprite. An emitter that must move to show anything (a comet's trail) is a small glow.
+  its material is shown on a sprite. An effect's preview is bigger than others' until it's resized. An emitter that must move to show anything (a comet's trail) is a small glow.
+- **Two tabs** (owner, 2026-12-30; okami-webview `effect.rs`): *Parameters*, with the tracks under them, and *Particle function*: what
+  runs every frame (`update`) and at the start (`start`), each picked from the particles' functions there are (the engine's, and every
+  WGSL file of the content folder that is one), and its code. What's wrong with the effect is said above either.
+- **A variable clicked in the code is seen for every particle**: each a dot of one size, coloured by its own value, black to white over
+  a range set beside it (0 to 1 at first); a vector as red, green and blue; magenta where the code didn't get to it. `graph::see_particles`
+  records the value (as a material's variables are: `WgslFunction::recording`) and gives it to `okami_shown`, which the step calls for
+  what's drawn only: the particles go the way they went. In `start`, it's run again as it was at their birth.
 - **Its thumbnail moves**: a loop of two seconds (a burst: its whole life), an animated PNG (okami-preview.md, Thumbnails).
 
 ## What it doesn't do

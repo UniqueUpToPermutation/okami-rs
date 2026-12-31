@@ -16,13 +16,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{ContentError, check_path};
+use super::{ContentError, Unsaved, check_path};
 
 /// Handed to [`Importer::compile_in`](super::Importer::compile_in).
 pub struct CompileContext {
     /// The content folder; `None` when compiling outside a build
     /// ([`import`](super::import)): then reading fails.
     content: Option<PathBuf>,
+    /// Texts read in place of its files (a preview's; a build has none).
+    unsaved: Unsaved,
     reads: RefCell<Vec<(String, Vec<u8>)>>,
     shared: RefCell<Vec<(String, Vec<u8>)>>,
 }
@@ -41,13 +43,19 @@ pub struct CompileExtras {
 impl CompileContext {
     /// For a compile in a build of the content folder `content`.
     pub fn new(content: impl Into<PathBuf>) -> Self {
-        Self { content: Some(content.into()), reads: RefCell::default(), shared: RefCell::default() }
+        Self { content: Some(content.into()), unsaved: Unsaved::default(), reads: RefCell::default(), shared: RefCell::default() }
+    }
+
+    /// Reading `unsaved`'s texts in place of the files that have one.
+    pub fn with_unsaved(mut self, unsaved: Unsaved) -> Self {
+        self.unsaved = unsaved;
+        self
     }
 
     /// For a compile outside a build: other files can't be read, and
     /// shared outputs go nowhere.
     pub fn detached() -> Self {
-        Self { content: None, reads: RefCell::default(), shared: RefCell::default() }
+        Self { content: None, unsaved: Unsaved::default(), reads: RefCell::default(), shared: RefCell::default() }
     }
 
     /// The content folder's file at `path` (`functions/lambert.function.toml`),
@@ -57,8 +65,7 @@ impl CompileContext {
         let Some(content) = &self.content else {
             return Err(ContentError::Invalid(format!("can't read {path}: not compiling in a content build")));
         };
-        let file = path.split('/').fold(content.to_path_buf(), |dir, part| dir.join(part));
-        let bytes = std::fs::read(&file).map_err(ContentError::io(&file))?;
+        let bytes = self.unsaved.read(content, path)?;
         self.reads.borrow_mut().push((path.to_owned(), bytes.clone()));
         Ok(bytes)
     }

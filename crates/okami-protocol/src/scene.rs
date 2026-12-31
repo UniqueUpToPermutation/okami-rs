@@ -251,7 +251,7 @@ pub enum SceneCommand {
     /// panning or zooming the view turns it off. Off to start.
     Through { on: bool },
     /// How the viewport shows the scene: seen from `side`; or `split` into
-    /// four panes, free, top, bottom and side, `side` the one shown once it
+    /// four panes, free, top, front and side, `side` the one shown once it
     /// isn't any more; its meshes as wireframes. Nothing said: free, one
     /// view, solid, as it starts. A play is seen in one free view.
     View {
@@ -378,8 +378,8 @@ pub enum ViewSide {
     Free,
     /// Straight down, orthographic: X to the right, Z towards the bottom.
     Top,
-    /// Straight up: X to the right, Z towards the top.
-    Bottom,
+    /// From +Z, looking along −Z: X to the right, Y up.
+    Front,
     /// From +X, looking along −X: Z to the left, Y up.
     Side,
 }

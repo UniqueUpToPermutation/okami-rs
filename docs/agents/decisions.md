@@ -5068,6 +5068,55 @@ with the field put in, through serde.
 - **A `set` of a field that can't be is an error when the scene loads**, not
   skipped in silence; a value that doesn't fit is said once.
 
+## 2026-12-30: Render blocks are named for their sub-renderer
+
+The owner found the render workstream's graph hard to read: six blocks called
+`color pass`, five called `id pass`.
+
+- **A sub-block's label starts with its kind** (`mesh color pass`, `sprite prep`),
+  though its path says it too: the graph draws leaves without their composites.
+- **The graph shows labels only**, no type name or order number (owner). The type
+  is in the selected block's details; the order can be read from the columns.
+
+## 2026-12-30: Properties shows animated values at the playhead
+
+It showed the file's, an open question of [timeline.md](../design/timeline.md)
+§7. The owner set a key, changed its colour, and saw it go back to the prefab's red;
+the key button then wrote that red into the key. What's shown is now what's
+drawn, what an edit changes and what the button keys. The view samples (it has
+okami-animation), so a playing Timeline costs a small message a frame. The selected key is yellow (owner).
+
+## 2026-12-30: A sprite can name just a texture
+
+The owner asked for it: showing a picture took a material file that only sampled it.
+
+- **The texture becomes a material while loading** (`engine:sprite/<texture>`,
+  the engine's sprite material with it filled in), as glTF's materials are made.
+  `SpriteDraw` keeps one `material`, so batching, picking, blending between steps
+  and the games' code are as they were.
+- **Alpha blended**, right for soft and hard edges alike. A cut-out that writes
+  depth is still a material's to ask for.
+- **Neither is a plain square**, so *Add component* gives something to see; both is
+  an error, as neither could win without surprising someone.
+
+## 2026-12-30: Sharp pixels are a texture parameter's setting
+
+The platformer's runner, moved to a plain `texture`, looked blurry: its edges were
+blended where its material had cut them out. Offered a filter on the texture file, the
+owner put it in the material; then, not the material's one for all its textures but
+each texture's own, from a shared pool of samplers.
+
+- **`filter = "nearest"` on a texture parameter**: how a picture is shown, not what it is, so
+  one atlas can be sharp in one material and smooth in another, and one material can
+  have a pixel-art picture beside a smooth mask.
+- **Two samplers in all**, made once in `RenderContext`; each of a material's four slots
+  binds one (`sampler0`..`sampler3`). The shader and pipelines are the same for either.
+- **A function in WGSL is still written without samplers** (`okami_sample(map, uv)`): the
+  compiler gives each texture parameter one beside it, through the file's own functions.
+- **Only magnified.** Drawn smaller, nearest would skip texels, which shimmers as
+  things move.
+- **A sprite's plain `texture` stays smooth and blended.** Pixel art names a material.
+
 ## 2026-12-31: The game's brushes under one block; the graph view shows the tree
 
 The owner: every brush type a game registers had a block of its own beside the
@@ -5210,3 +5259,63 @@ in a split screen.
   a fragment stage of the renderer's. Lines need a device feature browsers
   don't have; the editor's helper is native.
 - **A play is in one view**: it's what the game would show.
+
+## 2026-12-30: The games' logic is behaviours, not blocks
+
+The owner: "get rid of a bunch of custom blocks in the demo and reimplement them as
+behaviours if possible". Eleven of okami-demos' blocks became behaviours in Rust, each on the
+entity it's about, its state its own fields instead of a component beside it.
+
+- **What `cx` gained for it**: `add_velocity`, `teleport`, `paint`, `draw`, `raycast`, `children`,
+  `is_controlled_here`. Body commands are an output of `RunBehaviours`, so the solver
+  runs after it and moves a body in the step it's told.
+- **`tick` comes last in wave 0**, after the step's input and signals (it was heard before them): a
+  character moving every step would else act on a key one step late.
+- **Blocks stay** where one looks at many entities to decide (`right of way`, `player paint`,
+  `navigation`), makes entities, or runs in the editor (`tiles`, the brushes).
+
+## 2026-12-30: A particle effect's inspector has its tracks and its functions
+
+- **Owner:** "actually show the timeline underneath the parameters"; a bigger preview; only two tabs, the parameters and the particle
+  function, which picks the function "through an asset browser" and shows its code; "if you click on a variable in the source code, it
+  should preview the value of that variable for every particle". ([particles](../design/particles.md), *Seen in VS Code*.)
+- **The Timeline moved, not copied**: the bottom panel no longer follows an effect, so it stays its scene's, and an effect's tracks have
+  one place. The change is made where the text is, so there are no echoes to tell apart.
+- **Every particles' function comes with the inspection**, with its code: one picked is read at once, before the file is saved.
+- **A value seen changes only what's drawn** (`okami_shown`), not the particles, so they're where the effect has them.
+- **A range set by hand** rather than found: the values are on the GPU, and one read back would move as they do.
+
+## 2026-12-30: Number keys are dragged up and down in the Timeline
+
+- **Owner:** asked why keys of scalar values couldn't be moved vertically. No reason: it wasn't built. ([timeline](../design/timeline.md) §5.)
+- **A drag goes one way**, the one it began: moving a key in time shouldn't nudge its value. Alt for both (Shift is snapping, Ctrl/Cmd selecting).
+- **The scale holds while dragging**: fitted to the keys as they moved, it would slide the key away from the pointer.
+- **Rounded to about a pixel's worth**, so files get `2.35`, not `2.3461538`.
+
+## 2026-12-30: No playhead over a particle effect's tracks
+
+- **Owner:** "the playhead has no effect, so perhaps add an option to hide it and all of the related controls". `TimelineApp::playhead`, off
+  for an effect: no line, ruler scrubbing, start, time, *+ Key* or arrow keys. Keys are made by a double-click on a row.
+- **A double-click may take 0.5 s** (egui: 0.3), as the systems have it, in every one of the extension's views; the Timeline's hint tells of it.
+
+## 2026-12-30: A particle effect's preview shows it unsaved; its size stops at 0
+
+- **Owner:** a size keyed to "a ridiculous value" and "nothing in the preview": it wasn't saved, and the preview read the file.
+  Now the panel sends the document's text (`PreviewCommand::Text`), as Bindings' values already showed at once.
+- **Only `*.particles.toml`**: an effect builds in milliseconds; a texture's bake on each key typed wouldn't. WGSL files are read as saved.
+- **Owner:** "I shouldn't be able to set size to be negative": a track named `size` stops at 0, dragged or typed.
+
+## 2026-12-31: Every preview shows what isn't saved yet
+
+- **Owner:** "I shouldn't need to save my changes in order to see them in the preview window. That is ridiculous." Not only an effect's
+  file now: any generator file, and the WGSL, function and other generator files it reads (`PreviewCommand::Unsaved`, instead of `Text`).
+- **All the unsaved files are sent, and the preview knows which it read**: the extension can't tell what a graph reads, and a texture
+  shouldn't bake again for an edit elsewhere.
+- **At most every 100 ms, not once typing stops**: a drag is seen as it goes. A texture slow to bake shows the newest text once it's done.
+- The graph, its blocks and its shader in the inspector are still the saved file's: `okami-content-builder --inspect` reads the disk.
+
+## 2026-12-31: A front view instead of the bottom one; the wireframe button's icon
+
+- **Owner:** "replace bottom view with front view", and the wireframe icon is "not clear enough". The front is +Z, as a CSG box's
+  face called `front` is: X to the right, Y up. What's dropped there lands level with the middle of the view, as from the side.
+- **The icon** was a globe, which reads as "web": now a ball of triangles.

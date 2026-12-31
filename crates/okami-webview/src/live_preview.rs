@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use egui::{RichText, TextureHandle, Ui, emath::GuiRounding as _};
-use okami_protocol::material::InspectedParameter;
+use okami_protocol::material::{InspectedParameter, SEEN_RANGE};
 use serde::{Deserialize, Serialize};
 
 /// What the extension says about the preview process.
@@ -120,6 +120,8 @@ pub enum Showing {
 const TURN: f32 = 0.01;
 /// The window's side until it's resized, and at least (points).
 const SIDE: f32 = 280.0;
+/// A particle effect's.
+const EFFECT_SIDE: f32 = 480.0;
 const MIN_SIDE: f32 = 120.0;
 /// Between the window and the edges of what it's pinned in (points).
 const MARGIN: f32 = 12.0;
@@ -148,8 +150,12 @@ pub struct LivePreview {
     status: Status,
     /// Whether the window is shown (its button in the inspector's header).
     open: bool,
-    /// The window's side (points), as it was last resized.
-    side: f32,
+    /// The window's side (points), as it was last resized; until then, `usual`.
+    side: Option<f32>,
+    /// What it is until it's resized ([`Self::usual_side`]).
+    usual: f32,
+    /// The most there was room for.
+    most: f32,
     /// While its corner is dragged: how much longer the side is than the
     /// pointer says (it isn't grabbed at its very corner).
     grab: f32,
@@ -182,7 +188,9 @@ impl Default for LivePreview {
         Self {
             status: Status::Off,
             open: true,
-            side: SIDE,
+            side: None,
+            usual: SIDE,
+            most: f32::INFINITY,
             grab: 0.0,
             sized: None,
             unseen: 0,
@@ -210,7 +218,18 @@ impl LivePreview {
     /// How much of the top-right corner the window covers, its margins
     /// included (points; zero: hidden, or none).
     pub fn covers(&self) -> f32 {
-        if self.is_on() && self.open { self.side + 2.0 * MARGIN } else { 0.0 }
+        if self.is_on() && self.open { self.side().min(self.most) + 2.0 * MARGIN } else { 0.0 }
+    }
+
+    /// The window's side, room or not.
+    fn side(&self) -> f32 {
+        self.side.unwrap_or(self.usual)
+    }
+
+    /// The window's side until it's resized: an effect's is bigger (its
+    /// particles are small).
+    pub fn usual_side(&mut self, effect: bool) {
+        self.usual = if effect { EFFECT_SIDE } else { SIDE };
     }
 
     /// Whether there's a preview (the extension started one, running or
@@ -326,13 +345,18 @@ impl LivePreview {
             Some(name) => {
                 self.values.remove(name);
             }
-            None => self.values.clear(),
+            None => self.values.retain(|name, _| is_range(name)),
         }
         self.commands.push(PreviewCommand::Reset { name: name.map(str::to_owned) });
+        if name.is_none() {
+            // (Not a parameter's: kept.)
+            let kept = self.values.iter().map(|(name, value)| PreviewCommand::Set { name: name.clone(), value: value.clone() });
+            self.commands.extend(kept);
+        }
     }
 
     pub fn has_values(&self) -> bool {
-        !self.values.is_empty()
+        self.values.keys().any(|name| !is_range(name))
     }
 
     /// The material changed: values for parameters it no longer has (or
@@ -342,7 +366,7 @@ impl LivePreview {
             .values
             .iter()
             .filter(|(name, value)| {
-                !parameters.iter().any(|p| p.name == **name && editable(&p.ty) == Some(value.len()))
+                !is_range(name) && !parameters.iter().any(|p| p.name == **name && editable(&p.ty) == Some(value.len()))
             })
             .map(|(name, _)| name.clone())
             .collect();
@@ -361,7 +385,8 @@ impl LivePreview {
         }
         let most = (within.size().min_elem() - 2.0 * MARGIN).max(1.0);
         // (Shown smaller in a small tab, and as it was once there's room.)
-        let side = self.side.clamp(MIN_SIDE.min(most), most);
+        self.most = most;
+        let side = self.side().clamp(MIN_SIDE.min(most), most);
         let pinned = within.right_top() + egui::vec2(-MARGIN, MARGIN);
         // On whole pixels, and frames drawn at just that many: a pixel of
         // the frame is a pixel of the screen.
@@ -402,7 +427,7 @@ impl LivePreview {
                 self.grab = rect.width() - says;
             }
             if response.dragged() {
-                self.side = (says + self.grab).clamp(MIN_SIDE.min(most), most);
+                self.side = Some((says + self.grab).clamp(MIN_SIDE.min(most), most));
             }
         }
         // Two lines across the corner while the pointer's on the window, on
@@ -516,6 +541,12 @@ impl LivePreview {
             self.commands.push(PreviewCommand::Frame);
         }
     }
+}
+
+/// Whether `name` is a side of the range a variable is seen over, not a
+/// parameter's.
+fn is_range(name: &str) -> bool {
+    SEEN_RANGE.contains(&name)
 }
 
 /// How many numbers a parameter of type `ty` takes, if it can be edited
@@ -744,7 +775,7 @@ mod tests {
         let sent = live.take_commands();
         assert!(matches!(sent[..], [PreviewCommand::Orbit { .. }, ..]), "{sent:?}");
         // A small tab: smaller still, and as it was in a large one again.
-        live.side = 400.0;
+        live.side = Some(400.0);
         let small = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 300.0));
         assert_eq!(update(&mut live, small, vec![]).width(), 200.0 - 2.0 * MARGIN);
         live.take_commands();

@@ -15,8 +15,6 @@
 // inspector is, told when another output is picked. The
 // selected block (a node's, or one picked in Blocks) is shown in the
 // Properties tab (propertiesView.js): the inspector is one of its sources.
-// A particle effect's tracks are shown and edited in the Timeline while its
-// inspector is the one in front (effectTracks.js).
 // The live preview is in the inspector's own view, over its top-right corner.
 // Message formats: the doc comment at the top of material.rs.
 "use strict";
@@ -25,7 +23,6 @@ const vscode = require("vscode");
 const { isScene } = require("./sceneFiles");
 const path = require("path");
 const content = require("./content");
-const effectTracks = require("./effectTracks");
 const materialPreview = require("./materialPreview");
 const projects = require("./projects");
 const properties = require("./propertiesView");
@@ -40,6 +37,9 @@ const VIEW_TYPE = "okami.inspector";
 const SCENE_VIEW_TYPE = "okami.sceneInspector";
 /** Wait this long after a change before inspecting again (saves come in bursts). */
 const SETTLE_MS = 300;
+
+/** The least time between two times a preview is told of unsaved changes, while they go on. */
+const TYPED_MS = 100;
 
 /**
  * The open inspectors: each one's panel, what Ctrl+S does in it, and how
@@ -270,8 +270,28 @@ function attach(context, panel, document, dir, rel, file, log) {
   if (!panel.visible) held.hide();
   /** Bindings' values, by name. @type {Map<string, any>} */
   const values = new Map();
-  /** The view's last `size` and `show` (its node), said again to a helper started again. @type {Map<string, any>} */
+  /** The view's last `size` and `show` (its node), and the `unsaved` files, said again to a helper started again. @type {Map<string, any>} */
   const told = new Map();
+  // What it shows is as the editors have it, not only as it's saved: this
+  // file, and any other of the content folder it may read (a function's
+  // WGSL). The helper knows which it does read.
+  /** @type {NodeJS.Timeout | undefined} */
+  let typed;
+  const tellUnsaved = () => {
+    typed = undefined;
+    const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === "file");
+    const files = materialPreview.unsavedFiles(root, dirty.map((d) => ({ fsPath: d.uri.fsPath, text: () => textOf(d) })));
+    const command = { type: "unsaved", files };
+    if (JSON.stringify(command) === JSON.stringify(told.get("unsaved") || { type: "unsaved", files: {} })) return;
+    told.set("unsaved", command);
+    if (previewing) previewing.send(command);
+  };
+  // (Not at once: a change may be told before that it made the document
+  // dirty. Nor put off while more come, so a drag is seen as it goes.)
+  const unsavedSoon = () => {
+    if (!typed) typed = setTimeout(tellUnsaved, TYPED_MS);
+  };
+  tellUnsaved();
   const toView = (/** @type {any} */ event) => {
     if (held.pass(event)) post({ type: "preview", event });
   };
@@ -306,33 +326,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     if (handle) handle.stop();
   };
   properties.follow(source);
-  // The output shown, when it's a particle effect: its tracks are in the
-  // Timeline while this is the inspector in front (and after, until a
-  // scene editor is). The view makes the Timeline's changes, its own kind
-  // of change (its undo); hidden it's asleep, so the document gets them.
-  /** @type {any[] | null} what its functions take; null: not an effect */
-  let tracks = null;
-  const effect = () => ({
-    file,
-    output: output || "",
-    text: textOf(document),
-    tracks: tracks || [],
-    edit: (/** @type {string} */ before, /** @type {string} */ after) => {
-      if (panel.visible) post({ type: "put_text", before, after });
-      else change(document, before, after, false).then((made) => made || effectTracks.update(inspector, effect()));
-    },
-    // (Active, it has had the keys: package.json's `okami.undoInspector`.)
-    history: (/** @type {string} */ which) => {
-      if (!panel.active) post({ type: which });
-    },
-  });
-  const showTracks = () => {
-    if (tracks) effectTracks.show(inspector, effect());
-    else effectTracks.leave(inspector);
-  };
   panel.onDidChangeViewState((e) => {
     if (e.webviewPanel.active) properties.follow(source);
-    if (e.webviewPanel.active && tracks) showTracks();
     if (!e.webviewPanel.visible) held.hide();
     else if (held.hidden) {
       // Shown again: the newest frame, the others acknowledged.
@@ -376,13 +371,6 @@ function attach(context, panel, document, dir, rel, file, log) {
         post({ type: "inspection", inspection, text: textOf(document) });
         blocks = inspection.blocks || null;
         showBlock();
-        const was = tracks;
-        tracks = inspection.kind === "particles" ? inspection.tracks || [] : null;
-        // Opened, or another output picked: shown; inspected again (a
-        // save): only if it still is the one shown.
-        if (panel.active && (!was || !tracks)) showTracks();
-        else if (tracks) effectTracks.update(inspector, effect());
-        else effectTracks.leave(inspector);
       }
     } catch (err) {
       const message = String(/** @type {Error} */ (err).message || err);
@@ -430,6 +418,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   open.add(inspector);
   // Saved some other way (Save All, the text editor): the functions too.
   const onSave = vscode.workspace.onDidSaveTextDocument((d) => {
+    unsavedSoon();
     if (d === document) save();
     else if ([...touched.values()].includes(d)) unsaved();
   });
@@ -438,37 +427,15 @@ function attach(context, panel, document, dir, rel, file, log) {
   // made another, and an old text sent back would undo it in the view).
   /** @type {Map<vscode.TextDocument, string[]>} */
   const echoes = new Map();
-  /**
-   * Make `target`'s text `after`, if it's still `before` (else false).
-   * `own`: the view made the change, and has it already.
-   * @param {vscode.TextDocument} target @param {string} before @param {string} after @param {boolean} own
-   */
-  const change = async (target, before, after, own) => {
-    if (textOf(target) !== before) {
-      log.appendLine(`inspector: ${path.basename(target.fileName)}: changed elsewhere since`);
-      return false;
-    }
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(target.uri, new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length)), after);
-    const expected = echoes.get(target) || [];
-    if (own) {
-      expected.push(after);
-      echoes.set(target, expected);
-    }
-    if (await vscode.workspace.applyEdit(edit)) return true;
-    if (own) expected.splice(expected.indexOf(after), 1);
-    log.appendLine(`inspector: ${path.basename(target.fileName)}: couldn't change the file`);
-    return false;
-  };
   // Its text changed (an edit here, an undo, the text editor): the view
   // draws places and comments from the text, saved or not.
   const onChange = vscode.workspace.onDidChangeTextDocument((event) => {
     if (disposed) return;
     const d = event.document;
+    unsavedSoon();
     const rel = d === document ? undefined : [...touched].find(([, t]) => t === d)?.[0];
     if (d !== document && rel === undefined) return;
     unsaved();
-    if (d === document && tracks) effectTracks.update(inspector, effect());
     const text = textOf(d);
     const expected = echoes.get(d) || [];
     if (expected[0] === text) {
@@ -483,9 +450,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   panel.onDidDispose(() => {
     disposed = true;
     open.delete(inspector);
-    effectTracks.leave(inspector);
     onSave.dispose();
     onChange.dispose();
+    clearTimeout(typed);
     clearTimeout(timer);
     watcher.dispose();
     stopPreview();
@@ -516,14 +483,6 @@ function attach(context, panel, document, dir, rel, file, log) {
         block = typeof message.block === "string" ? message.block : null;
         tileset = message.tileset && typeof message.tileset === "object" ? message.tileset : null;
         showBlock();
-        return;
-      case "timeline":
-        // Its tracks, asked for: the Timeline brought forward.
-        showTracks();
-        await vscode.commands.executeCommand("okami.timeline.focus");
-        return;
-      case "timeline_stale":
-        if (tracks) effectTracks.update(inspector, effect());
         return;
       case "show_properties":
         // A node or block double-clicked: Properties opened on it (beside,
@@ -588,14 +547,30 @@ function attach(context, panel, document, dir, rel, file, log) {
           target = await vscode.workspace.openTextDocument(vscode.Uri.file(full));
           touched.set(message.path, target);
         }
-        if (await change(target, message.before, message.after, true)) return;
-        post(message.path ? { type: "text", path: message.path, text: textOf(target) } : { type: "text", text: textOf(target) });
-        if (target === document && tracks) effectTracks.update(inspector, effect());
-        run();
+        if (textOf(target) !== message.before) {
+          log.appendLine(`inspector: ${message.path || file}: changed elsewhere since; inspecting it again`);
+          post(message.path ? { type: "text", path: message.path, text: textOf(target) } : { type: "text", text: textOf(target) });
+          run();
+          return;
+        }
+        const edit = new vscode.WorkspaceEdit();
+        const whole = new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length));
+        edit.replace(target.uri, whole, message.after);
+        const expected = echoes.get(target) || [];
+        expected.push(message.after);
+        echoes.set(target, expected);
+        if (!(await vscode.workspace.applyEdit(edit))) {
+          expected.splice(expected.indexOf(message.after), 1);
+          log.appendLine(`inspector: ${message.path || file}: couldn't change the file`);
+        }
         return;
       }
       case "open_file": {
-        const target = content.resolveInside(root, message.path);
+        // (The engine's own are in the project's okami.)
+        const engine = typeof message.path === "string" && message.path.startsWith("engine:") ? message.path.slice("engine:".length) : null;
+        const target = engine
+          ? content.resolveInside(path.join(dir, ".okami", "crates", "okami-asset", "content"), engine)
+          : content.resolveInside(root, message.path);
         // As text: "default" is the text editor, not this inspector.
         if (target) await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(target), "default", vscode.ViewColumn.Beside);
         return;

@@ -746,17 +746,20 @@ pub struct AssetField {
 /// Clicking it opens an [`AssetPicker`] for assets of the same kind below
 /// it. `drag_hover`: where a drag from outside is (over the field: it's
 /// highlighted, the drop would land there).
-/// A button after its name opens the asset itself.
+/// A button after its name opens the asset itself. `kind`: what it takes,
+/// for one that's empty (it says so, and picks one).
+#[allow(clippy::too_many_arguments)]
 pub fn asset_field(
     ui: &mut Ui,
     value: &str,
+    kind: Option<&str>,
     scene: &str,
     listing: &Listing,
     previews: &mut Previews,
     reads: &mut Vec<String>,
     drag_hover: Option<egui::Pos2>,
 ) -> AssetField {
-    field(ui, value, None, scene, listing, previews, reads, drag_hover)
+    field(ui, value, kind, scene, listing, previews, reads, drag_hover)
 }
 
 /// [`asset_field`] for a file of the kind `kind` ([`kind_of`]) that needn't be
@@ -975,9 +978,9 @@ mod tests {
         for _ in 0..2 {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 icons::install(ui.ctx());
-                let AssetField { chosen, open, .. } = asset_field(ui, "textures/logo.png", "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
+                let AssetField { chosen, open, .. } = asset_field(ui, "textures/logo.png", None, "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
                 assert_eq!((chosen, open), (None, None));
-                let AssetField { chosen, open, .. } = asset_field(ui, "#box.mesh", "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
+                let AssetField { chosen, open, .. } = asset_field(ui, "#box.mesh", None, "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
                 assert_eq!((chosen, open), (None, None));
                 let current = "meshes/cube.mesh.toml";
                 assert_eq!(picker.ui(ui, &l, "mesh", current, "scenes/a.scene.toml", &mut previews, &mut reads), None);
@@ -1021,7 +1024,7 @@ mod tests {
             let mut frame = |events: Vec<egui::Event>| {
                 let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                     icons::install(ui.ctx());
-                    let field = asset_field(ui, value, "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
+                    let field = asset_field(ui, value, None, "scenes/a.scene.toml", &l, &mut previews, &mut reads, None);
                     at = field.response.rect.center();
                     open = open.take().or(field.open);
                     popup = egui::Popup::is_any_open(ui.ctx());

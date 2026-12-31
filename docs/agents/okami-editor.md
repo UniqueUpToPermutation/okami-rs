@@ -371,12 +371,12 @@ ground (y = 0, when it points down and meets it within 10⁴), else in front
 of the camera; asked with a radius-0 pick.
 
 **Sides, panes and wireframes** (`view { side, split, wireframe }`,
-`blocks/panes.rs`): seen from the `top`, the `bottom` or the `side` (+X), the
+`blocks/panes.rs`): seen from the `top`, the `front` (+Z) or the `side` (+X), the
 orbit camera is as a flat one is, along that axis (`OrbitCamera::side`,
 `axes`; `is_flat`). `ViewState` keeps one per side; Home frames the scene in
-all of them, `through` is the free view's alone, and drops from the side land
+all of them, `through` is the free view's alone, and drops from the front or the side land
 level with the pointer. **Split**, the picture is four panes (free, top,
-bottom, side; `layout`), each a camera entity and a renderer target of its own
+front, side; `layout`), each a camera entity and a renderer target of its own
 (`pane_target`: `tab:<id>`, `tab1:<id>`, ...). Every tool works in one view,
 the tab entity's, so that one *is* the pane the pointer is in: `await editor`
 (`PaneRouter`, which keeps each tab's view and says it as `PANES`) gives

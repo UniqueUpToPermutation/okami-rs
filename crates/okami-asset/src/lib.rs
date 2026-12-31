@@ -77,7 +77,7 @@ pub use collision_mesh::CollisionMesh;
 pub use font::{Font, FontData};
 pub use heightmap::{HeightTree, Heightmap, HeightmapData};
 pub use key::AssetKey;
-pub use material::{BlendMode, Material, MaterialData, ParamValue};
+pub use material::{BlendMode, Material, MaterialData, ParamValue, TextureFilter};
 pub use mesh::{Mesh, MeshGeometry};
 pub use message::{ContentPort, Contents, LoadRequest, Loaded, Release, Settle};
 pub use particles::{ParticleSystem, ParticleSystemData};

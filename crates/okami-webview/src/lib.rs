@@ -51,6 +51,7 @@ pub mod audio_settings;
 pub mod properties;
 pub mod render_layers;
 pub mod tileset;
+mod effect;
 mod effect_tracks;
 pub mod timeline;
 #[cfg(target_arch = "wasm32")]
@@ -66,6 +67,12 @@ pub use timeline::TimelineApp;
 use okami_protocol::{EngineGraph, HostMessage};
 use okami_ui::GraphView;
 use serde::{Deserialize, Serialize};
+
+/// Two clicks up to 0.5 s apart are a double-click, as Windows and macOS have
+/// it by default; egui's own limit, 0.3 s, misses unhurried ones.
+pub fn use_system_double_click(ctx: &egui::Context) {
+    ctx.options_mut(|options| options.input_options.max_double_click_delay = 0.5);
+}
 
 /// What the web wrapper needs of an app: messages in, messages out, a UI.
 pub trait WebApp {

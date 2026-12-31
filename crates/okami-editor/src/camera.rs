@@ -95,7 +95,7 @@ impl OrbitCamera {
         match self.side {
             ViewSide::Free => [Vec3::X, Vec3::Y, Vec3::Z],
             ViewSide::Top => [Vec3::X, Vec3::NEG_Z, Vec3::Y],
-            ViewSide::Bottom => [Vec3::X, Vec3::Z, Vec3::NEG_Y],
+            ViewSide::Front => [Vec3::X, Vec3::Y, Vec3::Z],
             ViewSide::Side => [Vec3::NEG_Z, Vec3::Y, Vec3::X],
         }
     }
@@ -373,7 +373,7 @@ mod tests {
         let size = Vec2::new(400.0, 200.0);
         for (side, forward, right, up) in [
             (ViewSide::Top, Vec3::NEG_Y, Vec3::X, Vec3::NEG_Z),
-            (ViewSide::Bottom, Vec3::Y, Vec3::X, Vec3::Z),
+            (ViewSide::Front, Vec3::NEG_Z, Vec3::X, Vec3::Y),
             (ViewSide::Side, Vec3::NEG_X, Vec3::NEG_Z, Vec3::Y),
         ] {
             let mut orbit = OrbitCamera::framing(target, 4.0, false).from_side(side);

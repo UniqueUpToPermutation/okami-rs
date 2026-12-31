@@ -18,7 +18,7 @@ use super::{EDITED, EditorTab, Edited, PANES, PANE_VIEWS, PerTab, SHOWN};
 use crate::Image;
 
 /// The panes, in reading order: top left, top right, bottom left, bottom right.
-pub const SIDES: [ViewSide; 4] = [ViewSide::Free, ViewSide::Top, ViewSide::Bottom, ViewSide::Side];
+pub const SIDES: [ViewSide; 4] = [ViewSide::Free, ViewSide::Top, ViewSide::Front, ViewSide::Side];
 
 /// Between panes, in pixels.
 const GAP: u32 = 2;
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!((router.now().side, at(&dragged)), (ViewSide::Top, (-52.0, 80.0)));
         assert!(router.route(&mut pointer(PointerKind::Up, 50.0, 80.0)));
         assert!(!router.route(&mut pointer(PointerKind::Move, 50.0, 80.0)));
-        assert_eq!(router.now().side, ViewSide::Bottom);
+        assert_eq!(router.now().side, ViewSide::Front);
         // One view again: the one asked for.
         assert!(router.look(ViewSide::Side, false, true));
         assert_eq!(router.now(), Panes { side: ViewSide::Side, split: false, wireframe: true });

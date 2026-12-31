@@ -248,15 +248,22 @@ one; × removes it), and rotations turn the short way between keys. Drag
 on the ruler to move the playhead (the scene editor draws the animation
 there); ▶ or Space plays; ←/→ step a frame. Click a key to edit its time,
 value and interpolation above; drag it in time (Shift: snapping the
-other way); Delete removes it; double-click a row to add a key there.
+other way), or a number's up and down to change its value (a drag goes the way
+it began; Alt: both); Delete removes it; double-click a row to add a key there.
 Drag the names column's edge to resize it. Ctrl+scroll zooms.
 
-**A particle effect's tracks:** open an effect (`*.particles.toml`) and the
-Timeline shows what's keyed over each particle's life, 0% when it's born to
-100% when it goes (the inspector's Timeline button brings it forward).
-*+ Track* adds one its functions take; keys are edited as a scene's are.
-Ctrl+S saves, and the preview follows. Go back to a scene editor for its
-animations.
+**A particle effect:** open one (`*.particles.toml`) and the inspector plays it,
+with two tabs. *Parameters* has its settings and, under them, what's keyed
+over each particle's life, 0% when it's born to 100% when it goes: *+ Track*
+adds one its functions take; double-click a row to add a key; keys are edited as
+a scene's are (there's no playhead: each particle is at its own age). *Particle
+function* has the WGSL that runs for each particle, every frame or at the
+start: click its tile to choose another. Click a variable in the code and the
+preview shows its value for every particle, black to white over the range you
+set. Ctrl+S saves the effect.
+
+Every preview follows what you change before it's saved: the file itself, and
+any WGSL, function or other generator file it reads.
 
 In the scene editor's **Properties**, a value naming an asset (a file, or
 a generator's output like `#key.material`) is a tile with its preview:
@@ -329,7 +336,7 @@ playhead while you scrub or play the Timeline. Turning, panning or zooming
 the view goes back to the editor's own camera, from that spot.
 
 The buttons at the top left choose how the scene is shown: in perspective,
-from the **top**, the **bottom** or the **side**, or **all four at once** in a
+from the **top**, the **front** or the **side**, or **all four at once** in a
 split view. From a side the view is orthographic: the middle or right button
 (or Shift-drag, Space-drag) pans, the wheel zooms about the pointer. In the
 split view, selecting, dragging the gizmo and painting work in each part; the
@@ -423,8 +430,6 @@ like asset fields: click one to choose from the scene's.
   previews, path checks, `--describe`), tested by `npm test`.
 - `timelinePanel.js`: the Timeline view; the edits it asks for are
   made by the scene editor's helper, as every scene edit is.
-- `effectTracks.js`: which particle effect the Timeline shows, if any; no
-  `vscode`; tested by `npm test`.
 - `machinesPanel.js`: the State Machines view; its edits (and the
   Properties form's) are the helper's too.
 - `sceneCopy.js`: the scene as the helper told it; `sceneModel.js`: what the

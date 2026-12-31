@@ -35,7 +35,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Not past the outer texels' middles: the sampler repeats, and mixed with
     // the other side's, the three channels can make an outline (a thin line).
     let uv = clamp(in.uv, 0.5 / size, 1.0 - 0.5 / size);
-    let field = textureSample(texture0, material_sampler, uv).rgb;
+    let field = textureSample(texture0, sampler0, uv).rgb;
     let distance = max(min(field.r, field.g), min(max(field.r, field.g), field.b)) - 0.5;
     // The field's range in screen pixels: how sharp an edge can be. At
     // least 4, so that far outside (-0.5) is nothing however small it's

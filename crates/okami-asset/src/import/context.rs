@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, RwLock, Weak},
 };
 
-use super::{ContentError, check_path};
+use super::{ContentError, Unsaved, check_path};
 use crate::{Asset, ContentPort, Dependency, Registry, Resource};
 
 type Ports = RwLock<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
@@ -37,6 +37,7 @@ pub struct LoadContext {
     registry: Registry,
     ports: Arc<Ports>,
     generated: Arc<Generated>,
+    unsaved: Unsaved,
 }
 
 /// A [`LoadContext`] that doesn't keep its ports alive: what a port that
@@ -46,12 +47,13 @@ pub(crate) struct WeakLoadContext {
     registry: Registry,
     ports: Weak<Ports>,
     generated: Arc<Generated>,
+    unsaved: Unsaved,
 }
 
 impl WeakLoadContext {
     pub(crate) fn upgrade(&self) -> LoadContext {
         let ports = self.ports.upgrade().unwrap_or_default();
-        LoadContext { registry: self.registry.clone(), ports, generated: self.generated.clone() }
+        LoadContext { registry: self.registry.clone(), ports, generated: self.generated.clone(), unsaved: self.unsaved.clone() }
     }
 }
 
@@ -73,7 +75,13 @@ impl std::fmt::Debug for LoadContext {
 impl LoadContext {
     /// Loads through `registry`, with no ports yet.
     pub fn new(registry: Registry) -> Self {
-        Self { registry, ports: Arc::default(), generated: Arc::default() }
+        Self { registry, ports: Arc::default(), generated: Arc::default(), unsaved: Unsaved::default() }
+    }
+
+    /// Files read as an editor has them, not saved yet, by whatever loads
+    /// through this context: none, unless a preview says so.
+    pub fn unsaved(&self) -> &Unsaved {
+        &self.unsaved
     }
 
     /// Keep a generated file (a compile's shared output, path starting with
@@ -232,6 +240,7 @@ impl LoadContext {
             registry: self.registry.clone(),
             ports: Arc::downgrade(&self.ports),
             generated: self.generated.clone(),
+            unsaved: self.unsaved.clone(),
         }
     }
 }

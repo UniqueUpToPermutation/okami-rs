@@ -271,17 +271,24 @@ fn okami_light_attenuation(light: OkamiLight, position: vec3<f32>) -> f32 {
 }
 ";
 
-/// What functions in WGSL read textures with: `okami_sample`; per vertex,
-/// where there are no derivatives, the top mip.
+/// What functions in WGSL read textures with: `okami_sample`, given each
+/// texture's sampler by [`super::wgsl_function`]; per vertex, where there
+/// are no derivatives, the top mip.
 pub(super) const SAMPLE_HELPERS: &str = "
-fn okami_sample(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    return textureSample(image, material_sampler, uv);
+fn okami_sample(image: texture_2d<f32>, image_sampler: sampler, uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(image, image_sampler, uv);
 }
 
-fn okami_sample_top(image: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(image, material_sampler, uv, 0.0);
+fn okami_sample_top(image: texture_2d<f32>, image_sampler: sampler, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(image, image_sampler, uv, 0.0);
 }
 ";
+
+/// The sampler of texture `operand`: its slot's.
+fn sampler(operand: &Operand) -> String {
+    let slot = if let Base::Texture(n) = operand.base { n } else { 0 };
+    format!("sampler{slot}")
+}
 
 /// Whether `block` calls function `function`.
 fn calls(block: &[Instr], function: u32) -> bool {
@@ -629,14 +636,20 @@ impl<'c> Writer<'c> {
                 }
                 InstrKind::Call { function, args } => {
                     let function = &self.compiled.functions[*function as usize];
-                    let args: Vec<String> =
-                        function.inputs.iter().zip(args).map(|(input, arg)| self.widened(arg, input.ty)).collect();
+                    let mut given = Vec::with_capacity(args.len());
+                    for (input, arg) in function.inputs.iter().zip(args) {
+                        given.push(self.widened(arg, input.ty));
+                        // A texture goes with its sampler.
+                        if input.ty == Type::Texture {
+                            given.push(sampler(arg));
+                        }
+                    }
                     let name = match &function.wgsl {
                         Some(w) if w.samples && self.stage == Stage::Vertex => w.per_vertex().0,
                         Some(w) => w.name.clone(),
                         None => String::new(),
                     };
-                    let _ = writeln!(self.out, "{pad}let {v} = {name}({});", args.join(", "));
+                    let _ = writeln!(self.out, "{pad}let {v} = {name}({});", given.join(", "));
                 }
                 InstrKind::ForEach { init, body, next } => {
                     let n = format!("n{}", instr.id);
@@ -751,11 +764,12 @@ impl<'c> Writer<'c> {
             }
             "sample" => {
                 let (texture, _) = self.operand(&args[0]);
+                let sampler = sampler(&args[0]);
                 let (uv, _) = self.operand(&args[1]);
                 match self.stage {
                     // No derivatives per vertex: the top mip.
-                    Stage::Vertex => format!("textureSampleLevel({texture}, material_sampler, {uv}, 0.0)"),
-                    Stage::Fragment => format!("textureSample({texture}, material_sampler, {uv})"),
+                    Stage::Vertex => format!("textureSampleLevel({texture}, {sampler}, {uv}, 0.0)"),
+                    Stage::Fragment => format!("textureSample({texture}, {sampler}, {uv})"),
                 }
             }
             "env_brdf" => call("okami_env_brdf", raw().into_iter().map(|(e, _)| e).collect()),

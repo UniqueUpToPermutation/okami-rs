@@ -40,9 +40,12 @@ pub struct MaterialInspection {
     pub parameters: Vec<InspectedParameter>,
     /// Of particles: the tracks their functions take (docs/design/particles.md).
     pub tracks: Vec<InspectedTrack>,
+    /// Of particles: which functions move them.
+    pub effect: Option<InspectedEffect>,
     /// The graph as written; `None` when the file didn't parse.
     pub graph: Option<InspectedGraph>,
-    /// The functions it calls, directly or not, each once, by path.
+    /// The functions it calls, directly or not, each once, by path; of
+    /// particles, every one that could be theirs.
     pub functions: Vec<InspectedFunction>,
     /// `None` when it didn't compile (then `errors` says why).
     pub compiled: Option<CompiledInspection>,
@@ -66,6 +69,22 @@ pub struct InspectedTrack {
     /// What it plays while the effect gives it none.
     pub keys: Vec<okami_animation::Key>,
 }
+
+/// The functions of a particle effect, as last saved: in
+/// [`MaterialInspection::functions`], with every other particles' function
+/// there is to choose, the engine's and the content folder's.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectedEffect {
+    /// Paths (`engine:particles/start`, `particles/embers_update`): what
+    /// runs once for each particle, and what moves it every frame.
+    pub start: String,
+    pub update: String,
+}
+
+/// The settings a preview of a variable of an effect's functions takes: the
+/// values drawn black and white (okami-asset's `graph::SEEN_RANGE`).
+pub const SEEN_RANGE: [&str; 2] = ["okami_low", "okami_high"];
 
 /// One output of a generator file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -91,6 +110,9 @@ pub struct InspectedParameter {
     pub value: Option<InspectedValue>,
     /// `"material"` or `"instance"`.
     pub per: String,
+    /// A texture that stays sharp magnified (`filter = "nearest"`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sharp: bool,
 }
 
 /// A graph: nodes, and the outputs wired to them.

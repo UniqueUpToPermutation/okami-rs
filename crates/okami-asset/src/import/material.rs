@@ -15,6 +15,7 @@
 //! textures = ["textures/checker.png", ""]   # by slot; "": none (white)
 //! blend = "opaque"                          # opaque, alpha or additive
 //! double_sided = false
+//! filter = "nearest"                        # its textures magnified; left out: linear
 //! [defaults]                # the shader's `struct Material`, by slot
 //! s0 = 0.5                  # a number: f32
 //! s1 = [0.2, 0.5, 0.9]      # two to four numbers: vec2..vec4
@@ -35,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CompileContext, ContentError, Importer, LoadContext, check_path, shader};
 use crate::{
-    BlendMode, Material, MaterialData, ParamValue,
+    BlendMode, Material, MaterialData, ParamValue, TextureFilter,
     graph::{self, CompiledMaterial, Constant, FunctionSource, FunctionText, GraphError, Library, MaterialGraph},
 };
 
@@ -63,6 +64,9 @@ pub(crate) struct MaterialFile {
     pub(crate) blend: BlendMode,
     #[serde(default)]
     pub(crate) double_sided: bool,
+    /// By slot, up to the last that isn't linear.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<TextureFilter>,
     #[serde(default)]
     defaults: BTreeMap<String, toml::Value>,
     /// A graph material's: each parameter's slot (`tint` → `s1`,
@@ -90,6 +94,19 @@ impl MaterialFile {
         }
         Ok(file)
     }
+}
+
+/// The compiled material file `compiled` with its texture parameter
+/// `parameter` set to the texture at `path`.
+pub(super) fn with_texture(compiled: &[u8], parameter: &str, path: &str) -> Result<Vec<u8>, ContentError> {
+    let mut file = MaterialFile::read(compiled)?;
+    let slot = file.parameters.get(parameter).and_then(|s| s.strip_prefix("texture")?.parse::<usize>().ok());
+    let slot = slot.ok_or_else(|| ContentError::Invalid(format!("no texture parameter `{parameter}`")))?;
+    if file.textures.len() <= slot {
+        file.textures.resize(slot + 1, String::new());
+    }
+    file.textures[slot] = path.to_owned();
+    toml::to_string(&file).map(String::into_bytes).map_err(|err| ContentError::Invalid(err.to_string()))
 }
 
 fn broken(errors: Vec<GraphError>) -> ContentError {
@@ -120,6 +137,7 @@ fn compile_with(
         textures: Vec::new(),
         blend: material.blend,
         double_sided: material.double_sided,
+        filters: compiled.textures.iter().map(|t| t.filter).collect(),
         defaults: BTreeMap::new(),
         parameters: BTreeMap::new(),
         instance: BTreeMap::new(),
@@ -133,6 +151,9 @@ fn compile_with(
     }
     while file.textures.last().is_some_and(String::is_empty) {
         file.textures.pop();
+    }
+    while file.filters.last() == Some(&TextureFilter::Linear) {
+        file.filters.pop();
     }
     for slot in &compiled.uniforms {
         file.defaults.insert(slot.field.clone(), toml_value(&slot.value));
@@ -234,7 +255,7 @@ impl Importer for MaterialImporter {
     fn load(compiled: &[u8], cx: &LoadContext) -> Result<(Material, MaterialData), ContentError> {
         let file = MaterialFile::read(compiled)?;
         let mut material =
-            Material::new(cx.load(&file.shader)?).with_blend(file.blend).with_double_sided(file.double_sided);
+            Material::new(cx.load(&file.shader)?).with_blend(file.blend).with_double_sided(file.double_sided).with_filters(file.filters);
         for texture in &file.textures {
             material.textures.push(if texture.is_empty() { None } else { Some(cx.load(texture)?) });
         }
@@ -267,7 +288,7 @@ pub fn load_graph(
     variable: Option<std::rc::Rc<graph::FunctionGraph>>,
     cx: &LoadContext,
 ) -> Result<Material, ContentError> {
-    let compile = CompileContext::new(root);
+    let compile = CompileContext::new(root).with_unsaved(cx.unsaved().clone());
     let mut functions = Library::new(ContextFunctions(&compile));
     if let Some(variable) = variable {
         functions = functions.with(graph::VARIABLE, variable);
@@ -297,6 +318,28 @@ mod tests {
     fn a_material_is_a_generators_output() {
         let err = MaterialImporter::compile(b"domain = \"mesh\"", &MaterialParams::default()).unwrap_err().to_string();
         assert!(err.contains("generator's output"), "{err}");
+    }
+
+    #[test]
+    fn each_texture_has_its_filter() {
+        let graph = |a: &str, b: &str| {
+            format!(
+                "domain = \"sprite\"\n[parameters]\na = {{ type = \"texture\"{a} }}\nb = {{ type = \"texture\"{b} }}\n[output]\n\
+                 color = {{ op = \"mul\", a = {{ op = \"sample\", texture = \"a\", uv = \"uv\" }}, b = {{ op = \"sample\", texture = \"b\", uv = \"uv\" }} }}\n"
+            )
+        };
+        let read = |bytes: &[u8]| MaterialFile::read(bytes).unwrap();
+        let sharp = ", filter = \"nearest\"";
+        let (smooth, first, second) = (compile(&graph("", "")).unwrap(), compile(&graph(sharp, "")).unwrap(), compile(&graph("", sharp)).unwrap());
+        assert_eq!(read(&first).filters, [TextureFilter::Nearest]);
+        assert_eq!(read(&second).filters, [TextureFilter::Linear, TextureFilter::Nearest]);
+        assert!(!String::from_utf8(smooth.clone()).unwrap().contains("filters"), "left out: all linear");
+        assert_eq!([&smooth, &first].map(|m| read(m).shader), [&second, &second].map(|m| read(m).shader), "one shader");
+
+        let refused = |text: &str| compile(text).unwrap_err().to_string();
+        assert!(refused(&graph(", filter = \"sharp\"", "")).contains("nearest"));
+        assert!(refused(&graph("", "").replace("[output]", "n = { type = \"f32\", filter = \"nearest\" }\n[output]")).contains("for a texture"));
+        assert!(refused(&format!("filter = \"nearest\"\n{}", graph("", ""))).contains("unknown key `filter`"), "no longer the material's");
     }
 
     #[test]
