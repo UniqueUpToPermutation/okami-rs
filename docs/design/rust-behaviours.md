@@ -94,6 +94,17 @@ R8. **An editor offers both kinds in one list** (owner, 2026-12-27): Properties'
     Each has an open button: a graph's shows it in the Behaviours tab, one in Rust's its struct in the code
     (`type_name`, found as a type's is in a block's details).
 
+R9. **What moves and draws is a behaviour too** (owner, 2026-12-30: a game's custom blocks as
+    behaviours where they can be): `cx.add_velocity` and `cx.teleport` tell kinematic bodies, moved
+    in the same step (`RunBehaviours` has an `Out<BodyCommands>`: the solver runs after it);
+    `cx.draw()` is debug drawing in the entity's scene; `cx.paint` changes a grid's cell. `tick` is heard
+    after the step's signals from outside, so a character moves in the step its key arrives.
+
+**A block or a behaviour?** One entity's logic is a behaviour. A block is for what decides
+between many entities at once (who goes first of two cubes), makes entities, or runs in the
+editor too. On a client only what's local or predicted runs its behaviours, so what everyone should see for
+themselves about an entity of the host's (a ring over the goal) is a behaviour on a `Client` entity under it.
+
 ## 3. Waiting
 
 A Rust future can't be copied, written down or read back. Everything in the sim's world must be: a
@@ -158,4 +169,4 @@ What refers to entities is found by `Keep::map_entities`, which `#[behaviour]` c
 
 - Waiting for one of several things (a signal, or five seconds).
 - Awaiting another `async fn` of the behaviour; a scene's animation played to its end.
-- Making and removing entities from `cx`.
+- Making and removing entities from `cx`; taking a component away.

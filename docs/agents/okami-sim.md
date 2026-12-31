@@ -42,7 +42,7 @@ black background while the scene loads).
   section; its tags go unmatched without content, a warning), `default scene`
   (`DefaultScene`), `run behaviours` (`RunBehaviours`, `behaviours.rs`,
   design/behaviours.md §4: every entity's `okami_ecs::Behaviour`; wave 0
-  `start` (first step seen: no `Started` on it yet) and `tick`, then waves of
+  `start` (first step seen: no `Started` on it yet), clicks, keys, signals from outside, then `tick`; then waves of
   the signals sent, each wave's entities in parallel with rayon (`par_iter`
   over a flat list sorted by entity, in the step's scratch memory; split in shares of neighbours, each with a `Runner` (its arena and lists, kept), read back in order: deterministic),
   reading only start-of-step queries through a `View` implementing

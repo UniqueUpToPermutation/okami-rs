@@ -18,12 +18,12 @@ use okami_ecs::{
 };
 use okami_core::{KeyEvent, TextEvent};
 use okami_engine::input::{KEY_INPUT, TEXT_INPUT};
-use okami_visual::{PlacedCamera, Transform};
+use okami_visual::{DebugDraw, PlacedCamera, Transform};
 use rayon::prelude::*;
 
 use crate::brush::{GRID_SIGNALS, GridSignals};
 use crate::{
-    CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
+    BodyCommands, CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
     rust_behaviours::{Animate, Cx, Did, Held, Then, awaited},
     signals::{Delivered, ENTERED, EnteredIn},
@@ -77,14 +77,15 @@ impl Component for Started {}
 /// work comes from the world rather than from its links.
 ///
 /// - **Wave 0:** each behaviour with an `on_start` gets `start` the first
-///   step it's seen, and each with an `on_tick` gets `tick` (the scene's
-///   step: `dt`, `time`, `step`); `click`s ([`CLICKS`]) go to each with an
+///   step it's seen; `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
 ///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
 ///   with an `on_key` for it, the text typed ([`TEXT_INPUT`], all of it together) to each with an `on_text`;
 ///   the signals from other workstreams ([`PLAYER_INPUT`])
 ///   and of the game's blocks ([`Messages`](crate::Messages)) go to whom
-///   they're for; and the runs waiting for a timeline that ended
+///   they're for; then each with an `on_tick` gets `tick` (the scene's
+///   step: `dt`, `time`, `step`), after all of those, so that one acting every
+///   step does so on what its player said in this one; and the runs waiting for a timeline that ended
 ///   ([`TimelineEnd`], then despawned) go on.
 /// - **Each wave** runs the entities with signals pending **in parallel**
 ///   (rayon), each its signals in the order they came. A run reads only
@@ -206,6 +207,13 @@ pub struct RunBehaviours {
     /// A timeline is its owner's: shared or not, as that is, and called by when it made it.
     #[output]
     pub made_by: Out<Store<SpawnedBy>>,
+    /// What behaviours tell kinematic bodies, linked to their solver by
+    /// [`BodyCommandLinks`](crate::BodyCommandLinks): it runs after them.
+    #[output]
+    pub bodies: Out<BodyCommands>,
+    /// What behaviours draw for this step.
+    #[output]
+    pub draw: Out<DebugDraw>,
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
@@ -607,6 +615,9 @@ fn run_one(world: &View<'_>, entity: Entity, signal: &Pending, working: &mut Wor
         act(&mut **held, &mut cx);
         // (`0`: only a graph's effects say which it was.)
         out.extend(cx.did.into_iter().map(|did| (entity, 0, did)));
+        if !cx.drawn.is_empty() {
+            out.push((entity, 0, Did::Draw(cx.drawn)));
+        }
     };
     match signal {
         Pending::Signal(signal) => {
@@ -679,7 +690,7 @@ impl Block for RunBehaviours {
             step: *step,
         };
 
-        // Wave 0: start, tick, clicks, the mouse's move, keys, the signals from outside, then the
+        // Wave 0: start, clicks, the mouse's move, keys, the signals from outside, tick, then the
         // runs whose timelines ended.
         let clicks = io.read(self.clicks);
         let mouse_move = *io.read(self.mouse_move);
@@ -713,9 +724,6 @@ impl Block for RunBehaviours {
                 if world.handles(entity, &Event::Start) {
                     hears(Signal::Start);
                 }
-            }
-            if world.handles(entity, &Event::Tick) {
-                hears(tick.clone());
             }
             for &Click { button, origin, direction } in clicks.iter() {
                 if world.handles(entity, &Event::Click(button)) {
@@ -755,6 +763,9 @@ impl Block for RunBehaviours {
             to_grids.hear(signal);
             hear(&world, &BTreeMap::new(), &mut first, signal.clone());
         }
+        // After what its player said, to act on it in this step.
+        let ticked = all.iter().filter(|&&e| !world.left_alone(e) && world.handles(e, &Event::Tick));
+        ticked.for_each(|&entity| first.push(entity, Pending::Signal(tick.clone())));
         if let Some(w) = behaviours.world().filter(|_| !self.blocks.rust.is_empty()) {
             let awaited = awaited(w);
             for (kind, of) in self.blocks.rust.iter().enumerate() {
@@ -850,6 +861,14 @@ impl Block for RunBehaviours {
                 }
                 Did::Multiplayer(asked) => {
                     given.multiplayer = Some(asked);
+                    continue;
+                }
+                Did::Body(body, command) => {
+                    io.write(self.bodies).push(body, command);
+                    continue;
+                }
+                Did::Draw(mut drawn) => {
+                    io.write(self.draw).append(&mut drawn);
                     continue;
                 }
             };

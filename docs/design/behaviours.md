@@ -135,8 +135,9 @@ One block in the sim's Parallel phase (`run behaviours`), the
 "dynamic block" of the brief: which entities run and what they do comes
 from the world, not from the block graph.
 
-1. **Wave 0:** every entity with a `Behaviour` gets `tick` (if one of its
-   behaviours has an `on_tick`) and `start` (its first step). Every signal
+1. **Wave 0:** every entity with a `Behaviour` gets `start` (its first step), the step's clicks, keys
+   and signals from outside, and then `tick` (if one of its behaviours has an `on_tick`): last, so that
+   what moves every step does so on what its player said in this one. Every signal
    an entity gets runs each of its behaviours that handles it, in its
    list's order, each reading and writing its own variables.
 2. **A wave** runs every entity with pending signals **in parallel**
@@ -277,8 +278,8 @@ function, given to the sim where the game adds its blocks:
 ```rust
 static FACE_AT: OpInfo = OpInfo::pure("face_at", &[data("point"), data("normal")], &["face"], "...");
 game.behaviour_value(&FACE_AT, |cx, args| vec![/* face */])?;
-static DRAW_PATH: OpInfo = OpInfo::action("draw_path", &[maybe("path")], "...");
-game.behaviour_action(&DRAW_PATH, |cx, args, writes| writes.set(cx.me(), PathHint { /* ... */ }))?;
+static SHOW: OpInfo = OpInfo::action("show", &[maybe("path")], "...");
+game.behaviour_action(&SHOW, |cx, args, writes| writes.set(cx.me(), Shown { /* ... */ }))?;
 static ROLL: OpInfo = OpInfo::timeline("roll_timeline", &[data("in"), data("path")], "...");
 game.behaviour_timeline(&ROLL, |cx, args| Some(NewTimeline::new(entity, within, poses).set(time, component)))?;
 ```

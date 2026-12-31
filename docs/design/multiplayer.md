@@ -135,6 +135,8 @@ Everything else moves. What there was:
 | the keys held, and which way it faces | `Walk` (maze) | `Walking` |
 | where an elevator is in its run | `Shuttles::runs` (maze) | `ShuttleRun` |
 
+(The games' blocks in this table are behaviours in Rust since 2026-12-30, and these components their `#[state]` fields.)
+
 Mail is easy to miss: a coin taken was erased by it. So the sim's own blocks tell each
 other things in the tick (`okami_sim::Messages`, linked by type), and mail is for other
 workstreams: input, which is recorded by tick (§4).

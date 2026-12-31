@@ -165,6 +165,10 @@ impl BodyCommands {
         self
     }
 
+    pub(crate) fn push(&mut self, entity: Entity, command: BodyCommand) {
+        self.commands.push((entity, command));
+    }
+
     /// The commands, in the order given.
     pub fn iter(&self) -> impl Iterator<Item = &(Entity, BodyCommand)> {
         self.commands.iter()

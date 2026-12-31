@@ -150,8 +150,8 @@ Status: **draft** (2026-12-23). Decided by the owner; replaces
      written by a store (in dumps if registered, gone with the scene);
      state per entity a component on the entity, or a map by entity in
      the block (correct across scenes: entity ids are unique). okami-demos:
-     the blocks game's `RollCells` and `LevelProgress`, the maze's
-     `GoalRun` (on the goal), the platformer's `LevelState`.
+     the blocks game's `RollCells`. (A level's rules are behaviours since 2026-12-30, their state
+     their own fields, on an entity of the scene.)
    - Debug drawing always a scene's (`DebugDraw::scene`, the same day).
    Not scoped: input (keys, the pointer, clicks' rays) is the window's,
    handed to every scene; the scene editor plays one tab at a time anyway.
