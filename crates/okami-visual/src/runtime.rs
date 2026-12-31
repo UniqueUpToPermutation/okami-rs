@@ -3,7 +3,7 @@
 //! [`register`](crate::register).
 //!
 //! ```toml
-//! [modules.render]
+//! # config/render.toml
 //! vsync = true                 # wait for the display (no tearing; may add up to a frame of latency)
 //! queued_frames = 1            # with vsync, pictures on their way to the display (1 to 3): more lag, but slow
 //!                              # frames are hidden by those waiting
@@ -15,7 +15,7 @@
 //!   { type = "post" },         # post-processing
 //! ]
 //!
-//! [modules.render.shadows]     # how the scene's shadow-casting light draws them
+//! [shadows]                    # how the scene's shadow-casting light draws them
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
 //! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
@@ -152,7 +152,7 @@ pub fn register(registry: &mut Registry) {
 /// What [`RenderSettings::queued_frames`] can be.
 pub const QUEUED_FRAMES: std::ops::RangeInclusive<u32> = 1..=3;
 
-/// `[modules.render]`, checked as it's read ([`RenderStack::new`]).
+/// `config/render.toml`, checked as it's read ([`RenderStack::new`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "SettingsFile")]
 pub struct RenderSettings {
@@ -164,7 +164,7 @@ pub struct RenderSettings {
     /// one, the CPU's and GPU's work for a frame must fit in a refresh together, or
     /// it's shown a refresh late.
     pub queued_frames: u32,
-    /// How shadows are drawn (`[modules.render.shadows]`).
+    /// How shadows are drawn (`[shadows]` in `config/render.toml`).
     pub shadows: ShadowSettings,
     /// The passes that draw the picture (`layers`, `passes`).
     pub stack: RenderStack,
@@ -229,7 +229,7 @@ impl RenderSettings {
 /// scene editor's, as the project's settings are edited) sends new ones.
 pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::render::settings");
 
-/// The part of `[modules.render]` that can change while the renderer runs
+/// The part of `config/render.toml` that can change while the renderer runs
 /// (the project's "globals": the scene editor's Properties edits them):
 /// mailed to [`Frame`] (tag [`RENDER_SETTINGS`]), applied at its next step.
 /// The rest (`vsync`, `queued_frames`, the stack of passes: a block each) is read once, at start.
@@ -675,10 +675,10 @@ impl Block for RenderParallel {
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();
         if drawn.is_empty() {
-            log::warn!("[modules.render]: no pass in `passes` draws anything");
+            log::warn!("config/render.toml: no pass in `passes` draws anything");
         }
         for layer in self.stack.undrawn() {
-            log::warn!("[modules.render]: no pass in `passes` draws the layer {layer:?}: what's in it isn't seen");
+            log::warn!("config/render.toml: no pass in `passes` draws the layer {layer:?}: what's in it isn't seen");
         }
         self.stack_passes = drawn
             .iter()
@@ -736,7 +736,7 @@ pub fn workstream_with(scene: &Ecs, settings: &RenderSettings) -> Result<Workstr
 pub type RenderRoot = Phased<RenderBegin, EcsParallel<RenderParallel>, Repeat>;
 
 /// A render workstream's root, on `scene`, drawing into `target` with
-/// `passes`, as `settings` say (a project's `[modules.render]`): for
+/// `passes`, as `settings` say (a project's `config/render.toml`): for
 /// examples and tests (an offscreen target, one pass).
 pub fn root(scene: &Ecs, target: Target, passes: Passes, settings: &RenderSettings) -> RenderRoot {
     root_with_end(scene, target, passes, settings, Repeat::default())
@@ -797,7 +797,7 @@ impl Module for RenderModule {
 mod tests {
     use super::*;
 
-    /// `[modules.render]` with its `shadows` table, as a project writes it;
+    /// `config/render.toml` with its `shadows` table, as a project writes it;
     /// what's left out keeps its default.
     #[test]
     fn render_settings_read_their_shadows() {

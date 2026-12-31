@@ -22,7 +22,7 @@ blocks?"):
   true`**: the sim's `configure` runs the game's setup (its components
   registered) and adds only its `play` workstream, which sleeps until the
   scene editor's ▶ (E6; okami-sim.md, *Play*). Its `clear_color` is kept for
-  the editor, and so is `[modules.render]` (not run: its settings, the
+  the editor, and so is `config/render.toml` (not run: its settings, the
   shadows, go to the editor's own render workstream, so the view's
   shadows are the game's).
 - The `editor` module (`EditorModule`, `module::KIND`) is registered and
@@ -97,15 +97,16 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
   first step (`settings`: the project's **live settings**,
-  `okami_editor::live_settings`: sections of `PropertySchema`s at
-  `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;
+  `okami_editor::live_settings`: sections of `PropertySchema`s, each at
+  `[<path>]` in its `file`, `config/render.toml`'s `shadows` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
   (`describe`: one line `{"type":"settings","settings":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
   fields take, `okami_ecs::field_choices`; `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
-  text }` command (`config/engine.toml` as edited) is read by
-  `live_render_settings` and mailed to the renderer's `Frame` on
+  file, text }` command says a settings file as edited: `config/engine.toml`'s
+  collision layers are declared, `config/render.toml` is read by
+  `render_settings` and mailed to the renderer's `Frame` on
   `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
   are mailed to the renderer and the play, and are `visualize`'s
   (`SHOWN_VISUALIZERS`). Both act during Play too.

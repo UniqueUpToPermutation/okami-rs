@@ -197,7 +197,7 @@ pub struct Frame {
     pub settings: Inbox<LiveRenderSettings>,
     #[output(provides = FRAME)]
     pub frame: Out<Option<FrameInfo>>,
-    /// The project's shadow settings (`[modules.render.shadows]`).
+    /// The project's shadow settings (`[shadows]` in `config/render.toml`).
     shadows: ShadowSettings,
     /// The project's layers, and those a pass of its stack draws (a bit each).
     layers: Layers,
@@ -253,7 +253,7 @@ impl Frame {
 
     fn say_unknown(&mut self, name: &str) {
         if !name.is_empty() && self.unknown.insert(name.to_owned()) {
-            log::warn!("render: the scene names a layer {name:?} that isn't in `[modules.render] layers`: drawn as the first one");
+            log::warn!("render: the scene names a layer {name:?} that isn't in `layers` in `config/render.toml`: drawn as the first one");
         }
     }
 }

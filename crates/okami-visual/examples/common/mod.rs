@@ -66,13 +66,13 @@ pub trait Example: 'static {
     /// for an example testing a pass block on its own.
     const PASSES: Passes = Passes::ALL;
 
-    /// The stack of passes (a project's `[modules.render] passes`).
+    /// The stack of passes (a project's `passes` in `config/render.toml`).
     fn stack() -> okami_visual::RenderStack {
         okami_visual::RenderStack::default()
     }
     /// The headless target's format (tests): sRGB, as windows usually are.
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-    /// How it draws shadows: a project's `[modules.render.shadows]`.
+    /// How it draws shadows: a project's `[shadows]` in `config/render.toml`.
     const SHADOWS: okami_visual::ShadowSettings = okami_visual::ShadowSettings::DEFAULT;
     /// Culling, and drawing the bounds.
     const VISIBILITY: okami_visual::VisibilitySettings = okami_visual::VisibilitySettings::DEFAULT;

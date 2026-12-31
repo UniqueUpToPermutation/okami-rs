@@ -1,0 +1,5 @@
+# How the sun's shadows are drawn (live: edited in VS Code's Renderer
+# Settings, the scene editor shows them at once).
+[shadows]
+distance = 20.0
+cascades = 3

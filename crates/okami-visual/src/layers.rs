@@ -16,7 +16,7 @@ pub const MAX_LAYERS: usize = 16;
 /// flash. Without one: the project's first layer.
 ///
 /// The passes that draw each layer, and what they clear, are the project's
-/// (`[modules.render] passes`): a weapon in a layer of its own, whose pass
+/// (`passes` in `config/render.toml`): a weapon in a layer of its own, whose pass
 /// clears the depth below it, never disappears into a wall. A layer the
 /// project hasn't got is as the first one (the log says so).
 ///
@@ -68,7 +68,7 @@ pub enum LayerPlace {
     Entity,
 }
 
-/// The project's layers (`[modules.render] layers`), in order, to look
+/// The project's layers (`layers` in `config/render.toml`), in order, to look
 /// [`Layer`]s up in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layers(Arc<[String]>);

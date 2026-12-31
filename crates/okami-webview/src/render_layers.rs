@@ -1,10 +1,10 @@
-//! The project's **render layers** in Project Settings (docs/design/render-stack.md
-//! §2): `[modules.<render>] layers`, the passes that draw each, and which
-//! cast shadows, read from `config/engine.toml`'s text and edited in it.
+//! The project's **render layers** in Renderer Settings (docs/design/render-stack.md
+//! §2): `layers`, the passes that draw each, and which cast shadows, read from
+//! `config/render.toml`'s text and edited in it.
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::project_settings::{module_of_kind, remove, table_at};
+use crate::project_settings::{remove, table_at};
 
 /// The most a project can have (okami-visual's `MAX_LAYERS`: it doesn't
 /// build for this one's web page).
@@ -38,16 +38,14 @@ pub enum RenderLayerChange {
 
 impl RenderLayers {
     pub fn read(doc: &DocumentMut) -> Self {
-        let module = module_of_kind(doc, "render");
-        let render = doc.get("modules").and_then(|m| m.get(&module));
-        let names = render.and_then(|r| strings(r.get("layers"))).filter(|n| !n.is_empty()).unwrap_or_else(|| vec![DEFAULT_LAYER.into()]);
-        let casting = render.and_then(|r| strings(r.get("shadows")?.get("layers"))).unwrap_or_else(|| vec![names[0].clone()]);
+        let names = strings(doc.get("layers")).filter(|n| !n.is_empty()).unwrap_or_else(|| vec![DEFAULT_LAYER.into()]);
+        let casting = doc.get("shadows").and_then(|s| strings(s.get("layers"))).unwrap_or_else(|| vec![names[0].clone()]);
         let drawn_by = |pass: &dyn toml_edit::TableLike| {
             let draws = pass.get("type").and_then(Item::as_str) != Some("post");
             draws.then(|| pass.get("layer").and_then(Item::as_str).unwrap_or(&names[0]).to_owned())
         };
         // The layer each pass draws, `None` for `post`.
-        let passes: Vec<Option<String>> = match render.and_then(|r| r.get("passes")) {
+        let passes: Vec<Option<String>> = match doc.get("passes") {
             // Left out: the first layer's.
             None => vec![Some(names[0].clone())],
             Some(Item::ArrayOfTables(tables)) => tables.iter().map(|t| drawn_by(t)).collect(),
@@ -67,13 +65,12 @@ fn strings(item: Option<&Item>) -> Option<Vec<String>> {
     Some(item?.as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
 }
 
-/// `change` written into the render module's table (made if need be).
+/// `change` written into the file.
 pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
     let now = RenderLayers::read(doc);
-    let module = module_of_kind(doc, "render");
     match change {
         RenderLayerChange::Add(name) => {
-            let table = table_at(doc, &["modules", &module]);
+            let table = table_at(doc, &[]);
             let layers = array_in(table, "layers", || now.names.iter().map(Value::from).collect());
             insert(layers, layers.len(), Value::from(name));
             let passes = array_in(table, "passes", default_passes);
@@ -86,7 +83,7 @@ pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
             if now.names.first() == Some(name) {
                 return;
             }
-            let table = table_at(doc, &["modules", &module]);
+            let table = table_at(doc, &[]);
             take(array_in(table, "layers", Array::new), |v| v.as_str() == Some(name));
             if table.contains_key("passes") {
                 take(array_in(table, "passes", Array::new), |v| is_of(v, name));
@@ -96,7 +93,7 @@ pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
             }
         }
         RenderLayerChange::AfterPost(name, on) => {
-            let table = table_at(doc, &["modules", &module]);
+            let table = table_at(doc, &[]);
             let passes = array_in(table, "passes", default_passes);
             // Left out, it's at the end.
             if post(passes).is_none() {
@@ -116,9 +113,9 @@ pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
             let casting: Vec<&String> = now.names.iter().filter(|n| if *n == name { *on } else { now.casts(n) }).collect();
             if casting[..] == [&now.names[0]] {
                 // What it is when it's left out.
-                remove(doc.as_table_mut(), &["modules".into(), module, "shadows".into()], "layers");
+                remove(doc.as_table_mut(), &["shadows".into()], "layers");
             } else {
-                let table = table_at(doc, &["modules", &module, "shadows"]);
+                let table = table_at(doc, &["shadows"]);
                 let casting: Array = casting.into_iter().map(Value::from).collect();
                 let decor = table.get("layers").and_then(Item::as_value).map(|old| old.decor().clone());
                 let mut value = Value::Array(casting);
@@ -143,7 +140,7 @@ fn post(passes: &Array) -> Option<usize> {
 
 /// The array `key` of `table`: made by `make` if there's none, and out of
 /// `[[key]]` tables (which lose their comments).
-fn array_in<'a>(table: &'a mut Table, key: &str, make: impl FnOnce() -> Array) -> &'a mut Array {
+pub(crate) fn array_in<'a>(table: &'a mut Table, key: &str, make: impl FnOnce() -> Array) -> &'a mut Array {
     let array = match table.remove_entry(key) {
         Some((name, Item::Value(Value::Array(array)))) => {
             table.insert_formatted(&name, Item::Value(Value::Array(array)));
@@ -210,7 +207,7 @@ fn set_before(array: &mut Array, at: usize, text: String) {
 
 /// `value` put at `at`, on a line of its own if the others are; comments
 /// stay with what they're about.
-fn insert(array: &mut Array, at: usize, mut value: Value) {
+pub(crate) fn insert(array: &mut Array, at: usize, mut value: Value) {
     let next = before(array, at);
     let (about_previous, rest) = split(&next);
     let first = before(array, 0);
@@ -233,7 +230,7 @@ fn take(array: &mut Array, gone: impl Fn(&Value) -> bool) {
 }
 
 /// The one at `at` taken out; the comment that was on its line with it.
-fn remove_at(array: &mut Array, at: usize) -> (Value, String) {
+pub(crate) fn remove_at(array: &mut Array, at: usize) -> (Value, String) {
     let (own, next) = (before(array, at), before(array, at + 1));
     let value = array.remove(at);
     let lines = own.contains('\n');
@@ -269,8 +266,7 @@ mod tests {
         RenderLayerChange::Casts(name.into(), on)
     }
 
-    const ADDED: &str = r#"[modules.render]
-vsync = true
+    const ADDED: &str = r#"vsync = true
 layers = ["scene", "weapon"]
 passes = [
   { type = "color" },
@@ -283,7 +279,7 @@ passes = [
 
     #[test]
     fn a_layer_added_is_drawn_over_the_others_before_post() {
-        let text = change("[modules.render]\nvsync = true\n", add("weapon"));
+        let text = change("vsync = true\n", add("weapon"));
         assert_eq!(text, ADDED);
         let layers = read(&text);
         assert_eq!((layers.names.len(), &layers.drawn[..]), (2, &[true, true][..]));
@@ -293,15 +289,12 @@ passes = [
         assert!(two.contains("layer = \"weapon\" },\n  { type = \"color\", layer = \"hud\", depth = \"clear\" },"), "{two}");
         assert_eq!(change(&two, take_away("hud")), ADDED);
         assert_eq!(change(&two, take_away("scene")), two, "the first stays");
-        // No render table; the module under another name.
         assert_eq!(read(""), RenderLayers { names: vec!["scene".into()], drawn: vec![true], after_post: vec![false], casting: vec!["scene".into()] });
-        assert!(change("[modules.eyes]\nkind = \"render\"\n", add("a")).contains("[modules.eyes]\nkind = \"render\"\nlayers = [\"scene\", \"a\"]"));
     }
 
     #[test]
     fn comments_stay_with_their_passes() {
-        let text = r#"[modules.render]
-layers = ["scene"] # them all
+        let text = r#"layers = ["scene"] # them all
 passes = [
   { type = "color" }, # what's solid
   # and
@@ -314,13 +307,13 @@ passes = [
         assert!(added.contains("layer = \"gun\" },\n  { type = \"post\" }, # tone mapping\n]"), "{added}");
         assert_eq!(change(&added, take_away("gun")), text);
         // Without a `post`: at the end.
-        let text = "[modules.render]\nlayers = [\"a\"]\npasses = [\n  { type = \"color\" }, # solid\n]\n";
+        let text = "layers = [\"a\"]\npasses = [\n  { type = \"color\" }, # solid\n]\n";
         let added = change(text, add("b"));
         assert!(added.ends_with("# solid\n  { type = \"color\", layer = \"b\", depth = \"clear\" },\n  { type = \"transparent\", layer = \"b\" },\n]\n"), "{added}");
         assert_eq!(change(&added, take_away("b")), text);
         // Tables of their own become a list.
-        let text = "[modules.render]\nlayers = [\"a\"]\n\n[[modules.render.passes]]\ntype = \"color\"\n";
-        assert!(!read("[modules.render]\nlayers = [\"a\", \"b\"]\n\n[[modules.render.passes]]\ntype = \"color\"\n").drawn[1]);
+        let text = "layers = [\"a\"]\n\n[[passes]]\ntype = \"color\"\n";
+        assert!(!read("layers = [\"a\", \"b\"]\n\n[[passes]]\ntype = \"color\"\n").drawn[1]);
         assert_eq!(read(&change(text, add("b"))).drawn, [true, true]);
     }
 
@@ -338,19 +331,19 @@ passes = [
         assert!(hud.contains("\"post\" }, # tone\n  { type = \"color\", layer = \"weapon\", depth = \"clear\" }, # over it all\n"), "{hud}");
         assert_eq!(change(&hud, after("weapon", false)), noted);
         // `post` left out.
-        let bare = "[modules.render]\nlayers = [\"a\", \"b\"]\npasses = [{ type = \"color\" }, { type = \"color\", layer = \"b\" }]\n";
+        let bare = "layers = [\"a\", \"b\"]\npasses = [{ type = \"color\" }, { type = \"color\", layer = \"b\" }]\n";
         assert!(change(bare, after("b", true)).contains("[{ type = \"color\" }, { type = \"post\" }, { type = \"color\", layer = \"b\" }]"), "{}", change(bare, after("b", true)));
     }
 
     #[test]
     fn what_casts_shadows_is_written_unless_its_the_default() {
         let both = change(ADDED, casts("weapon", true));
-        assert_eq!(both, format!("{ADDED}\n[modules.render.shadows]\nlayers = [\"scene\", \"weapon\"]\n"));
+        assert_eq!(both, format!("{ADDED}\n[shadows]\nlayers = [\"scene\", \"weapon\"]\n"));
         assert_eq!(change(&both, casts("weapon", false)), ADDED);
         let weapon = change(&both, casts("scene", false));
         assert!(read(&weapon).casts("weapon") && !read(&weapon).casts("scene"));
         // Gone, it casts nothing: nor does anything else.
-        assert!(change(&weapon, take_away("weapon")).contains("[modules.render.shadows]\nlayers = []"));
+        assert!(change(&weapon, take_away("weapon")).contains("[shadows]\nlayers = []"));
     }
 
     #[test]

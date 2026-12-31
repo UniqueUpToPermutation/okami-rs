@@ -3396,6 +3396,7 @@ dependencies = [
  "log",
  "okami-animation",
  "okami-asset",
+ "okami-audio",
  "okami-behaviour",
  "okami-protocol",
  "okami-ui",

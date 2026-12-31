@@ -3,10 +3,10 @@
 //! on them (mailed to [`SOUNDS`](okami_audio::SOUNDS): okami-sim's `Sound`s).
 //!
 //! ```toml
-//! [modules.audio]
+//! # config/audio.toml
 //! device = "default"   # an output whose name contains this; "default"; or "none" (silent)
 //!
-//! [modules.audio.buses.effects]    # sounds name it: bus = "effects"
+//! [buses.effects]    # sounds name it: bus = "effects"
 //! volume_db = -3.0
 //! output = "master"                # another bus; not given: master
 //! filters = [                      # in order
@@ -16,7 +16,7 @@
 //!     { kind = "gain", db = 2.0 },
 //! ]
 //!
-//! [modules.audio.buses.master]     # always there; what the speakers play
+//! [buses.master]     # always there; what the speakers play
 //! volume_db = -2.0
 //! ```
 //!
@@ -29,7 +29,7 @@ use serde::Deserialize;
 
 use crate::{Configure, Context, Module, ModuleError};
 
-/// `[modules.audio]`.
+/// `config/audio.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AudioSettings {

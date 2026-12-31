@@ -15,8 +15,8 @@
 //   graph to open (`open_behaviour`) go back to it,
 //   which writes them into the scene file. It has its own undo (the
 //   document's): the view's Ctrl/Cmd+Z goes to it while it's followed.
-// - a project's live settings (projectSettings.js) send
-//   `settings { title, sections, text, source }`; edits come back as
+// - a page of a project's settings (projectSettings.js) sends
+//   `settings { title, file, sections, text, source }`; edits come back as
 //   `settings_edit { base, text, source }`, the file's new text and the one
 //   it was made from.
 // Message formats: the doc comment at the top of properties.rs.
@@ -147,7 +147,7 @@ async function create() {
       const target = byKey.get(message.source);
       if (target) target.handle(message);
     } else if (message.type === "settings_edit" && message.source !== undefined) {
-      // A project's config (projectSettings.js), followed or not.
+      // A page of a project's settings (projectSettings.js), followed or not.
       const target = byKey.get(message.source);
       if (target) target.handle(message);
     } else if (message.type === "inspect_change" && message.source !== undefined) {

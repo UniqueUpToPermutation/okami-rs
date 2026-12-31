@@ -640,9 +640,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             // The project's live settings: their schema kept for Properties,
             // the config as it is now to the helper (it starts from disk's).
             projectSettings.described(dir, event.settings || []).catch((err) => log.appendLine(`project settings: ${err}`));
-            projectSettings.configText(dir).then((text) => {
-              if (helper === handle) handle.send({ type: "config", text });
-            });
+            for (const { file } of projectSettings.pagesOf(dir)) {
+              projectSettings.configText(dir, file).then((text) => {
+                if (helper === handle) handle.send({ type: "config", file, text });
+              });
+            }
             showEntity();
             if (size) handle.send(size);
             if (gizmo) handle.send(gizmo);
@@ -869,7 +871,7 @@ function attach(context, panel, document, dir, rel, file, log) {
   const assetDrops = assetDrag.addTarget({ post, visible: () => panel.visible });
   // The project's config as edited (Properties, typed, undone): shown at once.
   const configWatch = projectSettings.onConfig((change) => {
-    if (change.dir === dir && helper) helper.send({ type: "config", text: change.text });
+    if (change.dir === dir && helper) helper.send({ type: "config", file: change.file, text: change.text });
   });
   panel.onDidDispose(() => {
     configWatch.dispose();

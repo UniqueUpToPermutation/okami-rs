@@ -244,3 +244,14 @@ test("creates a project with okami's tool", { skip: process.env.OKAMI_TEST_CREAT
 test("refuses a folder that isn't okami", async () => {
   await assert.rejects(projects.createProject({ source: os.tmpdir(), dir: "x", name: "x" }), /isn't the okami source/);
 });
+
+test("a project has the settings of the modules it has", () => {
+  const pages = (text) => projects.settingsPages(projects.moduleKinds(text)).map((page) => page.title);
+  assert.deepStrictEqual(pages(`[engine]\nmodules = ["winit", "content", "render", "audio", "sim"]\n`), ["Project Settings", "Renderer Settings", "Audio Settings"]);
+  assert.deepStrictEqual(pages(`[engine]\nmodules = ["content", "sim"]\n`), ["Project Settings"]);
+  // By its kind, whatever it's called; one commented out isn't there.
+  const named = `[engine]\nmodules = [\n  "view",\n  # "audio",\n  "sim",\n]\n\n[modules.sim]\nkind = "sim"\n\n[modules.view]\n# drawn\nkind = "render"\n`;
+  assert.deepStrictEqual(projects.moduleKinds(named), ["render", "sim"]);
+  assert.deepStrictEqual(pages(named), ["Project Settings", "Renderer Settings"]);
+  assert.deepStrictEqual(pages(""), ["Project Settings"]);
+});

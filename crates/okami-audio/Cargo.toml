@@ -12,7 +12,7 @@ okami-core.workspace = true
 log.workspace = true
 # Where sounds and listeners are.
 glam.workspace = true
-# A project's buses (`[modules.audio.buses]`).
+# A project's buses (`[buses]` in `config/audio.toml`).
 serde.workspace = true
 thiserror.workspace = true
 

@@ -133,7 +133,7 @@ pub fn describe(start: &Path, what: &str, registry: &Registry) -> ExitCode {
         }
     };
     let line = match what {
-        "settings" => describe_settings(project.engine()),
+        "settings" => describe_settings(),
         "brush_types" => match describe_brush_types(&project, registry) {
             Ok(line) => line,
             Err(err) => {
@@ -154,10 +154,10 @@ pub fn describe(start: &Path, what: &str, registry: &Registry) -> ExitCode {
 }
 
 /// The settings description line for a project configured by `config`.
-fn describe_settings(config: &EngineConfig) -> String {
+fn describe_settings() -> String {
     // `json!` builds a `serde_json::Value` from JSON-like syntax; the
     // sections are `Serialize` (they go in `ready` too), so they nest as-is.
-    serde_json::json!({ "type": "settings", "settings": live_settings(&render_module_name(config)) }).to_string()
+    serde_json::json!({ "type": "settings", "settings": live_settings() }).to_string()
 }
 
 /// The game's content brush types, as one line (`{ type: "brush_types",
@@ -196,11 +196,6 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
     // Declared by the sim module as it was configured.
     let layers = collision_layers();
     Ok(serde_json::json!({ "type": "brush_types", "types": types, "face_types": face_types, "collision_layers": layers }).to_string())
-}
-
-/// What the project's config calls its render module (`render` if it has none).
-fn render_module_name(config: &EngineConfig) -> String {
-    config.modules.iter().find(|m| m.kind == "render").map_or_else(|| RenderModule::default().name, |m| m.name.clone())
 }
 
 /// Errors logged (by the renderer) go to the editor.
@@ -338,19 +333,16 @@ fn run_module(project: Project, mut registry: Registry, io: EditorIo, what: &str
 /// game registers its components, but never run), the sim's scene
 /// left out (the scene is the editor's); never connecting to VS Code
 /// itself (the helper speaks through its pipes). And the sim's
-/// `clear_color` and the render module's settings (`[modules.render]`:
+/// `clear_color` and the render module's settings (`config/render.toml`:
 /// its shadows), for the editor's view to draw as the game does.
 ///
 /// With `sound`, its `audio` too, for Play to be heard.
-fn editor_project(start: &Path, out: Option<&Path>, sound: bool) -> Result<(Project, [f32; 3], RenderModule), String> {
+fn editor_project(start: &Path, out: Option<&Path>, sound: bool) -> Result<(Project, [f32; 3], RenderSettings), String> {
     let project = Project::find(start).map_err(|err| err.to_string())?;
     let mut config: EngineConfig = project.engine().clone();
     let render = match config.modules.iter().find(|m| m.kind == "render") {
-        Some(module) => RenderModule {
-            name: module.name.clone(),
-            settings: module.settings.parse().map_err(|err| format!("[modules.{}]: {err}", module.name))?,
-        },
-        None => RenderModule::default(),
+        Some(module) => module.settings.parse().map_err(|err| format!("{}: {err}", okami_engine::RENDER_CONFIG))?,
+        None => RenderSettings::default(),
     };
     config.modules.retain(|m| m.kind == "content" || m.kind == "sim" || (sound && m.kind == "audio"));
     let mut clear_color = [0.0; 3];
@@ -626,7 +618,7 @@ impl Session {
         let parts = (|| {
             let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
             let viewport = Viewport::new(SIZE)?;
-            let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings.settings)?;
+            let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings)?;
             let quit = Arc::new(AtomicBool::new(false));
             let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
             let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
@@ -1031,11 +1023,10 @@ impl Drop for Session {
 }
 
 /// The project's settings that change while it runs (its "globals"):
-/// where each is in `config/engine.toml` (the render module is called
-/// `render_module` there), described for Properties. Sent in `ready`;
-/// edited there, the file's new text comes back as a `config` command
-/// ([`render_settings`]).
-pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::SettingsSection> {
+/// which of its files each is in, and where there, described for Properties.
+/// Sent in `ready`; edited there, the file's new text comes back as a
+/// `config` command ([`render_settings`]).
+pub fn live_settings() -> Vec<okami_protocol::scene::SettingsSection> {
     use okami_content::{PropertiesExt, infer_properties};
     use okami_protocol::content::{PropertyEditor, PropertyValue};
     let shadows = infer_properties(&okami_visual::ShadowSettings::default())
@@ -1047,7 +1038,7 @@ pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::Settings
         .editor("map_size", PropertyEditor::Choice { options: okami_visual::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
     vec![
         okami_protocol::scene::SettingsSection {
-            module: render_module.to_owned(),
+            file: okami_engine::RENDER_CONFIG.to_owned(),
             path: vec!["shadows".to_owned()],
             title: "Shadows".to_owned(),
             properties: shadows,
@@ -1055,47 +1046,23 @@ pub fn live_settings(render_module: &str) -> Vec<okami_protocol::scene::Settings
     ]
 }
 
-/// The render settings `config/engine.toml`'s `text` gives the
-/// module called `render_module` (its defaults if the file has none).
-pub fn render_settings(text: &str, render_module: &str) -> Result<RenderSettings, String> {
-    let config = okami_engine::EngineConfig::parse(text)?;
-    match config.modules.iter().find(|m| m.name == render_module) {
-        Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("[modules.{render_module}]: {err}")),
-        None => Ok(RenderSettings::default()),
-    }
-}
-
-/// The project's render module, as its config has it: its name there
-/// (where its settings are written) and its settings (not run by the
-/// helper: they go to its own render workstream).
-#[derive(Debug, Clone)]
-pub struct RenderModule {
-    pub name: String,
-    pub settings: RenderSettings,
-}
-
-impl Default for RenderModule {
-    fn default() -> Self {
-        Self { name: "render".to_owned(), settings: RenderSettings::default() }
-    }
+/// The render settings `text` (`config/render.toml`, as edited) gives.
+pub fn render_settings(text: &str) -> Result<RenderSettings, String> {
+    let table: toml::Table = text.parse().map_err(|err: toml::de::Error| err.to_string())?;
+    Settings::new(table).parse().map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The description names the module as the config calls it, so an
-    /// edit in Properties lands in that module's table.
+    /// Each section says which file it's in, so an edit in Properties lands there.
     #[test]
-    fn settings_are_described_under_the_configs_render_module() {
-        let config = EngineConfig::parse("[engine]\nmodules = [\"view\"]\n[modules.view]\nkind = \"render\"").unwrap();
-        let line: serde_json::Value = serde_json::from_str(&describe_settings(&config)).unwrap();
+    fn settings_are_described_with_their_file() {
+        let line: serde_json::Value = serde_json::from_str(&describe_settings()).unwrap();
         assert_eq!(line["type"], "settings");
-        let sections = line["settings"].as_array().unwrap();
-        assert!(!sections.is_empty());
-        assert!(sections.iter().all(|s| s["module"] == "view"));
-
-        let none: serde_json::Value = serde_json::from_str(&describe_settings(&EngineConfig::parse("").unwrap())).unwrap();
-        assert_eq!(none["settings"][0]["module"], "render");
+        assert_eq!((&line["settings"][0]["file"], &line["settings"][0]["path"][0]), (&"config/render.toml".into(), &"shadows".into()));
+        assert_eq!(render_settings("[shadows]\ncascades = 2\n").unwrap().shadows.cascades, 2);
+        assert!(render_settings("[modules.render]\n").is_err());
     }
 }

@@ -21,10 +21,10 @@
 //!                    machine { item? }               (the State Machines view's selected state
 //!                                                     or transition)
 //!                    behaviour { item? }             (the Behaviours view's selected node)
-//!                    settings { title, sections, text, source }  (a project's live settings:
-//!                                                     the helper's `SettingsSection`s and
-//!                                                     config/engine.toml's text; `source` names
-//!                                                     the project)
+//!                    settings { title, file, sections, text, source }  (a project's settings in
+//!                                                     `file` (config/render.toml, ...) and that
+//!                                                     file's text; the helper's
+//!                                                     `SettingsSection`s; `source` names the page)
 //! page → view        asset_drop { zone, path, root } (a file from a content browser dropped
 //!                                                     on an asset field: media/main.js)
 //!                    clear                           (nothing to show)
@@ -34,8 +34,8 @@
 //!                    entity_change { entity, change, source }  (for the scene editor `source`)
 //!                    machine_edit { edit }           (for the State Machines view followed)
 //!                    behaviour_edit { edit }         (for the Behaviours view followed)
-//!                    settings_edit { base, text, source }  (config/engine.toml's text before and
-//!                                                     after, for the project `source`)
+//!                    settings_edit { base, text, source }  (the file's text before and after,
+//!                                                     for the page `source`)
 //!                    open { path }                   (an asset's open button: a file of the
 //!                                                     source's content folder, or a generator's
 //!                                                     output, `file#gen.out`)
@@ -108,13 +108,16 @@ pub enum PropertiesMessage {
         #[serde(default)]
         item: Option<BehaviourItem>,
     },
-    /// A project's live settings ([`crate::project_settings`]).
+    /// A page of a project's settings ([`crate::project_settings`]).
     Settings {
         title: String,
+        /// Whose page it is: `config/render.toml`.
+        #[serde(default = "engine_config")]
+        file: String,
         #[serde(default)]
         sections: Vec<okami_protocol::scene::SettingsSection>,
         text: String,
-        /// The project (the extension's name for it).
+        /// The page (the extension's name for it).
         #[serde(default)]
         source: String,
         /// Said when there are no `sections` yet: they're being read, or
@@ -162,7 +165,7 @@ pub enum PropertiesRequest {
     MachineEdit { edit: MachineEdit },
     /// For the Behaviours view followed: a change to a behaviour's node.
     BehaviourEdit { edit: BehaviourEdit },
-    /// For the project `source`: `config/engine.toml`'s new text.
+    /// For the settings page `source`: its file's new text.
     /// `base`: the text it was made from.
     SettingsEdit { base: String, text: String, source: String },
     Read { path: String },
@@ -197,8 +200,13 @@ enum Shown {
     Machine(Box<MachineForm>),
     /// The Behaviours view's selected node.
     Behaviour(Box<BehaviourForm>),
-    /// A project's live settings, and that project's name.
+    /// A page of a project's settings, and the extension's name for it.
     Settings(Box<SettingsView>, String),
+}
+
+/// [`PropertiesMessage::Settings`]'s file when it says none.
+fn engine_config() -> String {
+    crate::project_settings::ENGINE_CONFIG.to_owned()
 }
 
 /// The Properties view's app: see the [module docs](self).
@@ -262,10 +270,10 @@ impl PropertiesApp {
                 Shown::Entity(view, shown) if *shown == source => view.set_model(model),
                 _ => self.shown = Shown::Entity(Box::new(EntityView::new(model)), source),
             },
-            Ok(PropertiesMessage::Settings { title, sections, text, source, note }) => {
+            Ok(PropertiesMessage::Settings { title, file, sections, text, source, note }) => {
                 match &mut self.shown {
                     Shown::Settings(view, shown) if *shown == source => view.set(title, sections, text, note),
-                    _ => self.shown = Shown::Settings(Box::new(SettingsView::new(title, sections, text, note)), source),
+                    _ => self.shown = Shown::Settings(Box::new(SettingsView::new(title, file, sections, text, note)), source),
                 }
             }
             Ok(PropertiesMessage::Assets { listing }) => {
@@ -579,8 +587,8 @@ mod tests {
     fn shows_a_projects_settings() {
         let ctx = egui::Context::default();
         let mut app = PropertiesApp::new();
-        let message = r#"{"type":"settings","title":"lights","source":"/p","text":"[modules.render.shadows]\ncascades = 2\n",
-            "sections":[{"module":"render","path":["shadows"],"title":"Shadows",
+        let message = r#"{"type":"settings","title":"lights","source":"/p","file":"config/render.toml","text":"[shadows]\ncascades = 2\n",
+            "sections":[{"file":"config/render.toml","path":["shadows"],"title":"Shadows",
               "properties":[{"name":"cascades","default":4,"editor":"int","min":1,"max":4}]}]}"#;
         app.receive(message);
         frame(&ctx, &mut app);

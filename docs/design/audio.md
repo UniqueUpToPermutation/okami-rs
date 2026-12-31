@@ -9,10 +9,13 @@ spatialize audio accordingly.") To hear it: `cargo run -p okami-examples -- soun
 
 ## Buses
 
-In the project's `config/engine.toml`:
+In the project's `config/audio.toml` (in VS Code: the project's **Audio Settings**, where
+buses and filters are added, ordered and set):
 
 ```toml
-[modules.audio.buses.world]
+device = "default"               # or part of an output's name, or "none"
+
+[buses.world]
 volume_db = -3.0
 output = "master"                # another bus; not given: master
 filters = [                      # in order

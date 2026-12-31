@@ -636,7 +636,7 @@ pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, crate::RenderModule, VoxelKinds)>,
+    parts: Option<(AwaitEditor, Viewport, okami_visual::runtime::RenderSettings, VoxelKinds)>,
     controllers: Controllers,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
@@ -658,7 +658,7 @@ impl EditorBegin {
     /// `render`: the project's render module;
     /// `voxel_kinds`: the game's voxel brush types, their icons and sets;
     /// `controllers`: the game's, which hear what's played.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: crate::RenderModule, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: okami_visual::runtime::RenderSettings, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
         Self {
             parts: Some((await_editor, viewport, render, voxel_kinds)),
             controllers,

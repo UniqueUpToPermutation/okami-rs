@@ -5037,3 +5037,17 @@ loaded whole, a `Sound` component naming its bus, and listeners whose filter pla
 - **A player nobody plays stays hidden** (owner), by the rule rather than by a `Hidden` the `players` block
   sets: scene files with only `Disabled` go on working, and a client's own hiding isn't mixed up with it.
 - **`Hidden` isn't sent to others playing**: one's own body is hidden from oneself only.
+
+## 2026-12-31: The renderer's and the audio's settings have files of their own
+
+`config/render.toml` and `config/audio.toml`, each with a page in Properties and an item in the Projects view
+(**Renderer Settings**, **Audio Settings**, beside **Project Settings**). Owner: "separate the audio and render
+configs ... separate entries for them in the project view".
+
+- **They belong to a module** (owner): a project without a `render` or `audio` module has neither the item nor
+  any use for the file. Found by the module's kind, not its name, so the file's name is always the same.
+- **Settings at the top** (`[shadows]`, `[buses.world]`): the file already says whose they are.
+- **Left in `engine.toml`, they're an error that says where to move them**, not read from both: two places for one
+  setting would need a rule for which wins, and the editor writes only one of them.
+- **The audio's filters are listed again in okami-webview**, which can't build okami-audio for its web page; a test
+  compares the lists.

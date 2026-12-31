@@ -1,24 +1,25 @@
 // @ts-check
-// A project's **live settings** in the Properties view (owner, 2026-12-10:
-// "config settings that are project globals ... editable via the
-// properties window"): the module settings that can change while it runs
-// (render's shadows, ...). Their schema comes from the project's scene
-// editor helper (its `ready { settings }`, kept per project so they show
-// without a scene open); their values are `config/engine.toml`'s text. An
-// edit in Properties comes back as the file's new text (`settings_edit`),
-// written as one edit with its own Undo/Redo (fileEdits.js: only while the
-// file is still the text it was made from); every change of the file
-// (edited here, typed, undone) goes to the project's scene editors
-// (`config { text }`), which show it at once.
+// A project's settings in the Properties view (owner, 2026-12-10: "config
+// settings that are project globals ... editable via the properties
+// window"), a page for each of its files (projects.js's SETTINGS_PAGES):
+// Project Settings (config/engine.toml), and those of the modules it has:
+// Renderer Settings (config/render.toml), Audio Settings (config/audio.toml).
 //
-// Its Simulation section (the default scene, the server tick rate) is read from the
-// text, like the collision layers; the scene is picked from the project's
-// content folder, listed while the settings are shown (assetListing.js).
+// A page's values are its file's text. An edit in Properties comes back as
+// the file's new text (`settings_edit`), written as one edit with its own
+// Undo/Redo (fileEdits.js: only while the file is still the text it was made
+// from); every change of the file (edited here, typed, undone) goes to the
+// project's scene editors (`config { file, text }`), which show it at once.
 //
-// Shown by the Projects view's "Project Settings" item and by selecting
-// its config/engine.toml in the Explorer.
-// With no scene open, nor ever opened, the project's app is asked for the
-// schema (describeSettings.js), building it first if need be.
+// The renderer's settings that can change while it runs (shadows, ...) are
+// described by the project's scene editor helper (its `ready { settings }`,
+// kept per project so they show without a scene open). With no scene open,
+// nor ever opened, the project's app is asked (describeSettings.js), building
+// it first if need be. The rest is read from the text; Project Settings'
+// default scene is picked from the content folder, listed while the page is
+// shown (assetListing.js).
+//
+// Shown by the Projects view's items and by selecting the file in the Explorer.
 "use strict";
 
 const path = require("path");
@@ -31,14 +32,15 @@ const content = require("./content");
 const projects = require("./projects");
 const { FileEdits } = require("./fileEdits");
 
-/** Where a project's live settings are. */
-const CONFIG = path.join("config", "engine.toml");
+/** A project's own settings, and where the helper's described ones are. */
+const ENGINE = "config/engine.toml";
+const RENDER = "config/render.toml";
 /**
  * globalState key: each project's last described settings, by folder. The
  * number goes up when a section is taken away, so none kept from before still
- * offers it (2: Visibility).
+ * offers it (2: Visibility), or their shape changes (3: `file`).
  */
-const SCHEMAS = "okami.projectSettings.schemas.2";
+const SCHEMAS = "okami.projectSettings.schemas.3";
 
 /** @type {vscode.ExtensionContext} */
 let context;
@@ -46,13 +48,13 @@ let context;
 let log;
 
 /**
- * One per project shown or edited: its Properties source, its edits (with
+ * One per page shown or edited: its Properties source, its edits (with
  * their Undo/Redo), and how often it was refreshed.
- * @typedef {{ dir: string, source: import("./propertiesView").Source, edits: FileEdits, refreshes: number }} Project
+ * @typedef {{ dir: string, file: string, source: import("./propertiesView").Source, edits: FileEdits, refreshes: number }} Project
  */
-/** @type {Map<string, Project>} by folder */
+/** @type {Map<string, Project>} by the file's path */
 const shown = new Map();
-/** @type {vscode.EventEmitter<{ dir: string, text: string }>} */
+/** @type {vscode.EventEmitter<{ dir: string, file: string, text: string }>} */
 const configChanged = new vscode.EventEmitter();
 /** Projects whose app is being asked for its settings, by folder. @type {Set<string>} */
 const describing = new Set();
@@ -67,14 +69,14 @@ function register(ctx, output) {
     configChanged,
     vscode.commands.registerCommand("okami.projectSettings", (/** @type {any} */ arg) => {
       const dir = projectOf(arg);
-      if (dir) show(dir);
+      if (dir) show(dir, (arg && arg.settings) || ENGINE);
       else vscode.window.showInformationMessage("Pick a project in the okami Projects view, or open one of its scenes.");
     }),
     vscode.workspace.onDidChangeTextDocument((e) => changed(e.document)),
-    // config/engine.toml selected in the Explorer (or its tab made active).
+    // One of the files selected in the Explorer (or its tab made active).
     vscode.window.onDidChangeActiveTextEditor((editor) => {
-      const dir = editor && configProject(editor.document.uri.fsPath);
-      if (dir) show(dir, { reveal: false });
+      const at = editor && settingsAt(editor.document.uri.fsPath);
+      if (at) show(at.dir, at.file, { reveal: false });
     }),
   );
 }
@@ -86,36 +88,47 @@ function projectOf(arg) {
   return null;
 }
 
-/** The project `file` is the config of, if it's one's `config/engine.toml`. @param {string} file */
-function configProject(file) {
-  if (path.basename(file) !== "engine.toml" || path.basename(path.dirname(file)) !== "config") return null;
-  const dir = path.dirname(path.dirname(file));
-  return require("fs").existsSync(path.join(dir, "okami.toml")) ? dir : null;
+/** The settings pages project `dir` has: its own, and those of its modules. @param {string} dir */
+function pagesOf(dir) {
+  // As typed, if it's open: a module just listed has its page.
+  const open = openConfig(dir, ENGINE);
+  return projects.settingsPages(open ? projects.moduleKinds(open.getText()) : projects.describe(dir).kinds);
 }
 
-/** @param {string} dir */
-const configUri = (dir) => vscode.Uri.file(path.join(dir, CONFIG));
+/**
+ * The project the file at `at` is a settings page of, and which.
+ * @param {string} at @returns {{ dir: string, file: string } | null}
+ */
+function settingsAt(at) {
+  const dir = path.dirname(path.dirname(at));
+  const file = `${path.basename(path.dirname(at))}/${path.basename(at)}`;
+  if (!file.startsWith("config/") || !file.endsWith(".toml") || !projects.isProject(dir)) return null;
+  return pagesOf(dir).some((page) => page.file === file) ? { dir, file } : null;
+}
+
+/** @param {string} dir @param {string} file */
+const configUri = (dir, file) => vscode.Uri.file(path.join(dir, ...file.split("/")));
 
 /** @param {string} text */
 const plain = (text) => text.replace(/\r\n/g, "\n");
 
-/** The config as VS Code has it open, if it does (a tab or not). @param {string} dir */
-const openConfig = (dir) => vscode.workspace.textDocuments.find((d) => d.uri.fsPath === configUri(dir).fsPath);
+/** The config as VS Code has it open, if it does (a tab or not). @param {string} dir @param {string} file */
+const openConfig = (dir, file) => vscode.workspace.textDocuments.find((d) => d.uri.fsPath === configUri(dir, file).fsPath);
 
 /**
  * The file's text: as typed and not saved yet, else on disk (an open one may
  * not have read the newest change yet); "" if there's none.
- * @param {string} dir
+ * @param {string} dir @param {string} file
  */
-async function configText(dir) {
-  const open = openConfig(dir);
-  return open && open.isDirty ? plain(open.getText()) : diskText(dir);
+async function configText(dir, file) {
+  const open = openConfig(dir, file);
+  return open && open.isDirty ? plain(open.getText()) : diskText(dir, file);
 }
 
-/** @param {string} dir */
-async function diskText(dir) {
+/** @param {string} dir @param {string} file */
+async function diskText(dir, file) {
   try {
-    return plain(Buffer.from(await vscode.workspace.fs.readFile(configUri(dir))).toString("utf8"));
+    return plain(Buffer.from(await vscode.workspace.fs.readFile(configUri(dir, file))).toString("utf8"));
   } catch {
     return "";
   }
@@ -139,8 +152,7 @@ async function described(dir, sections) {
     all[dir] = sections;
     await context.globalState.update(SCHEMAS, all);
   }
-  const project = shown.get(dir);
-  if (project) await refresh(project);
+  await refreshAll(dir);
 }
 
 /**
@@ -160,23 +172,23 @@ function describe(dir) {
     })
     .catch((err) => {
       log.appendLine(`project settings: ${err.message}`);
-      notes.set(dir, `This project's settings couldn't be read: ${err.message}\n\nShow Project Settings again to retry (the okami output has the details).`);
+      notes.set(dir, `This project's settings couldn't be read: ${err.message}\n\nShow Renderer Settings again to retry (the okami output has the details).`);
     })
     .finally(() => {
       describing.delete(dir);
-      const project = shown.get(dir);
-      if (project) refresh(project).catch((err) => log.appendLine(`project settings: ${err}`));
+      refreshAll(dir).catch(failed);
     });
 }
 
 /** @param {any} err */
 const failed = (err) => log.appendLine(`project settings: ${err}`);
 
-/** @param {string} dir @returns {Project} */
-function projectFor(dir) {
-  let project = shown.get(dir);
+/** @param {string} dir @param {string} file @returns {Project} */
+function projectFor(dir, file) {
+  const at = configUri(dir, file).fsPath;
+  let project = shown.get(at);
   if (project) return project;
-  const key = `settings:${dir}`;
+  const key = `settings:${dir}:${file}`;
   const root = content.contentDir(dir);
   const out = projects.outputFolder(dir, content.CONTENT);
   const list = () => properties.setContext(made.source, assetListing.assets(root, out));
@@ -185,9 +197,10 @@ function projectFor(dir) {
   /** @type {Project} */
   const made = {
     dir,
+    file,
     edits: new FileEdits({
-      read: () => settledText(dir),
-      write: (text) => write(dir, text),
+      read: () => settledText(dir, file),
+      write: (text) => write(dir, file, text),
       refused: (why) => refused(made, why).catch(failed),
     }),
     refreshes: 0,
@@ -209,8 +222,8 @@ function projectFor(dir) {
       // The content folder's listed and watched only while it can be seen.
       shown: (on) => {
         if (watching) watching.dispose();
-        watching = on ? assetListing.watch(root, out, list) : null;
-        if (on) list();
+        watching = on && file === ENGINE ? assetListing.watch(root, out, list) : null;
+        if (watching) list();
       },
       undo: () => void made.edits.undo().catch(failed),
       redo: () => void made.edits.redo().catch(failed),
@@ -218,21 +231,27 @@ function projectFor(dir) {
   };
   properties.track(made.source);
   // Changed on disk while it isn't open here (another branch, another editor).
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "config/engine.toml"));
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), file));
   const again = () => void refresh(made).catch(failed);
   context.subscriptions.push(watcher, watcher.onDidChange(again), watcher.onDidCreate(again), watcher.onDidDelete(again));
-  shown.set(dir, made);
+  shown.set(at, made);
   return made;
+}
+
+/** Every page shown of project `dir`. @param {string} dir */
+async function refreshAll(dir) {
+  await Promise.all([...shown.values()].filter((page) => page.dir === dir).map(refresh));
 }
 
 /** The Properties message for `project`, made again. @param {Project} project */
 async function refresh(project) {
   const count = ++project.refreshes;
-  const text = await configText(project.dir);
+  const text = await configText(project.dir, project.file);
   if (count !== project.refreshes) return; // a newer one is on its way
   properties.update(project.source, {
     type: "settings",
     title: path.basename(project.dir),
+    file: project.file,
     sections: schemaOf(project.dir),
     text,
     source: project.source.key,
@@ -241,12 +260,12 @@ async function refresh(project) {
 }
 
 /**
- * Show project `dir`'s settings in Properties.
- * @param {string} dir @param {{ reveal?: boolean }} [options]
+ * Show project `dir`'s settings in `file` in Properties.
+ * @param {string} dir @param {string} file @param {{ reveal?: boolean }} [options]
  */
-async function show(dir, options = {}) {
-  const project = projectFor(dir);
-  if (schemaOf(dir).length === 0) describe(dir);
+async function show(dir, file, options = {}) {
+  const project = projectFor(dir, file);
+  if (file === RENDER && schemaOf(dir).length === 0) describe(dir);
   await refresh(project);
   properties.follow(project.source);
   if (options.reveal !== false) await properties.reveal();
@@ -256,18 +275,18 @@ async function show(dir, options = {}) {
  * The config's text, for an edit to be made from: null while the editor has
  * another than the disk (it hasn't read a change yet), or none can be read.
  * What's typed in an editor and not saved counts: the edit saves it.
- * @param {string} dir @returns {Promise<string | null>}
+ * @param {string} dir @param {string} file @returns {Promise<string | null>}
  */
-async function settledText(dir) {
-  const open = openConfig(dir);
+async function settledText(dir, file) {
+  const open = openConfig(dir, file);
   if (open && open.isDirty) return plain(open.getText());
-  const disk = await diskText(dir);
+  const disk = await diskText(dir, file);
   return open && plain(open.getText()) !== disk ? null : disk;
 }
 
-/** Make `text` the project's config, and save it: whether it could. @param {string} dir @param {string} text */
-async function write(dir, text) {
-  const uri = configUri(dir);
+/** Make `text` the project's `file`, and save it: whether it could. @param {string} dir @param {string} file @param {string} text */
+async function write(dir, file, text) {
+  const uri = configUri(dir, file);
   const document = await vscode.workspace.openTextDocument(uri).then(
     (d) => d,
     () => null,
@@ -282,24 +301,23 @@ async function write(dir, text) {
   }
   if (!(await vscode.workspace.applyEdit(change))) return false;
   // Saved: a game run from the Projects page reads it from disk.
-  const saved = openConfig(dir);
+  const saved = openConfig(dir, file);
   return !saved || saved.save();
 }
 
 /** Properties says `message`, then shows the file as it is (told first, it takes the text whatever it is). @param {Project} project @param {string} message */
 async function refused(project, message) {
-  properties.send({ type: "error", message: `config/engine.toml: ${message}` });
+  properties.send({ type: "error", message: `${project.file}: ${message}` });
   await refresh(project);
 }
 
-/** A document changed: if it's a project's config, its editors and Properties told. @param {vscode.TextDocument} document */
+/** A document changed: if it's one of a project's settings, its editors and Properties told. @param {vscode.TextDocument} document */
 function changed(document) {
-  const dir = configProject(document.uri.fsPath);
-  if (!dir) return;
-  const text = document.getText().replace(/\r\n/g, "\n");
-  configChanged.fire({ dir, text });
-  const project = shown.get(dir);
-  if (project) refresh(project).catch(failed);
+  const at = settingsAt(document.uri.fsPath);
+  if (!at) return;
+  configChanged.fire({ ...at, text: plain(document.getText()) });
+  const page = shown.get(document.uri.fsPath);
+  if (page) refresh(page).catch(failed);
 }
 
-module.exports = { register, described, configText, show, onConfig: configChanged.event, configProject, CONFIG };
+module.exports = { register, described, configText, pagesOf, show, onConfig: configChanged.event };

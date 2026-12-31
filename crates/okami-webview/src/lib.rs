@@ -47,6 +47,7 @@ pub mod machines;
 pub mod material;
 pub mod preview;
 pub mod project_settings;
+pub mod audio_settings;
 pub mod properties;
 pub mod render_layers;
 pub mod tileset;

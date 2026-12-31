@@ -55,7 +55,7 @@ Two separate things:
 "Scene colour" and "weapon colour" are the same pass type on two layers.
 
 ```toml
-[modules.render]
+# config/render.toml
 layers = ["scene", "weapon", "hud"]   # the first: entities that name none
 passes = [
   { type = "depth",       layer = "scene",  depth = "clear" },
@@ -67,7 +67,7 @@ passes = [
   { type = "transparent", layer = "hud",    depth = "clear" },
 ]
 
-[modules.render.shadows]
+[shadows]
 layers = ["scene"]                    # who casts (S3)
 ```
 

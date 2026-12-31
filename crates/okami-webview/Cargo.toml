@@ -48,3 +48,5 @@ eframe.workspace = true
 
 [dev-dependencies]
 okami-asset.workspace = true
+# Its filters, compared with the ones the Audio Settings offer.
+okami-audio.workspace = true

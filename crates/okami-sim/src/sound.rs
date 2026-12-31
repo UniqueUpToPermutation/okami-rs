@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// ```toml
 /// [entity.Sound]
 /// clip = "sounds/fire.ogg"
-/// bus = "effects"             # one of config/engine.toml's [modules.audio.buses]
+/// bus = "effects"             # one of config/audio.toml's [buses]
 /// looping = true
 /// near = 2.0
 /// far = 30.0
@@ -154,7 +154,7 @@ impl PlaySounds {
             return BusId::of(name);
         }
         if self.missing.insert(name.to_owned()) {
-            log::warn!("a Sound's bus `{name}` isn't in config/engine.toml ([modules.audio.buses]: {}); played on `{MASTER}`", known.join(", "));
+            log::warn!("a Sound's bus `{name}` isn't in config/audio.toml ([buses]: {}); played on `{MASTER}`", known.join(", "));
         }
         BusId::of(MASTER)
     }

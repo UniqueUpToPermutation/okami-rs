@@ -5,6 +5,7 @@
 [engine]
 # Created and configured in this order. The names refer to the
 # [modules.<name>] sections below; the kind is the name unless `kind = ...`.
+# `render`'s settings are in render.toml, `audio`'s in audio.toml, beside this.
 # `winit` and `content` come first, so later modules can connect to the
 # window's input (okami_ui::winit::find) and to content loaders
 # (okami_content::runtime::find). `render` finds the window by tag at
@@ -29,26 +30,6 @@ rate = 60            # ui steps per second when no input arrives
 out = "target/content" # compiled content (from content/), relative to the project
 build = true           # compile what changed in content/ when the engine starts
 rate = 60              # steps per second: how often load requests are served
-
-[modules.render]
-vsync = true         # wait for the display: no tearing, up to a frame more latency
-queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3): each a refresh more lag, but they hide slow frames
-# The passes that draw the picture, in order; left out, they're these. `depth = "clear"`
-# (or `color`) on one starts it afresh instead of keeping what's below.
-# passes = [{ type = "color" }, { type = "transparent" }, { type = "post" }]
-# What a pass draws is a layer, the first of these if it names none. A weapon's, drawn over the
-# scene and never inside a wall: { type = "color", layer = "weapon", depth = "clear" }
-# A pass after `post` draws in the screen's own colours, whatever the exposure: a HUD's.
-# layers = ["scene"]
-
-[modules.render.shadows]   # how a light with `shadows = true` draws them
-distance = 30.0      # how far from the camera shadows reach
-cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sharp, far ones coarse
-map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
-# layers = ["scene"] # which layers cast them; left out, the first
-
-[modules.audio]
-device = "default"   # an output whose name contains this, "default", or "none"
 
 [modules.sim]
 deltas = 1           # steps between sim and renderer. 1: each just before its frame is drawn, the least lag; 2: while the one before is, for long steps

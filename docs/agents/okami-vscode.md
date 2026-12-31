@@ -415,16 +415,22 @@ inspector's live preview):
   browser → `error` in the view. The browser refuses a change whose
   owner (the asset, or the folder) is gone, rather than make an orphan
   settings file. Undo/Redo here is the shared history (below).
-- **project settings** (`projectSettings.js`, `project_settings.rs`; its Render
+- **project settings** (`projectSettings.js`, `project_settings.rs`), **a page a file** (`projects.js`'s
+  `SETTINGS_PAGES`): **Project Settings** (`config/engine.toml`), **Renderer Settings** (`config/render.toml`)
+  and **Audio Settings** (`config/audio.toml`: the device, and the buses with their filters,
+  `audio_settings.rs`, whose table of filters a test compares with okami-audio's). A module's page is there only
+  if the project lists a module of its kind (`moduleKinds`), so the items in the Projects view follow
+  `engine.modules`. Each page is a Properties source of its own (`settings:<dir>:<file>`), with its own undo.
+  (The renderer's Render
   Layers section `render_layers.rs`: a layer added with its two passes before
   `post`, removed with them, `casts shadows` and `after post` (its passes moved
   past `post`: a HUD) checkboxes; comments stay with their
-  passes): a
+  passes.) They hold a
   project's **live settings** (owner, 2026-12-10: "project globals ...
-  editable via the properties window"): `settings { title, sections,
+  editable via the properties window"): `settings { title, file, sections,
   text, source, note? }`, the sections the project's scene editor helper
   described in its `ready` (kept per project in `globalState`, so they
-  show with no scene open) and `config/engine.toml`'s text. A project
+  show with no scene open; `file` says whose page each is on) and the file's text. A project
   with none kept (no scene ever opened) has its app asked when shown
   (`describeSettings.js`: `helperRun` with `OKAMI_DESCRIBE=settings`,
   which prints `{ type: "settings", settings }` and exits; `OKAMI_EDITOR`
@@ -440,7 +446,7 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   adds them to a `block` with a `tileset`, answers the tile grid's `read`
   of its picture and passes its `tile_edit`s to the inspector, which
   writes them.) The view
-  reads each value at `[modules.<module>.<path>]` (unset: the schema's
+  reads each value at `[<path>]` in its file (unset: the schema's
   default) and an edit makes the file's new text with `toml_edit` (tables
   made as headers, comments kept; a reset removes the key), posted as
   `settings_edit { base, text, source }`; the extension writes it as one edit,
@@ -450,10 +456,10 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   nothing is written, the view shows the file as it is, and says why. The
   file is watched on disk too, since VS Code only tells of documents that are open. Every
   change of that file, however made, goes to the project's scene editors
-  as `config { text }` (also after their helper's `ready`), shown at
-  once. Shown by the Projects view's **Project Settings** item
-  (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
-  Above the sections, always (read from the text, not described), two more.
+  as `config { file, text }` (also after their helper's `ready`), shown at
+  once. Shown by the Projects view's items
+  (`okami.projectSettings`) and making the file the active editor (the Explorer).
+  Project Settings is read from the text, not described, in two sections.
   **Simulation** (`simulation_ui`): the sim module's `scene`, `server_tick_rate` and `max_players`,
   which a game reads only as it starts, so they aren't live settings. The
   default scene is an asset tile (`assets::file_field`: an `asset_field` that
