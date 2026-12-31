@@ -23,7 +23,8 @@ pub const MAX_TEXTURES: usize = 4;
 
 /// Bind groups by number, per kind (see each kind's `PRELUDE`):
 /// 0 globals, 1 material; then, for meshes and sprites, 2 instance params;
-/// for skinned meshes, 2 joints and 3 instance params; for text, 2 the
+/// for skinned meshes, 2 joints and 3 instance params; for terrain, 2 its
+/// place and heightmap and 3 instance params; for text, 2 the
 /// font and 3 instance params; for an effect (`post`), 2 the picture and 3
 /// its own values. The sky has only 0 and 1.
 pub(crate) const MATERIAL_GROUP: u32 = 1;
@@ -59,6 +60,10 @@ pub struct Inner {
     pub(crate) font_layout: wgpu::BindGroupLayout,
     /// The picture so far, a sampler and its depth (post effects).
     pub(crate) picture_layout: wgpu::BindGroupLayout,
+    /// A terrain's place, its heights, their slopes and a sampler for those.
+    pub(crate) terrain_layout: wgpu::BindGroupLayout,
+    /// Filters slopes; clamped at the edge.
+    pub(crate) slope_sampler: wgpu::Sampler,
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
@@ -222,6 +227,25 @@ impl RenderContext {
             ],
         );
 
+        let terrain_layout = layout(
+            "terrain layout",
+            &[
+                uniform(0, both, None),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture(2, both),
+                sampler(3, both),
+            ],
+        );
+
         let compute = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -247,6 +271,14 @@ impl RenderContext {
             label: Some("font sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            ..Default::default() // clamp to edge
+        });
+
+        let slope_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain slope sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default() // clamp to edge
         });
 
@@ -311,6 +343,7 @@ impl RenderContext {
                 ShaderKind::Mesh | ShaderKind::Sprite => groups.push(Some(&instance_params_layout)),
                 ShaderKind::Skinned => groups.extend([Some(&joints_layout), Some(&instance_params_layout)]),
                 ShaderKind::Text => groups.extend([Some(&font_layout), Some(&instance_params_layout)]),
+                ShaderKind::Terrain => groups.extend([Some(&terrain_layout), Some(&instance_params_layout)]),
                 ShaderKind::Post => groups.extend([Some(&picture_layout), Some(&instance_params_layout)]),
             }
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -331,6 +364,8 @@ impl RenderContext {
             joints_layout,
             font_layout,
             picture_layout,
+            terrain_layout,
+            slope_sampler,
             particles_layout,
             particle_tracks_layout,
             material_sampler,

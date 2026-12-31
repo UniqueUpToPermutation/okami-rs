@@ -12,6 +12,7 @@ use okami_visual::{
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
+    terrain::Terrain,
     okami_asset::Mesh,
     text::TextDraw,
 };
@@ -41,7 +42,7 @@ type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>
 type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, Option<Parent>)>;
 /// CSG objects: their primitives, what they make, where they are.
 type CsgObjects = Query<(Csg, Option<Children>, Option<CsgComposite>, Option<WorldTransform>)>;
-/// What draws a mesh, a sprite or text, and where.
+/// What draws a mesh, a sprite, text or ground, and where.
 type Drawn = Query<(
     WorldTransform,
     Option<MeshDraw>,
@@ -49,10 +50,11 @@ type Drawn = Query<(
     Option<SpriteDraw>,
     Option<TextDraw>,
     Option<TextString>,
+    Option<Terrain>,
 )>;
 
 /// A box round each selected entity, on top (the active one brighter):
-/// one mesh's, sprite's or text's own (turned with it), the box holding all it draws (a group,
+/// one mesh's, sprite's, text's or terrain's own (turned with it), the box holding all it draws (a group,
 /// a nested scene), or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
 /// where things were as the step began (a step behind a drag), in the
@@ -131,7 +133,7 @@ impl Outline {
         while let Some(entity) = stack.pop() {
             // Its mesh's bounds, once loaded.
             let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
-            if let Some((world, mesh, skinned, sprite, text, string)) = drawn.get(entity) {
+            if let Some((world, mesh, skinned, sprite, text, string, terrain)) = drawn.get(entity) {
                 let world = world.matrix();
                 if let Some(sprite) = sprite.filter(|_| !icons.contains(&entity)) {
                     boxes.push(sprite_box(sprite, world));
@@ -140,6 +142,11 @@ impl Outline {
                     && let Some(bounds) = text.local_bounds(string.as_str())
                 {
                     boxes.push(world * unit_cube_round(bounds.min, bounds.max));
+                }
+                if let Some(terrain) = terrain {
+                    // As high as it could be: the heightmap needn't use it all.
+                    let half = Vec3::new(terrain.size.x, 0.0, terrain.size.y) / 2.0;
+                    boxes.push(world * unit_cube_round(-half, half + Vec3::Y * terrain.height));
                 }
                 let mesh = match (mesh, skinned) {
                     (Some(draw), _) => draw.mesh.get().and_then(bounds),

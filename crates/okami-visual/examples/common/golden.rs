@@ -136,6 +136,15 @@ impl<E: Example> Headless<E> {
         render.read(prep.list).expect("its output").instances(view)
     }
 
+    /// How many patches of terrain the camera's passes drew in the last frame.
+    pub fn terrain_patches(&self) -> u32 {
+        let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");
+        let parallel = render.parallel::<RenderParallel>().expect("a render workstream");
+        let terrain = render.get(parallel.terrain.expect("a terrain kind")).expect("its terrain renderer");
+        let prep = render.get(terrain.prep).expect("its prep");
+        render.read(prep.list).expect("its output").instances(0)
+    }
+
     /// How many sprites the camera's passes drew in the last frame.
     pub fn sprite_instances(&self) -> u32 {
         let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");

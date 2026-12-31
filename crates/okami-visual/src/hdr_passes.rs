@@ -202,6 +202,8 @@ pub struct HdrPasses {
     pub mesh_shadow: In<bool>,
     #[input(requests = crate::skinned_mesh::SKINNED_SHADOW)]
     pub skinned_shadow: In<bool>,
+    #[input(requests = crate::terrain::TERRAIN_SHADOW)]
+    pub terrain_shadow: In<bool>,
     /// Each view's picture, by view ([`FrameInfo::views`]).
     #[output(provides = HDR)]
     pub hdr: Out<Vec<Option<HdrImage>>>,

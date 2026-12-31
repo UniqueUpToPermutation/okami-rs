@@ -5,7 +5,7 @@
 use okami_block::{Block, In, Io, Out, Ports};
 
 use crate::{
-    MESH_COLOR, PARTICLE_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TEXT_COLOR, TRANSPARENT,
+    MESH_COLOR, PARTICLE_COLOR, SKINNED_COLOR, SKY_COLOR, SPRITE_COLOR, TERRAIN_COLOR, TEXT_COLOR, TRANSPARENT,
     draws::PassBundle,
     frame::{FRAME, FrameInfo},
     stack::Clears,
@@ -55,7 +55,8 @@ impl PassDraws {
 /// ([`MeshColorPass`](crate::MeshColorPass), ...) has recorded its draws as
 /// a render bundle (design/render-passes.md P5): puts them in draw order
 /// (sky, if this pass clears the picture; meshes, skinned meshes, sprites,
-/// particles, text). Output `draws`, linked to
+/// particles, text, terrain: last, as what stands on it hides much of it).
+/// Output `draws`, linked to
 /// [`HdrPasses`](crate::HdrPasses), which plays it. Kinds not linked (an
 /// example testing one) draw nothing.
 #[derive(Ports, Default)]
@@ -77,6 +78,8 @@ pub struct ColorPass {
     pub texts: In<PassBundle>,
     #[input(requests = PARTICLE_COLOR)]
     pub particles: In<PassBundle>,
+    #[input(requests = TERRAIN_COLOR)]
+    pub terrain: In<PassBundle>,
     #[output]
     pub draws: Out<PassDraws>,
 }
@@ -91,7 +94,7 @@ impl ColorPass {
 #[okami_block::block]
 impl Block for ColorPass {
     fn process(&mut self, io: &Io) {
-        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts].map(|b| io.read(b));
+        let kinds = [self.meshes, self.skinned, self.sprites, self.particles, self.texts, self.terrain].map(|b| io.read(b));
         let kinds = kinds.each_ref().map(|b| &**b);
         io.write(self.draws).gather(self.layer, self.clears, io.read(self.frame).as_ref(), Some(&io.read(self.sky)), &kinds);
     }

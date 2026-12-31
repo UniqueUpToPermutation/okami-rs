@@ -1,4 +1,4 @@
-//! The sub-blocks a kind's renderer has for the colour, transparent and ID
+//! The sub-blocks a kind's renderer has for the colour, transparent, ID and shadow
 //! passes (design/render-passes.md P5). The colour and ID ones each record the kind's draw list as a
 //! [`PassBundle`](crate::draws::PassBundle) for their pass; the transparent
 //! one hands its draws over to be sorted with the other kinds'
@@ -121,4 +121,40 @@ macro_rules! transparent_pass {
     };
 }
 
-pub(crate) use {color_pass, id_pass, transparent_pass};
+/// Defines a kind's shadow pass sub-block and its tag.
+macro_rules! shadow_pass {
+    ($name:ident, $tag:ident, $kind:literal, $what:literal) => {
+        #[doc = concat!("The tag of [`", stringify!($name), "`]'s output: [`HdrPasses`](crate::HdrPasses) waits for it.")]
+        pub const $tag: okami_block::Tag<bool> = okami_block::Tag::named(concat!("okami_visual::render::shadow::", $kind));
+
+        #[doc = concat!("Draws the shadows of ", $what, ": the kind's list (input `list`, linked by \
+            its renderer), depth only, through the casting light, into the shadow map.")]
+        ///
+        /// When a light casts shadows: a render pass into each map (cleared
+        /// by `Frame`), the list replayed as the materials' shadow variant
+        /// (cut-outs and blended materials' clear parts let light through),
+        /// submitted. Output `drawn`.
+        #[derive(okami_block::Ports, Default)]
+        pub struct $name {
+            #[input(requests = $crate::frame::FRAME)]
+            pub frame: okami_block::In<Option<$crate::frame::FrameInfo>>,
+            #[input]
+            pub list: okami_block::In<$crate::draws::DrawList>,
+            #[output(provides = $tag)]
+            pub drawn: okami_block::Out<bool>,
+        }
+
+        #[okami_block::block]
+        impl okami_block::Block for $name {
+            fn process(&mut self, io: &okami_block::Io) {
+                let frame = io.read(self.frame);
+                let drawn = frame.as_ref().is_some_and(|frame| {
+                    $crate::shadow::draw_shadow(frame, &io.read(self.list), concat!("okami ", $kind, " shadow"))
+                });
+                *io.write(self.drawn) = drawn;
+            }
+        }
+    };
+}
+
+pub(crate) use {color_pass, id_pass, shadow_pass, transparent_pass};

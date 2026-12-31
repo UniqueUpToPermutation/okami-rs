@@ -23,6 +23,8 @@ pub struct Hello {
     /// The stack of passes last told of: another isn't shown until the
     /// helper starts again.
     told: RenderStack,
+    /// The profiles last told of, for Properties' drop-down.
+    profiles: okami_visual::Profiles,
     /// The game's voxel brush types (the painting tool's), their icons and sets.
     voxel_kinds: super::VoxelKinds,
     greeted: bool,
@@ -48,6 +50,7 @@ impl Hello {
     pub fn new(render: RenderSettings, voxel_kinds: super::VoxelKinds) -> Self {
         Self {
             told: render.stack.clone(),
+            profiles: render.profiles.clone(),
             render,
             voxel_kinds,
             greeted: false,
@@ -69,7 +72,7 @@ impl Block for Hello {
         if !std::mem::replace(&mut self.greeted, true) {
             events.push(SceneEvent::Ready {
                 components: crate::components(),
-                choices: crate::choices(self.render.stack.layers()),
+                choices: crate::choices(&self.render),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
                 field_marks: crate::field_marks(),
@@ -94,6 +97,12 @@ impl Block for Hello {
                     match crate::render_settings(text) {
                         Ok(settings) => {
                             io.send(self.render_settings, settings.live());
+                            let now = settings.profiles.clone();
+                            if !std::mem::replace(&mut self.profiles, now).names().eq(self.profiles.names()) {
+                                // (The layers offered are still those being drawn.)
+                                let shown = RenderSettings { profiles: self.profiles.clone(), ..self.render.clone() };
+                                events.push(SceneEvent::Choices { choices: crate::choices(&shown) });
+                            }
                             // A block each, made at start (a world being drawn can't be
                             // built on again): said once for each stack.
                             if settings.stack != self.told {

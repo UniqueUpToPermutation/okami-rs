@@ -118,8 +118,10 @@ fn each_domain_draws_its_stand_in_scene() {
         ("sprite", "sprites", "orb.material", "sprite"),
         ("text", "text", "title.material", "text"),
         ("sky", "sky", "sky.material", "sky"),
+        ("terrain", "terrain", "ground.material", "terrain"),
     ] {
-        let path = format!("scenes/main.scene.toml#{output}");
+        let file = if domain == "terrain" { "terrain/ground.material.toml" } else { "scenes/main.scene.toml" };
+        let path = format!("{file}#{output}");
         let mut p = preview(&content(project), &path).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(domain_name(p.preview.domain()), domain);
         assert_eq!(loaded(&p).0, output);

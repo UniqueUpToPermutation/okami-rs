@@ -124,6 +124,11 @@ fn first_person() {
 }
 
 #[test]
+fn terrain() {
+    assert_golden("terrain", okami_examples::terrain::game);
+}
+
+#[test]
 fn post() {
     assert_golden("post", okami_examples::post::game);
 }

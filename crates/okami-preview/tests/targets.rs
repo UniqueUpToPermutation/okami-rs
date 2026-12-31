@@ -33,9 +33,13 @@ struct Rendering {
 
 impl Rendering {
     fn new() -> Self {
+        Self::with(&RenderSettings::default())
+    }
+
+    fn with(settings: &RenderSettings) -> Self {
         let mut engine = Engine::new();
         let viewport = Viewport::new((64, 64)).expect("a GPU");
-        let (render, _) = add_render(&mut engine, &viewport, &RenderSettings::default()).unwrap();
+        let (render, _) = add_render(&mut engine, &viewport, settings).unwrap();
         let ports = render_ports(&engine, render).unwrap();
         let views = engine.listen(ports.views, Delivery::default()).unwrap();
         let targets = engine.sender(ports.targets).unwrap();
@@ -77,6 +81,37 @@ fn centre(image: &Image) -> [u8; 3] {
 
 fn targets(images: &[Image]) -> Vec<&str> {
     images.iter().filter_map(|image| image.target.as_deref()).collect()
+}
+
+/// Two scenes in one frame, each with the render profile it asks for; one
+/// asking for none the project has, with the project's settings.
+#[test]
+fn each_scene_is_drawn_with_its_own_profile() {
+    let settings = "[terrain]\ndetail = 3.0\n[profiles.low.shadows]\ncascades = 1\nmap_size = 256\n[profiles.low.terrain]\ndetail = 0.5\n";
+    let mut r = Rendering::with(&toml::from_str(settings).unwrap());
+    let ecs = Ecs::new();
+    let mut spawn = || ecs.world_mut().spawn();
+    let mut delta = RenderDelta::default();
+    for (target, profile) in [("low", Some("low")), ("none", None), ("lost", Some("lwo"))] {
+        r.add(target, 16);
+        let root = scene(&mut delta, &mut spawn, Vec4::ONE, target);
+        let sun = spawn();
+        delta.set(sun, Parent::new(root));
+        delta.set(sun, okami_visual::Light::directional(Vec3::ONE, 1.0).with_shadows());
+        if let Some(name) = profile {
+            delta.set(sun, okami_visual::RenderProfile::new(name));
+        }
+    }
+    r.step(delta);
+    let render = r.engine.workstream(r.render).unwrap();
+    let frame = render.parallel::<okami_visual::RenderParallel>().unwrap().frame;
+    let frame = render.read(render.get(frame).unwrap().frame).unwrap();
+    let frame = frame.as_ref().expect("a frame");
+    let drawn: Vec<_> = frame.views.iter().enumerate().map(|(i, view)| {
+        let cascades = frame.frustums.iter().filter(|f| f.view == i && f.cascade.is_some()).count();
+        (view.target.as_str(), cascades, view.terrain.detail)
+    }).collect();
+    assert_eq!(drawn, [("low", 1, 0.5), ("none", 4, 3.0), ("lost", 4, 3.0)]);
 }
 
 #[test]

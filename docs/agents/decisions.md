@@ -5143,3 +5143,53 @@ renderer does, but latency sucks".
 - **The audio module makes it, and the sim copies nothing without that module**: they belong together.
 - **Moving entities cost**: every `WorldTransform` that changes is sent, heard or not, as to the renderer. A `ComponentSet` can't say
   "only of entities with a `Sound`"; worth it only for many thousands moving.
+
+## 2026-12-31: Terrain is patches chosen on the CPU, not tessellation
+
+Step 1 of [terrain.md](../design/terrain.md). The owner proposed points turned
+into quads by a geometry shader and refined by tessellation; wgpu has neither
+stage, so, agreed with the owner, a quadtree picks patches per camera and the
+vertex shader lays them on the heightmap (CDLOD).
+
+- **A patch slides into the next level** before it ends, by its vertices'
+  distance alone, so there are no cracks to hide with skirts and no popping.
+- **Levels pick samples, not averages**: a coarser level's vertices are some of the
+  finer's, which the seams depend on. Normals come from averaged slopes instead,
+  per pixel.
+- **Height counts for the distance once for the whole terrain**, not per vertex: a
+  cliff would make neighbours disagree.
+- **Heightmaps are an asset of their own** (`.heightmap.png`), not textures: 16
+  bits, their pixels vertices, read on the CPU too (culling now, collision
+  next). Importers now give a file to the longest suffix that fits.
+- **One entry in the visibility tree a terrain**; its patches are culled by
+  their quadtree.
+
+## 2026-12-31: A terrain's shadow is cast by the ground in the picture
+
+Step 2 of [terrain.md](../design/terrain.md).
+
+- **A shadow map's patches are chosen from the camera's eye**, not the light's,
+  and only culled by the light's frustum. Chosen by the light's, the two grounds
+  differ and one sticks through the other (12% of a test picture in specks).
+- **`shadow_pass!`** makes every kind's shadow sub-block now: with a third kind,
+  a copy each no longer paid.
+- **The editor's box is as high as the terrain could be** (`height`), not as its
+  highest point is: that would mean reading the heightmap every frame.
+
+## 2026-12-31: Render profiles, chosen by the scene
+
+[render-profiles.md](../design/render-profiles.md). The owner: a profile overrides
+a set of the renderer's options, and a scene sets which one it uses.
+
+- **A profile says only what it changes**, laid over the project's as TOML tables
+  and then read as the settings are, so its mistakes are found the same way.
+- **Only what can differ from scene to scene**: shadows and terrain detail. `vsync`,
+  `layers` and `passes` are the window's or blocks made at start: refused.
+- **Resolved per view**, so the editor's tabs each show their own scene's.
+
+## 2026-12-31: Render profiles moved to `config/render.toml` with the rest
+
+- Merged with the settings files of their own: a profile is `[profiles.<name>]`, terrain `[terrain]` there, and the Renderer Settings page
+  edits them (not `[modules.render.profiles]` in `config/engine.toml`, as they were built).
+- **The terrain golden images were made again on macOS**: the speckle of its ground material differs from the machine they came from
+  (the branch by itself draws the same as merged).

@@ -5,7 +5,7 @@ use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Assets, Entity};
 
 use crate::{
-    EmitterQuery, MaterialBackend, MeshQuery, SkinnedQuery, SpriteQuery, TextQuery,
+    EmitterQuery, MaterialBackend, MeshQuery, SkinnedQuery, SpriteQuery, TerrainQuery, TextQuery,
     frame::{FRAME, FrameInfo, bits},
     particles::ParticleBackend,
     visibility::{VISIBLE, Visible},
@@ -41,6 +41,8 @@ pub struct Animated {
     pub sprites: In<SpriteQuery>,
     #[input]
     pub texts: In<TextQuery>,
+    #[input]
+    pub terrains: In<TerrainQuery>,
     #[input]
     pub emitters: In<EmitterQuery>,
     #[output(provides = ANIMATED)]
@@ -80,6 +82,9 @@ impl Block for Animated {
             draw(e, reads_time(d.material.key()));
         }
         for (e, (d, ..)) in io.read(self.texts).view().iter() {
+            draw(e, reads_time(d.material.key()));
+        }
+        for (e, (d, ..)) in io.read(self.terrains).view().iter() {
             draw(e, reads_time(d.material.key()));
         }
         // (Particles aren't culled: an emitter's mask is its scene's views.)

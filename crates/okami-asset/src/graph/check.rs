@@ -104,7 +104,7 @@ pub fn domain_outputs(domain: Domain) -> &'static [(&'static str, &'static [Type
     };
     match kind {
         ShaderKind::Mesh | ShaderKind::Skinned => &[COLOR, OPACITY, DISCARD, OFFSET, ("normal", &[Type::Vec3])],
-        ShaderKind::Sprite => &[COLOR, OPACITY, DISCARD],
+        ShaderKind::Sprite | ShaderKind::Terrain => &[COLOR, OPACITY, DISCARD],
         // A glyph's offset is in the text's plane: x and y.
         ShaderKind::Text => &[COLOR, OPACITY, DISCARD, OFFSET],
         ShaderKind::Sky | ShaderKind::Post => &[COLOR],

@@ -18,6 +18,7 @@ impl ImporterProperties for MeshImporter {}
 impl ImporterProperties for BrushesImporter {}
 impl ImporterProperties for ParticlesImporter {}
 impl ImporterProperties for SkeletonImporter {}
+impl ImporterProperties for okami_asset::import::HeightmapImporter {}
 impl ImporterProperties for okami_ecs::PrefabImporter {}
 
 impl ImporterProperties for okami_asset::import::GltfImporter {
@@ -189,12 +190,14 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "heightmap", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);
             }
         }
+        assert_eq!(schema.kind_for_file("a.heightmap.png").unwrap().kind, "heightmap");
+        assert_eq!(schema.kind_for_file("heightmap.png").unwrap().kind, "texture");
         assert_eq!(schema.kind_for_extension("PNG").unwrap().config, "textures.toml");
         assert_eq!(schema.kind_for_file("rock.gen.toml").unwrap().kind, "generator");
         assert_eq!(schema.kind_for_file("models/Chess.glb").unwrap().config, "gltf.toml");

@@ -26,7 +26,7 @@ impl Importers {
         Self { list: Vec::new() }
     }
 
-    /// okami's importers: textures (`png`, `jpg`, `jpeg`), fonts (`ttf`,
+    /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), fonts (`ttf`,
     /// `otf`), sounds (`wav`, `ogg`, `mp3`, `flac`), shaders (no sources: the registry's, `@shaders/`), materials
     /// (`material.toml`, graphs), meshes, brush sets and particles (generators' outputs),
     /// (`mesh.toml`), skeletons (`skeleton.toml`), scenes
@@ -34,6 +34,7 @@ impl Importers {
     pub fn builtin() -> Self {
         let mut importers = Self::new();
         importers.add::<okami_asset::import::TextureImporter>();
+        importers.add::<okami_asset::import::HeightmapImporter>();
         importers.add::<okami_asset::import::FontImporter>();
         importers.add::<okami_asset::import::SoundImporter>();
         importers.add::<okami_asset::import::ShaderImporter>();
@@ -71,8 +72,9 @@ impl Default for Importers {
 pub(crate) trait AnyImporter: Send + Sync {
     fn kind(&self) -> &'static str;
     fn config(&self) -> &'static str;
-    /// Whether a file of this name is one of its sources.
-    fn handles(&self, file_name: &str) -> bool;
+    /// If a file of this name could be one of its sources: how long the
+    /// extension it goes by is.
+    fn handles(&self, file_name: &str) -> Option<usize>;
     /// What of a file of this name (another kind's) is one of its sources
     /// too, if anything (a scene's generators): `Importer::hosted`.
     fn hosted(&self, file_name: &str, source: &[u8]) -> Option<Vec<u8>>;
@@ -108,8 +110,9 @@ impl<I: Importer + ImporterProperties> AnyImporter for Erased<I> {
         I::CONFIG
     }
 
-    fn handles(&self, file_name: &str) -> bool {
-        okami_asset::import::handles::<I>(file_name)
+    fn handles(&self, file_name: &str) -> Option<usize> {
+        let handled = I::EXTENSIONS.iter().filter(|ext| okami_asset::import::has_extension(file_name, &[ext]));
+        handled.map(|ext| ext.len()).max()
     }
 
     fn hosted(&self, file_name: &str, source: &[u8]) -> Option<Vec<u8>> {

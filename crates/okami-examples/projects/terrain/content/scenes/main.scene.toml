@@ -1,0 +1,58 @@
+# Hills from `terrain/hills.heightmap.png`: a 16-bit grey picture, black the
+# lowest and white the highest. The camera turns slowly above their middle.
+
+[[entity]]
+name = "land"
+[entity.Terrain]
+heightmap = "terrain/hills.heightmap.png"
+material = "terrain/ground.material.toml#ground.material"
+size = [1024.0, 1024.0]
+height = 160.0
+[entity.RenderProfile]
+name = "outdoors"
+
+[[entity]]
+name = "camera turn"
+[entity.Transform]
+translation = [0, 110, 0]
+
+[[entity]]
+name = "camera"
+parent = "camera turn"
+[entity.Transform]
+translation = [0, 0, 90]
+rotation_degrees = [-12, 0, 0]
+[entity.Camera]
+far = 2000.0
+tonemap = "aces"
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-35, 60, 0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.93, 0.82]
+intensity = 2.2
+shadows = true
+[entity.Ambient]
+color = [0.6, 0.75, 1.0]
+intensity = 0.5
+
+[[animation]]
+name = "turn"
+length = 80.0
+loop = true
+autoplay = true
+
+[[track]]
+animation = "turn"
+entity = "camera turn"
+field = "Transform"
+keys = [
+  { time = 0.0, rotation_degrees = [0, 0, 0], interpolation = "linear" },
+  { time = 20.0, rotation_degrees = [0, -90, 0], interpolation = "linear" },
+  { time = 40.0, rotation_degrees = [0, -180, 0], interpolation = "linear" },
+  { time = 60.0, rotation_degrees = [0, -270, 0], interpolation = "linear" },
+  { time = 80.0, rotation_degrees = [0, -360, 0], interpolation = "linear" },
+]

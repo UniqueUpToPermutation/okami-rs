@@ -22,7 +22,7 @@ use crate::{
     RenderContext, RenderError,
     backend::ShaderBackend,
     params::{ParamLayout, declares_struct},
-    post, skinned_mesh, sky, sprite, static_mesh, text,
+    post, skinned_mesh, sky, sprite, static_mesh, terrain, text,
 };
 
 /// Which fragment stage a pipeline draws a material's shader with
@@ -252,7 +252,7 @@ pub(crate) fn instance_group(kind: ShaderKind) -> Option<u32> {
     match kind {
         ShaderKind::Sky => None,
         ShaderKind::Mesh | ShaderKind::Sprite => Some(2),
-        ShaderKind::Skinned | ShaderKind::Text | ShaderKind::Post => Some(3),
+        ShaderKind::Skinned | ShaderKind::Text | ShaderKind::Terrain | ShaderKind::Post => Some(3),
     }
 }
 
@@ -271,6 +271,7 @@ pub fn compose_shader(kind: ShaderKind, source: &str) -> String {
                 ShaderKind::Mesh => (static_mesh::PRELUDE, static_mesh::DEFAULT_VERTEX),
                 ShaderKind::Skinned => (skinned_mesh::PRELUDE, skinned_mesh::DEFAULT_VERTEX),
                 ShaderKind::Sprite => (sprite::PRELUDE, sprite::DEFAULT_VERTEX),
+                ShaderKind::Terrain => (terrain::PRELUDE, terrain::DEFAULT_VERTEX),
                 _ => (text::PRELUDE, text::DEFAULT_VERTEX),
             };
             let parts: &[&str] =
@@ -389,6 +390,8 @@ pub(crate) fn pipeline(
         ShaderKind::Skinned => (&skinned_mesh::VERTEX_BUFFERS, double_sided),
         // Fixed sprites can be seen from behind; billboards never need culling.
         ShaderKind::Sprite => (&sprite::VERTEX_BUFFERS, true),
+        // From under it too, a hill keeps out the light.
+        ShaderKind::Terrain => (&terrain::VERTEX_BUFFERS, double_sided || variant == Variant::Shadow),
         // Glyph quads must be visible from behind too (text spinning in 3D).
         _ => (&text::VERTEX_BUFFERS, true),
     };

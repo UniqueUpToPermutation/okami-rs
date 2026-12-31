@@ -482,6 +482,11 @@ depend on this crate and find each other by its tags.
   several without a `color` is an error naming the parts).
   - `sound.rs`: `SoundImporter` (`wav`/`ogg`/`mp3`/`flac`, decoded by symphonia when content is built →
     16-bit samples; `SoundParams { mono }`, `sounds.toml`) → `SoundClip` (`Arc<SoundSamples>`, okami-core's).
+  - `heightmap.rs`: `HeightmapImporter` (`heightmap.png`, config
+  `heightmaps.toml`, nothing to set; docs/design/terrain.md): a grey picture as
+  16-bit samples (`OKHM`, the size, `u16`s); loading makes the
+  `HeightmapData`: levels of detail (every other sample), slopes with
+  mips (`Rg16Float`), the `HeightTree` (lowest and highest per patch).
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

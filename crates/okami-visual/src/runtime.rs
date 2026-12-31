@@ -19,6 +19,12 @@
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
 //! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
+//!
+//! [terrain]
+//! detail = 1.0                 # times each terrain's own
+//!
+//! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
+//! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
 //! ```
 //!
 //! ```text
@@ -97,7 +103,7 @@
 //!   the last frame until the next delta comes.
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::{BTreeMap, VecDeque}, time::Duration};
 
 use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
@@ -110,9 +116,9 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, RenderStack, ShadowSettings, ShowBounds, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
-    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TextRenderer,
+    debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
     target::{AwaitDisplay, SURFACE, WindowSurface},
     ticks::{Playback, TICKS, Tick}, Camera, InstanceValues, MaterialValues, Pose, RenderSceneGlobals, sprite::SpriteDraw,
@@ -166,6 +172,10 @@ pub struct RenderSettings {
     pub queued_frames: u32,
     /// How shadows are drawn (`[shadows]` in `config/render.toml`).
     pub shadows: ShadowSettings,
+    /// How terrain is (`[terrain]` in `config/render.toml`).
+    pub terrain: TerrainSettings,
+    /// Other settings scenes can ask for (`[profiles]`).
+    pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
     pub stack: RenderStack,
     /// Culling, and drawing the bounds: for tests and examples, not in the
@@ -179,6 +189,8 @@ impl Default for RenderSettings {
             vsync: true,
             queued_frames: 1,
             shadows: ShadowSettings::default(),
+            terrain: TerrainSettings::default(),
+            profiles: Profiles::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
         }
@@ -192,14 +204,16 @@ struct SettingsFile {
     vsync: bool,
     queued_frames: u32,
     shadows: ShadowSettings,
+    terrain: TerrainSettings,
+    profiles: BTreeMap<String, toml::Table>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
 }
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -208,20 +222,30 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        if let Some(name) = file.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
-            return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
+        // (A profile that says nothing of `layers` has the project's: said of the project.)
+        let profiles = Profiles::new(&options, &file.profiles)?;
+        let all = std::iter::once((String::new(), &options)).chain(profiles.iter().map(|(name, its)| (format!("profiles.{name}."), its)));
+        for (of, options) in all {
+            if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
+                return Err(format!("`{of}shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
+            }
         }
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
         }
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows: file.shadows, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, profiles, stack, ..Self::default() })
     }
 }
 
 impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
-        LiveRenderSettings { shadows: self.shadows.clone() }
+        LiveRenderSettings {
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain },
+            profiles: self.profiles.clone(),
+        }
     }
 }
 
@@ -235,7 +259,10 @@ pub const RENDER_SETTINGS: Tag<LiveRenderSettings> = Tag::named("okami_visual::r
 /// The rest (`vsync`, `queued_frames`, the stack of passes: a block each) is read once, at start.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LiveRenderSettings {
-    pub shadows: ShadowSettings,
+    /// A scene's that asks for no profile.
+    pub options: RenderOptions,
+    /// Those a scene can ask for ([`RenderProfile`](crate::RenderProfile)).
+    pub profiles: Profiles,
 }
 
 /// Gets the graphics card ready, once, at startup: the `render` module's
@@ -521,15 +548,17 @@ pub struct Passes {
     pub texts: bool,
     /// Particles (design/particles.md).
     pub particles: bool,
+    /// Ground on a heightmap (design/terrain.md).
+    pub terrain: bool,
     /// Debug drawing (design/debug-draw.md).
     pub debug: bool,
 }
 
 impl Passes {
     /// Every pass.
-    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, debug: true };
+    pub const ALL: Self = Self { sky: true, meshes: true, skinned: true, sprites: true, texts: true, particles: true, terrain: true, debug: true };
     /// None (add the ones wanted: `Passes { sky: true, ..Passes::NONE }`).
-    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, debug: false };
+    pub const NONE: Self = Self { sky: false, meshes: false, skinned: false, sprites: false, texts: false, particles: false, terrain: false, debug: false };
 }
 
 impl Default for Passes {
@@ -551,7 +580,7 @@ pub enum StackBlock {
 /// [`Frame`] works out what this frame needs (camera, lights, the shadow
 /// map), [`BoundsTree`] keeps the meshes' boxes in a tree and
 /// [`Visibility`] works out what each view sees, then one block per kind of thing (sky, meshes, skinned meshes,
-/// sprites, text, particles, debug drawing), side by side, gets its draws ready and
+/// sprites, text, particles, terrain, debug drawing), side by side, gets its draws ready and
 /// draws them in each pass it takes part in (a sub-block per pass);
 /// [`TransparentSort`] puts the blended draws of them all in order, back to front;
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
@@ -580,6 +609,7 @@ pub struct RenderParallel {
     pub sprites: Option<Child<SpriteRenderer>>,
     pub texts: Option<Child<TextRenderer>>,
     pub particles: Option<Child<ParticleRenderer>>,
+    pub terrain: Option<Child<TerrainRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
@@ -627,6 +657,7 @@ impl RenderParallel {
             sprites: None,
             texts: None,
             particles: None,
+            terrain: None,
             debug: None,
             transparent: Child::default(),
             stack_passes: Vec::new(),
@@ -671,6 +702,7 @@ impl Block for RenderParallel {
         self.sprites = passes.sprites.then(|| r.child("sprites", SpriteRenderer::default()));
         self.texts = passes.texts.then(|| r.child("text", TextRenderer::default()));
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
+        self.terrain = passes.terrain.then(|| r.child("terrain", TerrainRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();

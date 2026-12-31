@@ -30,6 +30,7 @@ use crate::{
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
+    terrain::Terrain,
     text::TextDraw,
 };
 
@@ -137,8 +138,8 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `RenderProfile`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -146,6 +147,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<SpriteDraw>("SpriteDraw")?;
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
+    registry.add::<Terrain>("Terrain")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -158,12 +160,14 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
     registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
+    registry.add_with_defaults::<crate::RenderProfile>("RenderProfile")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     registry.set_icons(&[
         // As the asset browser shows what they draw.
         ("MeshDraw", "symbol-structure"),
         ("SpriteDraw", "file-media"),
         ("ParticleEmitter", "sparkle"),
+        ("Terrain", "globe"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
@@ -178,6 +182,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("LayerCamera", "device-camera"),
         ("SortOffset", "sort-precedence"),
         ("PostProcess", "wand"),
+        ("RenderProfile", "settings"),
     ])?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -214,6 +219,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
         "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
+    ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),
 ];
 
 impl TextString {
@@ -443,6 +449,8 @@ pub type RenderSet = (
     Layer,
     LayerCamera,
     crate::PostProcess,
+    Terrain,
+    crate::RenderProfile,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -467,6 +475,8 @@ pub type LayerCameraQuery = Query<EvenDisabled<crate::layers::LayerCameraData>>;
 pub type CullCameraQuery = Query<EvenDisabled<(CullCamera, Option<Shown<WorldTransform>>)>>;
 /// Skies (the first is drawn).
 pub type SkyQuery = Query<EvenDisabled<(Sky,)>>;
+/// The render profiles scenes ask for (a scene's first is used).
+pub type ProfileQuery = Query<EvenDisabled<(crate::RenderProfile,)>>;
 /// Ambient lights (the first is used).
 pub type AmbientQuery = Query<EvenDisabled<(Ambient,)>>;
 /// Lights, where their entities are.
@@ -482,6 +492,8 @@ pub type SkinnedQuery =
 pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What gives off particles.
 pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// The ground.
+pub type TerrainQuery = Query<EvenDisabled<(Terrain, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 

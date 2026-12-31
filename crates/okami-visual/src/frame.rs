@@ -62,6 +62,14 @@ impl FrameInfo {
         self.cameras().fold(0, |mask, frustum| mask | 1 << frustum)
     }
 
+    /// The camera of view `view` that something seen by the frustums `seen`
+    /// is drawn through: its layer's; the view's own if none of them sees it
+    /// (it only casts shadows into the picture).
+    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> &FrustumInfo {
+        let its = self.cameras().find(|&f| self.frustums[f].view == view && seen & (1 << f) != 0);
+        &self.frustums[its.unwrap_or(self.views[view].frustum)]
+    }
+
     /// Those, by index.
     pub(crate) fn cameras(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.frustums.len()).filter(|&f| self.frustums[f].cascade.is_none())
@@ -131,6 +139,8 @@ pub struct FrameView {
     /// editor's gizmo) where there are effects, for them to leave alone. Tone
     /// mapping then leaves the target to [`Present`](crate::Present), after them.
     pub display: bool,
+    /// How terrain is drawn in it: its scene's profile's.
+    pub terrain: crate::TerrainSettings,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]): the first layer's.
@@ -183,6 +193,9 @@ pub struct Frame {
     /// Which scene each entity is in: a view draws its scene's.
     #[input]
     pub parents: In<okami_ecs::ParentQuery>,
+    /// Which of the project's profiles each scene asks for.
+    #[input]
+    pub profiles: In<crate::scene::ProfileQuery>,
     #[input]
     pub skies: In<SkyQuery>,
     #[input]
@@ -197,8 +210,8 @@ pub struct Frame {
     pub settings: Inbox<LiveRenderSettings>,
     #[output(provides = FRAME)]
     pub frame: Out<Option<FrameInfo>>,
-    /// The project's shadow settings (`[shadows]` in `config/render.toml`).
-    shadows: ShadowSettings,
+    /// The project's settings a scene is drawn with, and its profiles.
+    live: LiveRenderSettings,
     /// The project's layers, and those a pass of its stack draws (a bit each).
     layers: Layers,
     drawn: u64,
@@ -207,6 +220,9 @@ pub struct Frame {
     /// Layers the scene names that the project hasn't got, said once each.
     #[state]
     unknown: HashSet<String>,
+    /// The profiles, likewise.
+    #[state]
+    unknown_profiles: HashSet<String>,
     /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
     #[state]
     ignored: HashSet<okami_ecs::Entity>,
@@ -221,12 +237,12 @@ pub struct Frame {
 
 impl Frame {
     /// A frame block with the project's settings that can change while
-    /// running (shadows), how it culls, and the project's stack: its layers.
+    /// running (shadows, terrain, profiles), how it culls, and the project's stack: its layers.
     pub fn with_settings(settings: LiveRenderSettings, visibility: crate::VisibilitySettings, stack: &RenderStack) -> Self {
         let passes = stack.drawn();
         let mask = |of: &dyn Fn(&crate::DrawnPass) -> bool| passes.iter().filter(|p| of(p)).fold(0, |mask, pass| mask | 1 << pass.layer);
         let (drawn, display) = (mask(&|_| true), mask(&|pass| pass.display));
-        Self { shadows: settings.shadows, visibility, layers: stack.layers().into(), drawn, display, ..Self::default() }
+        Self { live: settings, visibility, layers: stack.layers().into(), drawn, display, ..Self::default() }
     }
 
     /// The layers something in the scene is in (but the first), with the
@@ -261,7 +277,6 @@ impl Frame {
 /// What the frame keeps between frames: each view's GPU state (by its
 /// target), and the materials' uploads.
 struct FrameState {
-    map_size: u32,
     views: HashMap<String, ViewGpu>,
     /// What each material's buffer holds, to skip redundant uploads.
     uploaded: HashMap<AssetKey, Vec<u8>>,
@@ -436,11 +451,9 @@ impl Block for Frame {
             return;
         }
         if let Some(settings) = io.receive(self.settings).last() {
-            // A new map size: the maps (and what binds them) are made again.
-            if self.state.as_ref().is_some_and(|s| s.map_size != map_size(&settings.shadows, context)) {
-                self.state = None;
-            }
-            self.shadows = settings.shadows;
+            self.live = settings;
+            // Another set of profiles: those still missing are said again.
+            self.unknown_profiles.clear();
         }
         let now = Instant::now();
         let since = self.clock.1.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64());
@@ -450,10 +463,7 @@ impl Block for Frame {
             let parents = io.read(self.parents);
             parents.view().world().map(|world| self.named_layers(world)).unwrap_or_default()
         };
-        // Which layers' things are in the shadow maps: the first's, unless the project says.
-        let casting = self.shadows.layers.as_ref().map_or(1, |names| self.layers.mask(names));
         let state = self.state.get_or_insert_with(|| FrameState {
-            map_size: map_size(&self.shadows, context),
             views: HashMap::new(),
             uploaded: HashMap::new(),
             scratch: Vec::new(),
@@ -475,6 +485,8 @@ impl Block for Frame {
             io.read(self.ambients),
             io.read(self.cull_cameras),
         );
+        let profiles = io.read(self.profiles);
+        let profiles = profiles.view();
         let (globals, skies, lights, ambients, cull_cameras) =
             (globals.view(), skies.view(), lights.view(), ambients.view(), cull_cameras.view());
         let placed = |camera: &Camera, world: Option<&WorldTransform>| {
@@ -490,8 +502,22 @@ impl Block for Frame {
         let mut values = Vec::new();
         for active in active {
             let Some(target) = targets.get(&active.target).filter(|target| target.wanted != Wanted::No) else { continue };
-            let cascades_wanted = (self.shadows.cascades as usize).min(MAX_CASCADES);
             let in_scene = |e: okami_ecs::Entity| active.scene.is_none_or(|root| parents.scene_of(e) == root);
+            // The settings its scene asks for (docs/design/render-profiles.md).
+            let profile = profiles.iter().find(|&(e, _)| in_scene(e)).map(|(_, (profile,))| profile.name.as_str()).filter(|name| !name.is_empty());
+            let options = match profile {
+                Some(name) => self.live.profiles.get(name).unwrap_or_else(|| {
+                    if !self.unknown_profiles.contains(name) {
+                        self.unknown_profiles.insert(name.to_owned());
+                        log::warn!("render: no profile \"{name}\" in `[profiles]` (config/render.toml): the project's own settings are used");
+                    }
+                    &self.live.options
+                }),
+                None => &self.live.options,
+            };
+            // Which layers' things are in the shadow maps: the first's, unless they say.
+            let casting = options.shadows.layers.as_ref().map_or(1, |names| self.layers.mask(names));
+            let cascades_wanted = (options.shadows.cascades as usize).min(MAX_CASCADES);
             // The layers something in its scene is in, after the first.
             let mut others: Vec<usize> =
                 named.iter().filter(|(_, scene)| active.scene.is_none_or(|root| root == *scene)).map(|(layer, _)| *layer).collect();
@@ -500,8 +526,12 @@ impl Block for Frame {
                 log::warn!("render: more views than {} frustums: {:?} isn't drawn", crate::MAX_FRUSTUMS, active.target);
                 continue;
             }
-            let map = state.map_size;
+            let map = map_size(&options.shadows, context);
             let gpu = state.views.entry(active.target.clone()).or_insert_with(|| ViewGpu::new(context, map));
+            if gpu.map_size != map {
+                // The maps, and what binds them, made again.
+                *gpu = ViewGpu { last_time: gpu.last_time, ..ViewGpu::new(context, map) };
+            }
 
             // Its scene's values: on its root (showing the whole world, the
             // first entity with globals).
@@ -586,7 +616,7 @@ impl Block for Frame {
                 });
             }
             let shadow = caster.map(|(_, world)| {
-                let settings = ShadowSettings { map_size: gpu.map_size, ..self.shadows.clone() };
+                let settings = ShadowSettings { map_size: gpu.map_size, ..options.shadows.clone() };
                 let cascades = cascades(&settings, world, &camera, aspect);
                 queue.write_buffer(&gpu.shadow, 0, bytemuck::bytes_of(&ShadowUniform::new(&cascades, gpu.map_size)));
                 let mut drawn = Vec::with_capacity(cascades.len());
@@ -635,6 +665,7 @@ impl Block for Frame {
                 gamma: camera.camera.gamma,
                 display: !effects.is_empty() || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 effects,
+                terrain: options.terrain,
                 shadow,
                 frustum,
                 layers,

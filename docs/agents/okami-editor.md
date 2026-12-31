@@ -98,11 +98,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
   first step (`settings`: the project's **live settings**,
   `okami_editor::live_settings`: sections of `PropertySchema`s, each at
-  `[<path>]` in its `file`, `config/render.toml`'s `shadows` now;
+  `[<path>]` in its `file`, `config/render.toml`'s `shadows` and `terrain` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
   (`describe`: one line `{"type":"settings","settings":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
-  fields take, `okami_ecs::field_choices`; `defaults`: per component its
+  fields take, `okami_ecs::field_choices`, and the project's render layers and profiles (said again, `choices`, when a `config` text adds or removes a profile); `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
   file, text }` command says a settings file as edited: `config/engine.toml`'s
   collision layers are declared, `config/render.toml` is read by
@@ -299,7 +299,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
   the active one brighter: one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
-  glyphs (`TextDraw::local_bounds`), turned with it; several (a
+  glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
   (a light, a camera) a 0.3 marker box, or one as big as its icon, but not
   round the eye. Icons (tag `ICONS`, said by `icons`) don't count as drawn: a

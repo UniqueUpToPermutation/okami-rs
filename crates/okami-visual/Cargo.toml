@@ -126,6 +126,11 @@ test = true
 name = "particle_tracks"
 test = true
 
+# Ground on a heightmap, in patches finer near the camera (terrain.md).
+[[example]]
+name = "terrain"
+test = true
+
 # Post-processing: fog and a vignette from a `PostProcess` under the camera.
 [[example]]
 name = "post"

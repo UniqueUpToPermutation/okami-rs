@@ -23,7 +23,8 @@ library and the `okami-content-builder` executable (`src/bin/`).
   generated texture, material and mesh is an output of one,
   scene-generators.md), scene (`okami_ecs::PrefabImporter`: content depends on
   okami-ecs for it); `add::<I>()`). `AnyImporter::handles(file_name)`
-  matches a **name suffix** (`okami_asset::import::handles`), so an
+  matches a **name suffix** (`okami_asset::import::handles`; of several, the
+  longest: `a.heightmap.png` is a heightmap, not a texture: `plan::handled_by`), so an
   extension may have several parts (`gen.toml`).
   `AnyImporter::hosted(file_name, bytes)` (`Importer::HOSTED_IN` +
   `hosted`): another kind's file holding sources of this one, a scene's

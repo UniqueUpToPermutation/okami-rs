@@ -216,9 +216,10 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // The project's config as edited: its shadows to the renderer (a new
     // map size: the maps made again), frames still coming.
     let render = |text: &str| serde_json::json!({"type": "config", "file": "config/render.toml", "text": text});
-    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
+    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n[profiles.low]\n"));
     shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
+    output.wait_for(shown, "the new profile to choose", |l| is(l, "choices") && l["choices"]["RenderProfile"]["name"][0] == "low");
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");

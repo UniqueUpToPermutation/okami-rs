@@ -375,13 +375,16 @@ pub fn components() -> Vec<String> {
 
 /// For each component scene files can use, the words its enum fields take
 /// (`okami_ecs::field_choices`); components with none left out. Where a
-/// field names one of the project's render `layers`, those.
-pub fn choices(layers: &[String]) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+/// field names one of the project's render layers or profiles, those of `render`.
+pub fn choices(render: &RenderSettings) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
-    for (component, field) in [("Layer", "name"), ("LayerCamera", "layer")] {
-        if let Some(fields) = choices.get_mut(component) {
-            fields.insert(field.to_owned(), layers.to_vec());
+    let layers = render.stack.layers().to_vec();
+    let profiles = render.profiles.names().map(str::to_owned).collect();
+    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", profiles)] {
+        // (None: a field to type in, not an empty drop-down.)
+        if !words.is_empty() && let Some(fields) = choices.get_mut(component) {
+            fields.insert(field.to_owned(), words);
         }
     }
     choices.retain(|_, fields| !fields.is_empty());
@@ -1033,17 +1036,20 @@ pub fn live_settings() -> Vec<okami_protocol::scene::SettingsSection> {
         .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
         .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
         .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
-        .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(500.0) })
+        .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(okami_visual::MAX_CASCADES as i64) })
         .editor("map_size", PropertyEditor::Choice { options: okami_visual::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
-    vec![
-        okami_protocol::scene::SettingsSection {
-            file: okami_engine::RENDER_CONFIG.to_owned(),
-            path: vec!["shadows".to_owned()],
-            title: "Shadows".to_owned(),
-            properties: shadows,
-        },
-    ]
+    let terrain = infer_properties(&okami_visual::TerrainSettings::default())
+        .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
+        .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let section = |path: &str, title: &str, properties| okami_protocol::scene::SettingsSection {
+        file: okami_engine::RENDER_CONFIG.to_owned(),
+        path: vec![path.to_owned()],
+        title: title.to_owned(),
+        properties,
+    };
+    // (Each is also what a render profile can set: `RenderOptions`' tables.)
+    vec![section("shadows", "Shadows", shadows), section("terrain", "Terrain", terrain)]
 }
 
 /// The render settings `text` (`config/render.toml`, as edited) gives.
