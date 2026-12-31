@@ -60,6 +60,8 @@ fn creates_a_loadable_project() {
         "Cargo.toml",
         "Cargo.lock",
         "config/engine.toml",
+        "config/render.toml",
+        "config/audio.toml",
         "content/README.md",
         "crates/app/Cargo.toml",
         "crates/app/src/main.rs",

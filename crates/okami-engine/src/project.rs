@@ -5,7 +5,9 @@
 //! ├── okami.toml          marks the folder as a project: [project] name = "..."
 //! ├── Cargo.toml         a Cargo workspace over crates/*
 //! ├── config/
-//! │   └── engine.toml    which modules to create, and their settings
+//! │   ├── engine.toml    which modules to create, and their settings
+//! │   ├── render.toml    the renderer's settings
+//! │   └── audio.toml     the audio's: its device and buses
 //! ├── content/           textures, sounds, fonts, ... (read by modules)
 //! └── crates/
 //!     ├── app/           the binary: okami_editor::main(registry) (the project, or the scene editor's helper)
@@ -18,15 +20,16 @@
 //! [engine]
 //! modules = ["audio", "pulse"]   # created and configured in this order
 //!
-//! [modules.audio]                # settings of the module instance "audio";
-//! device = "default"             # its kind is the name unless `kind = ...`
-//!
-//! [modules.pulse]
-//! rate = 60
+//! [modules.pulse]                # settings of the module instance "pulse";
+//! rate = 60                      # its kind is the name unless `kind = ...`
 //!
 //! [vscode]
 //! address = "127.0.0.1:7878"     # the VS Code extension; "off" to disable
 //! ```
+//!
+//! The renderer's and the audio's settings are in files of their own
+//! ([`SETTINGS_FILES`]), at the top (`[shadows]`, not `[modules.render.shadows]`).
+//! A project without one has the module's defaults.
 
 use std::{
     collections::BTreeMap,
@@ -41,6 +44,13 @@ use serde::{Deserialize, de::DeserializeOwned};
 pub const MANIFEST: &str = "okami.toml";
 /// The engine configuration, relative to the project folder.
 pub const ENGINE_CONFIG: &str = "config/engine.toml";
+/// The `render` module's settings, relative to the project folder.
+pub const RENDER_CONFIG: &str = "config/render.toml";
+/// The `audio` module's.
+pub const AUDIO_CONFIG: &str = "config/audio.toml";
+/// The kinds of modules whose settings are in a file of their own, not in
+/// [`ENGINE_CONFIG`], and that file.
+pub const SETTINGS_FILES: [(&str, &str); 2] = [("render", RENDER_CONFIG), ("audio", AUDIO_CONFIG)];
 
 /// Loading a project failed. Messages name the file.
 #[derive(Debug, thiserror::Error)]
@@ -100,7 +110,8 @@ pub struct ModuleConfig {
     pub settings: Settings,
 }
 
-/// A module's settings: its `[modules.<name>]` table, minus `kind`.
+/// A module's settings: its `[modules.<name>]` table, minus `kind`, or
+/// its file's ([`SETTINGS_FILES`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings(toml::Table);
 
@@ -181,17 +192,38 @@ impl Project {
     fn read(root: PathBuf, files: Files) -> Result<Self, ProjectError> {
         let manifest: ManifestFile = toml::from_str(&read(&files, MANIFEST)?)
             .map_err(|e| ProjectError::Parse { path: files.path(MANIFEST), message: e.to_string() })?;
-        let engine = EngineConfig::parse(&read(&files, ENGINE_CONFIG)?)
+        let mut engine = EngineConfig::parse(&read(&files, ENGINE_CONFIG)?)
             .map_err(|message| ProjectError::Invalid { path: files.path(ENGINE_CONFIG), message })?;
+        for (kind, file) in SETTINGS_FILES {
+            if let Some(module) = engine.modules.iter().find(|m| m.kind == kind && !m.settings.0.is_empty()) {
+                let name = &module.name;
+                let message = format!("the settings in [modules.{name}] go in {file} now, without `modules.{name}`: `[modules.{name}.x]` is `[x]` there");
+                return Err(ProjectError::Invalid { path: files.path(ENGINE_CONFIG), message });
+            }
+            let Some(text) = read_if_there(&files, file)? else { continue };
+            if !engine.modules.iter().any(|m| m.kind == kind) {
+                log::warn!("{file} isn't used: the project has no `{kind}` module (engine.modules in {ENGINE_CONFIG})");
+            }
+            let table: toml::Table =
+                text.parse().map_err(|err: toml::de::Error| ProjectError::Parse { path: files.path(file), message: err.to_string() })?;
+            for module in engine.modules.iter_mut().filter(|m| m.kind == kind) {
+                module.settings = Settings(table.clone());
+            }
+        }
         Ok(Self { root, files, name: manifest.project.name, engine, no_vscode: false })
     }
 
-    /// A bundle of this project's `okami.toml` and `config/engine.toml`, as
+    /// A bundle of this project's `okami.toml` and its files in `config/`, as
     /// they are on disk. `okami_content::bundle` adds the content.
     pub fn bundle_config(&self) -> Result<Bundle, ProjectError> {
         let mut bundle = Bundle::default();
         for file in [MANIFEST, ENGINE_CONFIG] {
             bundle.add(file, read(&self.files, file)?.as_bytes());
+        }
+        for (_, file) in SETTINGS_FILES {
+            if let Some(text) = read_if_there(&self.files, file)? {
+                bundle.add(file, text.as_bytes());
+            }
         }
         Ok(bundle)
     }
@@ -348,6 +380,15 @@ fn read(files: &Files, path: &str) -> Result<String, ProjectError> {
     String::from_utf8(bytes.into_owned()).map_err(|err| error(std::io::Error::new(std::io::ErrorKind::InvalidData, err)))
 }
 
+/// `None`: there's no such file.
+fn read_if_there(files: &Files, path: &str) -> Result<Option<String>, ProjectError> {
+    match read(files, path) {
+        Ok(text) => Ok(Some(text)),
+        Err(ProjectError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +422,31 @@ mod tests {
         assert!(err("blocks.gen.toml").contains("isn't a scene"));
         let no_sim = Project::in_memory("/g", "p", EngineConfig::parse("[engine]\nmodules = []\n").unwrap());
         assert!(no_sim.with_scene(Path::new("a.scene.toml")).unwrap_err().to_string().contains("no sim module"));
+    }
+
+    /// The render and audio settings come from files of their own, on disk
+    /// and in a bundle; left in `engine.toml`, the error says where they go.
+    #[test]
+    fn render_and_audio_settings_have_files_of_their_own() {
+        let bundle = |files: &[(&str, &str)]| {
+            let mut bundle = Bundle::default();
+            bundle.add(MANIFEST, b"[project]\nname = \"p\"\n");
+            files.iter().for_each(|(name, text)| bundle.add(*name, text.as_bytes()));
+            bundle
+        };
+        let engine = "[engine]\nmodules = [\"view\", \"audio\"]\n[modules.view]\nkind = \"render\"\n";
+        let project = Project::from_bundle(bundle(&[(ENGINE_CONFIG, engine), (RENDER_CONFIG, "vsync = false\n[shadows]\ncascades = 2\n")])).unwrap();
+        let settings = |project: &Project, at: usize| project.engine().modules[at].settings.table().to_string();
+        assert_eq!(settings(&project, 0), "vsync = false\n\n[shadows]\ncascades = 2\n", "by its kind, whatever its name");
+        assert_eq!(settings(&project, 1), "", "no file: its defaults");
+        let again = Project::from_bundle(project.bundle_config().unwrap()).unwrap();
+        assert_eq!(again.engine(), project.engine());
+
+        let old = "[engine]\nmodules = [\"audio\"]\n[modules.audio]\ndevice = \"none\"\n";
+        let err = Project::from_bundle(bundle(&[(ENGINE_CONFIG, old)])).unwrap_err().to_string();
+        assert!(err.contains("config/engine.toml") && err.contains("go in config/audio.toml now"), "{err}");
+        let err = Project::from_bundle(bundle(&[(ENGINE_CONFIG, engine), (AUDIO_CONFIG, "device =")])).unwrap_err().to_string();
+        assert!(err.starts_with("config/audio.toml: "), "{err}");
     }
 
     #[test]

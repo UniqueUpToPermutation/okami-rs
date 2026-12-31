@@ -28,6 +28,8 @@ const FILES: &[(&str, &str)] = &[
     (".vscode/launch.json", include_str!("../template/.vscode/launch.json")),
     (".vscode/extensions.json", include_str!("../template/.vscode/extensions.json")),
     ("config/engine.toml", include_str!("../template/config/engine.toml")),
+    ("config/render.toml", include_str!("../template/config/render.toml")),
+    ("config/audio.toml", include_str!("../template/config/audio.toml")),
     ("content/README.md", include_str!("../template/content/README.md")),
     ("crates/app/Cargo.toml.in", include_str!("../template/crates/app/Cargo.toml.in")),
     ("crates/app/src/main.rs", include_str!("../template/crates/app/src/main.rs")),

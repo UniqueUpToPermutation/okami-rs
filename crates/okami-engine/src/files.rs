@@ -94,7 +94,7 @@ fn join(folder: &str, path: &Path) -> Option<String> {
     Some(name)
 }
 
-/// A project's files in one: its `okami.toml`, `config/engine.toml` and
+/// A project's files in one: its `okami.toml`, its `config/` and
 /// compiled content, downloaded whole by a page before the engine starts.
 /// Written by `okami-content-builder --bundle <file>`
 /// (`okami_content::bundle`); run by `Project::from_bundle`.

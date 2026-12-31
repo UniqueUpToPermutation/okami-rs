@@ -2,7 +2,7 @@
 //! the allocator and stall for an unbounded time. This test installs an
 //! allocator that **aborts** on any allocation inside `assert_no_alloc`, and
 //! drives the engine through everything it does live: chunking, every node
-//! kind, parameter changes, and rewiring swapped in mid-performance.
+//! kind, sounds, parameter changes, and rewiring swapped in mid-performance.
 //!
 //! (It's its own test binary because the global allocator is per binary.)
 
@@ -22,7 +22,7 @@ fn the_audio_path_never_allocates() {
     let mut audio = BlockAudioEngine::new(CONFIG);
     let low_pass = audio.create_node(&NodeDesc::LowPass).unwrap();
     let delay = audio.create_node(&NodeDesc::Delay).unwrap();
-    // No node makes sound: silence goes through, by the same code as sound.
+    // Nothing plays: silence goes through, by the same code as sound.
     let mut gains: Vec<NodeId> = vec![audio.create_node(&NodeDesc::Gain).unwrap()];
     let cutoff = audio.param::<f32>(low_pass, "cutoff").unwrap();
     let delay_time = audio.param::<f32>(delay, "time").unwrap();
@@ -65,4 +65,58 @@ fn the_audio_path_never_allocates() {
     let stats = audio.stats();
     assert_eq!(stats.callbacks, 300);
     assert_eq!(stats.disabled_blocks, 0);
+}
+
+/// Sounds starting, moving, ending and being stopped, on buses with a
+/// listener, and freed: never by the audio thread, though it's often the
+/// last to use them.
+#[test]
+fn playing_sounds_never_allocates_nor_frees() {
+    use std::sync::{Arc, Mutex};
+
+    use okami_audio::{BusId, Listener3d, PlayingSound, SOUNDS, SoundFrame, SoundKeeper, build_buses};
+    use okami_core::SoundSamples;
+
+    let engine = Arc::new(Mutex::new(okami_block::Engine::new()));
+    let mut audio = BlockAudioEngine::in_engine(CONFIG, engine.clone(), "audio");
+    let buses = toml::from_str("[world]\nfilters = [{ kind = \"listener_3d\" }, { kind = \"delay\" }]").unwrap();
+    let mut world = build_buses(&mut audio, &buses).unwrap();
+    audio.submit(&world).unwrap();
+    let mail = engine.lock().unwrap().sender_tag(SOUNDS).unwrap();
+    let mut keeper = SoundKeeper::default();
+    let mut out = vec![0.0f32; 480 * 2];
+    let mut now = Timestamp::ZERO + Duration::from_secs(1);
+    let mut loudest = 0.0f32;
+    for i in 0..600u32 {
+        // Others every few buffers; some buffers get two frames, some none.
+        for step in 0..(i % 3) {
+            let count = (i / 7) % 5 * 40; // up to more than there are voices
+            let sounds = (0..count).map(|n| PlayingSound {
+                id: u64::from(n + i / 20),
+                samples: Arc::new(SoundSamples::new(44_100, vec![vec![0.01; 1000]]).unwrap()),
+                bus: BusId::of(if n % 2 == 0 { "world" } else { "master" }),
+                volume_db: 0.0,
+                speed: 1.5,
+                looping: n % 3 == 0,
+                position: Some(glam::Vec3::new(n as f32 - 20.0, step as f32, 0.0)),
+                near: 1.0,
+                far: 30.0,
+            });
+            let listener_3d = Some(Listener3d { position: glam::Vec3::ZERO, right: glam::Vec3::X });
+            mail.send(keeper.send(SoundFrame { sounds: sounds.collect(), listener_2d: None, listener_3d }));
+        }
+        if i == 300 {
+            // Its keeper goes, with sounds still playing; and the blocks are rebuilt.
+            keeper = SoundKeeper::default();
+            let gain = audio.create_node(&NodeDesc::Gain).unwrap();
+            world.connect(gain, NodeId::SPEAKERS);
+            audio.submit(&world).unwrap();
+        }
+        assert_no_alloc(|| audio.render(&mut out, 2, now));
+        audio.collect_garbage();
+        loudest = out.iter().fold(loudest, |a, s| a.max(s.abs()));
+        now = now + Duration::from_millis(10);
+    }
+    assert!(loudest > 0.01);
+    assert_eq!(audio.stats().disabled_blocks, 0);
 }

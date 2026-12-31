@@ -134,17 +134,17 @@ Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`), `queued_fram
 (default 1; with vsync, wgpu's `desired_maximum_frame_latency`),
 `layers` and `passes` (`RenderStack`, a block per pass; like `vsync` read
 once, at start: a running ECS workstream can't be rebuilt) and
-`[modules.render.shadows]` (`ShadowSettings`: `distance`, `cascades`,
+`[shadows]` in `config/render.toml` (`ShadowSettings`: `distance`, `cascades`,
 `map_size`; given to `Frame` when the workstream is built, so every
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
 takes the settings; the editor and the examples' headless harness parse
-the project's `[modules.render]` though they don't run the module).
+the project's `config/render.toml` though they don't run the module).
 **Live settings** (`LiveRenderSettings`, `RenderSettings::live`: the
 shadows now) can change while it runs: `Frame`'s `settings` inbox
 provides `RENDER_SETTINGS`, and the last one mailed in a step is applied
 before the frame (a new `map_size` makes the maps again). The scene
-editor's helper mails them as `config/engine.toml` is edited (VS Code's
-Project Settings); nothing in a game sends them yet. No `rate`: it draws
+editor's helper mails them as `config/render.toml` is edited (VS Code's
+Renderer Settings); nothing in a game sends them yet. No `rate`: it draws
 when a delta comes. No `clear_color`: that's the sim's (`[modules.sim]`,
 see [okami-sim.md](okami-sim.md)), like everything in the scene.
 

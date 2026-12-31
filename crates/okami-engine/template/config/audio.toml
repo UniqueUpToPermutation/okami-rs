@@ -1,0 +1,15 @@
+# Where sound plays, and the buses it goes through. Also in VS Code: the
+# project's Audio Settings.
+
+device = "default"   # an output whose name contains this, "default", or "none"
+
+# A Sound names the bus it plays on. A bus has a volume, filters its sound goes
+# through in order, and the bus it goes into (`output`; left out, `master`, which
+# the speakers play). A listener filter comes first: it places each sound around
+# the scene's Listener3D (or Listener2D).
+# [buses.world]
+# volume_db = -3.0
+# filters = [
+#     { kind = "listener_3d" },
+#     { kind = "low_pass", cutoff = 8000.0 },   # or delay (time, feedback, mix), gain (db)
+# ]

@@ -66,6 +66,7 @@ const PARTICLE_SIZE: u64 = 64;
 /// ([`TimeFrom::Renderer`]: a scene being edited), where an effect that is
 /// only a burst comes again. Emitters whose effect or material has no backend yet wait for it.
 /// So do those of a scene that isn't drawn (its root [`Disabled`]).
+/// What's disabled (not its scene, itself) gives off none, and those there are stand still.
 /// They aren't culled by the camera.
 #[derive(Ports, Default)]
 pub struct ParticlePrep {
@@ -144,6 +145,11 @@ impl Births {
         let steady = gives.rate.max(0.0) * longest(gives);
         // (`as` keeps to what a u32 holds, whatever a file says.)
         ((steady * 1.1) as u32).saturating_add(gives.burst).saturating_add(16).clamp(64, MAX_PARTICLES).next_power_of_two()
+    }
+
+    /// Nobody born, and no time passed.
+    fn pause(&self) -> Born {
+        Born { first: self.next, count: 0, burst: 0, number: self.number }
     }
 
     fn step(&mut self, gives: &Gives, dt: f32) -> Born {
@@ -348,11 +354,12 @@ impl Block for ParticlePrep {
 
             let (before, place_before) = emission.last.replace((time, place)).unwrap_or((time, place));
             // (Back in time, a client put right by its host: they stand still.)
-            let dt = ((time - before) as f32).clamp(0.0, LONGEST_STEP);
-            if live {
+            let disabled = parents.world().is_some_and(|w| w.is_disabled(entity));
+            let dt = if disabled { 0.0 } else { ((time - before) as f32).clamp(0.0, LONGEST_STEP) };
+            if live && !disabled {
                 emission.births.repeat(&gives);
             }
-            let born = emission.births.step(&gives, dt);
+            let born = if disabled { emission.births.pause() } else { emission.births.step(&gives, dt) };
             if emission.births.alive <= 0.0 {
                 continue; // all gone
             }

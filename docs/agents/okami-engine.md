@@ -12,7 +12,9 @@ runtime and its threads, the project template.
 - `project.rs`: `Project` (`load(root)`, `vscode_address()` (`OKAMI_VSCODE`, else `[vscode] address`; shared by the runtime and the content builder; `None` always after `without_vscode()`, which the scene editor's helper uses: it talks to VS Code on its pipes), `find(start)` walks up to
   `okami.toml`, `in_memory` for tests), `EngineConfig::parse` (checks
   `engine.toml`; `deny_unknown_fields` on okami's own sections), `Settings`
-  (a module's table minus `kind`; `parse::<T>()` via serde).
+  (a module's table minus `kind`; `parse::<T>()` via serde). `SETTINGS_FILES`: the kinds
+  (`render`, `audio`) whose settings are a file of their own instead, put into their modules' `Settings`
+  as the project is read (left in `engine.toml`: an error saying where they go).
 - `module.rs`: `Module`, `Configure` (derefs to `Context`;
   `add_workstream`, `add_startup`, `add_shutdown`, `schedule(label, id,
   schedule)` for a workstream a module added to the engine itself, as
@@ -108,11 +110,12 @@ runtime and its threads, the project template.
   `Runtime`, because a browser's loop outlives the call that starts it: there
   `Runtime::spawn` hands the `Host` to `HostLoop::spawn` and returns
   (design/web.md, step 3).
-- `modules/audio.rs`: `AudioModule` (`device`):
+- `modules/audio.rs`: `AudioModule` (`device`, `buses`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
-  silent, not a failure. It has no nodes, so it plays silence until
-  something creates them.
+  silent, not a failure. It makes the project's buses ([design/audio.md](../design/audio.md)) and adds
+  the `audio scene` workstream (`Stage::Draw`), whose world the sim keeps up to date. The scene editor's helper keeps the module
+  too, so Play is heard.
 - `template.rs` + `template/`: `create_project(dir, name, repository)`
   ([design/projects.md](../design/projects.md)). `{{name}}` substituted;
   `*.toml.in` → `*.toml`; then git: `init --initial-branch=main`, `-c

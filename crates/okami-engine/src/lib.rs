@@ -53,7 +53,7 @@ use std::process::ExitCode;
 pub use files::{Bundle, Files};
 pub use controllers::{Controller, Controllers};
 pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule, Stage};
-pub use project::{ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, Settings};
+pub use project::{AUDIO_CONFIG, ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, RENDER_CONFIG, SETTINGS_FILES, Settings};
 pub use pace::{Every, TICK, Tick};
 pub use runtime::{Host, ModuleFailure, Runtime, SHUTDOWN, STARTUP, StopHandle};
 pub use template::{

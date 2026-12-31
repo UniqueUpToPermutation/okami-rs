@@ -129,6 +129,8 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 md-5 = "0.11"
 # KTX2 texture files (okami-content): the established parser (as used by Bevy).
 ktx2 = "0.5"
+# Sound files decoded when content is built; pure Rust. (MPL-2.0: free to use beside code of any licence.)
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis", "mp3", "flac"] }
 # glTF scenes (okami-asset's importer): the JSON and accessors read; images
 # and buffers are read through the build's context, so no "import" feature.
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }

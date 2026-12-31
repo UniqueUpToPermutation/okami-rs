@@ -1,7 +1,7 @@
 //! Cascaded shadows: a row of pillars running 50 units away from a low
 //! camera, a low sun casting their shadows across a long floor. Shadows
 //! reach 60 units from the camera, in 4 cascades (the render settings,
-//! `SHADOWS`: a project's `[modules.render.shadows]`): a shadow map per
+//! `SHADOWS`: a project's `[shadows]` in `config/render.toml`): a shadow map per
 //! slice of the view, the near ones small (sharp shadows at your feet), the
 //! far ones large. The tests draw it with 4 cascades and with 1 (one map
 //! over the whole distance: the near shadows blurred and blocky), to

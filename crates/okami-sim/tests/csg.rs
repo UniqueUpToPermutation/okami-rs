@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use okami_block::{Block, In, Io, Ports};
-use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance, Server, World};
+use okami_ecs::{Disabled, DynamicDelta, Ecs, Entity, Parent, Prefab, PrefabBackend, PrefabInstance, Server, World};
 use okami_geometry::{BRUSH, Channels, CsgOp, EdgeTopology, FaceTopology, MeshRef, MeshShape, Points, PrimitiveShape, Ray};
 use okami_sim::{
     ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, Csg, CsgComposite, FaceChange, FaceMade, FaceOutput, GameBlock, KinematicBody,
@@ -657,4 +657,34 @@ fn a_dump_leaves_the_combined_mesh_out() {
     let written: Vec<(bool, bool)> =
         file["entity"].as_array().unwrap().iter().map(|e| (e.get("Csg").is_some(), e.get("FaceTopology").is_some())).collect();
     assert_eq!(written, [(true, false), (true, true), (true, true)], "{}", dump.text);
+}
+
+/// Not simulated, but still seen: its mesh is made all the same, and
+/// where it is is worked out.
+#[test]
+fn a_disabled_object_is_still_made_and_seen() {
+    let mut g = game();
+    {
+        let mut world = g.ecs.world_mut();
+        let scene = world.spawn();
+        world.insert(scene, Transform::from_translation(Vec3::X));
+        world.insert(g.room, Parent::new(scene));
+        world.insert(g.room, Disabled {});
+    }
+    for _ in 0..3 {
+        g.ws.step();
+    }
+    let first = made(&g);
+    assert_eq!(first.len(), 1, "{first:?}");
+    {
+        let world = g.ecs.world();
+        assert!(world.is_disabled(first[0].0) && !world.is_hidden(first[0].0));
+        let at = world.get::<okami_ecs::WorldTransform>(first[0].0).map(|w| w.matrix().w_axis.x);
+        assert_eq!(at, Some(1.0));
+    }
+    // Enabled again: the same mesh.
+    g.ecs.world_mut().remove::<Disabled>(g.room);
+    g.ws.step();
+    g.ws.step();
+    assert_eq!(made(&g), first);
 }

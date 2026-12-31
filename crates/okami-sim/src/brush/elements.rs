@@ -40,7 +40,7 @@ use std::{
 
 use glam::Vec3;
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Hidden, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Hidden, EvenDisabled, Query, Store};
 use okami_geometry::{ChannelValue, Channels, EdgeTopology, FaceTopology, Points};
 use serde::{Deserialize, Serialize};
 
@@ -480,7 +480,8 @@ impl<E: Element> ElementTypes<E> {
 
 /// An entity's set, and the mesh data it's over (a CSG object made this
 /// step has none in the world yet).
-type SetQuery<E> = Query<(ElementBrushes<E>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>)>;
+type HeardQuery<E> = Query<EvenDisabled<(Heard<Elements<E>>,)>>;
+type SetQuery<E> = Query<EvenDisabled<(ElementBrushes<E>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>)>>;
 
 /// Keeps every entity's points or edges with a brush set, and says which
 /// changed and which brushes that triggers: as a grid's
@@ -499,9 +500,9 @@ pub struct ElementKeeper<E: Element> {
     #[input]
     pub sets: In<SetQuery<E>>,
     #[input]
-    pub made: In<Query<(BrushMade,)>>,
+    pub made: In<Query<EvenDisabled<(BrushMade,)>>>,
     #[input]
-    pub heard: In<Query<(Heard<Elements<E>>,)>>,
+    pub heard: In<HeardQuery<E>>,
     #[output(provides = E::CHANGES)]
     pub changes: Out<DataChanges<Elements<E>>>,
     #[output(name = "heard", initial = Store::derived())]
@@ -646,7 +647,7 @@ impl<E: Element> Block for ElementRunner<E> {
             let Some(data) = changes.now.get(&on) else { continue };
             let Output::Replace(mut entities) = self.run(on, data, item, change) else { continue };
             if hide.contains(&on) {
-                entities = entities.into_iter().map(|entity: MadeEntity| entity.with(Hidden)).collect();
+                entities = entities.into_iter().map(|entity: MadeEntity| entity.with(Hidden {})).collect();
             }
             made.push(Made { grid: on, key: E::key(item), entities });
         }

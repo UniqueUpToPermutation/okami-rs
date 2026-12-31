@@ -112,9 +112,9 @@ fn project() -> PathBuf {
         copy(&from.join(part), &to.join(part));
     }
     std::fs::copy(from.join("okami.toml"), to.join("okami.toml")).unwrap();
-    let config = to.join("config/engine.toml");
-    let mut text = std::fs::read_to_string(&config).unwrap();
-    text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
+    let config = to.join("config/render.toml");
+    let mut text = String::new();
+    text.push_str("layers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
     text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
     std::fs::write(config, text).unwrap();
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.

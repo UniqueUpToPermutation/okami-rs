@@ -268,8 +268,10 @@ player = 2
 [entity.Disabled]     # until somebody joins
 ```
 
-- **`Disabled`: in the world, and that's all.** No query matches it or anything under it, it
-  hears no signals, doesn't collide, isn't drawn (so it needn't be `Hidden` too). The
+- **`Disabled`: not simulated.** No query matches it or anything under it (but `EvenDisabled`), it
+  hears no signals and doesn't collide. Anything else disabled is still seen and heard (owner,
+  2026-12-31); **a player nobody plays isn't**, nor looked or listened through: it needn't be `Hidden`
+  too (`World::is_unplayed`). The
   scene editor draws it and works on it like the rest, until ▶ (`Editing`, on the edited
   scene's root).
 - **The sim is told who joined and left** (`PlayerChange`, mailed to `PLAYERS`); the

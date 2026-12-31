@@ -212,6 +212,8 @@ pub struct SimParallel {
     voxels: crate::brush::BrushTypes,
     /// The sim blocks the scene editor runs too ([`editor_blocks`]).
     editor: Vec<BlockFactory>,
+    /// Whether there's an audio to tell of the scene.
+    sounds: bool,
     /// The background new scenes get ([`SceneClock`]; `None`: the default's).
     pub(crate) clear_color: Option<Vec4>,
 }
@@ -308,6 +310,13 @@ impl SimParallel {
         self
     }
 
+    /// Tell the audio each step what changed in what's heard ([`PublishSounds`](crate::PublishSounds)).
+    /// Off: nothing is copied for it.
+    pub fn with_sounds(mut self, sounds: bool) -> Self {
+        self.sounds = sounds;
+        self
+    }
+
     /// Add the game's blocks.
     pub fn with_game(mut self, blocks: impl IntoIterator<Item = GameBlock>) -> Self {
         self.game.extend(blocks);
@@ -390,6 +399,11 @@ impl Block for SimParallel {
         r.child("nav keeper", crate::NavKeeper::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
+        // What's heard of the scene, to the audio.
+        if self.sounds {
+            r.child("say who hears", crate::SayWhoHears::default());
+            r.child("publish sounds", crate::PublishSounds::default());
+        }
         // What's turned on in VS Code's Debugging tab.
         r.child("draw visualizers", crate::visualizers::DrawVisualizers::default());
         // The aggregator of debug drawing, and the late block linking every

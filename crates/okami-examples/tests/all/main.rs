@@ -10,6 +10,7 @@ mod editor;
 mod first_person;
 mod editor_helper;
 mod golden;
+mod players;
 mod scene_session;
 mod turns;
 

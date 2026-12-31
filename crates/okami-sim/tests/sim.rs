@@ -240,6 +240,8 @@ fn sim_and_renderer_step_each_other() {
             || path == "sim/simulate/main/run behaviours/keys"
             || path == "sim/simulate/main/run behaviours/text"
             || path == "sim/simulate/main/draw visualizers/chosen"
+            // No audio module.
+            || path.starts_with("sim/simulate/main/play sounds/")
             || path == "sim/simulate/main/collect debug drawing/mail"
     };
     assert!(unresolved.iter().all(|u| expected(&u.path)), "{unresolved:?}");

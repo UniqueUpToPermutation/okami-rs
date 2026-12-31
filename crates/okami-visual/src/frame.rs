@@ -197,7 +197,7 @@ pub struct Frame {
     pub settings: Inbox<LiveRenderSettings>,
     #[output(provides = FRAME)]
     pub frame: Out<Option<FrameInfo>>,
-    /// The project's shadow settings (`[modules.render.shadows]`).
+    /// The project's shadow settings (`[shadows]` in `config/render.toml`).
     shadows: ShadowSettings,
     /// The project's layers, and those a pass of its stack draws (a bit each).
     layers: Layers,
@@ -253,7 +253,7 @@ impl Frame {
 
     fn say_unknown(&mut self, name: &str) {
         if !name.is_empty() && self.unknown.insert(name.to_owned()) {
-            log::warn!("render: the scene names a layer {name:?} that isn't in `[modules.render] layers`: drawn as the first one");
+            log::warn!("render: the scene names a layer {name:?} that isn't in `layers` in `config/render.toml`: drawn as the first one");
         }
     }
 }
@@ -519,7 +519,8 @@ impl Block for Frame {
             gpu.last_time = Some(time);
             let aspect = target.width as f32 / target.height.max(1) as f32;
             let camera = active.placed;
-            let sky = skies.iter().find(|&(e, _)| in_scene(e)).map(|(_, (sky,))| sky.material.key());
+            let is_hidden = |e| parents.world().is_some_and(|w| w.is_hidden(e));
+            let sky = skies.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)).map(|(_, (sky,))| sky.material.key());
             let view = camera.view();
             let view_proj = camera.view_proj(aspect);
             let globals_of = |camera: &PlacedCamera| {
@@ -540,10 +541,10 @@ impl Block for Frame {
                 lights
                     .iter()
                     // A hidden light doesn't light (csg.md §9: what's hidden isn't drawn).
-                    .filter(|&(e, _)| in_scene(e) && !parents.world().is_some_and(|w| w.is_hidden(e)))
+                    .filter(|&(e, _)| in_scene(e) && !is_hidden(e))
                     .map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
             );
-            if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e)) {
+            if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)) {
                 packed.ambient = ambient.radiance().to_array();
             }
             queue.write_buffer(&gpu.lights, 0, bytemuck::bytes_of(&packed));
@@ -671,7 +672,8 @@ impl Block for Frame {
 /// [`View`](crate::View), else its first.
 fn scene_camera(cameras: &CameraQuery, in_scene: impl Fn(okami_ecs::Entity) -> bool) -> Option<okami_ecs::Entity> {
     let cameras = cameras.view();
-    let mut its = cameras.iter().filter(|&(e, _)| in_scene(e)).map(|(e, (_, _, view, _))| (e, view.is_some()));
+    let played = |e| !cameras.world().is_some_and(|w| w.is_unplayed(e));
+    let mut its = cameras.iter().filter(|&(e, _)| in_scene(e) && played(e)).map(|(e, (_, _, view, _))| (e, view.is_some()));
     let first = its.next()?;
     if first.1 { Some(first.0) } else { Some(its.find(|(_, viewed)| *viewed).unwrap_or(first).0) }
 }

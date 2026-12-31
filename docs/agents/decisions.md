@@ -5094,3 +5094,52 @@ contracted.
 - **The Timeline edits the file's text itself** for an effect: no helper holds a generator file, as one does a scene. The changes are
   the inspector's own, so there's one undo for the file.
 - **The Timeline follows the editor in front**, as it does between scenes, rather than having a picker.
+
+## 2026-12-31: Sounds, buses and listeners; `Disabled` is still seen and heard
+
+[design/audio.md](../design/audio.md). The owner asked for buses with stacks of filters, sounds as assets
+loaded whole, a `Sound` component naming its bus, and listeners whose filter places a bus's sounds.
+
+- **Each step says all that plays**, not what changed: the audio thread takes only the newest frame, and a
+  delta it missed would be lost.
+- **Buses are settings, sounds aren't nodes**: buses are made once out of `AudioEngine`'s nodes; a node per sound
+  would rebuild the audio graph each time one starts.
+- **A listener filter only first**: placing needs each sound apart, and after the first filter they're mixed.
+- **Decoded when content is built** (symphonia, MPL-2.0, in pure Rust), to 16-bit samples: no decoder in the
+  game, nothing to decode while it plays.
+- **`Disabled` isn't simulated, but is seen and heard; `Hidden` is invisible and silent** (owner). Replaces
+  2026-12-26's "not drawn". What shows the world asks for it (`EvenDisabled`) rather than every simulating
+  block leaving it out: forgetting that would run what's switched off.
+- **A player nobody plays stays hidden** (owner), by the rule rather than by a `Hidden` the `players` block
+  sets: scene files with only `Disabled` go on working, and a client's own hiding isn't mixed up with it.
+- **`Hidden` isn't sent to others playing**: one's own body is hidden from oneself only.
+
+## 2026-12-31: The renderer's and the audio's settings have files of their own
+
+`config/render.toml` and `config/audio.toml`, each with a page in Properties and an item in the Projects view
+(**Renderer Settings**, **Audio Settings**, beside **Project Settings**). Owner: "separate the audio and render
+configs ... separate entries for them in the project view".
+
+- **They belong to a module** (owner): a project without a `render` or `audio` module has neither the item nor
+  any use for the file. Found by the module's kind, not its name, so the file's name is always the same.
+- **Settings at the top** (`[shadows]`, `[buses.world]`): the file already says whose they are.
+- **Left in `engine.toml`, they're an error that says where to move them**, not read from both: two places for one
+  setting would need a rule for which wins, and the editor writes only one of them.
+- **The audio's filters are listed again in okami-webview**, which can't build okami-audio for its web page; a test
+  compares the lists.
+
+## 2026-12-31: The audio has a world of its own
+
+The `audio scene` workstream (okami-audio, `scene.rs`) keeps a copy of what's heard of the scene, sent by
+deltas as the renderer's is. Owner: "I like the idea of an audio renderer having its own version of the world like the
+renderer does, but latency sucks".
+
+- **Sooner, not later**: the delta is made at the end of the step, so a sound is heard the step that makes it;
+  `PlaySounds` in the sim read the step's beginning, a step behind. The hand-off is about 0.1 ms, 0.7 ms with 10,000 entities moving.
+- **Not on the audio thread**: an ECS allocates and frees, and real-time mail drops when full, where a lost delta
+  would be a sound that never stops. That thread is still told in whole what plays.
+- **The sim never waits for it**, unlike for the renderer: deltas that aren't back are made anew.
+- **A mail every step, changes or not**: a clip that has loaded meanwhile starts then, with nothing to poll.
+- **The audio module makes it, and the sim copies nothing without that module**: they belong together.
+- **Moving entities cost**: every `WorldTransform` that changes is sent, heard or not, as to the renderer. A `ComponentSet` can't say
+  "only of entities with a `Sound`"; worth it only for many thousands moving.

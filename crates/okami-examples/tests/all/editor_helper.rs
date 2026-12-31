@@ -186,7 +186,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let ready = output.wait_for(shown, "ready", |l| is(l, "ready"));
     // The project's live settings, for Properties: render's shadows.
     let shadows = &ready["settings"][0];
-    assert_eq!((shadows["module"].as_str(), shadows["path"][0].as_str()), (Some("render"), Some("shadows")), "{ready:#}");
+    assert_eq!((shadows["file"].as_str(), shadows["path"][0].as_str()), (Some("config/render.toml"), Some("shadows")), "{ready:#}");
     let names: Vec<_> = shadows["properties"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
     assert_eq!(names, ["distance", "cascades", "map_size"]);
     assert_eq!(shadows["properties"][2]["options"], serde_json::json!([512, 1024, 1536, 2048]));
@@ -215,17 +215,18 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
 
     // The project's config as edited: its shadows to the renderer (a new
     // map size: the maps made again), frames still coming.
-    let config = "[engine]\nmodules = [\"content\", \"render\", \"sim\"]\n[modules.render.shadows]\ncascades = 2\nmap_size = 512\n";
-    shown.say(serde_json::json!({"type": "config", "text": config}));
+    let render = |text: &str| serde_json::json!({"type": "config", "file": "config/render.toml", "text": text});
+    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
+    shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     // A text that doesn't read: said, nothing else changes.
-    shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render.shadows]\ncascades = \"many\"\n"}));
+    shown.say(render("[shadows]\ncascades = \"many\"\n"));
     output.wait_for(shown, "an error for a bad config", |l| is(l, "error"));
     // Another stack of passes: said that it needs a new helper.
-    shown.say(serde_json::json!({"type": "config", "text": "[engine]\nmodules = [\"render\"]\n[modules.render]\npasses = [{ type = \"color\" }]\n"}));
+    shown.say(render("passes = [{ type = \"color\" }]\n"));
     let reopen = |l: &serde_json::Value| is(l, "error") && l["message"].as_str().is_some_and(|m| m.contains("render passes changed"));
     output.wait_for(shown, "told of the changed passes", reopen);
 

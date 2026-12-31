@@ -1,31 +1,46 @@
 //! The `audio` module: a [`BlockAudioEngine`] in the shared block engine,
-//! playing on a sound card. It has no nodes, so it plays silence, until
-//! something creates them ([`AudioModule::audio`]).
+//! playing on a sound card: the project's **buses**, and what the game plays
+//! on them: an `audio scene` workstream ([`okami_audio::scene`]) keeps a copy of the
+//! scene's `Sound`s and listeners, and tells the sound card's what plays.
 //!
 //! ```toml
-//! [modules.audio]
+//! # config/audio.toml
 //! device = "default"   # an output whose name contains this; "default"; or "none" (silent)
+//!
+//! [buses.effects]    # sounds name it: bus = "effects"
+//! volume_db = -3.0
+//! output = "master"                # another bus; not given: master
+//! filters = [                      # in order
+//!     { kind = "listener_3d" },    # or listener_2d: places each sound; only first
+//!     { kind = "low_pass", cutoff = 8000.0, resonance = 0.2 },
+//!     { kind = "delay", time = 0.25, feedback = 0.3, mix = 0.2 },
+//!     { kind = "gain", db = 2.0 },
+//! ]
+//!
+//! [buses.master]     # always there; what the speakers play
+//! volume_db = -2.0
 //! ```
 //!
 //! Its workstream (labelled with the module's name) is stepped by the
 //! sound card's callback, not by a runtime thread: real-time audio runs
 //! on the device's own thread.
 
-use okami_audio::{AudioConfig, AudioStream, BlockAudioEngine, OutputDevice};
+use okami_audio::{AudioConfig, AudioEngine, AudioStream, BlockAudioEngine, Buses, OutputDevice, build_buses, bus_names, scene};
 use serde::Deserialize;
 
-use crate::{Configure, Context, Module, ModuleError};
+use crate::{Configure, Context, Module, ModuleError, Schedule, Stage};
 
-/// `[modules.audio]`.
+/// `config/audio.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct AudioSettings {
     pub device: String,
+    pub buses: Buses,
 }
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        Self { device: "default".into() }
+        Self { device: "default".into(), buses: Buses::new() }
     }
 }
 
@@ -65,7 +80,12 @@ impl Module for AudioModule {
             }
         };
         let config = device.as_ref().map_or(AudioConfig::new(48_000), OutputDevice::audio_config);
-        let audio = BlockAudioEngine::in_engine(config, cx.shared_engine(), cx.name());
+        let mut audio = BlockAudioEngine::in_engine(config, cx.shared_engine(), cx.name());
+        let world = build_buses(&mut audio, &self.settings.buses)?;
+        audio.submit(&world)?;
+        let heard = scene::workstream(bus_names(&self.settings.buses))?;
+        let id = cx.add_workstream(scene::WORKSTREAM, heard, Schedule::Turn(Stage::Draw))?;
+        cx.engine().set_icon(id, "unmute")?;
 
         self.audio = Some(audio);
         self.device = device;

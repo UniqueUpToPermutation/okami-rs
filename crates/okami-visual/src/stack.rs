@@ -3,7 +3,7 @@
 //! picture and the depth below it.
 //!
 //! ```toml
-//! [modules.render]
+//! # config/render.toml
 //! layers = ["scene", "weapon", "hud"]
 //! passes = [
 //!   { type = "color" },                                      # the first layer's opaque things

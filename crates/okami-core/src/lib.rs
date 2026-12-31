@@ -10,6 +10,7 @@
 pub mod describe;
 pub mod font;
 pub mod input;
+pub mod sound;
 pub mod time;
 
 pub use describe::{Describe, Shape, TypeDesc, describe};
@@ -18,4 +19,5 @@ pub use input::{
     InputEvent, Key, KeyEvent, KeysHeld, Modifiers, MouseButton, PointerEvent, PointerEventKind, ScrollDelta, TextEvent, WindowEvent,
     WindowEventKind,
 };
+pub use sound::SoundSamples;
 pub use time::{Clock, Instant, Timestamp};

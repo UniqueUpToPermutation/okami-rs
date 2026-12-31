@@ -263,10 +263,11 @@ pub enum SceneCommand {
     /// Answered by [`SceneEvent::Placed`] once the renderer has picked
     /// there (a frame or so).
     Place { x: f32, y: f32 },
-    /// The project's `config/engine.toml` as it is now (saved or not): its
-    /// live settings ([`SceneEvent::Ready`]'s `settings`) take effect at
-    /// once. Sent when the helper is ready and whenever the text changes.
-    Config { text: String },
+    /// One of the project's `config/` files as it is now (saved or not):
+    /// `file` is `config/engine.toml`, `config/render.toml`, ... Its live
+    /// settings ([`SceneEvent::Ready`]'s `settings`) take effect at once.
+    /// Sent when the helper is ready and whenever the text changes.
+    Config { file: String, text: String },
     /// The debug visualizers turned on ([`HostMessage::Visualizers`](crate::HostMessage::Visualizers),
     /// which comes on the same pipe).
     Visualizers { shown: Vec<String> },
@@ -504,7 +505,7 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         voxel_sets: Vec<VoxelSet>,
         /// The project's settings that change while it runs (its "globals",
-        /// edited in Properties): where each is in `config/engine.toml`.
+        /// edited in Properties): where each is in the project's `config/`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         settings: Vec<SettingsSection>,
         /// The game's own blocks for behaviours: what the Behaviours view
@@ -921,12 +922,12 @@ pub struct FieldDefault {
 
 /// A table of a module's settings that can change while the program runs
 /// (a project "global", edited in VS Code's Properties): in
-/// `config/engine.toml` at `[modules.<module>.<path...>]`.
+/// `file` at `[<path...>]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsSection {
-    /// The module's name in the config (`render`).
-    pub module: String,
-    /// The table under the module's (`["shadows"]`); empty: the module's own.
+    /// The project's file it's in: `config/render.toml`.
+    pub file: String,
+    /// The table there (`["shadows"]`); empty: the file's own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<String>,
     /// A heading: `Shadows`.

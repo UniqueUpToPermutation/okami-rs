@@ -149,6 +149,11 @@ fn sky() {
 }
 
 #[test]
+fn sounds() {
+    assert_golden("sounds", okami_examples::sounds::game);
+}
+
+#[test]
 fn sprites() {
     assert_golden("sprites", okami_examples::sprites::game);
 }

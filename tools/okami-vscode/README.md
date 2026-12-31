@@ -23,6 +23,7 @@ An okami project is a folder (and Cargo workspace):
 my-show/
 ├── okami.toml          the project's name
 ├── config/engine.toml which modules the engine creates, and their settings
+├── config/render.toml the renderer's settings (config/audio.toml: the audio's)
 ├── content/           textures, sounds, ...
 └── crates/            the project's code: app (the binary), and any modules of its own
 ```
@@ -197,13 +198,15 @@ again without bringing it in front of the Timeline.
   instead (it does that for any drop on an editor tab). Dropping onto a
   folder tile copies into that folder. Or drop them on a folder in the
   **Projects** view, which needs no Shift.
-- **Project Settings** (an item under each project in the **Projects**
-  view, or selecting the project's `config/engine.toml`): the project's settings that show at
-  once, such as shadows' distance, cascades and map size, in
-  **Properties**. Edits are written into `config/engine.toml` (with
-  Undo/Redo) and the scene editor redraws with them straight away; a
-  game run from the Projects page gets them when started again. They
-  appear once a scene of the project has been opened.
+- **Project Settings**, **Renderer Settings** and **Audio Settings**
+  (items under the project in the **Projects** view, or selecting its
+  `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
+  **Properties**: the default scene, multiplayer and collision layers;
+  shadows and render layers; the output device, and the buses with their
+  filters. The last two are there only if the project has a `render` or
+  `audio` module. Edits are written into the file (with Undo/Redo). The
+  scene editor redraws with new shadows straight away; the rest is used
+  when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,
   drops, renames and deletes, from the Content view, the Properties tab and

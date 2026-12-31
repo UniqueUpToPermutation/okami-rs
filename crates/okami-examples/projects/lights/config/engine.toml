@@ -15,9 +15,3 @@ out = "target/content"
 [modules.sim]
 clear_color = [0.01, 0.01, 0.02]
 scene = "scenes/main.scene.toml"
-
-# How the sun's shadows are drawn (live: edited in VS Code's Project
-# Settings, the scene editor shows them at once).
-[modules.render.shadows]
-distance = 20.0
-cascades = 3

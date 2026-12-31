@@ -7,7 +7,7 @@
 //!
 //! The light that casts them is the first directional [`Light`] with
 //! `shadows` on; how is the project's ([`ShadowSettings`],
-//! `[modules.render.shadows]`). The camera's view, from its near plane to
+//! `[shadows]` in `config/render.toml`). The camera's view, from its near plane to
 //! the shadow `distance`, is cut into `cascades` slices ([`splits`]:
 //! near ones short, far ones long), each with a map of its own: a layer of
 //! one texture array. A slice's map is the light's orthographic camera over
@@ -26,8 +26,8 @@ pub const MAX_CASCADES: usize = 4;
 /// The shadow map sizes an editor offers ([`ShadowSettings::map_size`]).
 pub const SHADOW_MAP_SIZES: [u32; 4] = [512, 1024, 1024 + 512, 2048];
 
-/// How shadows are drawn: `[modules.render.shadows]` in the project's
-/// `config/engine.toml`. Which light casts them is the scene's
+/// How shadows are drawn: `[shadows]` in the project's
+/// `config/render.toml`. Which light casts them is the scene's
 /// ([`Light::shadows`]).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -44,8 +44,8 @@ pub struct ShadowSettings {
     /// GPU allows it. Bigger is sharper and costs memory: 4 bytes a
     /// texel, per cascade.
     pub map_size: u32,
-    /// Which of the project's layers cast shadows (`[modules.render]
-    /// layers`; every lit layer still gets them). `None`: the first only.
+    /// Which of the project's layers cast shadows (of its
+    /// `layers`; every lit layer still gets them). `None`: the first only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<String>>,
 }

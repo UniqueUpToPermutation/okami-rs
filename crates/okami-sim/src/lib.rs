@@ -83,6 +83,7 @@ mod follow;
 mod share;
 mod rust_behaviours;
 mod signals;
+mod sound;
 pub mod visualizers;
 pub mod brush;
 
@@ -127,6 +128,8 @@ pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MA
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
+pub use okami_audio::scene::{Listener2D, Listener3D, Sound};
+pub use sound::{Hearing, PublishSounds, SayWhoHears};
 pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
@@ -403,6 +406,7 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
         log::warn!("Csg: {err}");
     }
+    register_sound(&mut registry).unwrap_or_else(|err| log::warn!("sounds: {err}"));
     register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
         log::warn!("BrushOverride: {err}");
@@ -426,6 +430,9 @@ pub fn register_components() {
         ("PointBvh", "list-tree"),
         ("FaceBvh", "type-hierarchy-sub"),
         ("BrushOverride", "replace"),
+        ("Sound", "unmute"), // a loudspeaker
+        ("Listener2D", "mic"),
+        ("Listener3D", "mic-filled"),
     ];
     for (name, icon) in icons {
         if let Err(err) = registry.set_icon(name, icon) {
@@ -446,6 +453,16 @@ pub fn register_components() {
             log::warn!("{grid}: {err}");
         }
     }
+}
+
+/// What plays sounds, and who hears them.
+fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    registry.add::<Sound>("Sound")?;
+    if let Ok(defaults) = okami_audio::scene::SOUND_DEFAULTS.parse::<toml::Table>() {
+        registry.set_defaults("Sound", defaults)?;
+    }
+    registry.add_with_defaults::<Listener2D>("Listener2D")?;
+    registry.add_with_defaults::<Listener3D>("Listener3D")
 }
 
 /// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`;

@@ -151,6 +151,7 @@ impl BlockAudioEngine {
     ///
     /// [`submit`]: AudioEngine::submit
     pub fn collect_garbage(&mut self) {
+        crate::sounds::sweep_left();
         self.engine().collect_garbage();
     }
 

@@ -18,6 +18,7 @@ mod params;
 pub mod particles;
 pub mod shader;
 pub mod skeleton;
+pub mod sound;
 pub mod texture;
 
 use std::path::{Component, Path, PathBuf};
@@ -38,6 +39,7 @@ pub use params::{apply_overrides, params_for};
 pub use particles::{ParticlesImporter, ParticlesParams};
 pub use shader::{ShaderImporter, ShaderParams};
 pub use skeleton::{SkeletonImporter, SkeletonParams};
+pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
 
 /// Anything that can go wrong compiling or loading content.

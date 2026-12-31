@@ -903,10 +903,14 @@ mod tests {
         world.insert(other, okami_ecs::Parent::new(root));
         let drawn = |world: &World| drawn_entities(world).collect::<Vec<_>>();
         assert_eq!(drawn(&world).len(), 4);
-        world.insert(lamp, okami_ecs::Hidden);
+        world.insert(lamp, okami_ecs::Hidden {});
         assert_eq!(drawn(&world), [(root, root), (other, root)], "the lamp and its light left out");
         world.remove::<okami_ecs::Hidden>(lamp);
         assert_eq!(drawn(&world).len(), 4, "drawn again");
+        world.insert(lamp, okami_ecs::Disabled {});
+        assert_eq!(drawn(&world).len(), 4, "disabled: not simulated, still seen");
+        world.insert(lamp, okami_ecs::PlayedBy { player: 2 });
+        assert_eq!(drawn(&world), [(root, root), (other, root)], "a player nobody plays");
     }
 
     fn by(frustum: Frustum, scene: Option<Entity>) -> SeenBy {

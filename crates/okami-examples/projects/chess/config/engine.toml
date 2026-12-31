@@ -16,8 +16,3 @@ out = "target/content"
 [modules.sim]
 clear_color = [0.02, 0.02, 0.03]
 scene = "scenes/main.scene.toml"
-
-# The board is half a unit across: shadows over a short distance, so sharp.
-[modules.render.shadows]
-distance = 2.0
-cascades = 2

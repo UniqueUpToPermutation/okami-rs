@@ -55,7 +55,7 @@ Two separate things:
 "Scene colour" and "weapon colour" are the same pass type on two layers.
 
 ```toml
-[modules.render]
+# config/render.toml
 layers = ["scene", "weapon", "hud"]   # the first: entities that name none
 passes = [
   { type = "depth",       layer = "scene",  depth = "clear" },
@@ -67,7 +67,7 @@ passes = [
   { type = "transparent", layer = "hud",    depth = "clear" },
 ]
 
-[modules.render.shadows]
+[shadows]
 layers = ["scene"]                    # who casts (S3)
 ```
 
@@ -324,8 +324,8 @@ effects = [                      # in order
 
 - A view uses the **nearest `PostProcess` under its camera** (the camera's
   own, else the least deep under it, the first of those); another is ignored
-  with a warning. One under a second camera is that one's; a hidden or
-  disabled one doesn't count, which switches it off. None: tone mapping only. Two cameras can so differ, and a
+  with a warning. One under a second camera is that one's; a hidden
+  one doesn't count, which switches it off. None: tone mapping only. Two cameras can so differ, and a
   prefab made for many scenes is changed in one place.
 - `exposure`, `tonemap` and `gamma` stay on the `Camera`. Tone mapping comes
   after the effects, but for those marked `after_tonemap`: before it they see

@@ -213,7 +213,7 @@ Firefox yet.
 ## Step 4: files (built, 2026-12-25)
 
 A page has no folders, so the project comes as one file, an
-`okami_engine::Bundle`: its `okami.toml`, `config/engine.toml` and compiled
+`okami_engine::Bundle`: its `okami.toml`, `config/` files and compiled
 content (not the build's manifest, nor thumbnails). Built natively, in the
 project's folder:
 
