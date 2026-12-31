@@ -128,7 +128,8 @@ pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MA
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
-pub use sound::{Listener2D, Listener3D, PlaySounds, Sound};
+pub use okami_audio::scene::{Listener2D, Listener3D, Sound};
+pub use sound::{Hearing, PublishSounds, SayWhoHears};
 pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
@@ -457,7 +458,7 @@ pub fn register_components() {
 /// What plays sounds, and who hears them.
 fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
     registry.add::<Sound>("Sound")?;
-    if let Ok(defaults) = sound::SOUND_DEFAULTS.parse::<toml::Table>() {
+    if let Ok(defaults) = okami_audio::scene::SOUND_DEFAULTS.parse::<toml::Table>() {
         registry.set_defaults("Sound", defaults)?;
     }
     registry.add_with_defaults::<Listener2D>("Listener2D")?;

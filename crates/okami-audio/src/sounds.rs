@@ -100,9 +100,6 @@ pub struct SentFrame {
 /// Where the audio workstream takes the newest frame.
 pub const SOUNDS: Tag<SentFrame> = Tag::named("okami_audio::sounds");
 
-/// Where whoever sends frames hears which buses there are, by name.
-pub const BUSES: Tag<Arc<[String]>> = Tag::named("okami_audio::buses");
-
 /// What's been sent and may still be in use.
 #[derive(Default)]
 struct Kept {

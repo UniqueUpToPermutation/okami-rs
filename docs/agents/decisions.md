@@ -5051,3 +5051,19 @@ configs ... separate entries for them in the project view".
   setting would need a rule for which wins, and the editor writes only one of them.
 - **The audio's filters are listed again in okami-webview**, which can't build okami-audio for its web page; a test
   compares the lists.
+
+## 2026-12-31: The audio has a world of its own
+
+The `audio scene` workstream (okami-audio, `scene.rs`) keeps a copy of what's heard of the scene, sent by
+deltas as the renderer's is. Owner: "I like the idea of an audio renderer having its own version of the world like the
+renderer does, but latency sucks".
+
+- **Sooner, not later**: the delta is made at the end of the step, so a sound is heard the step that makes it;
+  `PlaySounds` in the sim read the step's beginning, a step behind. The hand-off is about 0.1 ms, 0.7 ms with 10,000 entities moving.
+- **Not on the audio thread**: an ECS allocates and frees, and real-time mail drops when full, where a lost delta
+  would be a sound that never stops. That thread is still told in whole what plays.
+- **The sim never waits for it**, unlike for the renderer: deltas that aren't back are made anew.
+- **A mail every step, changes or not**: a clip that has loaded meanwhile starts then, with nothing to poll.
+- **The audio module makes it, and the sim copies nothing without that module**: they belong together.
+- **Moving entities cost**: every `WorldTransform` that changes is sent, heard or not, as to the renderer. A `ComponentSet` can't say
+  "only of entities with a `Sound`"; worth it only for many thousands moving.

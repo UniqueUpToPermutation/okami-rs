@@ -183,13 +183,13 @@ fn audio_module_joins_the_shared_engine() {
     runtime.update();
     let snapshot = runtime.engine().lock().unwrap().snapshot();
     let labels: Vec<(&str, bool)> = snapshot.workstreams.iter().map(|w| (w.label.as_str(), w.realtime)).collect();
-    assert_eq!(labels, [("audio", true), ("clock", false)]);
+    assert_eq!(labels, [("audio", true), ("audio scene", false), ("clock", false)]);
     // Its blocks are there: the master bus, with nothing to play yet.
     let audio = &snapshot.workstreams[0];
     let types: Vec<&str> = audio.blocks.iter().map(|b| b.type_name.rsplit("::").next().unwrap()).collect();
     assert_eq!(types, ["Audio", "ReceiveSounds", "Patch", "BusSounds", "Gain", "AudioOut"]);
     // The audio thread isn't a runtime thread: the sound card steps it.
-    assert_eq!(runtime.threads().collect::<Vec<_>>(), ["clock"]);
+    assert_eq!(runtime.threads().collect::<Vec<_>>(), ["audio scene", "clock"]);
 }
 
 /// Takes over the host thread's loop: runs `updates` host updates, then

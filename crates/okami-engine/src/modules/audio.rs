@@ -1,6 +1,7 @@
 //! The `audio` module: a [`BlockAudioEngine`] in the shared block engine,
 //! playing on a sound card: the project's **buses**, and what the game plays
-//! on them (mailed to [`SOUNDS`](okami_audio::SOUNDS): okami-sim's `Sound`s).
+//! on them: an `audio scene` workstream ([`okami_audio::scene`]) keeps a copy of the
+//! scene's `Sound`s and listeners, and tells the sound card's what plays.
 //!
 //! ```toml
 //! # config/audio.toml
@@ -24,10 +25,10 @@
 //! sound card's callback, not by a runtime thread: real-time audio runs
 //! on the device's own thread.
 
-use okami_audio::{AudioConfig, AudioEngine, AudioStream, BUSES, BlockAudioEngine, Buses, OutputDevice, build_buses, bus_names};
+use okami_audio::{AudioConfig, AudioEngine, AudioStream, BlockAudioEngine, Buses, OutputDevice, build_buses, bus_names, scene};
 use serde::Deserialize;
 
-use crate::{Configure, Context, Module, ModuleError};
+use crate::{Configure, Context, Module, ModuleError, Schedule, Stage};
 
 /// `config/audio.toml`.
 #[derive(Debug, Clone, Deserialize)]
@@ -82,6 +83,9 @@ impl Module for AudioModule {
         let mut audio = BlockAudioEngine::in_engine(config, cx.shared_engine(), cx.name());
         let world = build_buses(&mut audio, &self.settings.buses)?;
         audio.submit(&world)?;
+        let heard = scene::workstream(bus_names(&self.settings.buses))?;
+        let id = cx.add_workstream(scene::WORKSTREAM, heard, Schedule::Turn(Stage::Draw))?;
+        cx.engine().set_icon(id, "unmute")?;
 
         self.audio = Some(audio);
         self.device = device;
@@ -90,10 +94,6 @@ impl Module for AudioModule {
 
     fn start(&mut self, cx: &mut Context<'_>) -> Result<(), ModuleError> {
         let audio = self.audio.as_mut().ok_or("not configured")?;
-        // Whoever plays sounds hears which buses there are. (Nobody does: fine.)
-        if let Ok(names) = cx.engine().sender_tag(BUSES) {
-            names.send(bus_names(&self.settings.buses).into());
-        }
         if let Some(device) = self.device.take() {
             let stream = audio.start(device, cx.clock())?;
             log::info!("audio: playing on {} at {} Hz", stream.name(), stream.sample_rate());

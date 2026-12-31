@@ -478,6 +478,7 @@ impl Module for SimModule {
         };
         let ecs = okami_ecs::Ecs::new();
         let takes_turns = cx.takes_turns();
+        let sounds = cx.project().engine().modules.iter().any(|module| module.kind == "audio");
         let mut game = Game {
             cx,
             ecs: ecs.clone(),
@@ -505,6 +506,7 @@ impl Module for SimModule {
                 // The game waits for the editor's Play.
                 let editor = crate::blocks::editor_blocks(&game.blocks, &game.voxels);
                 let parallel = SimParallel::default()
+                    .with_sounds(sounds)
                     .with_game(game.blocks.iter().map(crate::BlockFactory::make))
                     .with_behaviour_blocks(game.behaviour_blocks)
                     .with_voxels(game.voxels)
@@ -516,6 +518,7 @@ impl Module for SimModule {
             return Ok(()); // the game's blocks are never stepped (but by Play)
         }
         let parallel = SimParallel::default()
+            .with_sounds(sounds)
             .with_scene(scene)
             .with_scenes(ContentPort::from_engine(&cx.engine()).ok())
             .with_game(game.blocks.iter().map(crate::BlockFactory::make))

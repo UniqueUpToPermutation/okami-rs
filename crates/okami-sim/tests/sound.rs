@@ -3,16 +3,18 @@
 
 use std::{sync::{Arc, Mutex}, time::Duration};
 
-use okami_audio::{AudioConfig, AudioEngine, BUSES, BlockAudioEngine, Buses, build_buses, bus_names};
-use okami_block::{Engine, Workstream};
+use okami_audio::{AudioConfig, AudioEngine, BlockAudioEngine, Buses, build_buses, bus_names, scene};
+use okami_block::{Block, Engine, Io, Out, Ports, Workstream};
 use okami_core::{SoundSamples, Timestamp};
-use okami_ecs::{Disabled, Ecs, Entity, Hidden, Parent, PlayedBy, Role};
-use okami_sim::{Listener3D, SimParallel, SimSettings, Sound};
+use okami_ecs::{Disabled, Ecs, Entity, Hidden, Parent, PlayedBy, Role, Spawn, Store};
+use okami_sim::{GameBlock, Listener3D, SimParallel, SimSettings, Sound};
 use okami_visual::{Transform, glam::{Quat, Vec3}, okami_asset::{ContentPort, Registry, Resource, SoundClip}};
 
 struct Rig {
     ecs: Ecs,
     sim: Workstream,
+    /// The audio's copy of the scene.
+    scene: Workstream,
     audio: BlockAudioEngine,
     now: Timestamp,
 }
@@ -21,20 +23,24 @@ const BUSES_USED: &str = "[world]\nfilters = [{ kind = \"listener_3d\" }]\n[musi
 
 impl Rig {
     fn new() -> Self {
+        Self::with_game([])
+    }
+
+    fn with_game(blocks: impl IntoIterator<Item = GameBlock>) -> Self {
         let ecs = Ecs::new();
         let engine = Arc::new(Mutex::new(Engine::new()));
         let settings = SimSettings { deltas: 1000, fixed_dt: Some(0.01), ..SimSettings::default() };
-        let sim = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default()).unwrap();
+        let sim = okami_sim::workstream_with_parallel(&settings, &ecs, SimParallel::default().with_sounds(true).with_game(blocks)).unwrap();
         let sim = engine.lock().unwrap().add("sim", sim);
         let mut audio = BlockAudioEngine::in_engine(AudioConfig::new(48_000), engine.clone(), "audio");
         let buses: Buses = toml::from_str(BUSES_USED).unwrap();
         let world = build_buses(&mut audio, &buses).unwrap();
         audio.submit(&world).unwrap();
         let mut guard = engine.lock().unwrap();
-        guard.sender_tag(BUSES).unwrap().send(bus_names(&buses).into());
-        let sim = guard.take(sim).unwrap();
+        let scene = guard.add("audio scene", scene::workstream(bus_names(&buses)).unwrap());
+        let (sim, scene) = (guard.take(sim).unwrap(), guard.take(scene).unwrap());
         drop(guard);
-        Self { ecs, sim, audio, now: Timestamp::ZERO + Duration::from_secs(1) }
+        Self { ecs, sim, scene, audio, now: Timestamp::ZERO + Duration::from_secs(1) }
     }
 
     fn spawn(&self, sound: Sound, at: Vec3) -> Entity {
@@ -47,8 +53,13 @@ impl Rig {
 
     /// What's heard after a few steps, once everything has settled.
     fn heard(&mut self) -> [f32; 2] {
-        for _ in 0..3 {
+        self.heard_after(3)
+    }
+
+    fn heard_after(&mut self, steps: usize) -> [f32; 2] {
+        for _ in 0..steps {
             self.sim.step();
+            self.scene.step();
         }
         let mut out = vec![0.0; 9600];
         self.now = self.now + Duration::from_millis(100);
@@ -166,6 +177,60 @@ fn a_player_nobody_plays_is_neither_heard_nor_hears() {
     rig.ecs.world_mut().insert(player, Disabled {});
     assert_eq!(rig.heard(), [0.0; 2], "and left");
     assert!(rig.ecs.world().contains(mine));
+}
+
+/// Makes a sound, in its first step.
+#[derive(Ports, Default)]
+struct Shoot {
+    #[output]
+    spawn: Out<Spawn>,
+    #[output]
+    sounds: Out<Store<Sound>>,
+    shot: Option<Resource<SoundClip>>,
+}
+
+#[okami_block::block]
+impl Block for Shoot {
+    fn process(&mut self, io: &Io) {
+        let Some(clip) = self.shot.take() else { return };
+        let entity = io.write(self.spawn).spawn();
+        io.write(self.sounds).set(entity, Sound { looping: true, ..Sound::new(clip) });
+    }
+}
+
+/// Not a step later: that would be a frame's delay.
+#[test]
+fn a_sound_is_heard_the_step_that_makes_it() {
+    let shoot = Shoot { shot: Some(clip(1000)), ..Shoot::default() };
+    let mut rig = Rig::with_game([GameBlock::new("shoot", shoot)]);
+    assert_eq!(rig.heard_after(1), [0.5; 2]);
+}
+
+/// The scene editor's, while a copy of it plays in the same world.
+#[test]
+fn a_scene_left_out_is_silent() {
+    let mut rig = Rig::new();
+    let edited = rig.spawn(looping("music"), Vec3::ZERO);
+    assert_eq!(rig.heard(), [0.5; 2]);
+    rig.ecs.world_mut().exclude_scenes([edited]);
+    assert_eq!(rig.heard(), [0.0; 2]);
+    rig.spawn(Sound { volume_db: -6.0206, ..looping("music") }, Vec3::ZERO);
+    assert_eq!(rig.heard(), [0.25; 2], "only the copy");
+    rig.ecs.world_mut().exclude_scenes([]);
+    assert_eq!(rig.heard(), [0.75; 2]);
+}
+
+/// The audio behind by several steps (its thread was busy) misses nothing.
+#[test]
+fn every_change_reaches_the_audio() {
+    let mut rig = Rig::new();
+    let gone = rig.spawn(looping("music"), Vec3::ZERO);
+    rig.sim.step();
+    rig.spawn(Sound { volume_db: -6.0206, ..looping("music") }, Vec3::ZERO);
+    rig.sim.step();
+    rig.ecs.world_mut().despawn(gone);
+    rig.sim.step();
+    assert_eq!(rig.heard_after(1), [0.25; 2]);
 }
 
 #[test]

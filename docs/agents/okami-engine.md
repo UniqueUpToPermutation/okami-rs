@@ -113,8 +113,8 @@ runtime and its threads, the project template.
 - `modules/audio.rs`: `AudioModule` (`device`, `buses`):
   `BlockAudioEngine::in_engine` with the shared engine; opens the device
   in `configure` (for its sample rate) and plays in `start`. No device →
-  silent, not a failure. It makes the project's buses ([design/audio.md](../design/audio.md)) and mails
-  their names to `BUSES`; the sim mails what plays to `SOUNDS`. The scene editor's helper keeps the module
+  silent, not a failure. It makes the project's buses ([design/audio.md](../design/audio.md)) and adds
+  the `audio scene` workstream (`Stage::Draw`), whose world the sim keeps up to date. The scene editor's helper keeps the module
   too, so Play is heard.
 - `template.rs` + `template/`: `create_project(dir, name, repository)`
   ([design/projects.md](../design/projects.md)). `{{name}}` substituted;

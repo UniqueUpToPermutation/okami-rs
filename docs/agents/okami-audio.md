@@ -57,7 +57,11 @@ the renderer is blocks now, render-blocks.md).
   public trait. Sounds aren't nodes: a `SoundFrame` (all that plays, and the listeners) is mailed to
   `SOUNDS`, whose inbox keeps only the latest, and each bus's `NodeDesc::Sounds { bus, listener }`
   (`BusSounds`) plays its own. Send frames through a `SoundKeeper`: it frees them, off the audio thread
-  (leftovers of one that's gone: `collect_garbage`). `BUSES`: which buses there are, for the sender.
+  (leftovers of one that's gone: `collect_garbage`). Who sends them: `scene.rs`.
+- `scene.rs`: **the audio's own copy of the scene** ([design/audio.md](../design/audio.md)): `Sound`, `Listener2D`,
+  `Listener3D`, the `AudioSet` the sim sends the changes of, and the `audio scene` workstream
+  (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. Something new to hear by (a wall, a reverb
+  zone): a component in `AudioSet`, read by a block here.
 - A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).
 
@@ -164,7 +168,7 @@ Tests: `src/engine_tests.rs` (public API, offline; in the crate for
 `NodeDesc::Constant`, a sound source that exists only in its tests), `tests/audio_engine_trait.rs`
 (a fake), `tests/no_alloc.rs` (public API), and block-level unit tests in
 `src/tests.rs` (custom blocks, knobs, speaker safety); `src/sound_tests.rs` (buses, sounds,
-listeners), and okami-sim's `tests/sound.rs` (from a scene to what's heard).
+listeners), `tests/scene.rs` (how long the hand-off takes; ignored), and okami-sim's `tests/sound.rs` (from a scene to what's heard).
 
 ## Next
 

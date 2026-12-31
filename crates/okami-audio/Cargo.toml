@@ -7,7 +7,9 @@ license.workspace = true
 
 [dependencies]
 cpal.workspace = true
+okami-asset.workspace = true
 okami-block.workspace = true
+okami-ecs.workspace = true
 okami-core.workspace = true
 log.workspace = true
 # Where sounds and listeners are.

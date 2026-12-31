@@ -409,9 +409,11 @@ n + 1 (queries are the start-of-step world).
 
 ## Sounds (`sound.rs`)
 
-`Sound`, `Listener2D`, `Listener3D`, and `play sounds` (`PlaySounds`), which mails every step all that plays
-and who listens to the audio workstream ([design/audio.md](../design/audio.md)). Without an `audio` module
-nobody takes it. It reads the scene as the step began, so a sound is a step behind.
+The components are okami-audio's (`scene.rs`), registered here. If the project has an `audio` module
+(`SimParallel::with_sounds`), `publish sounds` (`PublishSounds`) mails the audio's own world what each step changed,
+after database store ([design/audio.md](../design/audio.md)), so what a step starts is heard at once. `say who
+hears` looks up beforehand what isn't in components (the `Role`, the scenes left out: a block can't both query the world and take
+the step's delta). In Play too: its world holds the edited scene as well, left out.
 
 ## Play (`play.rs`)
 

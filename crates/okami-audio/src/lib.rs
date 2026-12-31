@@ -20,7 +20,8 @@
 //!   changed. Wiring is a free graph: any output into any input of the same
 //!   [`Signal`], ending at [`NodeId::SPEAKERS`].
 //! * **Sounds** are a source node each bus has ([`NodeDesc::Sounds`]); what
-//!   plays is mailed from the game each step ([`SoundFrame`], to [`SOUNDS`]).
+//!   plays is mailed ([`SoundFrame`], to [`SOUNDS`]) by the `audio scene`
+//!   workstream ([`scene`]), which keeps a copy of the game's scene.
 //!   **Buses** ([`Buses`]) are settings made into nodes ([`build_buses`]).
 //! * **Named parameters**: [`AudioEngine::param`] gives a checked
 //!   [`Param`] handle, set per tick with [`AudioWorld::set_param`].
@@ -41,6 +42,7 @@ mod driver;
 mod engine;
 mod node;
 mod patch;
+pub mod scene;
 mod sounds;
 mod world;
 
@@ -66,7 +68,7 @@ pub use node::{
     InputPin, NodeDesc, NodeId, OutputPin, Param, ParamInfo, ParamKey, ParamKind, ParamType, ParamValue, PinInfo,
     SPEAKER_INPUTS, Signal,
 };
-pub use sounds::{BUSES, BusId, Listener2d, Listener3d, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundKeeper};
+pub use sounds::{BusId, Listener2d, Listener3d, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundKeeper};
 pub use world::{AudioWorld, ParamSetting};
 
 /// The audio engine interface.

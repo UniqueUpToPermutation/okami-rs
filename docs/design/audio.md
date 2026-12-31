@@ -67,17 +67,25 @@ one nobody plays) hears; with none, or a sound that has no place, it's heard as 
 
 ## How it goes
 
-- `PlaySounds` (okami-sim, `sound.rs`) mails each step a `SoundFrame`: **every** sound that plays and
-  who listens, not what changed. The audio thread takes the newest, so one skipped loses nothing.
+- **The audio has a world of its own**, as the renderer has (owner, 2026-12-31): the `audio scene`
+  workstream (okami-audio, `scene.rs`; made by the `audio` module). At the end of each step the sim's
+  `PublishSounds` mails it what changed in what's heard (`SceneChanges`: a `DatabaseDelta<AudioSet>`,
+  which player this is, and the scenes left out), and doesn't wait for it. `AwaitScene` applies it.
+- `PlaySounds` there mails the audio thread a `SoundFrame`: **every** sound that plays and
+  who listens, not what changed. The audio thread takes the newest, so one skipped loses nothing. It
+  can't keep the world itself: applying a delta allocates and frees, and none may be missed.
+- **A sound is heard the step that makes it.** Before, `PlaySounds` was in the sim and read the scene as the step
+  began: a step later. The hand-off costs about 0.1 ms, 0.7 ms with 10,000 entities moving (`okami-audio/tests/scene.rs` measures it).
 - `ReceiveSounds` (okami-audio) takes it; a `BusSounds` per bus plays its own, and places them.
 - **The audio thread never frees**: `SoundKeeper`, on the sender's side, holds every frame and sample it
   sent until nobody else does.
-- A step stepped again (multiplayer) sends nothing: nothing starts twice.
+- A step stepped again (multiplayer) changes nothing there: its changes are in the delta of the tick it leads to
+  (`World::hold_deltas`), so nothing starts twice.
 
 ## Not yet
 
 - Streaming: a long piece of music is all in memory.
 - More filters (reverb, compressor, high-pass, equalizer): a node each
   ([okami-audio.md](../agents/okami-audio.md), "Adding a node kind"), then a `Filter`.
-- Buses edited in VS Code, and changed while playing; a sound started and forgotten (no entity).
+- Buses changed while playing (entities of the audio's world, perhaps); a sound started and forgotten (no entity).
 - Doppler, walls in the way, head-related (HRTF) placing.
