@@ -1,12 +1,13 @@
 //! A component's fields by name ([`Component::field`](crate::Component::field),
 //! [`Component::set_field`](crate::Component::set_field)): how an animation
-//! track, which names a field in text, sets it on the component itself.
+//! track or a behaviour, which names a field in text, sets it on the component itself.
 //! `#[derive(Component)]` writes both; [`Probe`] is how the code it writes
 //! tells the fields a [`Value`] fits from the others.
 
 use std::marker::PhantomData;
 
 use okami_animation::Value;
+use serde::de::{DeserializeOwned, Deserializer, IntoDeserializer, Visitor, value::Error, value::StrDeserializer};
 
 /// Why a field wasn't set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -15,6 +16,8 @@ pub enum FieldError {
     Unknown,
     #[error("it isn't a field of numbers, nor true or false")]
     NotAnimated,
+    #[error("it doesn't take that text")]
+    Text,
     #[error("it takes {takes}, not {given}")]
     Shape { takes: &'static str, given: &'static str },
 }
@@ -148,3 +151,61 @@ pub trait ViaOther<T> {
 }
 
 impl<T> ViaOther<T> for Probe<T> {}
+
+/// A text given to a field, by the same lookup: one of any type serde reads (a
+/// `String`, an enum's word, an asset by its path), as from a file.
+#[doc(hidden)]
+pub trait ViaText<T> {
+    fn set_text(&self, field: &mut T, text: &str) -> Result<(), FieldError>;
+}
+
+impl<T: DeserializeOwned> ViaText<T> for &Probe<T> {
+    fn set_text(&self, field: &mut T, text: &str) -> Result<(), FieldError> {
+        *field = T::deserialize(Text(text)).map_err(|_| FieldError::Text)?;
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+pub trait ViaNoText<T> {
+    fn set_text(&self, _: &mut T, _: &str) -> Result<(), FieldError> {
+        Err(FieldError::Text)
+    }
+}
+
+impl<T> ViaNoText<T> for Probe<T> {}
+
+/// serde's view of a text, as a file format gives it: serde's own
+/// [`StrDeserializer`] doesn't look inside an `Option` or a newtype.
+struct Text<'a>(&'a str);
+
+impl<'de> Deserializer<'de> for Text<'_> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        visitor.visit_str(self.0)
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        visitor.visit_some(self)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _: &'static str, visitor: V) -> Result<V::Value, Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        let text: StrDeserializer<'_, Error> = self.0.into_deserializer();
+        text.deserialize_enum(name, variants, visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        unit unit_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}

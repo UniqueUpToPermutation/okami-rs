@@ -17,7 +17,7 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     if !input.generics.params.is_empty() {
         return Err(Error::new_spanned(&input.generics, "derive(Component) has no way with parameters: write `impl Component` by hand"));
     }
-    let krate = crate_path(&input.attrs)?;
+    let Options { krate, map_entities } = options(&input.attrs)?;
     let (mut names, mut idents, mut types) = (Vec::new(), Vec::new(), Vec::new());
     // Only named fields have a name a file could give them.
     if let Data::Struct(data) = &input.data
@@ -31,8 +31,23 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
         }
     }
     let ident = &input.ident;
+    let map_entities = map_entities.map(|each| {
+        quote! {
+            fn map_entities(&mut self, map: &mut dyn ::core::ops::FnMut(#krate::Entity) -> #krate::Entity) {
+                let _ = &map;
+                #(#each(&mut self.#idents, map);)*
+            }
+        }
+    });
     Ok(quote! {
         impl #krate::Component for #ident {
+            #map_entities
+
+            fn has_field(name: &str) -> bool {
+                let names: &[&str] = &[#(#names),*];
+                names.contains(&name)
+            }
+
             fn field(&self, name: &str) -> ::core::option::Option<#krate::Value> {
                 #[allow(unused_imports)]
                 use #krate::fields::{ViaField as _, ViaOther as _};
@@ -50,23 +65,42 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                     _ => ::core::result::Result::Err(#krate::FieldError::Unknown),
                 }
             }
+
+            fn set_text(&mut self, name: &str, text: &str) -> ::core::result::Result<(), #krate::FieldError> {
+                #[allow(unused_imports)]
+                use #krate::fields::{ViaNoText as _, ViaText as _};
+                match name {
+                    #(#names => (&&#krate::fields::Probe::<#types>::NEW).set_text(&mut self.#idents, text),)*
+                    _ => ::core::result::Result::Err(#krate::FieldError::Unknown),
+                }
+            }
         }
     })
 }
 
-/// Where okami_ecs is: `::okami_ecs`, or what `#[component(crate = ...)]` says.
-fn crate_path(attrs: &[Attribute]) -> syn::Result<Path> {
-    let mut path = syn::parse_quote!(::okami_ecs);
+/// `#[component(...)]`.
+struct Options {
+    /// Where okami_ecs is: `::okami_ecs`, or what `crate = ...` says.
+    krate: Path,
+    /// `map_entities = function`: each field's entities replaced by it.
+    map_entities: Option<Path>,
+}
+
+fn options(attrs: &[Attribute]) -> syn::Result<Options> {
+    let mut options = Options { krate: syn::parse_quote!(::okami_ecs), map_entities: None };
     for attr in attrs.iter().filter(|a| a.path().is_ident("component")) {
         attr.parse_nested_meta(|meta| {
-            if !meta.path.is_ident("crate") {
-                return Err(meta.error("expected `crate = path::to::okami_ecs`"));
+            if meta.path.is_ident("crate") {
+                options.krate = meta.value()?.call(Path::parse_mod_style)?;
+            } else if meta.path.is_ident("map_entities") {
+                options.map_entities = Some(meta.value()?.call(Path::parse_mod_style)?);
+            } else {
+                return Err(meta.error("expected `crate = path::to::okami_ecs` or `map_entities = function`"));
             }
-            path = meta.value()?.call(Path::parse_mod_style)?;
             Ok(())
         })?;
     }
-    Ok(path)
+    Ok(options)
 }
 
 /// The name `#[serde(rename = "...")]` gives a field in files, if it has one.

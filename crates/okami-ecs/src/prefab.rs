@@ -18,6 +18,7 @@ use crate::{
     AssetStore, Component, ComponentRegistry, DynamicDelta, Entity, Name, Parent,
     MakeFn,
     animation::{Animator, AnimatorData, Group},
+    behaviour::SetComponent,
     behaviour::{Behaviour, RunStart, SceneBehaviours},
 };
 use okami_behaviour::Graph;
@@ -495,18 +496,23 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
                     if let Some(err) = graph.tags_used().into_iter().find_map(|t| crate::check_tag(t).err()) {
                         return Err(invalid(format!("behaviour `{name}`: {err}")));
                     }
-                    if let Some(component) = graph.components_set().into_iter().find(|c| !registry.contains(c)) {
-                        return Err(invalid(format!("behaviour `{name}`: no component type is registered as `{component}`")));
+                    for (component, field) in graph.fields_set() {
+                        if !registry.contains(component) {
+                            return Err(invalid(format!("behaviour `{name}`: no component type is registered as `{component}`")));
+                        }
+                        if !registry.has_field(component, field) {
+                            return Err(invalid(format!(
+                                "behaviour `{name}`: `{component}` has no field `{field}` to set (or its type doesn't `#[derive(Component)]`)"
+                            )));
+                        }
                     }
                 }
             }
+            let sets = set_components(&behaviours, &file, &registry, &load);
             let scene = Arc::new(SceneBehaviours {
                 graphs: behaviours,
                 names: file.iter().map(|e| e.name.clone()).collect(),
-                bases: file
-                    .iter()
-                    .map(|e| e.components.iter().filter_map(|(c, v)| Some((c.clone(), v.as_table()?.clone()))).collect())
-                    .collect(),
+                sets,
                 load: Some(load.clone()),
             });
             for (i, entity) in file.iter().enumerate() {
@@ -541,6 +547,34 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
             Prefab { entities: file.into_iter().map(|e| PrefabEntity { name: e.name, parent: e.parent }).collect() };
         Ok((front, delta, skipped))
     }
+}
+
+/// The components the scene's behaviours set fields of (those registered), and each entity's as the
+/// file has it: read here, once, so that setting a field reads no TOML.
+fn set_components(
+    behaviours: &[(String, okami_behaviour::Graph)],
+    file: &[FileEntity],
+    registry: &ComponentRegistry,
+    (cx, path): &(LoadContext, Option<String>),
+) -> Vec<SetComponent> {
+    let mut sets: Vec<SetComponent> = Vec::new();
+    for (name, _) in behaviours.iter().flat_map(|(_, graph)| graph.fields_set()) {
+        // (The sim sets a `Transform` itself.)
+        if name == "Transform" || sets.iter().any(|set| set.name == name) {
+            continue;
+        }
+        let (Some(component), Some(edit), Some(make)) = (registry.type_of(name), registry.editor(name), registry.maker(name)) else {
+            continue; // a tool that knows only the engine's
+        };
+        let read = |value: toml::Value| cx.reenter(path.as_deref(), || make(value)).ok().map(Arc::from);
+        let defaults = read(toml::Value::Table(toml::Table::new()));
+        let of = |entity: &FileEntity| {
+            let written = entity.components.iter().find(|(c, _)| c == name);
+            written.and_then(|(_, value)| read(value.clone())).or_else(|| defaults.clone())
+        };
+        sets.push(SetComponent { name: name.into(), component, edit, bases: file.iter().map(of).collect(), said: Default::default() });
+    }
+    sets
 }
 
 /// An animated component: the entity it's on, its registered name, what reads it, and its tracks (each the
@@ -628,7 +662,7 @@ fn animator(
 /// nests one scene in another. Setting a `PrefabInstance` with another scene on
 /// the same entity adds that scene's entities; it doesn't take the old
 /// ones away.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabInstance {
     pub prefab: Resource<Prefab>,
@@ -640,7 +674,6 @@ impl PrefabInstance {
     }
 }
 
-impl Component for PrefabInstance {}
 
 /// Where an entity of a scene instance came from: the scene's `[[entity]]`
 /// `index` (file order; the scene's tracks' entity after them), of the

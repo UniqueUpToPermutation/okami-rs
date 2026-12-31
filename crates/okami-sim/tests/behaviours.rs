@@ -109,6 +109,7 @@ fn load(text: &str) -> Result<(okami_ecs::Prefab, okami_ecs::DynamicDelta), Stri
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavNode>("NavNode").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::<okami_visual::okami_asset::Mesh>::made_in_code(|_| {}));
     let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).map_err(|e| e.to_string())?;
     PrefabImporter::load(&compiled, &cx).map_err(|e| e.to_string())
 }
@@ -1371,4 +1372,79 @@ door = { op = "send", signal = "paint", to = { op = "entity", name = "tiles" }, 
     let grid = world.get::<okami_sim::brush::VoxelGrid>(tiles).unwrap();
     let cells: Vec<_> = grid.painted().collect();
     assert_eq!(cells, [(okami_visual::glam::IVec3::new(1, 0, -2), 2)], "both, in order");
+}
+
+/// What a component a behaviour sets can hold: numbers, and what's read
+/// from text (words, one of an enum's, an asset by its path).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize, Component)]
+#[serde(default, deny_unknown_fields)]
+struct Sign {
+    lit: f32,
+    tint: okami_visual::glam::Vec3,
+    says: Option<String>,
+    mood: Mood,
+    mesh: Option<okami_visual::okami_asset::Resource<okami_visual::okami_asset::Mesh>>,
+    count: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Mood {
+    #[default]
+    Calm,
+    Cross,
+}
+
+/// A `set` changes its field of the component as it is, whoever set the
+/// rest; one the entity hasn't is added with its defaults.
+#[test]
+fn a_set_changes_only_its_field() {
+    ComponentRegistry::global().write().unwrap().add::<Sign>("Sign").unwrap();
+    let text = r#"
+[[entity]]
+name = "sign"
+[entity.Sign]
+lit = 1.0
+count = 4
+[entity.Behaviour]
+graph = "write"
+
+[[entity]]
+name = "bare"
+
+[behaviours.write.variables]
+words = "open"
+feels = "cross"
+
+[behaviours.write.nodes]
+tick = { op = "on_tick", then = ["tint", "says", "mood", "mesh", "count", "other", "tag"] }
+tint = { op = "set", component = "Sign", field = "tint", value = [0, 1, 0] }
+says = { op = "set", component = "Sign", field = "says", value = "words" }
+mood = { op = "set", component = "Sign", field = "mood", value = "feels" }
+mesh = { op = "set", component = "Sign", field = "mesh", value = "meshes/a.mesh.toml" }
+count = { op = "set", component = "Sign", field = "count", value = 9 }
+other = { op = "set", of = { op = "entity", name = "bare" }, component = "Sign", field = "lit", value = "tick.time" }
+tag = { op = "set", component = "Tags", field = "seen", value = true }
+"#;
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, text);
+    ws.step();
+    ws.step();
+    let (sign, bare) = (named(&ecs, "sign"), named(&ecs, "bare"));
+    let of = |entity| ecs.world().get::<Sign>(entity).cloned().unwrap();
+    let is = of(sign);
+    assert_eq!((is.lit, is.tint.y, is.says.as_deref(), is.mood), (1.0, 1.0, Some("open"), Mood::Cross));
+    assert_eq!(is.mesh.unwrap().path(), "meshes/a.mesh.toml", "found from the scene, as its file's are");
+    assert_eq!(is.count, 4, "not a field a number fits: left, the rest set");
+    assert_eq!(of(bare), Sign { lit: 0.5, ..Sign::default() });
+    assert!(ecs.world().get::<okami_ecs::Tags>(sign).unwrap().has("seen"));
+    // The game changes a field nothing sets: it stays.
+    ecs.world_mut().get_mut::<Sign>(sign).unwrap().lit = 7.0;
+    ws.step();
+    assert_eq!((of(sign).lit, of(sign).tint.y), (7.0, 1.0));
+    assert_eq!(of(bare).lit, 1.0);
+
+    let wrong = text.replace("field = \"says\"", "field = \"sayz\"");
+    let err = load(&wrong).unwrap_err();
+    assert!(err.contains("`Sign` has no field `sayz`"), "{err}");
 }

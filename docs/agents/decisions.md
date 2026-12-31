@@ -4897,5 +4897,13 @@ with the field put in, through serde.
   the editor's playhead shows any time). A game changing another field of an
   animated component is still overwritten (timeline.md §3).
 - **`Animator::with_base` went**: nothing called it.
-- **Behaviours still go by TOML** for components other than `Transform`
-  (`Behaviour::make`); the same setter could serve.
+- **Behaviours too** ("Do behaviours too"): `set` was the same table and serde.
+  It changes its field of the component **as it is now**, as it did a
+  `Transform`'s: game code's other fields are no longer overwritten. (Unlike a
+  track's, its result is state, not worked out again from the file.)
+- **Applied by database store** (`DynamicStore::edit`), the one place with the
+  current value of a type chosen at run time to change.
+- **Text through serde** (`set_text`), without TOML: strings, enums' words and
+  assets' paths, which behaviours could set before.
+- **A `set` of a field that can't be is an error when the scene loads**, not
+  skipped in silence; a value that doesn't fit is said once.

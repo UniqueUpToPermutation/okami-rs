@@ -227,7 +227,7 @@ pub struct RunBehaviours {
 /// Fields set on one component of one entity: the entity, the component,
 /// the behaviour that set it last (whose scene's file value it's made
 /// over), the fields in order.
-type ComponentSets = (Entity, Arc<str>, Entity, Vec<(Arc<str>, toml::Value)>);
+type ComponentSets = (Entity, Arc<str>, Entity, Vec<(Arc<str>, Value<Entity>)>);
 
 /// The start-of-step world, as behaviours read it.
 pub(crate) struct View<'a> {
@@ -874,9 +874,6 @@ impl Block for RunBehaviours {
                     }
                 }
                 Effect::Set { entity, component, field, value } => {
-                    let Some(value) = value.to_toml() else {
-                        continue;
-                    };
                     match components.iter_mut().find(|(e, c, ..)| *e == entity && *c == component) {
                         Some((_, _, by, fields)) => {
                             *by = from;
@@ -966,10 +963,9 @@ impl Block for RunBehaviours {
             let Some((behaviour,)) = behaviours.get(by) else {
                 continue;
             };
-            let fields: BumpVec<(&str, toml::Value)> = fields.iter().map(|(f, v)| (&**f, v.clone())).collect_in(scratch);
-            // Not an entity of its scene, or a value the component refuses: skipped.
-            if let Some(Ok(value)) = behaviour.make(entity, &component, &fields) {
-                store.set(entity, value);
+            // Not an entity of its scene: skipped.
+            if let Some(edit) = behaviour.edit(entity, &component, fields) {
+                store.edit(entity, edit);
             }
         }
         // Once: not again when its step is.

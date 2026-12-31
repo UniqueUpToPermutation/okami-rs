@@ -18,7 +18,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
 
 - `lib.rs`: crate docs (a full example, run as a doctest), `Component`
   (marker trait, `Clone + Send + Sync`: `impl Component for X {}`, or `#[derive(Component)]` (crate `okami-ecs-derive`), which
-  also writes `field(name)`/`set_field(name, Value)`: what lets tracks animate its fields
+  also writes `has_field(name)`, `field(name)`, `set_field(name, Value)` and `set_text(name, text)` (any type serde
+  reads from a text): what lets tracks and behaviours set its fields
   (`fields.rs`: `AnimatedField`, the types a `Value` fits; the derive finds which fields are one by method
   lookup, `Probe`; `#[serde(rename)]` followed; `#[component(crate = okami_sim::okami_ecs)]` where
   okami_ecs isn't a dependency). Another default method,
@@ -169,8 +170,9 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `Interpolation`).
   **Behaviours** (design/behaviours.md): `behaviour.rs`'s `Behaviour`
   component (graph index into an `Arc<SceneBehaviours>` shared by the
-  scene's behaviours and instances: graphs, entity names, each entity's
-  file tables (`bases`), the `LoadContext`; `me`, `top` (the topmost scene
+  scene's behaviours and instances: graphs, entity names, the components they set
+  (`SetComponent`: each entity's as the file has it, else its defaults, read once; a `FieldEdit` sets fields
+  of the current value, or of that if there's none, through `set_field`/`set_text`), the `LoadContext`; `me`, `top` (the topmost scene
   instance, the entity placing the scene), `entities` (the scene's, mapped
   per instance by `map_entities`), and its `runs`: each a graph and that
   behaviour's variables, read and written by `run` index). The importer's

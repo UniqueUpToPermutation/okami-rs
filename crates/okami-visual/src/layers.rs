@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use okami_ecs::{Component, Entity, QueryView, World};
+use okami_ecs::{Entity, QueryView, World};
 
 use crate::{LayerCameraQuery, PlacedCamera};
 
@@ -21,7 +21,7 @@ pub const MAX_LAYERS: usize = 16;
 /// project hasn't got is as the first one (the log says so).
 ///
 /// In a scene file: `[entity.Layer]` with `name = "weapon"`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layer {
     /// Empty: the first.
@@ -34,7 +34,6 @@ impl Layer {
     }
 }
 
-impl Component for Layer {}
 
 /// Beside a [`Camera`](crate::Camera): that camera is one layer's, not the
 /// scene's. Without one a layer is seen as the scene is. The first layer is
@@ -45,14 +44,13 @@ impl Component for Layer {}
 ///
 /// In a scene file: `[entity.LayerCamera]` with `layer = "weapon"` and
 /// `place = "view"` or `"entity"`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct LayerCamera {
     pub layer: String,
     pub place: LayerPlace,
 }
 
-impl Component for LayerCamera {}
 
 /// Where a [`LayerCamera`] stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

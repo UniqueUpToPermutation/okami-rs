@@ -651,22 +651,6 @@ fn as_written(value: Value) -> toml::Value {
     }
 }
 
-/// Set `field` of a component's table to `value`, as a file writes it. A
-/// rotation written one way replaces the other (`rotation_degrees`, a
-/// `Transform`'s Euler angles, and `rotation`, its quaternion).
-pub(crate) fn set_field(table: &mut toml::Table, field: &str, value: toml::Value) {
-    match field {
-        "rotation_degrees" => {
-            table.remove("rotation");
-        }
-        "rotation" => {
-            table.remove("rotation_degrees");
-        }
-        _ => {}
-    }
-    table.insert(field.to_owned(), value);
-}
-
 // ---- the game's control ------------------------------------------------------------------
 
 /// Game blocks play a scene's animations through this output: any number

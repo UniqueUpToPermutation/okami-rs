@@ -346,6 +346,12 @@ pub struct CullCamera(pub Camera);
 
 /// Its lens's fields are its own, as a file has them.
 impl okami_ecs::Component for CullCamera {
+    fn has_field(name: &str) -> bool {
+        Camera::has_field(name)
+    }
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), okami_ecs::FieldError> {
+        self.0.set_text(name, text)
+    }
     fn field(&self, name: &str) -> Option<okami_ecs::Value> {
         self.0.field(name)
     }

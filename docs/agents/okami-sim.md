@@ -48,9 +48,9 @@ black background while the scene loads).
   reading only start-of-step queries through a `View` implementing
   `okami_behaviour::World`, until none is pending or `MAX_WAVES` (64; the
   rest dropped, logged once); then the effects in order: `Transform` fields
-  over the start-of-step value (`Store<Transform>`), other components made
-  by `Behaviour::make` over the file's table (`DynamicStore`; a target
-  outside the setter's scene is skipped), `play`/`stop`/`fire` on its
+  over the start-of-step value (`Store<Transform>`), other components as
+  edits of their fields (`Behaviour::edit` → `DynamicStore::edit`, applied to the value the entity has
+  when it's stored; a target outside the setter's scene is skipped), `play`/`stop`/`fire` on its
   `Out<TrackControl>` for the instance (`Behaviour::instance()`,
   the entity placing its scene, the default scene's too;
   none only for entities spawned without one: every instance), variables as

@@ -196,7 +196,19 @@ impl TextString {
     }
 }
 
-impl Component for TextString {}
+/// In a file it's a table with a `text`.
+impl Component for TextString {
+    fn has_field(name: &str) -> bool {
+        name == "text"
+    }
+    fn set_text(&mut self, name: &str, text: &str) -> Result<(), okami_ecs::FieldError> {
+        if name != "text" {
+            return Err(okami_ecs::FieldError::Unknown);
+        }
+        self.set(text);
+        Ok(())
+    }
+}
 
 /// An object's `struct Instance` field values, set by name. Fields never
 /// set are 0.
@@ -316,7 +328,7 @@ pub enum TimeFrom {
 /// everything (once it has a backend). The first entity's with one.
 ///
 /// In a scene file: `[entity.Sky]` with `material = "..."`.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(deny_unknown_fields)]
 pub struct Sky {
     pub material: Resource<Material>,
@@ -328,7 +340,6 @@ impl Sky {
     }
 }
 
-impl Component for Sky {}
 
 /// Values set for materials' `struct Material` fields, by name (the rest
 /// use the materials' defaults). On the entity with [`RenderSceneGlobals`].
