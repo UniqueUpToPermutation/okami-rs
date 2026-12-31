@@ -5050,3 +5050,14 @@ Step 2 of [terrain.md](../design/terrain.md).
   a copy each no longer paid.
 - **The editor's box is as high as the terrain could be** (`height`), not as its
   highest point is: that would mean reading the heightmap every frame.
+
+## 2026-12-31: Render profiles, chosen by the scene
+
+[render-profiles.md](../design/render-profiles.md). The owner: a profile overrides
+a set of the renderer's options, and a scene sets which one it uses.
+
+- **A profile says only what it changes**, laid over the project's as TOML tables
+  and then read as the settings are, so its mistakes are found the same way.
+- **Only what can differ from scene to scene**: shadows and terrain detail. `vsync`,
+  `layers` and `passes` are the window's or blocks made at start: refused.
+- **Resolved per view**, so the editor's tabs each show their own scene's.

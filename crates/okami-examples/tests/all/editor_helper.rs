@@ -215,9 +215,10 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
 
     // The project's config as edited: its shadows to the renderer (a new
     // map size: the maps made again), frames still coming.
-    let config = "[engine]\nmodules = [\"content\", \"render\", \"sim\"]\n[modules.render.shadows]\ncascades = 2\nmap_size = 512\n";
+    let config = "[engine]\nmodules = [\"content\", \"render\", \"sim\"]\n[modules.render.shadows]\ncascades = 2\nmap_size = 512\n[modules.render.profiles.low]\n";
     shown.say(serde_json::json!({"type": "config", "text": config}));
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
+    output.wait_for(shown, "the new profile to choose", |l| is(l, "choices") && l["choices"]["RenderProfile"]["name"][0] == "low");
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");

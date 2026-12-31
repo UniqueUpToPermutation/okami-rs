@@ -538,6 +538,9 @@ pub enum SceneEvent {
     /// The project's collision layers changed (`config { text }`): those
     /// Properties offers now.
     CollisionLayers { collision_layers: CollisionLayersInfo },
+    /// `ready`'s `choices` changed with the project's config (its render
+    /// profiles): all of them, as they are now.
+    Choices { choices: BTreeMap<String, BTreeMap<String, Vec<String>>> },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its

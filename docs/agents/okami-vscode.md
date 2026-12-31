@@ -453,6 +453,10 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   as `config { text }` (also after their helper's `ready`), shown at
   once. Shown by the Projects view's **Project Settings** item
   (`okami.projectSettings`) and making a project's `config/engine.toml` the active editor (the Explorer).
+  Below the sections, **Render Profiles** (`profiles_ui`): the render module's
+  sections again for each of `[modules.<render>.profiles]`, what a profile
+  leaves out shown as the project's; added and removed there (one that changes
+  nothing keeps its empty table).
   Above the sections, always (read from the text, not described), two more.
   **Simulation** (`simulation_ui`): the sim module's `scene`, `server_tick_rate` and `max_players`,
   which a game reads only as it starts, so they aren't live settings. The

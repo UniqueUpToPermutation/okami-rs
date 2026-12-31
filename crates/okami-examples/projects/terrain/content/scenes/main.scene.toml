@@ -8,6 +8,8 @@ heightmap = "terrain/hills.heightmap.png"
 material = "terrain/ground.material.toml#ground.material"
 size = [1024.0, 1024.0]
 height = 160.0
+[entity.RenderProfile]
+name = "outdoors"
 
 [[entity]]
 name = "camera turn"

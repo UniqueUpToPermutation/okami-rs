@@ -139,8 +139,13 @@ once, at start: a running ECS workstream can't be rebuilt) and
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
 takes the settings; the editor and the examples' headless harness parse
 the project's `[modules.render]` though they don't run the module).
-**Live settings** (`LiveRenderSettings`, `RenderSettings::live`: the
-shadows now) can change while it runs: `Frame`'s `settings` inbox
+`[modules.render.terrain]` (`TerrainSettings`) and `[modules.render.profiles.<name>]`
+(`src/profile.rs`, [render-profiles](../design/render-profiles.md): `RenderOptions`,
+`shadows` and `terrain`, with only what the profile says over the project's, whole in
+`Profiles`): a scene's `RenderProfile { name }` chooses one, `Frame` looks it up per
+view (the shadow maps are the view's own size; `FrameView::terrain`).
+**Live settings** (`LiveRenderSettings`, `RenderSettings::live`: those options and
+the profiles) can change while it runs: `Frame`'s `settings` inbox
 provides `RENDER_SETTINGS`, and the last one mailed in a step is applied
 before the frame (a new `map_size` makes the maps again). The scene
 editor's helper mails them as `config/engine.toml` is edited (VS Code's
@@ -651,7 +656,7 @@ globals + parts length. Mapping them back to the user file is a known TODO.
    `shadow_pass!(..)` the shadow one, whose tag `HdrPasses`
    requests.
 3. Add the draw component (`impl Component`, `scene.rs`) to `RenderSet`
-   (at most 27 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
+   (at most 28 types, `component_set!` in okami-ecs `delta.rs`; the order is the apply order) and a query alias.
 4. Add the renderer to `RenderParallel` and `Passes`, and its bundles to
    each pass block that plays them (`ColorPass`, `IdPass`: an input
    requesting its tag, in draw order).

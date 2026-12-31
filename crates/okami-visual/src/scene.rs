@@ -144,7 +144,7 @@ pub(crate) fn white() -> glam::Vec4 {
 
 /// Register the scene's components that scene files can hold
 /// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
-/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
+/// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `RenderProfile`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
     registry.add::<MeshDraw>("MeshDraw")?;
@@ -165,6 +165,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
     registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
+    registry.add_with_defaults::<crate::RenderProfile>("RenderProfile")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
     registry.set_icons(&[
         // As the asset browser shows what they draw.
@@ -186,6 +187,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("LayerCamera", "device-camera"),
         ("SortOffset", "sort-precedence"),
         ("PostProcess", "wand"),
+        ("RenderProfile", "settings"),
     ])?;
     // What editors show for fields a file leaves out (the asset fields
     // have none): as the types' `Deserialize` fills them in
@@ -440,6 +442,7 @@ pub type RenderSet = (
     LayerCamera,
     crate::PostProcess,
     Terrain,
+    crate::RenderProfile,
 );
 
 /// What changed in the scene since the previous frame: the message from
@@ -463,6 +466,8 @@ pub type LayerCameraQuery = Query<crate::layers::LayerCameraData>;
 pub type CullCameraQuery = Query<(CullCamera, Option<Shown<WorldTransform>>)>;
 /// Skies (the first is drawn).
 pub type SkyQuery = Query<(Sky,)>;
+/// The render profiles scenes ask for (a scene's first is used).
+pub type ProfileQuery = Query<(crate::RenderProfile,)>;
 /// Ambient lights (the first is used).
 pub type AmbientQuery = Query<(Ambient,)>;
 /// Lights, where their entities are.

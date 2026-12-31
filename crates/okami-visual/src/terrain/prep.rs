@@ -198,7 +198,8 @@ impl Block for TerrainPrep {
                 let Some(eye) = ground.eye(&heights.tree, from.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
                 self.patches.clear();
                 let frustum = frame.visibility.cull.then_some(&camera.frustum);
-                select(&heights.tree, &ground, eye, terrain.detail, frustum, &mut self.patches);
+                let detail = terrain.detail * frame.views[camera.view].terrain.detail;
+                select(&heights.tree, &ground, eye, detail, frustum, &mut self.patches);
                 for patch in &self.patches {
                     let raw = PatchRaw {
                         origin: (patch.node * PATCH).to_array(),

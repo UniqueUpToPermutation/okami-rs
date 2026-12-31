@@ -12,7 +12,8 @@ height = 720
 [modules.content]
 out = "target/content"
 
-[modules.render.shadows]
+# Scenes with a `RenderProfile` naming it are drawn with these.
+[modules.render.profiles.outdoors.shadows]
 distance = 700.0   # far enough for the hills' own
 map_size = 2048
 

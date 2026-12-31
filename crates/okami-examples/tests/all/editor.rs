@@ -115,7 +115,7 @@ fn project() -> PathBuf {
     let config = to.join("config/engine.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str("\n[modules.render]\nlayers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
-    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
+    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n[modules.render.profiles.plain]\n");
     std::fs::write(config, text).unwrap();
     // Ground (terrain_is_picked_and_outlined).
     copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
@@ -270,8 +270,9 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
     let brushes = &okami_editor::defaults()["BrushSets"];
     assert!(brushes.iter().any(|d| d.field == "sets" && d.value == "[]"), "brush sets are a component of their own: {brushes:?}");
-    let choices = okami_editor::choices(&["scene".into(), "weapon".into()]);
+    let choices = okami_editor::choices(&okami_editor::render_settings(&std::fs::read_to_string(project().join("config/engine.toml")).unwrap(), "render").unwrap());
     assert_eq!((choices["Layer"]["name"].len(), choices["LayerCamera"]["layer"].len()), (2, 2), "the project's layers");
+    assert_eq!(choices["RenderProfile"]["name"], ["plain"], "its profiles");
     assert_eq!(choices["LayerCamera"]["place"], ["view", "entity"]);
     assert_eq!(choices["SpriteDraw"]["billboard"], ["fixed", "camera", "upright"], "an enum field's words, as files write them");
     assert_eq!(session.scene(SCENE), Ok(2));
@@ -1422,7 +1423,7 @@ fn icons_show(session: &mut Session) {
     let scene = format!(
         "{SCENE}\n[[entity]]\nname = \"controller\"\n[entity.Transform]\ntranslation = [0, -0.5625, -1.5]\n[entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n"
     );
-    assert!(!okami_editor::choices(&[])["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
+    assert!(!okami_editor::choices(&Default::default())["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
     assert_eq!(session.scene(&scene), Ok(3));
     session.select(None);
     session.home();

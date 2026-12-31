@@ -9,11 +9,13 @@
 //! Above those, three sections read from the text alone: **Simulation** (the
 //! sim module's `scene`, `server_tick_rate` and `max_players`, which a game reads as it starts),
 //! **Collision Layers** and **Render Layers** ([`render_layers`](crate::render_layers)).
+//! Below them, **Render Profiles** (docs/design/render-profiles.md): the
+//! render module's sections again for each, over the project's values.
 
 use egui::{RichText, Ui};
-use okami_protocol::{content::PropertyValue, scene::SettingsSection};
+use okami_protocol::{content::{PropertySchema, PropertyValue}, scene::SettingsSection};
 use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::{
     assets::file_field,
@@ -58,6 +60,8 @@ pub struct SettingsView {
     new_layer: String,
     /// A render layer's, likewise.
     new_render_layer: String,
+    /// A render profile's, likewise.
+    new_profile: String,
     /// The tick rate being typed or dragged, until it's let go.
     rate: Option<f64>,
     /// The player limit, likewise.
@@ -77,6 +81,7 @@ impl SettingsView {
             sent: Vec::new(),
             new_layer: String::new(),
             new_render_layer: String::new(),
+            new_profile: String::new(),
             rate: None,
             players: None,
         };
@@ -167,6 +172,73 @@ impl SettingsView {
         for (i, change) in changes {
             let section = self.sections[i].clone();
             self.apply(&section, &change);
+        }
+        self.profiles_ui(ui);
+    }
+
+    /// The project's render profiles (`[modules.<render>.profiles]`): each
+    /// removable, with the settings it changes, and one to add.
+    fn profiles_ui(&mut self, ui: &mut Ui) {
+        let names = profiles(&self.doc);
+        let render = module_of_kind(&self.doc, "render");
+        let (mut change, mut set) = (None, Vec::new());
+        egui::CollapsingHeader::new(RichText::new("Render Profiles").strong()).id_salt("render profiles").default_open(true).show(ui, |ui| {
+            ui.weak("Each changes some of the settings above, for the scenes that ask for it: with a `RenderProfile` component, on any entity.");
+            for name in &names {
+                ui.horizontal(|ui| {
+                    let remove = ui.small_button(icons::CLOSE.to_string());
+                    if remove.on_hover_text(format!("Remove profile `{name}` (scenes asking for it get the project's settings)")).clicked() {
+                        change = Some(ProfileChange::Remove(name.clone()));
+                    }
+                    ui.label(RichText::new(name).strong());
+                });
+                ui.indent(("profile", name), |ui| {
+                    for (i, section) in self.sections.iter().enumerate().filter(|(_, s)| s.module == render) {
+                        ui.label(&section.title);
+                        let (project, its) = (section_table(&self.doc, section), profile_section(section, name));
+                        let own = section_table(&self.doc, &its);
+                        let value = |table: Option<&dyn TableLike>, schema: &PropertySchema| {
+                            table.and_then(|t| t.get(&schema.name)).and_then(read_value).map(|v| like(&schema.default, v))
+                        };
+                        let rows: Vec<Property<'_>> = section
+                            .properties
+                            .iter()
+                            .map(|schema| Property {
+                                schema,
+                                inherited: value(project, schema).unwrap_or_else(|| schema.default.clone()),
+                                inherited_from: "the project's settings".to_owned(),
+                                own: value(own, schema),
+                            })
+                            .collect();
+                        for change in PropertyInspector::new(("profile", name, i)).show(ui, &rows) {
+                            set.push((name.clone(), its.clone(), change));
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                let field = ui.add(egui::TextEdit::singleline(&mut self.new_profile).hint_text("new profile").desired_width(140.0));
+                let name = self.new_profile.trim().to_owned();
+                let problem = profile_name_problem(&name, &names);
+                let good = problem.is_none();
+                let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
+                if add.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && good) {
+                    self.new_profile.clear();
+                    change = Some(ProfileChange::Add(name));
+                }
+            });
+        });
+        for (name, section, property) in set {
+            let mut doc = self.doc.clone();
+            edit(&mut doc, &section, &property);
+            // Its last setting taken away: it's still a profile.
+            edit_profiles(&mut doc, &ProfileChange::Add(name));
+            self.edited(doc.to_string());
+        }
+        if let Some(change) = change {
+            let mut doc = self.doc.clone();
+            edit_profiles(&mut doc, &change);
+            self.edited(doc.to_string());
         }
     }
 
@@ -385,6 +457,54 @@ fn simulation(doc: &DocumentMut) -> SettingsSection {
     SettingsSection { module: sim_module(doc), path: Vec::new(), title: "Simulation".into(), properties: Vec::new() }
 }
 
+/// What the Render Profiles section changed, but for a profile's settings.
+#[derive(Debug, Clone, PartialEq)]
+enum ProfileChange {
+    /// (There already: as it is.)
+    Add(String),
+    Remove(String),
+}
+
+/// The names of the project's render profiles, in the file's order.
+fn profiles(doc: &DocumentMut) -> Vec<String> {
+    let render = doc.get("modules").and_then(|m| m.get(module_of_kind(doc, "render")));
+    let profiles = render.and_then(|r| r.get("profiles")).and_then(Item::as_table_like);
+    profiles.into_iter().flat_map(|p| p.iter()).map(|(name, _)| name.to_owned()).collect()
+}
+
+/// `section`, a profile's own: `[modules.render.profiles.<name>.shadows]`.
+fn profile_section(section: &SettingsSection, name: &str) -> SettingsSection {
+    let path = ["profiles".to_owned(), name.to_owned()].into_iter().chain(section.path.iter().cloned()).collect();
+    SettingsSection { path, ..section.clone() }
+}
+
+fn edit_profiles(doc: &mut DocumentMut, change: &ProfileChange) {
+    let render = module_of_kind(doc, "render");
+    match change {
+        ProfileChange::Add(name) => {
+            if !profiles(doc).contains(name) {
+                table_at(doc, &["modules", &render, "profiles", name]);
+            }
+        }
+        ProfileChange::Remove(name) => {
+            remove(doc.as_table_mut(), &["modules".into(), render, "profiles".into()], name);
+        }
+    }
+}
+
+/// Why `name` can't be a new profile, if it can't.
+fn profile_name_problem(name: &str, names: &[String]) -> Option<String> {
+    if name.is_empty() {
+        Some("Type its name".into())
+    } else if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        Some("A profile is letters, digits, `_` and `-`".into())
+    } else if names.iter().any(|n| n == name) {
+        Some(format!("There's a profile `{name}` already"))
+    } else {
+        None
+    }
+}
+
 /// The collision matrix as the file has it.
 #[derive(Debug, Default, PartialEq)]
 struct LayerMatrix {
@@ -550,10 +670,10 @@ fn table_path(section: &SettingsSection) -> Vec<String> {
     path
 }
 
-fn section_table<'a>(doc: &'a DocumentMut, section: &SettingsSection) -> Option<&'a Table> {
-    let mut table = doc.as_table();
+fn section_table<'a>(doc: &'a DocumentMut, section: &SettingsSection) -> Option<&'a dyn TableLike> {
+    let mut table: &dyn TableLike = doc.as_table();
     for key in table_path(section) {
-        table = table.get(&key)?.as_table()?;
+        table = table.get(&key)?.as_table_like()?;
     }
     Some(table)
 }
@@ -622,8 +742,10 @@ pub(crate) fn table_at<'a>(doc: &'a mut DocumentMut, path: &[&str]) -> &'a mut T
             Item::Table(t)
         });
         if !item.is_table() {
-            // A value where a table belongs (`shadows = 3`): replaced.
-            *item = Item::Table(Table::new());
+            // `shadows = { distance = 40 }` gets a header, what's in it kept;
+            // a value where a table belongs (`shadows = 3`) is replaced.
+            let inline = item.as_inline_table().map(|t| t.clone().into_table());
+            *item = Item::Table(inline.unwrap_or_default());
         }
         table = item.as_table_mut().expect("made a table above");
     }
@@ -635,13 +757,13 @@ pub(crate) fn table_at<'a>(doc: &'a mut DocumentMut, path: &[&str]) -> &'a mut T
 /// Removes `name` from the table at `path`, and then any table on the way
 /// it leaves empty (an empty `[modules.render.shadows]` isn't left
 /// behind). Returns whether `table` itself is empty now.
-pub(crate) fn remove(table: &mut Table, path: &[String], name: &str) -> bool {
+pub(crate) fn remove(table: &mut dyn TableLike, path: &[String], name: &str) -> bool {
     match path.split_first() {
         None => {
             table.remove(name);
         }
         Some((key, rest)) => {
-            let Some(inner) = table.get_mut(key).and_then(Item::as_table_mut) else { return false };
+            let Some(inner) = table.get_mut(key).and_then(Item::as_table_like_mut) else { return false };
             if remove(inner, rest, name) {
                 table.remove(key);
             }
@@ -653,7 +775,7 @@ pub(crate) fn remove(table: &mut Table, path: &[String], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use okami_protocol::content::{PropertyEditor, PropertySchema};
+    use okami_protocol::content::PropertyEditor;
 
     fn shadows() -> SettingsSection {
         let schema = |name: &str, default| PropertySchema {
@@ -823,6 +945,38 @@ mod tests {
         assert!(layer_name_problem("level", &["level".into()], 32).is_some());
         assert!(layer_name_problem("crate-2", &[], 32).is_none());
         assert!(layer_name_problem("two", &["one".into()], 1).is_some());
+    }
+
+    #[test]
+    fn a_profile_is_added_set_and_removed_and_stays_when_it_changes_nothing() {
+        let change = |text: &str, change: ProfileChange| {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            edit_profiles(&mut doc, &change);
+            doc.to_string()
+        };
+        let named = |text: &str| profiles(&text.parse().unwrap());
+        let text = "[modules.view]\nkind = \"render\"\n";
+        let added = change(text, ProfileChange::Add("low".into()));
+        assert_eq!(added, "[modules.view]\nkind = \"render\"\n\n[modules.view.profiles.low]\n");
+        assert_eq!(named(&added), ["low"]);
+
+        let section = profile_section(&SettingsSection { module: "view".into(), ..shadows() }, "low");
+        let mut doc: DocumentMut = added.parse().unwrap();
+        edit(&mut doc, &section, &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
+        assert!(doc.to_string().ends_with("[modules.view.profiles.low.shadows]\ncascades = 2\n"), "{doc}");
+        edit(&mut doc, &section, &PropertyChange::Reset { name: "cascades".into() });
+        edit_profiles(&mut doc, &ProfileChange::Add("low".into()));
+        assert_eq!(profiles(&doc), ["low"], "{doc}");
+        assert_eq!(change(&doc.to_string(), ProfileChange::Remove("low".into())), text);
+
+        // Written by hand on one line: read, and what's in it kept.
+        let inline = "[modules.render.profiles]\nlow = { shadows = { distance = 9 } }\n";
+        let section = profile_section(&shadows(), "low");
+        let mut doc: DocumentMut = inline.parse().unwrap();
+        edit(&mut doc, &section, &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
+        let table = section_table(&doc, &section).unwrap();
+        assert_eq!((table.get("distance").and_then(Item::as_integer), table.get("cascades").and_then(Item::as_integer)), (Some(9), Some(2)), "{doc}");
+        assert!(profile_name_problem("low", &["low".into()]).is_some() && profile_name_problem("a.b", &[]).is_some());
     }
 
     #[test]

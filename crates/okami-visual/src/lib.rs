@@ -80,6 +80,7 @@ mod color_pass;
 mod hdr_passes;
 mod merge_depth;
 mod stack;
+mod profile;
 mod params;
 pub mod particles;
 pub mod post;
@@ -125,6 +126,7 @@ pub use id_pass::{IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked
 pub use color_pass::{ColorPass, PassDraws, TransparentPass};
 pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
+pub use profile::{Profiles, RenderOptions, RenderProfile, TerrainSettings};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
 pub use post::{PostEffect, PostEffects, PostProcess, PostQuery, ViewEffect};

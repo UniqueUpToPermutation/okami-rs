@@ -98,11 +98,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
   first step (`settings`: the project's **live settings**,
   `okami_editor::live_settings`: sections of `PropertySchema`s at
-  `[modules.<module>.<path>]`, render's `shadows` and `visibility` now;
+  `[modules.<module>.<path>]`, render's `shadows` and `terrain` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
   (`describe`: one line `{"type":"settings","settings":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
-  fields take, `okami_ecs::field_choices`; `defaults`: per component its
+  fields take, `okami_ecs::field_choices`, and the project's render layers and profiles (said again, `choices`, when a `config` text adds or removes a profile); `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
   text }` command (`config/engine.toml` as edited) is read by
   `live_render_settings` and mailed to the renderer's `Frame` on

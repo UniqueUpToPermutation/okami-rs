@@ -15,7 +15,7 @@
  *
  * - `ready` comes once a process: kept, and given to each tab that opens
  *   later (after `attach` returns, as a process's first events come).
- *   `collision_layers` updates the kept one.
+ *   `collision_layers` or `choices` updates the kept one.
  * - The last tab closed, the helper is kept `KEEP_MS` for a tab opened
  *   again soon, then stopped.
  * - `restart` starts a new helper for every tab (each opened again, each
@@ -88,6 +88,9 @@ function route(shared, process, event) {
       break;
     case "collision_layers":
       if (shared.ready) shared.ready = { ...shared.ready, collision_layers: event.collision_layers };
+      break;
+    case "choices":
+      if (shared.ready) shared.ready = { ...shared.ready, choices: event.choices };
       break;
     case "stopped":
       shared.process = null;

@@ -756,6 +756,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
             showEntity();
             break;
+          case "choices":
+            // The config's render profiles edited: offered at once.
+            choices = event.choices && typeof event.choices === "object" ? event.choices : {};
+            showEntity();
+            break;
           case "scene_changed": {
             // What a brush made, edited: its override is selected instead.
             const added = editor.made && (event.spawned || []).find((/** @type {number} */ id) =>
