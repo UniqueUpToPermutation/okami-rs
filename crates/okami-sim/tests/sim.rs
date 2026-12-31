@@ -248,7 +248,9 @@ fn sim_and_renderer_step_each_other() {
 
     let render = Running::start(engine.take(render).unwrap());
     let sim = Running::start(engine.take(sim).unwrap());
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Only for a sim and a renderer that wait for each other for ever: how fast they go isn't what's
+    // tested, and a busy Windows runner drew 13 frames in 2 s.
+    let deadline = Instant::now() + Duration::from_secs(10);
     while frames.load(SeqCst) < 20 {
         assert!(Instant::now() < deadline, "only {} frames", frames.load(SeqCst));
         thread::sleep(Duration::from_millis(1));
