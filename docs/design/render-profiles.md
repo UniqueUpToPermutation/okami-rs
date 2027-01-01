@@ -30,12 +30,13 @@ map_size = 2048
 shadows = { cascades = 2, map_size = 512 }
 ```
 
-What one can set is `RenderOptions`: the tables `shadows` and `terrain`, each field of them.
+What one can set is `RenderOptions`: the tables `shadows`, `terrain` and `antialiasing`, each field of them.
 
 | Field | |
 |---|---|
 | `shadows.distance`, `cascades`, `map_size`, `layers` | [`ShadowSettings`](render-passes.md) |
 | `terrain.detail` | times each terrain's own `detail`; the two together never less than 1, below which patches would crack ([terrain](terrain.md)) |
+| `antialiasing.mode` | `none`, `fxaa` or `msaa` ([antialiasing](antialiasing.md)) |
 
 `vsync` and `queued_frames` are the window's, not a scene's. `layers` and `passes` are blocks made once, when the renderer starts
 ([render-stack](render-stack.md) §5). A profile that has any of them is refused as the settings are read, as is a field that doesn't exist.

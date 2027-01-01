@@ -188,8 +188,9 @@ pub struct Pipelines {
     shader: ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
-    /// Coverage, ID, shadow, wire: `None` if it failed (said once).
-    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 4],
+    /// Coverage, ID, shadow, wire, then main and wire into an image with
+    /// several samples a pixel (MSAA): `None` if it failed (said once).
+    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 6],
 }
 
 impl Pipelines {
@@ -206,7 +207,12 @@ impl Pipelines {
     /// Drawn by the transparent pass, not the colour pass. (The sky and
     /// effects ignore their material's blend: they cover everything.)
     pub(crate) fn blended(&self) -> bool {
-        self.blend != BlendMode::Opaque && !self.shader.kind.fullscreen()
+        self.blend != BlendMode::Opaque && !self.fullscreen()
+    }
+
+    /// A sky's or an effect's: they cover the picture.
+    pub(crate) fn fullscreen(&self) -> bool {
+        self.shader.kind.fullscreen()
     }
 
     /// A wireframe view draws it as edges: a mesh's. Everything else (quads:
@@ -216,22 +222,26 @@ impl Pipelines {
     }
 
     /// The pipeline drawing as `variant`, if the shader has it
-    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)).
-    pub(crate) fn get(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
+    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)),
+    /// into an image with `samples` samples a pixel: 1, or, for the picture's
+    /// variants (main, wire), [`MSAA_SAMPLES`](crate::MSAA_SAMPLES).
+    pub(crate) fn get(&self, variant: Variant, samples: u32) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {
-            Variant::Main => return Some(&self.main),
+            Variant::Main if samples == 1 => return Some(&self.main),
+            Variant::Main => 4,
             Variant::Coverage => 0,
             Variant::Id => 1,
             Variant::Shadow => 2,
-            Variant::Wire if !self.wired() => return Some(&self.main),
-            Variant::Wire => 3,
+            Variant::Wire if !self.wired() => return self.get(Variant::Main, samples),
+            Variant::Wire if samples == 1 => 3,
+            Variant::Wire => 5,
         };
-        if variant != Variant::Wire && !self.shader.variants {
+        if !matches!(variant, Variant::Main | Variant::Wire) && !self.shader.variants {
             return None;
         }
         self.variants[slot]
             .get_or_init(|| {
-                crate::shader::pipeline(&self.context, &self.shader, self.blend, self.double_sided, variant)
+                crate::shader::pipeline(&self.context, &self.shader, self.blend, self.double_sided, variant, samples)
                     .inspect_err(|e| log::error!("render: {e}"))
                     .ok()
             })

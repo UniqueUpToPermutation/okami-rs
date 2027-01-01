@@ -23,8 +23,11 @@
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
 //!
+//! [antialiasing]               # docs/design/antialiasing.md
+//! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (4 samples a pixel)
+//!
 //! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
-//! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
+//! distance = 700.0             # of `shadows`, `terrain` and `antialiasing`, for scenes with a `RenderProfile` naming it
 //! ```
 //!
 //! ```text
@@ -50,6 +53,7 @@
 //!                                                       ─▶ HdrPasses: their bundles, one render pass (HDR)
 //!                                                       ─▶ PostEffects: the camera's effects over light
 //!                                                       ─▶ TonemapPass: to the target
+//!                                                       ─▶ Fxaa: its edges smoothed, if asked for
 //!                                                       ─▶ PostEffects: its effects over the screen's colours
 //!                                                       ─▶ DisplayPasses: the stack's passes after `post`
 //!                                                       ─▶ Present
@@ -116,7 +120,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -174,6 +178,8 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
+    /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
+    pub antialiasing: AntialiasingSettings,
     /// Other settings scenes can ask for (`[profiles]`).
     pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
@@ -190,6 +196,7 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            antialiasing: AntialiasingSettings::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
@@ -205,6 +212,7 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
+    antialiasing: AntialiasingSettings,
     profiles: BTreeMap<String, toml::Table>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
@@ -212,8 +220,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, antialiasing, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, antialiasing, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -222,7 +230,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, antialiasing: file.antialiasing };
         // (A profile that says nothing of `layers` has the project's: said of the project.)
         let profiles = Profiles::new(&options, &file.profiles)?;
         let all = std::iter::once((String::new(), &options)).chain(profiles.iter().map(|(name, its)| (format!("profiles.{name}."), its)));
@@ -234,8 +242,8 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
         }
-        let RenderOptions { shadows, terrain } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, profiles, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain, antialiasing } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, antialiasing, profiles, stack, ..Self::default() })
     }
 }
 
@@ -243,7 +251,7 @@ impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, antialiasing: self.antialiasing },
             profiles: self.profiles.clone(),
         }
     }
@@ -586,7 +594,7 @@ pub enum StackBlock {
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
 /// draws ([`ColorPass`], [`TransparentPass`]), [`HdrPasses`] plays them in HDR,
 /// [`PostEffects`] draws its camera's effects over it,
-/// [`TonemapPass`] brings that to the target, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
+/// [`TonemapPass`] brings that to the target, [`Fxaa`] smooths its edges, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
 /// (a HUD's), [`Present`] shows it, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
 /// as what it reads is ready.
@@ -623,6 +631,8 @@ pub struct RenderParallel {
     pub post: Child<PostEffects>,
     /// Brings the HDR picture to the target.
     pub tonemap: Child<TonemapPass>,
+    /// Smooths the edges in it, where the settings ask for FXAA.
+    pub fxaa: Child<Fxaa>,
     /// Draws the effects over the screen's colours, after it.
     pub screen: Child<PostEffects>,
     /// Plays the stack's passes after `post`, and what's over everything.
@@ -665,6 +675,7 @@ impl RenderParallel {
             animated: Child::default(),
             post: Child::default(),
             tonemap: Child::default(),
+            fxaa: Child::default(),
             screen: Child::default(),
             display: Child::default(),
             present: Child::default(),
@@ -723,6 +734,7 @@ impl Block for RenderParallel {
         self.animated = r.child("animated views", Animated::default());
         self.post = r.child("post effects (hdr)", PostEffects::over_light());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
+        self.fxaa = r.child("fxaa", Fxaa::default());
         self.screen = r.child("post effects (after tone mapping)", PostEffects::over_screen());
         self.display = r.child("draw display passes", DisplayPasses::new(drawn.clone()));
         self.present = r.child("present", Present::default());
@@ -743,7 +755,8 @@ impl Block for RenderParallel {
         // The picture, from one to the next.
         l.connect(l[self.hdr].hdr, l[self.post].image)?;
         l.connect(l[self.post].result, l[self.tonemap].hdr)?;
-        l.connect(l[self.tonemap].image, l[self.screen].image)?;
+        l.connect(l[self.tonemap].image, l[self.fxaa].image)?;
+        l.connect(l[self.fxaa].result, l[self.screen].image)?;
         l.connect(l[self.screen].result, l[self.display].image)?;
         l.connect(l[self.display].drawn, l[self.present].image)
     }

@@ -19,7 +19,7 @@ mod common;
 use common::{Example, Setup, Sim};
 use okami_ecs::{Entity, Parent};
 use okami_visual::{
-    Below, BlendMode, Camera, InstanceValues, Layer, LayerCamera, LayerPass, LayerPlace, Light, Param, PostEffect, PostProcess, Projection,
+    Antialiasing, Below, BlendMode, Camera, InstanceValues, Layer, LayerCamera, LayerPass, LayerPlace, Light, Param, PostEffect, PostProcess, Projection,
     RenderStack, SceneDraw, StackPass, Tonemap, Transform,
     glam::{Quat, Vec2, Vec3, Vec4},
     okami_asset::mesh::MeshData,
@@ -42,6 +42,8 @@ const GUN: u8 = 16;
 const AS_WIDE: u8 = 32;
 /// The gun in the scene's own layer.
 const IN_SCENE: u8 = 64;
+/// Drawn with MSAA.
+const MSAA: u8 = 128;
 
 /// With the effects in the bits of `WITH`.
 struct PostExample<const WITH: u8> {
@@ -50,6 +52,7 @@ struct PostExample<const WITH: u8> {
 
 impl<const WITH: u8> Example for PostExample<WITH> {
     const TITLE: &'static str = "post-processing";
+    const ANTIALIASING: Antialiasing = if WITH & MSAA != 0 { Antialiasing::Msaa } else { Antialiasing::None };
 
     fn stack() -> RenderStack {
         let over = |layer: &str| LayerPass { layer: Some(layer.into()), depth: Below::Clear, ..Default::default() };
@@ -206,6 +209,29 @@ mod tests {
         assert!(most <= Some(2), "{most:?}");
         let without = drawn::<FOG>();
         assert!(layer.pixels().zip(without.pixels()).filter(|(a, b)| a != b).count() > 5_000, "the gun is there");
+    }
+
+    /// With MSAA the effects read the depth of what's seen all the same, the
+    /// gun's and the scene's: the picture differs along edges only. The HUD
+    /// and the line over everything, drawn after, are the same to the bit.
+    #[test]
+    fn effects_read_the_depth_with_msaa() {
+        let (one, many) = (drawn::<{ FOG | GUN }>(), drawn::<{ FOG | GUN | MSAA }>());
+        let off = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        let mut changed = 0;
+        for (x, y, was) in one.enumerate_pixels() {
+            if off(was, many.get_pixel(x, y)) <= 3 {
+                continue;
+            }
+            changed += 1;
+            let round = (y.saturating_sub(2)..(y + 3).min(one.height())).flat_map(|y| (x.saturating_sub(2)..(x + 3).min(one.width())).map(move |x| (x, y)));
+            assert!(round.map(|(x, y)| off(was, one.get_pixel(x, y))).max() > Some(3), "{x}, {y} is beside no edge");
+        }
+        assert!((500..15_000).contains(&changed), "{changed} pixels changed");
+        for bits in [[255; 4], [0, 255, 0, 255]] {
+            let same = one.pixels().zip(many.pixels()).filter(|(a, _)| a.0 == bits).all(|(a, b)| a == b);
+            assert!(same, "what's after `post` is drawn as without");
+        }
     }
 
     /// The vignette alone, then the fog alone: each changes the picture;

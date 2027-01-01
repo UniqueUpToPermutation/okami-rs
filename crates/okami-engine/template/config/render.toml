@@ -15,3 +15,6 @@ distance = 30.0      # how far from the camera shadows reach
 cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sharp, far ones coarse
 map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
 # layers = ["scene"] # which layers cast them; left out, the first
+
+[antialiasing]   # the staircases along edges
+mode = "none"        # "fxaa": smoothed in the finished picture, cheap; "msaa": four samples a pixel, sharper, more memory

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use okami_ecs::Component;
 
-use crate::ShadowSettings;
+use crate::{AntialiasingSettings, ShadowSettings};
 
 /// Which of the project's render profiles (`[profiles]` in `config/render.toml`) the
 /// scene is drawn with: shadows that reach further outdoors, finer ground, or
@@ -58,6 +58,7 @@ impl Default for TerrainSettings {
 pub struct RenderOptions {
     pub shadows: ShadowSettings,
     pub terrain: TerrainSettings,
+    pub antialiasing: AntialiasingSettings,
 }
 
 impl RenderOptions {
@@ -108,7 +109,7 @@ impl Profiles {
 
 #[cfg(test)]
 mod tests {
-    use crate::runtime::RenderSettings;
+    use crate::{Antialiasing, runtime::RenderSettings};
 
     fn read(text: &str) -> Result<RenderSettings, String> {
         toml::from_str(text).map_err(|err: toml::de::Error| err.message().to_owned())
@@ -117,8 +118,8 @@ mod tests {
     #[test]
     fn a_profile_changes_only_what_it_says() {
         let settings = read(
-            "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n\
-             [profiles.outdoors.shadows]\ndistance = 700\n[profiles.plain]\n",
+            "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n[antialiasing]\nmode = \"fxaa\"\n\
+             [profiles.outdoors.antialiasing]\nmode = \"msaa\"\n[profiles.outdoors.shadows]\ndistance = 700\n[profiles.plain]\n",
         )
         .unwrap();
         let live = settings.live();
@@ -127,6 +128,7 @@ mod tests {
         let outdoors = live.profiles.get("outdoors").unwrap();
         assert_eq!((outdoors.shadows.distance, outdoors.shadows.cascades, outdoors.terrain.detail), (700.0, 2, 1.5));
         assert_eq!(live.options.shadows.distance, 60.0);
+        assert_eq!((live.options.antialiasing.mode, outdoors.antialiasing.mode), (Antialiasing::Fxaa, Antialiasing::Msaa));
     }
 
     #[test]

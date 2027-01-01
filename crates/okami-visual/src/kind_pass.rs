@@ -41,6 +41,7 @@ macro_rules! color_pass {
                         variant: $crate::Variant::Main,
                         draws: $crate::Draws::Opaque,
                         color_format: frame.context.color_format,
+                        into: $crate::draws::DrawnInto::Picture,
                         view: None,
                     };
                     $crate::draws::record(frame, &io.read(self.list), &what, concat!("okami ", $kind, " colour"))

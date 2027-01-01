@@ -11,11 +11,12 @@ use std::{
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
 
 use crate::{
+    Antialiasing, RenderContext,
     DEBUG_COLOR,
     color_pass::PassDraws,
     debug::DebugBundles,
     frame::{FRAME, FrameInfo, FrameView},
-    merge_depth::MergeDepth,
+    merge_depth::{MergeDepth, Stamp},
     stack::{Clears, DrawnPass, runs_over},
     target::{FrameTargets, TARGET},
 };
@@ -69,10 +70,50 @@ fn steps(stack: &[DrawnPass], layers: usize, display: bool) -> [Vec<Step>; 2] {
     steps
 }
 
+/// What a view with MSAA is drawn into, several samples a pixel: brought
+/// together (resolved) into its [`HdrImage`] at the end.
+struct Multisampled {
+    size: (u32, u32),
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+}
+
+impl Multisampled {
+    fn new(context: &RenderContext, size: (u32, u32), samples: u32) -> Self {
+        let texture = |label, format, usage| {
+            context
+                .gpu()
+                .device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        Self {
+            size,
+            color: texture("okami hdr (multisampled)", context.color_format, drawn),
+            // (Read to bring it into the picture's own depth.)
+            depth: texture("okami depth (multisampled)", context.depth_format, drawn | wgpu::TextureUsages::TEXTURE_BINDING),
+        }
+    }
+}
+
 /// Plays `steps` of view number `index` into `image`, over what's there but
 /// for what's `due` to be cleared, in as few render passes as can be.
 ///
-/// With `own_depth`, passes that start with fresh depth over what's drawn (a
+/// With `multisampled`, draws into that, and brings its samples together into
+/// `image` at the end.
+///
+/// With `read_depth`, `image`'s depth is read later: it ends up saying how far
+/// away what's seen is (one sample's, of several). Passes that start with fresh depth over what's drawn (a
 /// weapon's) don't clear the image's: they draw with that other buffer, then
 /// it's stamped into the image's, which so says how far away what's seen is.
 fn play(
@@ -81,8 +122,8 @@ fn play(
     (index, view): (usize, &FrameView),
     steps: &[Step],
     (passes, debug): (&[impl Deref<Target = PassDraws>], &DebugBundles),
-    (image, due): (&HdrImage, Clears),
-    mut own_depth: Option<(&FrameInfo, &mut MergeDepth)>,
+    (image, multisampled, due): (&HdrImage, Option<&Multisampled>, Clears),
+    mut read_depth: Option<(&FrameInfo, &mut MergeDepth)>,
 ) {
     // What each step clears and plays.
     let played = |step: &Step| match *step {
@@ -96,16 +137,39 @@ fn play(
         Step::Pass(p) => passes[p].clears,
         Step::Debug { .. } => Clears::default(),
     };
-    let other = own_depth.as_mut().map(|(frame, merge)| merge.depth(&frame.context, &view.target, (view.width, view.height)));
+    let (color, scene_depth) = multisampled.map_or((&image.view, &image.depth), |many| (&many.color, &many.depth));
+    let samples = if multisampled.is_some() { view.antialiasing.samples() } else { 1 };
+    let over = |step: &Step| clears(step).depth && !clears(step).color;
+    let other = read_depth
+        .as_mut()
+        .filter(|_| steps.iter().any(over))
+        .map(|(frame, merge)| merge.depth(&frame.context, &view.target, (view.width, view.height), samples));
+    let keeps_depth = read_depth.is_some();
     // The layer whose depth is in `other`, not in the image's yet.
     let mut apart: Option<usize> = None;
-    let mut merge = |encoder: &mut wgpu::CommandEncoder, layer: usize| {
-        let (Some((frame, merge)), Some(other)) = (&mut own_depth, &other) else { return };
+    // What was drawn last into the image's depth: `layer`'s, over what's
+    // there; the scene's own (`None`), which is in it already but for MSAA.
+    let mut merge = |encoder: &mut wgpu::CommandEncoder, layer: Option<usize>| {
+        let Some((frame, merge)) = &mut read_depth else { return };
         let lens = |frustum: usize| &frame.frustums[frustum].projection;
-        let layers = view.layers.get(layer).copied().flatten().unwrap_or(view.frustum);
-        merge.merge(&frame.context, encoder, (other, lens(layers)), (&image.depth, lens(view.frustum)));
+        let scene = (&image.depth, lens(view.frustum));
+        match (layer, &other) {
+            (Some(layer), Some(other)) => {
+                let layers = view.layers.get(layer).copied().flatten().unwrap_or(view.frustum);
+                let from = Stamp { depth: other, lens: lens(layers), multisampled: multisampled.is_some(), afresh: false };
+                merge.merge(&frame.context, encoder, from, scene);
+            }
+            (None, _) if multisampled.is_some() => {
+                let from = Stamp { depth: scene_depth, lens: lens(view.frustum), multisampled: true, afresh: true };
+                merge.merge(&frame.context, encoder, from, scene);
+            }
+            _ => {}
+        }
     };
-    for run in runs_over(due, steps.iter().map(|step| (clears(step), !played(step).is_empty()))) {
+    let runs = runs_over(due, steps.iter().map(|step| (clears(step), !played(step).is_empty())));
+    let count = runs.len();
+    for (r, run) in runs.into_iter().enumerate() {
+        let last = r + 1 == count;
         let covers = match run.passes.first().map(|&s| steps[s]) {
             Some(Step::Pass(p)) => passes[p].views.get(index).is_some_and(|first| first.covers),
             _ => false,
@@ -126,27 +190,28 @@ fn play(
             let under = apart.take();
             // (With the picture cleared too, nothing below is seen.)
             if !run.clears.color {
-                if let Some(layer) = under {
-                    merge(encoder, layer);
-                }
+                merge(encoder, under);
                 apart = other.as_ref().and(run.passes.first()).map(|&first| match steps[first] {
                     Step::Pass(p) => passes[p].layer,
                     Step::Debug { layer, .. } => layer,
                 });
             }
         }
-        let depth = other.as_ref().filter(|_| apart.is_some()).unwrap_or(&image.depth);
+        let depth = other.as_ref().filter(|_| apart.is_some()).unwrap_or(scene_depth);
+        // (The samples are nobody's once they're brought together: a phone's
+        // GPU needn't write them out.)
+        let store = |kept: bool| if kept { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &image.view,
+                view: color,
                 depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: color_load, store: wgpu::StoreOp::Store },
+                resolve_target: multisampled.filter(|_| last).map(|_| &image.view),
+                ops: wgpu::Operations { load: color_load, store: store(multisampled.is_none() || !last) },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: depth_load, store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load: depth_load, store: store(multisampled.is_none() || !last || keeps_depth) }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
@@ -157,9 +222,7 @@ fn play(
             pass.execute_bundles(played(&steps[step]));
         }
     }
-    if let Some(layer) = apart {
-        merge(encoder, layer);
-    }
+    merge(encoder, apart);
 }
 
 /// Draws the picture in HDR: plays the passes of the project's stack
@@ -180,6 +243,10 @@ fn play(
 /// left where something reads it later (effects, a pass after `post` that
 /// keeps it): it's drawn with a depth buffer of its own, stamped into the
 /// scene's at the end, so what's read is how far away what's seen is.
+///
+/// With MSAA ([`Antialiasing::Msaa`](crate::Antialiasing)) it's all drawn with
+/// several samples a pixel, brought together at the end; what comes later
+/// sees an image like any other. Its depth, where it's read, is one sample's.
 ///
 /// When the sky covers the target, its pixels replace whatever was there,
 /// so the image isn't cleared first (the fastest load op on every GPU).
@@ -211,6 +278,9 @@ pub struct HdrPasses {
     /// size changes.
     #[state]
     images: Images,
+    /// By target, those with MSAA: what's drawn into first.
+    #[state]
+    multisampled: HashMap<String, Multisampled>,
     /// Layers' own depth.
     #[state]
     merge: MergeDepth,
@@ -249,8 +319,10 @@ impl Block for HdrPasses {
         let over = |pass: &DrawnPass| !pass.display && pass.clears.depth && !pass.clears.color;
         let layers_over = self.stack.iter().filter(|pass| over(pass)).count();
         let kept = self.stack.iter().find(|pass| pass.display).is_some_and(|pass| !pass.clears.depth);
-        let read = |view: &FrameView| layers_over > 0 && (!view.effects.is_empty() || view.display && kept);
-        self.merge.begin(&frame.context, frame.views.iter().filter(|view| read(view)).count() * layers_over);
+        let read = |view: &FrameView| !view.effects.is_empty() || view.display && kept;
+        // (The scene's own too, with MSAA.)
+        let merges = |view: &&FrameView| layers_over + usize::from(view.antialiasing == Antialiasing::Msaa);
+        self.merge.begin(&frame.context, frame.views.iter().filter(|view| read(view)).map(|view| merges(&view)).sum());
         for (i, view) in frame.views.iter().enumerate() {
             let Some(target) = targets.get(&view.target) else {
                 out.push(None);
@@ -258,14 +330,26 @@ impl Block for HdrPasses {
             };
             let image = self.images.of(frame, &view.target, (target.width, target.height), None);
             let [steps, _] = steps(&self.stack, frame.layers.len(), view.display);
-            let own_depth = read(view).then_some((frame, &mut self.merge));
+            let samples = view.antialiasing.samples();
+            let multisampled = (samples > 1).then(|| {
+                let size = (target.width.max(1), target.height.max(1));
+                let many = self.multisampled.entry(view.target.clone()).or_insert_with(|| Multisampled::new(&frame.context, size, samples));
+                if many.size != size {
+                    *many = Multisampled::new(&frame.context, size, samples);
+                }
+                &*many
+            });
+            let read_depth = read(view).then_some((frame, &mut self.merge));
             let nothing_there = Clears { color: true, depth: true };
-            play(&mut encoder, "okami hdr passes", (i, view), &steps, (&passes, &debug), (&image, nothing_there), own_depth);
+            play(&mut encoder, "okami hdr passes", (i, view), &steps, (&passes, &debug), (&image, multisampled, nothing_there), read_depth);
             out.push(Some(image));
         }
         self.merge.upload(&frame.context);
         gpu.queue.submit([encoder.finish()]);
-        self.images.retain(&targets);
+        self.images.retain(|name| targets.get(name).is_some());
+        // (A view that stopped asking for it gives its memory back.)
+        let asks = |name: &str| frame.views.iter().find(|v| v.target == name).is_none_or(|v| v.antialiasing == Antialiasing::Msaa);
+        self.multisampled.retain(|name, _| targets.get(name).is_some() && asks(name));
         self.merge.retain(&targets);
     }
 }
@@ -327,7 +411,7 @@ impl Block for DisplayPasses {
         for (i, (view, image)) in frame.views.iter().zip(images.iter()).enumerate() {
             let Some(image) = image else { continue };
             let [_, steps] = steps(&self.stack, frame.layers.len(), true);
-            play(&mut encoder, "okami display passes", (i, view), &steps, (&passes, &debug), (image, Clears::default()), None);
+            play(&mut encoder, "okami display passes", (i, view), &steps, (&passes, &debug), (image, None, Clears::default()), None);
         }
         gpu.queue.submit([encoder.finish()]);
     }
@@ -375,9 +459,9 @@ impl Images {
         image
     }
 
-    /// Targets gone: their images with them.
-    pub(crate) fn retain(&mut self, targets: &FrameTargets) {
-        self.0.retain(|name, _| targets.get(name).is_some());
+    /// Keep only the images of the targets `kept`: those still there.
+    pub(crate) fn retain(&mut self, kept: impl Fn(&str) -> bool) {
+        self.0.retain(|name, _| kept(name));
     }
 }
 

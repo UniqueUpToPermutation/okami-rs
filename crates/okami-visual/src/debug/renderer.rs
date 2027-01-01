@@ -5,7 +5,7 @@ use okami_block::{Block, Child, In, Io, LinkError, Linker, Out, Ports, Tag};
 
 use super::DebugPrep;
 use crate::{
-    draws::{DrawList, PassBundle, Recorded, record},
+    draws::{DrawList, DrawnInto, PassBundle, Recorded, record},
     frame::{FRAME, FrameInfo},
 };
 
@@ -46,10 +46,17 @@ impl Block for DebugColorPass {
     fn process(&mut self, io: &Io) {
         let frame = io.read(self.frame);
         let bundles = frame.as_ref().map(|frame| {
-            let what =
-                Recorded { variant: crate::Variant::Main, draws: crate::Draws::Opaque, color_format: frame.context.color_format, view: None };
-            let recorded = |list| record(frame, &io.read(list), &what, "okami debug colour");
-            DebugBundles { depth_tested: recorded(self.list), on_top: recorded(self.on_top) }
+            let recorded = |list, on_top| {
+                let what = Recorded {
+                    variant: crate::Variant::Main,
+                    draws: crate::Draws::Opaque,
+                    color_format: frame.context.color_format,
+                    into: DrawnInto::Debug { on_top },
+                    view: None,
+                };
+                record(frame, &io.read(list), &what, "okami debug colour")
+            };
+            DebugBundles { depth_tested: recorded(self.list, false), on_top: recorded(self.on_top, true) }
         });
         *io.write(self.bundles) = bundles.unwrap_or_default();
     }

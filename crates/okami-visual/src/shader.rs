@@ -324,7 +324,7 @@ pub(crate) fn build_shader(
         variants: mentions(source, "fs_coverage") && mentions(source, "fs_id"),
         reads_time: reads_time(source),
     };
-    pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main)?;
+    pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main, 1)?;
     Ok(backend)
 }
 
@@ -332,14 +332,17 @@ pub(crate) fn build_shader(
 /// `double_sided`; sprites and text always are, the sky and effects ignore both), as
 /// `variant`. A shader without the variants (the sky's, an effect's, a hand-written
 /// one) has only [`Variant::Main`]: asking for another is an error.
+/// Into an image with `samples` samples a pixel.
 pub(crate) fn pipeline(
     ctx: &RenderContext,
     shader: &ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
     variant: Variant,
+    samples: u32,
 ) -> Result<wgpu::RenderPipeline, RenderError> {
     let device = &ctx.gpu.device;
+    let multisample = wgpu::MultisampleState { count: samples, ..Default::default() };
     let layout = ctx.pipeline_layout(shader.kind);
     let label = &*shader.label;
     if variant != Variant::Main && (shader.kind.fullscreen() || !shader.variants && variant != Variant::Wire) {
@@ -376,7 +379,7 @@ pub(crate) fn pipeline(
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample,
                 fragment: Some(wgpu::FragmentState {
                     module: &shader.module,
                     entry_point: Some("fs_main"),
@@ -479,7 +482,7 @@ pub(crate) fn pipeline(
                 // Steeper surfaces, seen edge-on by the light, need more.
                 bias: if variant == Variant::Shadow { crate::shadow::DEPTH_BIAS } else { Default::default() },
             }),
-            multisample: Default::default(),
+            multisample,
             fragment: Some(wgpu::FragmentState {
                 module: wire_module.as_ref().unwrap_or(&shader.module),
                 entry_point: Some(entry),
@@ -541,11 +544,16 @@ mod tests {
                     if variant == Variant::Wire && !ctx.gpu().draws_wireframes() {
                         continue;
                     }
-                    let built = pipeline(&ctx, &shader, blend, false, variant);
+                    let built = pipeline(&ctx, &shader, blend, false, variant, 1);
                     if kind.fullscreen() && variant != Variant::Main {
                         assert!(built.is_err(), "{kind} has no {variant:?} variant");
                     } else {
                         built.unwrap_or_else(|e| panic!("{kind} {blend:?} {variant:?}: {e}\n{}", compiled.wgsl));
+                    }
+                    // The picture's, with MSAA too (effects come after it).
+                    if matches!(variant, Variant::Main | Variant::Wire) && (!kind.fullscreen() || (kind, variant) == (ShaderKind::Sky, Variant::Main)) {
+                        pipeline(&ctx, &shader, blend, false, variant, crate::MSAA_SAMPLES)
+                            .unwrap_or_else(|e| panic!("{kind} {blend:?} {variant:?}, multisampled: {e}"));
                     }
                 }
             }

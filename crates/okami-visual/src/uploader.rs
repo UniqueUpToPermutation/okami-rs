@@ -487,7 +487,7 @@ fn material_backend(
     let pipelines = match known.pipelines.get(&(data.shader, data.blend, data.double_sided)) {
         Some(pipelines) => pipelines.clone(),
         None => {
-            let main = shader::pipeline(ctx, shader, data.blend, data.double_sided, Variant::Main)?;
+            let main = shader::pipeline(ctx, shader, data.blend, data.double_sided, Variant::Main, 1)?;
             let pipelines = Arc::new(Pipelines::new(main, ctx.clone(), shader.clone(), data.blend, data.double_sided));
             known.pipelines.insert((data.shader, data.blend, data.double_sided), pipelines.clone());
             pipelines

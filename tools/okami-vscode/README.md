@@ -202,10 +202,10 @@ again without bringing it in front of the Timeline.
   (items under the project in the **Projects** view, or selecting its
   `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
   **Properties**: the default scene, multiplayer and collision layers;
-  shadows and render layers; the output device, and the buses with their
+  shadows, antialiasing and render layers; the output device, and the buses with their
   filters. The last two are there only if the project has a `render` or
   `audio` module. Edits are written into the file (with Undo/Redo). The
-  scene editor redraws with new shadows straight away; the rest is used
+  scene editor redraws with new shadows and antialiasing straight away; the rest is used
   when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,

@@ -1,7 +1,7 @@
 // A layer's depth stamped into the scene's, where the layer drew something:
 // the same distance in front of the camera, through the scene's lens.
 
-@group(0) @binding(0) var layer_depth: texture_depth_2d;
+@group(0) @binding(0) var layer_depth: texture_depth_2d;  // or multisampled: merge_depth.rs
 // (z, w) through the scene's lens = this * (depth through the layer's, 1).
 @group(0) @binding(1) var<uniform> to_scene: vec4<f32>;  // two rows
 

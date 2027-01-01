@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     RenderContext,
-    draws::{DEBUG_DRAWS, DrawList},
+    draws::{DEBUG_DRAWS, DrawList, FixedPipeline},
     instancing::ViewRanges,
     frame::{FRAME, FrameInfo},
     shader::{GLOBALS_WGSL, capture_errors},
@@ -107,7 +107,7 @@ pub struct DebugPrep {
     pub list: Out<DrawList>,
     #[output]
     pub on_top: Out<DrawList>,
-    /// Made with the first frame (for its target's formats).
+    /// Made with the first frame that draws something (for its target's formats).
     #[state]
     pipelines: Option<Pipelines>,
     /// Points, lines, triangle vertices, letters: every layer, each buffer grown as
@@ -119,10 +119,11 @@ pub struct DebugPrep {
 /// A shape's pipelines: depth-tested, on top.
 struct Pipelines {
     formats: (wgpu::TextureFormat, wgpu::TextureFormat),
-    points: [wgpu::RenderPipeline; 2],
-    lines: [wgpu::RenderPipeline; 2],
-    triangles: [wgpu::RenderPipeline; 2],
-    texts: [wgpu::RenderPipeline; 2],
+    shader: PipelineShader,
+    points: [FixedPipeline; 2],
+    lines: [FixedPipeline; 2],
+    triangles: [FixedPipeline; 2],
+    texts: [FixedPipeline; 2],
     /// Debug text's font: to lay it out, and its atlas (group 1).
     font: FontLayout,
     line_height: f32,
@@ -151,7 +152,19 @@ impl Block for DebugPrep {
                 }
             }
         }
-        let pipelines = self.pipelines.as_ref().expect("made above");
+        let pipelines = self.pipelines.as_mut().expect("made above");
+        // Those for images with one sample a pixel, with several: made when
+        // a view first has such a one.
+        let several = |view: &crate::frame::FrameView| view.antialiasing.samples() > 1;
+        for (wanted, samples) in
+            [(frame.views.iter().any(|v| !several(v) || v.display), 1), (frame.views.iter().any(several), crate::MSAA_SAMPLES)]
+        {
+            if let Err(e) = if wanted { pipelines.make(context, samples) } else { Ok(()) } {
+                log::error!("render: debug drawing: {e}");
+                return;
+            }
+        }
+        let pipelines = &*pipelines;
 
         // Depth-tested, then on top: the sim's and the renderer's each,
         // each scene's (drawn by its views, and those of the whole world).
@@ -247,10 +260,19 @@ impl Block for DebugPrep {
     }
 }
 
+/// What every shape's pipelines are made from.
+struct PipelineShader {
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    text_layout: wgpu::PipelineLayout,
+}
+
+const LABEL: &str = "okami debug drawing";
+
 impl Pipelines {
     fn new(context: &RenderContext) -> Result<Self, crate::RenderError> {
         let device = &context.gpu().device;
-        let label = "okami debug drawing";
+        let label = LABEL;
         let source = source();
         let module = capture_errors(device, label, || {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -270,13 +292,35 @@ impl Pipelines {
         });
         let font = DebugFont::load().ok_or_else(|| crate::RenderError::ShaderCompile { label: label.into(), message: "its font is damaged".into() })?;
         let atlas = font_bind_group(context, (font.width, font.height), wgpu::TextureFormat::R8Unorm, font.pixels, font.px_range);
+        Ok(Self {
+            formats: (context.color_format, context.depth_format),
+            shader: PipelineShader { module, layout, text_layout },
+            points: Default::default(),
+            lines: Default::default(),
+            triangles: Default::default(),
+            texts: Default::default(),
+            line_height: font.line_height,
+            font: font.layout(),
+            atlas,
+        })
+    }
+
+    /// Those drawing into an image with `samples` samples a pixel, unless
+    /// they're there.
+    fn make(&mut self, context: &RenderContext, samples: u32) -> Result<(), crate::RenderError> {
+        if self.points[0].get(samples).is_some() {
+            return Ok(());
+        }
+        let device = &context.gpu().device;
+        let label = LABEL;
+        let PipelineShader { module, layout, text_layout } = &self.shader;
         let make = |entry: &str, buffer: wgpu::VertexBufferLayout<'_>, on_top: bool| {
             capture_errors(device, label, || {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
-                    layout: Some(if entry == "text_vs" { &text_layout } else { &layout }),
+                    layout: Some(if entry == "text_vs" { text_layout } else { layout }),
                     vertex: wgpu::VertexState {
-                        module: &module,
+                        module,
                         entry_point: Some(entry),
                         compilation_options: Default::default(),
                         buffers: &[Some(buffer.clone())],
@@ -299,9 +343,9 @@ impl Pipelines {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: Default::default(),
+                    multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
+                        module,
                         entry_point: Some(if entry == "text_vs" { "text_fs" } else { "debug_fs" }),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -325,19 +369,18 @@ impl Pipelines {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &TRIANGLE_ATTRIBUTES,
         };
-        let both = |entry: &str, buffer: wgpu::VertexBufferLayout<'_>| -> Result<[wgpu::RenderPipeline; 2], crate::RenderError> {
-            Ok([make(entry, buffer.clone(), false)?, make(entry, buffer, true)?])
-        };
-        Ok(Self {
-            formats: (context.color_format, context.depth_format),
-            points: both("point_vs", instanced(size_of::<PointRaw>(), &POINT_ATTRIBUTES))?,
-            lines: both("line_vs", instanced(size_of::<LineRaw>(), &LINE_ATTRIBUTES))?,
-            triangles: both("triangle_vs", triangles)?,
-            texts: both("text_vs", instanced(size_of::<GlyphRaw>(), &GLYPH_ATTRIBUTES))?,
-            line_height: font.line_height,
-            font: font.layout(),
-            atlas,
-        })
+        let shapes = [
+            ("point_vs", instanced(size_of::<PointRaw>(), &POINT_ATTRIBUTES), &mut self.points),
+            ("line_vs", instanced(size_of::<LineRaw>(), &LINE_ATTRIBUTES), &mut self.lines),
+            ("triangle_vs", triangles, &mut self.triangles),
+            ("text_vs", instanced(size_of::<GlyphRaw>(), &GLYPH_ATTRIBUTES), &mut self.texts),
+        ];
+        for (entry, buffer, pipelines) in shapes {
+            for (pipeline, on_top) in pipelines.iter_mut().zip([false, true]) {
+                *pipeline.get_mut(samples) = Some(make(entry, buffer.clone(), on_top)?);
+            }
+        }
+        Ok(())
     }
 }
 

@@ -80,7 +80,7 @@ pub struct IdBundles {
 
 impl IdBundles {
     pub(crate) fn record(frame: &FrameInfo, list: &DrawList, view: usize, label: &str) -> Self {
-        let of = |draws| record(frame, list, &Recorded { variant: crate::Variant::Id, draws, color_format: ID_FORMAT, view: Some(view) }, label);
+        let of = |draws| record(frame, list, &Recorded { variant: crate::Variant::Id, draws, color_format: ID_FORMAT, into: crate::draws::DrawnInto::Ids, view: Some(view) }, label);
         Self { opaque: of(Draws::Opaque), blended: of(Draws::Blended) }
     }
 
