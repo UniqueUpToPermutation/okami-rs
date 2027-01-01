@@ -39,6 +39,35 @@ impl Files {
         }
     }
 
+    /// The names of the files in the folder `path` (not those in folders in
+    /// it), sorted. None if there's no such folder.
+    pub fn list(&self, path: impl AsRef<Path>) -> io::Result<Vec<String>> {
+        let path = path.as_ref();
+        let mut names = Vec::new();
+        match self {
+            Files::Disk(root) => {
+                let entries = match std::fs::read_dir(root.join(path)) {
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(names),
+                    entries => entries?,
+                };
+                for entry in entries {
+                    let entry = entry?;
+                    // (A name that isn't Unicode can't be written in a file either.)
+                    if entry.path().is_file() && let Ok(name) = entry.file_name().into_string() {
+                        names.push(name);
+                    }
+                }
+                names.sort();
+            }
+            Files::Bundle { bundle, folder } => {
+                let Some(folder) = join(folder, path) else { return Ok(names) };
+                let inside = bundle.names().filter_map(|name| if folder.is_empty() { Some(name) } else { name.strip_prefix(&folder)?.strip_prefix('/') });
+                names.extend(inside.filter(|name| !name.contains('/')).map(str::to_owned));
+            }
+        }
+        Ok(names)
+    }
+
     /// The folder `path` in this one.
     pub fn folder(&self, path: impl AsRef<Path>) -> Files {
         let path = path.as_ref();
@@ -247,5 +276,10 @@ mod tests {
             assert_eq!(content.read(outside).unwrap_err().kind(), io::ErrorKind::NotFound, "{outside}");
         }
         assert!(files.folder("..").read("okami.toml").is_err());
+        assert_eq!(files.list("").unwrap(), ["okami.toml"]);
+        assert_eq!((files.list("content").unwrap(), content.list("a").unwrap()), (vec!["empty".to_owned()], vec!["b.mesh".to_owned()]));
+        assert!(files.list("con").unwrap().is_empty() && files.list("..").unwrap().is_empty());
+        assert!(Files::from(env!("CARGO_MANIFEST_DIR")).list("src").unwrap().contains(&"files.rs".to_owned()));
+        assert!(Files::from(env!("CARGO_MANIFEST_DIR")).list("nowhere").unwrap().is_empty());
     }
 }

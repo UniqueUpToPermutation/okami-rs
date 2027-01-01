@@ -261,7 +261,7 @@ impl Block for TonemapPass {
         }
         gpu.queue.submit([encoder.finish()]);
         self.direct.iter_mut().chain(&mut self.display).for_each(|gpu| gpu.retain(&targets));
-        self.images.retain(&targets);
+        self.images.retain(|name| targets.get(name).is_some());
     }
 }
 

@@ -144,12 +144,18 @@ okami-preview's, made generic over the commands (owner, 2026-12-05:
   entity in view). The scene's own `Camera` components are removed in the
   editor's world (the renderer looks through the first it finds); the
   entities stay.
+  **Or a fly camera** (owner, 2027-01-01): the paper plane button, or C,
+  switches. The right button held looks around from the eye, the cursor
+  captured, W A S D going, E up, Q down, Shift faster, the wheel setting the speed (to start, what's looked at is a second away);
+  let go, those keys are the editor's shortcuts again and the wheel zooms. Back to
+  orbiting, it turns around the nearest thing it looks at. Kept per tab; a new one starts with the last used. No gravity or collisions; flat
+  views and Play's own view aren't flown.
 - **The gizmo** is the helper's: it knows the camera and the world
   transforms. It draws handles on the selected entity into the frame (as
   the renderer's debug drawing, on top of everything: debug-draw.md;
   until 2026-12-10 on the CPU, over the read-back pixels) and hit-tests the pointer events
   the viewport sends, in three modes (`gizmo { mode }`; the tab's Move,
-  Rotate, Scale buttons, W/E/R): arrows along the world's axes to move,
+  Rotate, Scale buttons, W/E/T; or G/R/S at once, as in Blender, with an axis and a number): arrows along the world's axes to move,
   squares between them to move in two at once, a middle box to move in
   the plane facing the camera (owner 2026-12-05), rings around them to turn, handles along the entity's own axes to
   scale (and a middle box to scale evenly). A drag changes the entity in

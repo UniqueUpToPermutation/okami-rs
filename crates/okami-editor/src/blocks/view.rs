@@ -1,21 +1,24 @@
 //! [`View`]: where the scene is seen from.
 
-use okami_block::{Block, In, Io, Out, Outbox, Ports};
+use std::time::Duration;
+
+use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports};
+use okami_core::Instant;
 use okami_ecs::{EditorOnly, Entity, Parent, Query, PrefabIndex, Store, Without, WorldTransform};
-use okami_protocol::scene::{CsgMode, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, ViewSide};
+use okami_protocol::scene::{CameraController, CsgMode, Flight, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, ViewSide};
 use okami_visual::{
-    Camera, LayerCamera, PlacedCamera, Transform,
-    glam::{Mat4, Vec2, Vec3},
+    Camera, DEPTH_READ, DepthRead, DepthRequest, LayerCamera, PlacedCamera, Transform,
+    glam::{EulerRot, Mat4, Vec2, Vec3},
     skinned_mesh::SkinnedDraw,
     static_mesh::MeshDraw,
     text::TextDraw,
 };
 
 use super::{
-    COMMANDS, EDITED, ELEMENT_ASK, ElementAsk, ElementHow, EditorTab, Edited, PANES, PANE_VIEWS, PICK_ASK, Panes, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
+    COMMANDS, DEPTH_REQUEST, EDITED, ELEMENT_ASK, ElementAsk, ElementHow, EditorTab, Edited, FRAME_DUE, PANES, PANE_VIEWS, PICK_ASK, Panes, PLAY_PHASE, PLAYED_VIEW, POINTER_LEFT, PerTab, PickAsk, Play, PlayPhase, PlayedView,
     SIZE, Scenes2D, VIEW_HANDOVER, ViewHandover, commands_for,
 };
-use crate::camera::{CLICK_SLOP, Looked, Looking, OrbitCamera};
+use crate::camera::{CLICK_SLOP, Looked, Looking, OrbitCamera, move_camera};
 
 /// Every camera: its lens, where it is, whether it's the file's (and
 /// which), and whether it's the editor's own. Not a layer's: the scene isn't
@@ -43,6 +46,14 @@ pub struct ViewState {
     /// Home once the scene is placed (it was loaded, or Home asked).
     home_pending: bool,
     looking: Looking,
+    /// What moving the free view by hand does.
+    controller: CameraController,
+    /// It flies: which way, and when it last went.
+    flight: Option<(Flight, Instant)>,
+    /// What's to be told from how far away what it looks at is.
+    measure: Option<Measure>,
+    /// How many times that was asked of the renderer: the last's id.
+    measures: u64,
     /// Brush mode is on: left presses are the painting tool's while a grid
     /// is selected.
     painting: bool,
@@ -58,10 +69,15 @@ pub struct ViewState {
     paint_press: bool,
     /// The scene's camera, and where it is (as the step began).
     scene_camera: Option<(Entity, PlacedCamera)>,
+    /// The camera the free view was put through (`through { entity }`),
+    /// which moving the view moves.
+    piloted: Option<Piloted>,
+    /// How many times it's been moved: a drag, or a wheel's turns.
+    looks: u64,
     generation: u64,
     /// What the tab's camera was last given.
     written: Option<(Camera, Transform)>,
-    said: Option<(bool, bool)>,
+    said: Option<(bool, bool, Option<usize>, bool)>,
     /// The view now.
     view: PlacedCamera,
 }
@@ -76,12 +92,18 @@ impl Default for ViewState {
             through_before: false,
             home_pending: true,
             looking: Looking::default(),
+            controller: CameraController::default(),
+            flight: None,
+            measure: None,
+            measures: 0,
             painting: false,
             csg_mode: CsgMode::Object,
             xray: true,
             element_press: None,
             paint_press: false,
             scene_camera: None,
+            piloted: None,
+            looks: 0,
             generation: 0,
             written: None,
             said: None,
@@ -91,6 +113,55 @@ impl Default for ViewState {
 }
 
 impl okami_ecs::Component for ViewState {}
+
+/// What how far away the middle of the free view is, is wanted for: asked of
+/// the renderer with a frame ([`DepthRequest`]), told by [`super::focus`]
+/// where nothing is drawn there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Measure {
+    what: Measured,
+    /// Asked, by this id.
+    asked: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Measured {
+    /// How fast to fly.
+    Speed,
+    /// What to orbit.
+    Pivot,
+}
+
+/// How far around the middle of the view (pixels) something is looked for.
+const MIDDLE: u32 = 8;
+
+/// The camera looked through and moved by moving the view.
+#[derive(Debug, Clone, Copy)]
+struct Piloted {
+    /// Its place in the file.
+    index: usize,
+    /// It, and where it is now.
+    entity: Entity,
+    placed: PlacedCamera,
+    /// How far ahead of it is what it turns around, while a gesture lasts.
+    ahead: Option<f32>,
+    /// A drag has moved it: said once it's let go.
+    dragged: bool,
+    /// When the wheel last moved it.
+    wheel: Option<Instant>,
+}
+
+/// Flying, a step goes as far as this much time takes it at most (the
+/// helper was busy with something else: not far off all at once).
+const LONGEST_STEP: Duration = Duration::from_millis(100);
+
+/// Flying, what's ahead is this many seconds away ([`SceneEvent::FlySpeed`]).
+const SECONDS_AWAY: f32 = 1.0;
+/// The slowest and fastest that makes it, in world units a second.
+const SPEEDS: (f32, f32) = (1.0, 200.0);
+
+/// The wheel's turns this close together are one step to undo.
+const WHEEL_PAUSE: Duration = Duration::from_millis(600);
 
 /// Face or vertex mode's left press, held: where it began, Ctrl/Cmd and
 /// Alt then, and whether it's become a box; or face mode's, which never
@@ -130,7 +201,9 @@ impl Scope<'_> {
 /// Where each tab's scene is seen from: the tab's camera (its `Camera` and
 /// `Transform`, written here; its state a [`ViewState`] on it), as the orbit camera has it (a drag turns it, Shift or the
 /// middle button pans, the wheel zooms; Home: the scene's camera, else the
-/// scene in view), or the scene's camera (`through`: its first, as the
+/// scene in view), the camera it was put through (`through { entity }`: the
+/// Timeline's camera icon; the same gestures then move that camera, keyed at
+/// the playhead once let go: [`SceneEvent::Moved`]'s `look`), or the scene's camera (`through`: its first, as the
 /// playhead has it, else one in a scene nested in it), followed step by
 /// step. The orbit camera takes the scene camera's exposure, tone mapping
 /// and gamma (the picture looks as the game's does from anywhere). Says
@@ -144,6 +217,15 @@ impl Scope<'_> {
 /// scene's camera to start ([`PlayPhase::Handing`]: it hands its view to
 /// Begin's [`PlayView`](super::PlayView), which has it during the play),
 /// and after it where the play's view was.
+///
+/// What moves the free view is its [`CameraController`] (`controller`): the
+/// orbit camera's gestures, or flying: a drag looks around from the eye, and
+/// while the view flies (`fly`) it goes on that way each step, by the time
+/// since the last, `motion` looking around. The same camera either way, so
+/// the view stays put when the controller is another; back to orbiting, it
+/// turns around what it looks at there ([`focus`](super::focus::focus)), and as it's
+/// flown from then on, that far away says how fast (`fly_speed`). Flying moves the camera the view
+/// was put through too: one flight is one change, said when it stops.
 ///
 /// In a 2D scene (the file has a `Scene2D`, [`Edited::is_2d`]) the orbit
 /// camera is flat ([`OrbitCamera::flat`]): it pans and zooms about the
@@ -180,11 +262,20 @@ pub struct View {
     #[input]
     pub placed: In<Placed>,
     #[input]
+    pub transforms: In<Query<(Transform,)>>,
+    #[input]
     pub entities: In<Query<(PrefabIndex,)>>,
     #[input]
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub scenes_2d: In<Scenes2D>,
+    /// What there is to look at, and which sprites aren't: icons.
+    #[input]
+    pub seen: In<super::focus::Seen>,
+    #[input]
+    pub surfaces: In<super::focus::Surfaces>,
+    #[input(requests = super::ICONS)]
+    pub icons: In<std::collections::HashSet<Entity>>,
     /// What brush mode paints ([`super::paint::brush_grid`]): left presses
     /// are the painting tool's only with a grid selected.
     #[input]
@@ -211,6 +302,14 @@ pub struct View {
     pub pane_views: Out<PerTab<[PlacedCamera; 4]>>,
     #[output(provides = PICK_ASK)]
     pub ask: Out<PerTab<PickAsk>>,
+    #[input(requests = FRAME_DUE)]
+    pub frame_due: In<bool>,
+    /// How far away what's in the middle of the view is, to be asked with
+    /// the frame that's due, and the answers.
+    #[output(provides = DEPTH_REQUEST)]
+    pub depth_request: Out<Vec<DepthRequest>>,
+    #[inbox(capacity = 8, requests = DEPTH_READ)]
+    pub depth_read: Inbox<DepthRead>,
     #[output(provides = ELEMENT_ASK)]
     pub element_ask: Out<PerTab<ElementAsk>>,
     /// The played tab's view, to Play's view in Begin (as the play starts).
@@ -241,6 +340,11 @@ impl ViewState {
         self.xray
     }
 
+    /// What moving the free view by hand does.
+    pub fn controller(&self) -> CameraController {
+        self.controller
+    }
+
     /// The camera moved by hand: the free view's, or the side's it's on.
     pub fn orbit(&self) -> OrbitCamera {
         self.orbits[self.side.index()]
@@ -249,6 +353,16 @@ impl ViewState {
     /// Whether the view is the scene's camera now.
     pub fn through(&self) -> bool {
         self.through && self.side == ViewSide::Free
+    }
+
+    /// The camera the view was put through (`through { entity }`), by its
+    /// place in the file, while it's what's seen.
+    pub fn looked_through(&self) -> Option<usize> {
+        self.pilot().map(|p| p.index)
+    }
+
+    fn pilot(&self) -> Option<&Piloted> {
+        self.piloted.as_ref().filter(|_| self.side == ViewSide::Free)
     }
 
     /// Whether the scene has a camera to look through.
@@ -277,10 +391,13 @@ impl ViewState {
         if self.orbits[0].flat { OrbitCamera::looking_flat(camera, ahead) } else { OrbitCamera::looking(camera, ahead) }
     }
 
-    /// The camera `side` is drawn through: the scene's, or the orbit camera,
+    /// The camera `side` is drawn through: the one it was put through, the scene's, or the orbit camera,
     /// which takes the scene camera's exposure, tone mapping and gamma.
     pub fn view_from(&self, side: ViewSide) -> PlacedCamera {
         let orbit = self.orbits[side.index()].camera();
+        if let Some(piloted) = self.piloted.filter(|_| side == ViewSide::Free) {
+            return piloted.placed;
+        }
         match self.scene_camera {
             Some((_, scene)) if self.through && side == ViewSide::Free => scene,
             Some((_, scene)) => {
@@ -314,6 +431,107 @@ impl ViewState {
         let middle = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
         let ahead = (middle - camera.eye).dot(camera.forward());
         if points.is_empty() || ahead.is_nan() || ahead < 0.1 { self.orbits[0].distance } else { ahead }
+    }
+
+    /// The pointer did `looked` to the camera the view was put through: it's
+    /// moved there and then, and once it's let go (a wheel's turn: at once)
+    /// that's said, for `apply edits` to key.
+    #[allow(clippy::too_many_arguments)]
+    fn pilot_camera(
+        &mut self,
+        kind: PointerKind,
+        looked: Looked,
+        size: Vec2,
+        placed: &Placed,
+        scene: &Scope,
+        transforms: &Query<(Transform,)>,
+        mut moves: impl std::ops::DerefMut<Target = Store<Transform>>,
+    ) -> Option<SceneEvent> {
+        let mut piloted = self.piloted?;
+        let wheel = kind == PointerKind::Wheel;
+        let resting = |p: &Piloted| !p.wheel.is_some_and(|at| at.elapsed() < WHEEL_PAUSE);
+        if kind == PointerKind::Down || (wheel && !piloted.dragged && resting(&piloted)) {
+            // Another gesture: around what's ahead of it now, and a step of its own.
+            (piloted.ahead, piloted.wheel) = (None, None);
+            self.looks += 1;
+        }
+        let mut ahead = piloted.ahead.unwrap_or_else(|| self.distance_ahead(&piloted.placed, placed, scene));
+        let moved = move_camera(&mut piloted.placed, &mut ahead, self.controller, looked, size);
+        piloted.ahead = Some(ahead);
+
+        // Where that is under its parent, its scale as it was.
+        let worlds = placed.view();
+        let parent = scene.parents.get(piloted.entity).and_then(|(p,)| worlds.get(p.get())).map_or(Mat4::IDENTITY, |(w, ..)| w.matrix());
+        let to_parent = parent.inverse();
+        let was = transforms.view().get(piloted.entity).map(|(t,)| *t).unwrap_or_default();
+        let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
+        let now = Transform {
+            translation: to_parent.transform_point3(piloted.placed.eye),
+            rotation: (parent_rotation.inverse() * piloted.placed.rotation).normalize(),
+            scale: was.scale,
+        };
+        let mut said = None;
+        if now.translation.is_finite() && now.rotation.is_finite() {
+            if moved {
+                moves.set(piloted.entity, now);
+                piloted.dragged |= !wheel;
+            }
+            let let_go = matches!(kind, PointerKind::Up | PointerKind::Leave) && std::mem::take(&mut piloted.dragged);
+            if let_go || (wheel && moved) {
+                let (x, y, z) = now.rotation.to_euler(EulerRot::XYZ);
+                said = Some(SceneEvent::Moved {
+                    entity: piloted.index,
+                    translation: Some(now.translation.to_array()),
+                    rotation_degrees: Some([x.to_degrees(), y.to_degrees(), z.to_degrees()]),
+                    scale: None,
+                    more: false,
+                    made: None,
+                    look: Some(self.looks),
+                });
+            }
+        }
+        if wheel {
+            piloted.wheel = Some(Instant::now());
+        }
+        self.piloted = Some(piloted);
+        said
+    }
+
+    /// The view flew (`looked`), or began to or stopped (`kind`: as a button
+    /// pressed and let go): the camera it was put through, or its own. What
+    /// that says, for `apply edits` to key.
+    #[allow(clippy::too_many_arguments)]
+    fn fly(
+        &mut self,
+        kind: PointerKind,
+        looked: Looked,
+        size: Vec2,
+        placed: &Placed,
+        scene: &Scope,
+        transforms: &Query<(Transform,)>,
+        moves: impl std::ops::DerefMut<Target = Store<Transform>>,
+    ) -> Option<SceneEvent> {
+        if self.piloted.is_some() {
+            return self.pilot_camera(kind, looked, size, placed, scene, transforms, moves);
+        }
+        if looked != Looked::Nothing {
+            self.set_through(false, placed, scene);
+            self.orbits[0].apply(self.controller, looked, size);
+        }
+        None
+    }
+
+    /// How far it has flown since it last did (right, up, forward).
+    fn flown(&mut self) -> Looked {
+        let Some((flight, since)) = self.flight.as_mut() else { return Looked::Nothing };
+        let now = Instant::now();
+        let seconds = now.saturating_duration_since(std::mem::replace(since, now)).min(LONGEST_STEP).as_secs_f32();
+        if !flight.moves() {
+            return Looked::Nothing;
+        }
+        // (Two keys at once: no faster than one.)
+        let way = Vec3::new(flight.right, flight.up, flight.forward).clamp_length_max(1.0);
+        Looked::Travel(way * flight.speed * seconds)
     }
 
     /// The camera with every entity of the file in view.
@@ -383,7 +601,7 @@ impl ViewState {
         if let Some(point) = across.map(|t| near + ray * t).filter(|p| p.is_finite()) {
             return point;
         }
-        let distance = if self.through() { self.distance_ahead(&camera, placed, scene) } else { orbit.distance };
+        let distance = if self.through() || self.pilot().is_some() { self.distance_ahead(&camera, placed, scene) } else { orbit.distance };
         let ahead = camera.eye + ray * distance;
         if orbit.flat && ray.z.abs() > 1e-3 {
             let on_plane = near + ray * (-near.z / ray.z);
@@ -407,6 +625,8 @@ impl Block for View {
         let mut asks = PerTab::new();
         let mut element_asks = PerTab::new();
         let mut pane_views = PerTab::new();
+        let mut depth_requests = Vec::new();
+        let depths: Vec<DepthRead> = io.receive(self.depth_read).collect();
         let panes = io.read(self.panes);
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
@@ -433,6 +653,11 @@ impl Block for View {
             // Home again). Only asked once its entities are there: mid-reload
             // (a paint stroke's text, say) the `Scene2D` is missing for a step,
             // and asking then flipped the view to 3D and back, homing it.
+            let camera_at = |index: usize| {
+                let entity = edited.entity(&entities, index)?;
+                let (camera, world, ..) = cameras.view().get(entity).map(|(c, w, ..)| (*c, w.copied(), ()))?;
+                Some((entity, PlacedCamera::new(camera, world.map_or(Mat4::IDENTITY, |w| w.matrix()))))
+            };
             let flat = edited.is_2d(&scenes_2d);
             if placed_yet && flat != state.orbits[0].flat && !phase.playing() {
                 state.orbits[0].set_flat(flat);
@@ -451,6 +676,7 @@ impl Block for View {
                 PlayPhase::Stopped => {
                     state.through = false;
                     state.through_pending = state.through_before;
+                    state.said = None; // the play said its own
                     if let Some(played) = *io.read(self.played) {
                         state.orbits[0] = played.orbit;
                     }
@@ -462,13 +688,94 @@ impl Block for View {
                 state.through_pending = false;
             }
             state.through &= state.scene_camera.is_some();
+            // The camera the view was put through, as it is now (kept as it was
+            // while the scene's made again; gone with its camera).
+            if let Some(mut piloted) = state.piloted {
+                match camera_at(piloted.index) {
+                    Some((entity, now)) => {
+                        (piloted.entity, piloted.placed) = (entity, now);
+                        state.piloted = Some(piloted);
+                    }
+                    None if placed_yet && !phase.playing() => state.piloted = None,
+                    None => {}
+                }
+            }
 
+            // What the scene shows, when it's asked what the view looks at.
+            let things = || {
+                let world = scene.parents.world();
+                let shown = |entity| scene.has(entity) && !world.is_some_and(|world| world.is_hidden(entity));
+                super::focus::Things::gather(&io.read(self.seen), &io.read(self.surfaces), &io.read(self.icons), shown)
+            };
+            let aspect = size.x / size.y.max(1.0);
+            let mut piloting = Vec::new();
+            let flies = state.side == ViewSide::Free && !state.orbits[0].is_flat() && !phase.playing();
+            // On the way it was told, until now; stopped, if it can't any more.
+            if state.flight.is_some() {
+                let flown = if flies { state.flown() } else { Looked::Nothing };
+                let kind = if flies { PointerKind::Move } else { PointerKind::Up };
+                let moves = io.write(self.transform);
+                piloting.extend(state.fly(kind, flown, size, &placed, &scene, &io.read(self.transforms), moves));
+                if !flies {
+                    state.flight = None;
+                }
+            }
             for command in commands_for(&commands, id) {
+                // What stops a flight, whatever it does besides.
+                let stops = match command {
+                    SceneCommand::Fly(flight) => !flight.on,
+                    SceneCommand::Controller { .. } | SceneCommand::Through { .. } | SceneCommand::Home | SceneCommand::Visible { on: false } => true,
+                    _ => false,
+                };
+                if stops && state.flight.take().is_some() {
+                    let moves = io.write(self.transform);
+                    piloting.extend(state.fly(PointerKind::Up, Looked::Nothing, size, &placed, &scene, &io.read(self.transforms), moves));
+                }
                 match *command {
-                    SceneCommand::Home => state.home_pending = true,
+                    SceneCommand::Controller { controller } => {
+                        let was = std::mem::replace(&mut state.controller, controller);
+                        state.measure = (controller == CameraController::Fly).then_some(Measure { what: Measured::Speed, asked: None });
+                        // Around what it looks at here, not where it flew from:
+                        // at once by what's known here, then by what's drawn.
+                        if (was, controller) == (CameraController::Fly, CameraController::Orbit) && !state.orbits[0].is_flat() {
+                            let here = state.orbits[0].camera();
+                            state.orbits[0] = match super::focus::focus(&things(), &here, aspect) {
+                                Some(ahead) => OrbitCamera::looking(&here, ahead),
+                                None => state.orbit_from(&here, &placed, &scene),
+                            };
+                            state.measure = Some(Measure { what: Measured::Pivot, asked: None });
+                        }
+                    }
+                    SceneCommand::Fly(flight) if flight.on && flies && state.controller == CameraController::Fly => {
+                        let began = state.flight.replace((flight, Instant::now())).is_none();
+                        if began {
+                            let moves = io.write(self.transform);
+                            piloting.extend(state.fly(PointerKind::Down, Looked::Nothing, size, &placed, &scene, &io.read(self.transforms), moves));
+                        }
+                    }
+                    SceneCommand::Motion { dx, dy } if state.flight.is_some() => {
+                        let moves = io.write(self.transform);
+                        let looked = Looked::Turn(Vec2::new(dx, dy));
+                        piloting.extend(state.fly(PointerKind::Move, looked, size, &placed, &scene, &io.read(self.transforms), moves));
+                    }
+                    SceneCommand::Home => {
+                        state.home_pending = true;
+                        // What it orbits is Home's; how fast it flies is told from there.
+                        state.measure = state.measure.filter(|m| m.what == Measured::Speed).map(|m| Measure { asked: None, ..m });
+                    }
                     SceneCommand::Brush { on } => state.painting = on,
                     SceneCommand::CsgEdit { mode, xray } => (state.csg_mode, state.xray) = (mode, xray),
-                    SceneCommand::Through { on } => state.set_through(on, &placed, &scene),
+                    SceneCommand::Through { on: true, entity: Some(index) } => {
+                        let found = camera_at(index).filter(|_| !phase.playing());
+                        let piloted = |(entity, placed)| Piloted { index, entity, placed, ahead: None, dragged: false, wheel: None };
+                        state.piloted = found.map(piloted).or(state.piloted);
+                    }
+                    SceneCommand::Through { on, entity } => {
+                        state.piloted = None;
+                        if entity.is_none() {
+                            state.set_through(on, &placed, &scene);
+                        }
+                    }
                     SceneCommand::Place { x, y } if !phase.playing() => {
                         let point = state.drop_point(x, y, size, &placed, &scene);
                         let ray = world_ray(&state.view, size, Vec2::new(x, y));
@@ -558,7 +865,14 @@ impl Block for View {
                         continue;
                     }
                 }
-                match state.looking.pointer(pointer) {
+                let looked = state.looking.pointer(pointer);
+                // Put through a camera: moving the view moves it.
+                if state.pilot().is_some() && !phase.playing() && !matches!(looked, Looked::Click { .. }) {
+                    let moves = io.write(self.transform);
+                    piloting.extend(state.pilot_camera(pointer.kind, looked, size, &placed, &scene, &io.read(self.transforms), moves));
+                    continue;
+                }
+                match looked {
                     Looked::Click { x, y, toggle } if !phase.playing() => {
                         let ray = world_ray(&state.view, size, Vec2::new(x as f32, y as f32));
                         ask = Some(PickAsk::Click { x, y, toggle, ray });
@@ -569,10 +883,12 @@ impl Block for View {
                             state.set_through(false, &placed, &scene);
                         }
                         let side = state.side.index();
-                        state.orbits[side].apply(looked, size);
+                        state.orbits[side].apply(state.controller, looked, size);
                     }
                 }
             }
+
+            io.write(self.events).extend(piloting.into_iter().map(|event| TabEvent::new(id.clone(), event)));
 
             // Home, once there's something to go home to.
             if state.home_pending && (placed_yet || edited.generation == 0) && !phase.playing() {
@@ -585,6 +901,48 @@ impl Block for View {
                     Some((_, camera)) => state.orbit_from(camera, &placed, &scene),
                     None => ViewState::framing(&edited, &entities, &placed, state.orbits[0].flat),
                 };
+            }
+
+            // How far what it looks at is: for how fast it flies, and what it
+            // orbits, once the scene is there.
+            let split = panes.get(id).is_some_and(|p| p.split);
+            if let Some(Measure { what, asked }) = state.measure {
+                let seen = state.view_from(ViewSide::Free);
+                let target = super::pane_target(id, ViewSide::Free);
+                let answer = depths.iter().find(|read| asked == Some(read.request.id) && read.request.target.as_ref() == Some(&target));
+                // The free view's own camera is what's measured for what it orbits.
+                let gone = state.orbits[0].is_flat() || (what == Measured::Pivot && (phase.playing() || state.through || state.piloted.is_some()));
+                if gone {
+                    state.measure = None;
+                } else if phase.playing() {
+                    state.measure = Some(Measure { what, asked: None }); // asked again after
+                } else if let Some(read) = answer {
+                    state.measure = None;
+                    // (Not an icon: the editor's own.) From where it is by now.
+                    let surface = read.surface.filter(|surface| !io.read(self.icons).contains(&surface.entity));
+                    let ahead = surface.map(|surface| (surface.point - seen.eye).dot(seen.forward())).filter(|ahead| *ahead > 0.0);
+                    match what {
+                        Measured::Speed => {
+                            let ahead = ahead.or_else(|| super::focus::focus(&things(), &seen, aspect)).unwrap_or(state.orbits[0].distance);
+                            let speed = (ahead / SECONDS_AWAY).clamp(SPEEDS.0, SPEEDS.1);
+                            io.write(self.events).push(TabEvent::new(id.clone(), SceneEvent::FlySpeed { speed }));
+                        }
+                        Measured::Pivot => {
+                            if let Some(ahead) = ahead {
+                                state.orbits[0] = OrbitCamera::looking(&state.orbits[0].camera(), ahead);
+                            }
+                        }
+                    }
+                } else if asked.is_none() && *io.read(self.frame_due) && placed_yet && !state.home_pending && !things().loading {
+                    // In the free view's picture: a pane while it's split, all
+                    // as big. (Seen from a side, it waits until it's drawn.)
+                    if split || state.side == ViewSide::Free {
+                        state.measures += 1;
+                        state.measure = Some(Measure { what, asked: Some(state.measures) });
+                        let middle = DepthRequest::at(width / 2, height / 2, MIDDLE);
+                        depth_requests.push(middle.in_target(target).with_id(state.measures));
+                    }
+                }
             }
 
             // The tab's camera, as the view is.
@@ -602,9 +960,9 @@ impl Block for View {
                     ViewHandover { camera: tab, orbit: state.orbits[0], through: state.through, scene_camera: state.scene_camera },
                 );
             }
-            let said = (state.through, state.scene_camera.is_some());
+            let said = (state.through, state.scene_camera.is_some(), state.piloted.filter(|_| !phase.playing()).map(|p| p.index), state.orbits[0].flat);
             if state.said.replace(said) != Some(said) {
-                io.write(self.events).push(TabEvent::new(id.clone(), SceneEvent::Camera { through: said.0, available: said.1 }));
+                io.write(self.events).push(TabEvent::new(id.clone(), SceneEvent::Camera { through: said.0, available: said.1, entity: said.2, flat: said.3 }));
             }
             if let Some(ask) = ask {
                 asks.insert(tab, ask);
@@ -612,6 +970,7 @@ impl Block for View {
             io.write(self.states).set(tab, state);
         }
         *io.write(self.ask) = asks;
+        *io.write(self.depth_request) = depth_requests;
         *io.write(self.pane_views) = pane_views;
         *io.write(self.element_ask) = element_asks;
     }

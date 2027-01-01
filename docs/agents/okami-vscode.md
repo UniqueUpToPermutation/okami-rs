@@ -429,24 +429,31 @@ inspector's live preview):
   owner (the asset, or the folder) is gone, rather than make an orphan
   settings file. Undo/Redo here is the shared history (below).
 - **project settings** (`projectSettings.js`, `project_settings.rs`), **a page a file** (`projects.js`'s
-  `SETTINGS_PAGES`): **Project Settings** (`config/engine.toml`), **Renderer Settings** (`config/render.toml`)
+  `settingsPages`): **Project Settings** (`config/engine.toml`), **Renderer Settings** (`config/render.toml`)
   and **Audio Settings** (`config/audio.toml`: the device, and the buses with their filters,
   `audio_settings.rs`, whose table of filters a test compares with okami-audio's). A module's page is there only
   if the project lists a module of its kind (`moduleKinds`), so the items in the Projects view follow
-  `engine.modules`. Each page is a Properties source of its own (`settings:<dir>:<file>`), with its own undo.
+  `engine.modules`. Any other module's is there once the app has described it (`ready`'s or `settings`' `configs`:
+  `Registry::configure`), or if it has a file; without a description it has no controls.
+  **Profiles** ([design](../design/profiles.md)): under each module's item a folder of them (`profilesItem`; *Add New...*:
+  `okami.profileNew`, *Delete*: `okami.profileDelete`, in `projectSettings.js`), each a page too: `settings`
+  has `profile { name, file, text }`, the settings it goes over, whose values are shown where it says nothing; only its own
+  are in its file. Each value has the inspector's pencil
+  (`okami_ui::modify_toggle`; Audio Settings' `Part`s: the device, and a bus's `muted`, filters, volume and output), and can't be edited till it's on.
+  A bus's filters are modified all together, copied first: a list is replaced whole. Each page is a Properties source of its own (`settings:<dir>:<file>`), with its own undo.
   (The renderer's Render
   Layers section `render_layers.rs`: a layer added with its two passes before
   `post`, removed with them, `casts shadows` and `after post` (its passes moved
   past `post`: a HUD) checkboxes; comments stay with their
   passes.) They hold a
   project's **live settings** (owner, 2026-12-10: "project globals ...
-  editable via the properties window"): `settings { title, file, sections,
-  text, source, note? }`, the sections the project's scene editor helper
+  editable via the properties window"): `settings { title, page, file, profile?,
+  sections, text, source, note? }`, the sections the project's scene editor helper
   described in its `ready` (kept per project in `globalState`, so they
   show with no scene open; `file` says whose page each is on) and the file's text. A project
   with none kept (no scene ever opened) has its app asked when shown
   (`describeSettings.js`: `helperRun` with `OKAMI_DESCRIBE=settings`,
-  which prints `{ type: "settings", settings }` and exits; `OKAMI_EDITOR`
+  which prints `{ type: "settings", settings, configs }` and exits; `OKAMI_EDITOR`
   set too, so an app from before that mode runs as the helper, its
   `ready` taken and the helper stopped, never as the game); meanwhile, or
   if it fails, `note` says so in place of the sections. (The same runner,
@@ -469,13 +476,9 @@ the scene editor's Properties, asked the first time a face is selected). `brushT
   nothing is written, the view shows the file as it is, and says why. The
   file is watched on disk too, since VS Code only tells of documents that are open. Every
   change of that file, however made, goes to the project's scene editors
-  as `config { file, text }` (also after their helper's `ready`), shown at
+  as `config { file, text }` (also after their helper's `ready`; a profile deleted: `text` null), shown at
   once. Shown by the Projects view's items
   (`okami.projectSettings`) and making the file the active editor (the Explorer).
-  Below the renderer's sections, **Render Profiles** (`profiles_ui`): the same
-  sections again for each of `[profiles]` in `config/render.toml`, what a profile
-  leaves out shown as the project's; added and removed there (one that changes
-  nothing keeps its empty table).
   Project Settings is read from the text, not described, in two sections.
   **Simulation** (`simulation_ui`): the sim module's `scene`, `server_tick_rate` and `max_players`,
   which a game reads only as it starts, so they aren't live settings. The
@@ -1421,17 +1424,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   frame, pointer capture during a drag, the wheel in lines: pixels / 100);
   Move / Rotate / Scale and Home as icon buttons (inline SVG in
   `currentColor`, so no font in the page's CSP; tooltips name them; also
-  W / E / R with no modifier; the mode kept in
+  W / E / T with no modifier; the mode kept in
   the webview's state and sent as `gizmo { mode }` again when a helper is
   `ready`, and remembered by the extension for a restart); **the
   painting tool** (**brush mode**: B or the brush button, a toggle apart
-  from W/E/R (csg.md §9), sent as `brush { on }`, kept in the webview's
+  from W/E/T (csg.md §9), sent as `brush { on }`, kept in the webview's
   state and remembered by the extension; it paints only while the
   helper's `paint_sets` names a grid `base` (`voxels`, `pixels`; through
   `paint-allowed`; `csg`: a CSG object, its geometry edited with the
   gizmo, what its face brushes made hidden, the palette saying so), the tools and badge shown only then, the Brush
   Palette saying "Select a grid to paint." otherwise (`paletteEmpty`);
-  the button shown only when `ready { voxel_kinds }` names some: the kind is picked in the Brush Palette
+  the button shown only when `ready { voxel_kinds }` names some, or a CSG object or a mesh is selected: the kind is picked in the Brush Palette
   view (no dropdown; the first kind until then), a replace toggle and a
   rectangle toggle (`shape`; Shift while dragging raises it into a box,
   the badge says so) beside the
@@ -1453,7 +1456,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   drag: it only focuses); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
-  goes out when the view is turned; not kept across a restart);
+  goes out when the view is turned; not kept across a restart; lit too while a
+  camera is flown from the Timeline, and ends it);
   **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
   `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
   side, split, wireframe }` on change and on `ready`; the sides locked while
@@ -1463,7 +1467,15 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
-  dragging; W / E / R ignore keys typed in the inputs); a status while the helper builds and starts, and *Restart the
+  dragging; the keys ignore what's typed in the inputs);
+  **transforming by keys** (G / R / S, as in Blender; `keyed`): the page
+  reads the keys (first, in the capture phase, so X and the digits aren't
+  X-ray's and the modes' meanwhile) and sends the whole of what they say at
+  each as `transform { phase, mode, axis, plane, local, amount }`; a press
+  of a button, Enter, Space or Escape ends it, losing focus or a Ctrl/Cmd
+  shortcut cancels it; `#transform-mode`, bottom right, says it; the
+  helper's `transforming { on: false }`: nothing to transform, or over there;
+  not while painting a grid (S, G and R do nothing); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
   a VS Code error notification (`notify.js`: shown if the text is still
   wrong a second later, once per error until it loads again).
@@ -1491,6 +1503,18 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `SkinnedDraw` (nothing there: a message). This scene's own outputs are
   written `#gen.out`. A new entity is selected. Textures and fonts
   aren't droppable yet.
+- **The fly camera** (owner, 2027-01-01; `media/sceneView.js`, "flying the
+  view"): `#fly` or C sends `controller`. Flying, a right press over the free view
+  isn't sent as `pointer`: a drag past 4 px, or a movement key, begins the
+  flight (`fly`, then `motion`; Pointer Lock as Play takes it, `takeCursor`), so a click
+  still opens the menu. While the button's held, its key listener is the
+  page's first and lets no shortcut see them. Let go, Escape, blur or a hidden page
+  end it. The tab's choice and speed are in `getState`; the last controller used in
+  `globalState` (`okami.cameraController`), for new tabs.
+- **Help** (owner, 2027-01-01): `#help` or ? lists every key and gesture
+  (`media/shortcuts.js`, `SHORTCUTS`: a shortcut changed in `sceneView.js` is
+  changed there too), named as on this system; it stays open while one works. ?
+  while playing is the game's.
 - **The viewport's menu** (owner, 2026-12-22; `media/sceneView.js` →
   `sceneEditor.js` → `sceneMenu.js`, `sceneEdits.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while
@@ -1501,7 +1525,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
   in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
   menu or a drop; then the content folder's others; at most 12; never the
-  scene itself). A pick posts `add_entity { what, path? }` and goes the
+  scene itself). Each row has an icon (owner, 2027-01-01; named in
+  `sceneMenu.KINDS`, drawn from `media/menuIcons.js`: SVG, most of them Codicons' outlines, a kind's
+  its component's in Properties; a new kind's goes in both). A pick posts `add_entity { what, path? }` and goes the
   drops' way (`drops` gets `{ kind: "add", what, path }`, `place` →
   `placed`): a new entity at the ground under the click, its component
   (`Light`, `Camera`, `VoxelGrid`, `PixelGrid`) as an empty table (its
@@ -1533,6 +1559,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `csg_edit { mode, xray }` kept in the page's state, resent to a
   new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
   away); `editor.csgMode`, `editor.csgGeometry` (face or vertex);
+  a mesh of no CSG object (`base: mesh`) shows `#mesh-tools` instead:
+  object, point, edge and face mode and X-ray, the modes `paint_sets {
+  modes }` leaves out disabled and passed by by Tab; its mode is kept apart
+  from a CSG object's (`meshMode`, `csgMode`), and `showEdit` sends the one
+  that fits what's selected when it changes;
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes
@@ -1802,6 +1833,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 
 Design: [design/timeline.md](../design/timeline.md) §5.
 
+**A camera's row has a camera button** (`look_button`; design/timeline.md §5): `timelinePanel.js` sends which entities
+have a `Camera` (`cameras`, from `sceneModel.cameraNames`) and the one flown (`looking`); a click posts `look_through {
+entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the helper's `camera { entity }` says what is.
+
 - **A webview view** (`okami.timeline`) in a panel container of its own,
   `okami-timeline` (a tab of the bottom panel after Content, icon
   `media/timeline.svg`; owner: "a separate tab", so it isn't stacked
@@ -1847,6 +1882,16 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `Tracks`, and the view's `Clip`s built over every row (a broken track's
   animation still listed). Text that isn't TOML (mid-typing) keeps the last
   rows.
+- **Sounds** (`timeline/sounds.rs`, design/timeline.md §9): blocks on lanes above the tracks, in the same scroll
+  area; a box begun over them takes sounds, below them keys (`Sounds::bottom`). Asks `sound_edits { edits: [{ kind: add | set |
+  delete, … }] }`, a `set` or `delete` naming the sound's index *and* clip, so an edit meant for one that has
+  moved is refused; several are deleted last first. Told `waveforms { clips }` (the helper's) and `audio { config, listing }`
+  (config/audio.toml, whose buses it offers, and the content folder's sound files): `timelinePanel.js` sends each only
+  when it changes or another editor is shown (waveforms are large). `time` carries `playing: true` as it plays; pausing says `time`
+  once more without it, so `setTime` mustn't drop one with the same time.
+- **A sound's volume and pan** (`part_row`, `part_of`, `sound_key`): two rows under each open lane (`Sounds::open`), of all its
+  sounds; their keys are selected on their own (`Sounds::keys`: sound, which, place), never with sounds or tracks' keys. Times are
+  from the sound's start; a drag shows `as_dragged`, by the same `drag_keys` that makes the edit. Every change is a `set` of the whole sound.
 - **One animation at a time** (`animation`): rows of others are hidden. On
   a scene newly shown it takes the message's `animation` if the file has
   it; after that the view is the one that picks (a `scene` message in
@@ -1916,7 +1961,7 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   tracks' text) when a field is animated: `EntityView::sample` shows such fields' values there
   (`Read::values_at`), and a light `playhead { time }` message follows it.
 - **Screenshot:** `cargo run -p okami-webview --example screenshot --
-  timeline <file.scene.toml> <out.png> [x,y …]` (playhead at 0.5 s).
+  timeline <file.scene.toml> <out.png> [sounds=<messages.json>] [x,y …]` (playhead at 0.5 s).
 
 ## The State Machines view (`okami-webview/src/machines.rs`, `machinesPanel.js`)
 

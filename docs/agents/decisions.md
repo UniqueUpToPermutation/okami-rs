@@ -5329,3 +5329,151 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: What the host puts right is eased in the picture
+
+- **Owner:** a correction should not be applied in the renderer at once, but added "to a correction variable that every frame has a fraction
+  of itself applied". Built so, per entity, moved and turned (multiplayer.md §6); the sim is still right at once.
+- **The fraction goes by the time passed** (a half-life, 0.1 s), not a fixed share a frame, which would be over sooner on a faster display.
+- **In the renderer's world, where a `Shown<WorldTransform>` is read**, not in each kind of drawing: so a new kind has it, and a
+  name over a head or the camera keeps to what it belongs to.
+- **The sim says what was wrong; the renderer doesn't guess it** from a jump in what it's sent: it couldn't tell a correction from a fast move.
+
+## 2027-01-01: Players who touch are predicted together
+
+- **Owner:** "Any time two players interact with other, everything glitches out." On a client, one's own player was some 200 ms ahead of the others, and
+  collided with where they'd been.
+- **Others near one's own are predicted too, while they are**: a refinement of multiplayer.md's decision 11 ("only its own player is
+  predicted"). Not everybody: who's far off is smooth and right as the host has them, and a guess would only make them wrong.
+- **Not drawing one's own later instead**, which would be right as well: the player would feel the network in each key.
+- **Riders move with what they stand on in the same step**: it was the one after, which made a rider fall and land as the other jumped, alone on
+  one computer too.
+
+## 2027-01-01: Terrain's collider is the `Terrain` beside it
+
+- **Owner:** "add a collider type for terrain". `shape = "terrain"`, with nothing to set: a heightmap and size of its own could differ from
+  the ones drawn.
+- **No tree over a heightmap**: a grid's cells are found by arithmetic, so `HeightField` holds only the shared heights. As a `TriangleMesh`, a
+  1025 × 1025 heightmap would be two million triangles and their BVH.
+- **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
+  gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
+- **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
+
+## 2027-01-01: Points, edges and faces of a mesh of its own, each a mode
+
+- **Owner:** editor tools for entities with a point set, edges and faces, "very similar to the CSG tools except that they have distinct
+  modes for points, edges, and faces", none of them for what the entity hasn't got; only in brush mode, and not for what's part of a CSG.
+  Before, such a mesh had the CSG object's own face and vertex mode.
+- **The same blocks, two more `CsgMode`s** (`point`, `edge`): `paint_sets { base: "mesh", modes }` says which the mesh has. The page keeps
+  a mode for CSG objects and another for meshes, and sends the one that fits what's selected.
+- **A mesh of its own needn't be a solid** (`MeshData::moved`): a CSG primitive's edits are refused unless they leave one, which would
+  have refused every edit of points, lines and open surfaces. Only a face left without area is refused.
+- **The brush button no longer needs the game's brush types**: a CSG object or a mesh selected is enough.
+
+## 2027-01-01: Blender's keys: G, R and S, and 1, 2 and 3
+
+- **Owner:** 1/2/3 to switch between points, edges and faces, and G, R and S to move, rotate and scale, "followed by X, Y, or Z [...] and a
+  number input to specify an amount (optional)": "I want to emulate blender controls".
+- **R rotates, so the scale gizmo's key is T** (it was R). W and E still show the other two gizmos.
+- **The page keeps the keys, the helper the transform**: each key sends the whole of what's typed so far (`transform`), so the helper needs
+  no text editing, and a lost or repeated message can't leave the two apart. It's the gizmo's own drag with nothing held: the same snapping,
+  selection, undo and refusals.
+- **Digits keep their meaning where brushes have them**: painting a grid, and a CSG object's face mode, whose number keys finish a face.
+- **Losing focus cancels**: the page no longer hears Enter or Escape.
+
+## 2027-01-01: Profiles are files, for any module
+
+- **Owner:** profiles go "underneath the profiles/ folder of config/", one set for audio and one for the renderer, "a set of overrides to the
+  default configuration", listed under each module's settings in the Projects view with *Add New...*, and "this work should be general".
+- **`config/profiles/<kind>/<name>.toml`**, instead of `[profiles.<name>]` in `render.toml`, which is now an error saying where they go.
+  A folder a kind, so a render and an audio profile can share a name.
+- **okami-engine reads them, not the modules**: any kind has them by having the files. `Registry::configure` only describes them for VS Code.
+- **`[profiles]` in `engine.toml` chooses for the start**, so that a module of the game's own has a use for one without writing any code.
+  A scene's (`RenderProfile`, new: `AudioProfile`) goes over that.
+- **A profile may say anything its module's settings can** (`vsync` was refused in one before): what a scene can't change counts when the
+  project starts with it, and the log says so when a scene asks.
+- **Audio keeps its nodes** from one profile's buses to the next: made afresh, every sound would start again and echoes be cut off.
+
+## 2027-01-01: A bus can be muted
+
+- **Owner:** yes to a switch that turns a bus off, for profiles to override, rather than a profile removing one of the project's buses:
+  its sounds would go to `master`, without the filters that place them.
+- **The same volume node, at silence**: sounds aren't started again, and it fades rather than clicks. What feeds into the bus is silent with it.
+
+## 2027-01-01: FXAA, and MSAA as an option
+
+- **Owner:** "add FXAA and also please add an option for MSAA". ([antialiasing](../design/antialiasing.md).)
+- **One setting, `[antialiasing] mode`**, not a switch each: the two don't add up, and TAA would be another mode. In `RenderOptions`, so
+  profiles set it. `none` unless asked for: no project's picture changes.
+- **FXAA is the engine's, not a `post` material** each project copies: it must come before the effects over the screen's colours and after
+  tone mapping, and it's a question of detail (a profile's), not of a scene's look (`PostProcess`).
+- **MSAA is always 4 samples**, WebGPU's one promise, resolved by the GPU before effects, so they and everything later are as they were.
+- **Depth for effects is one sample's**, not an average: an average is a distance at which there's nothing.
+
+## 2027-01-01: MSAA with 2, 4 or 8 samples
+
+- **Owner:** "add MSAA 2 and 8 with the fallback". Replaces "always 4" above. ([antialiasing](../design/antialiasing.md) §3.)
+- **A number beside the mode** (`samples`, 4 as left out), not modes `msaa2`, `msaa8`: a profile can change just one of them.
+- **A GPU without it draws with the next lower it has, and 4 in place of 2**: never with none, and it's said once in the log.
+- **No golden images of 2 and 8**: many GPUs (the browser, CI's software one) haven't got them. Their test compares them with 4.
+
+## 2027-01-01: Sounds in an animation
+
+- **Owner:** "the ability to put sounds in timelines ... basically submit the sound as a one-off to the sound engine ... support
+  scrubbing ... specify the bus ... volume, pan, etc." ([timeline.md](../design/timeline.md) §9).
+- **`[[sound]]`s of their own, not tracks with sound keys**: a track animates a field of an entity; a sound has a length, a waveform and
+  settings, and no entity.
+- **One-offs go with the step's changes, not by a mailbox of their own**: what a step starts is heard with it, and steps stepped again in
+  multiplayer, whose changes are held back, can't start it twice.
+- **Seeking starts nothing**, not even what's under the new place: a game that seeks would hear sounds begin halfway.
+- **The editor hears through a message of its own (`PREVIEW`), all of it each time**, as `SoundFrame`: a dropped or late one leaves nothing
+  playing. Each says how far to play, so a Timeline that closes goes quiet in half a second.
+- **Scrubbing plays 80 ms from the playhead**, no pitch following the speed of the drag: simpler, and one hears which syllable it is.
+- **Waveforms come from the helper**, which has the clips decoded: the webview would need a decoder per format.
+
+## 2027-01-01: A sound's volume and pan are lanes with keys
+
+- **Owner:** "editing pan and volume ... I would like them as dropdown tracks from the sound" ([timeline.md](../design/timeline.md) §9).
+- **Keys inside the `[[sound]]`, timed from its start**, not `[[track]]`s naming a sound: a sound has no name to be found by, and its
+  fades must move, and go, with it.
+- **Keys count instead of `volume_db` and `pan`, not on top of them**: what a lane shows is what's heard.
+- **A lane of volume and one of pan for each lane of sounds**, not two for each sound: a lane's sounds follow each other, so their curves do.
+- **Sampled on the audio thread** (sampling never allocates; the `SoundKeeper` holds the curves as it does samples): the sim steps 60 times
+  a second and a preview is mailed when the playhead moves, both too seldom for a fade to be smooth.
+
+## 2027-01-01: Cameras flown from the Timeline, triggers, a cutscene
+
+- **Owner:** switch the editor's camera to one animated by a timeline, by "a camera icon next to such an entity", moving it then making or
+  changing a keyframe; the presented camera set in behaviour graphs; `OnCollision`; a trigger box that's "just an entity with a
+  BoxCollider and an editor icon"; a scene where walking into one starts a cutscene. ([timeline](../design/timeline.md) §5,
+  [behaviours](../design/behaviours.md) §8, [collision](../design/collision.md) §13.)
+- **The icon is on the Timeline's rows**, for any entity with a `Camera`, a track or not: the first move makes the track.
+- **A key as the drag ends**, not at each move: a scene's file isn't rewritten sixty times a second, and a drag is one undo.
+- **`Presented`, a marker, rather than moving `View`s**: the first person character puts its `View` back on its player's eyes every
+  step; a cutscene shouldn't fight it, and taking the marker away is all that ending one takes.
+- **`trigger` is a field of `Collider`**, not a component of its own: a box is then made, drawn and edited as any. Without it a
+  collider is solid, and the player would stop at the box.
+- **`on_collision` is heard once, as they meet**, by both. Every step they touch would run a cutscene's start again and again.
+- **Hits on meshes named the wrong entity**: a triangle's index was read as one, so the example's floor "was" the player. Fixed for rays and contacts too.
+- **`FirstPerson.frozen`** rather than speed 0: a scene would have to know the speed to give back.
+
+## 2027-01-01: No first person character in Add Entity
+
+- **Owner:** "I don't think it should be" an option there. The menu has what any scene may need, and the project's own prefabs; the
+  character is one kind of game's. It's placed by its prefab, as in the examples.
+
+## 2027-01-01: A fly camera in the scene editor
+
+- **Owner** asked for an FPS camera beside the orbit one, and a way to switch. Agreed: the right button held flies (W, E, T, S, G and B
+  stay shortcuts otherwise), a button and C switch, a new tab starts with the last used.
+- **One camera, two controllers** (`CameraController`, an enum: two, known here): both move the `OrbitCamera`, so nothing is converted
+  and the picture never jumps.
+- **`fly` says a direction, not steps**: the helper moves by elapsed time, so the speed isn't the key repeat's or the frame rate's.
+- The perspective view sees at least 1000 units (it was 100 close up), orbiting too: else switching back would cut the view off.
+- **The pivot and the speed come from what's nearest** (owner: "we should set the pivot based on the nearest object to the camera",
+  "when entering we should set speed accordingly"). What's in the middle of the picture wins over what's only nearer: over a floor or
+  terrain the nearest thing is always the ground, and the pivot has to be straight ahead or the picture would jump.
+- **Depth queries** (owner: "a useful feature", for later work too; "we may want to render a depth buffer for a subset of objects"):
+  requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
+  is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
+  only where nothing is drawn.

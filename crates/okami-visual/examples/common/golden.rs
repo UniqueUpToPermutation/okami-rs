@@ -8,7 +8,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use okami_block::{Delivery, MailReceiver, MailSender};
-use okami_visual::{Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible};
+use okami_visual::{DEPTH, DEPTH_READ, DepthRead, DepthRequest, Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible};
 use image::{Rgba, RgbaImage};
 
 use super::{Example, GOLDEN_FPS, Simulation};
@@ -56,6 +56,8 @@ pub struct Headless<E: Example> {
     sim: Simulation<E>,
     pick: MailSender<PickRequest>,
     picked: MailReceiver<Picked>,
+    depth: MailSender<DepthRequest>,
+    depth_read: MailReceiver<DepthRead>,
 }
 
 impl<E: Example> Headless<E> {
@@ -81,6 +83,8 @@ impl<E: Example> Headless<E> {
         let mut sim = Simulation::<E>::new(target);
         let pick = sim.engine.sender_tag(PICK).expect("the render workstream has an id pass");
         let picked = sim.engine.listen_tag(PICKED, Delivery::Queue(16)).expect("the id pass answers");
+        let depth = sim.engine.sender_tag(DEPTH).expect("it's asked for depths too");
+        let depth_read = sim.engine.listen_tag(DEPTH_READ, Delivery::Queue(16)).expect("and answers");
 
         // Frames at a steady rate, as a window would see them, up to
         // GOLDEN_TIME, each frame's delta mailed in turn; then one frame
@@ -94,7 +98,7 @@ impl<E: Example> Headless<E> {
             }
         }
         sim.draw();
-        Self { gpu, offscreen, named, sim, pick, picked }
+        Self { gpu, offscreen, named, sim, pick, picked, depth, depth_read }
     }
 
     /// The example, to know its entities.
@@ -179,6 +183,14 @@ impl<E: Example> Headless<E> {
         self.sim.frames.send(okami_visual::RenderDelta::default());
         self.sim.draw();
         self.picked.try_recv().expect("the id pass answers in the step that drew it")
+    }
+
+    /// Ask where the surface at a pixel is, as [`pick`](Self::pick) asks what it is.
+    pub fn depth(&mut self, x: u32, y: u32, radius: u32) -> DepthRead {
+        self.depth.send(DepthRequest::at(x, y, radius));
+        self.sim.frames.send(okami_visual::RenderDelta::default());
+        self.sim.draw();
+        self.depth_read.try_recv().expect("the id pass answers in the step that drew it")
     }
 
     /// The whole ID image, each entity in a colour of its own (black:

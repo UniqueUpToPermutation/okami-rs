@@ -20,6 +20,7 @@ use okami_ecs::Entity;
 
 use wgpu::util::RenderEncoder;
 
+use crate::antialiasing::BySamples;
 use crate::{RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
@@ -57,10 +58,11 @@ impl Bound {
         self.pipelines.as_ref().is_some_and(|p| p.wired())
     }
 
-    /// Bind this in `pass`, all but what `last` has bound already.
-    pub(crate) fn bind<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, last: Option<&Bound>) {
+    /// Bind this in `pass` (into an image with `samples` samples a pixel),
+    /// all but what `last` has bound already.
+    pub(crate) fn bind<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, last: Option<&Bound>, samples: u32) {
         let same = last.and_then(|l| l.pipelines.as_ref()).zip(self.pipelines.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-        if !same && let Some(pipeline) = self.pipelines.as_ref().and_then(|p| p.get(Variant::Main)) {
+        if !same && let Some(pipeline) = self.pipelines.as_ref().and_then(|p| p.get(Variant::Main, samples)) {
             pass.set_pipeline(pipeline);
         }
         for (i, group) in self.groups.iter().enumerate() {
@@ -121,6 +123,10 @@ pub struct DrawList {
     runs: Vec<BlendedRun>,
 }
 
+/// A pipeline of the renderer's own, by how many samples a pixel the image
+/// drawn into has (MSAA): missing where no view has such a one.
+pub(crate) type FixedPipeline = BySamples<Option<wgpu::RenderPipeline>>;
+
 /// What a pass does, in order. Group 0 is never set: it's the pass's.
 #[derive(Clone, Debug)]
 enum Command {
@@ -128,7 +134,7 @@ enum Command {
     Pipeline(Arc<Pipelines>),
     /// A pipeline of the renderer's own (debug drawing): only the main
     /// pass draws with it.
-    Fixed(wgpu::RenderPipeline),
+    Fixed(FixedPipeline),
     BindGroup { index: u32, group: wgpu::BindGroup },
     VertexBuffer { slot: u32, buffer: wgpu::Buffer },
     /// 32-bit indices.
@@ -171,7 +177,7 @@ impl DrawList {
 
     /// Draw with `pipeline` from here on, in the colour pass only (other
     /// passes skip what follows, until the next pipeline).
-    pub(crate) fn fixed_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
+    pub(crate) fn fixed_pipeline(&mut self, pipeline: &FixedPipeline) {
         self.bound.pipelines = None;
         self.commands.push(Command::Fixed(pipeline.clone()));
     }
@@ -219,6 +225,12 @@ impl DrawList {
         self.runs.push(BlendedRun { frustum, depth, batch, instances });
     }
 
+    /// It's the background: a sky, drawn with the picture's first pass
+    /// whatever its layer.
+    fn is_background(&self) -> bool {
+        self.commands.iter().any(|command| matches!(command, Command::Pipeline(pipelines) if pipelines.fullscreen()))
+    }
+
     /// Its blended draws: [`blended_run`](Self::blended_run)'s indices.
     pub(crate) fn blended(&self) -> &[BlendedBatch] {
         &self.blended
@@ -234,8 +246,16 @@ impl DrawList {
     /// `frustum` sees; `only` what's opaque, or what's blended. A material
     /// without the variant (the sky's, for any but the main one) draws
     /// nothing. As [`Variant::Wire`], blended meshes are drawn with the opaque
-    /// ones: their edges aren't blended. Whether it drew anything.
-    pub(crate) fn replay<'a>(&'a self, pass: &mut impl RenderEncoder<'a>, variant: Variant, only: Option<Draws>, frustum: usize) -> bool {
+    /// ones: their edges aren't blended. `samples`: how many a pixel the
+    /// image drawn into has. Whether it drew anything.
+    pub(crate) fn replay<'a>(
+        &'a self,
+        pass: &mut impl RenderEncoder<'a>,
+        variant: Variant,
+        only: Option<Draws>,
+        frustum: usize,
+        samples: u32,
+    ) -> bool {
         let mut drawing = false;
         let mut drew = false;
         for command in &self.commands {
@@ -243,15 +263,16 @@ impl DrawList {
                 Command::Pipeline(pipelines) => {
                     let wired = variant == Variant::Wire && pipelines.wired();
                     let elsewhere = !wired && only.is_some_and(|only| (only == Draws::Blended) != pipelines.blended());
-                    let pipeline = pipelines.get(variant).filter(|_| !elsewhere);
+                    let pipeline = pipelines.get(variant, samples).filter(|_| !elsewhere);
                     drawing = pipeline.is_some();
                     if let Some(pipeline) = pipeline {
                         pass.set_pipeline(pipeline);
                     }
                 }
                 Command::Fixed(pipeline) => {
-                    drawing = matches!(variant, Variant::Main | Variant::Wire);
-                    if drawing {
+                    let pipeline = pipeline.get(samples).as_ref().filter(|_| matches!(variant, Variant::Main | Variant::Wire));
+                    drawing = pipeline.is_some();
+                    if let Some(pipeline) = pipeline {
                         pass.set_pipeline(pipeline);
                     }
                 }
@@ -301,10 +322,11 @@ impl PassBundle {
 }
 
 /// Begins a bundle for a pass drawing into a `color_format` image with the
-/// context's depth buffer.
+/// context's depth buffer, both with `samples` samples a pixel.
 pub(crate) fn bundle_encoder<'a>(
     context: &'a RenderContext,
     color_format: wgpu::TextureFormat,
+    samples: u32,
     label: &str,
 ) -> wgpu::RenderBundleEncoder<'a> {
     context.gpu().device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
@@ -315,9 +337,20 @@ pub(crate) fn bundle_encoder<'a>(
             depth_read_only: false,
             stencil_read_only: true,
         }),
-        sample_count: 1,
+        sample_count: samples,
         multiview: None,
     })
+}
+
+/// What recorded draws are played into: how many samples a pixel it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DrawnInto {
+    /// The picture, in the layer's pass of the stack.
+    Picture,
+    /// The picture, as debug drawing: with its layer, or over everything.
+    Debug { on_top: bool },
+    /// The ID image.
+    Ids,
 }
 
 /// What of a list is recorded ([`record`]).
@@ -326,6 +359,7 @@ pub(crate) struct Recorded {
     /// What's opaque, or what's blended.
     pub draws: Draws,
     pub color_format: wgpu::TextureFormat,
+    pub into: DrawnInto,
     /// Just this view's cameras (the ID pass's).
     pub view: Option<usize>,
 }
@@ -343,6 +377,7 @@ pub(crate) fn record(
     if list.is_empty() {
         return PassBundle::default();
     }
+    let background = list.is_background();
     let frustums = frame
         .frustums
         .iter()
@@ -351,11 +386,17 @@ pub(crate) fn record(
             if frustum.cascade.is_some() || what.view.is_some_and(|only| only != frustum.view) {
                 return None;
             }
+            let samples = match what.into {
+                DrawnInto::Picture if background => frame.views[frustum.view].samples,
+                DrawnInto::Picture => frame.samples(f, what.draws),
+                DrawnInto::Debug { on_top } => frame.debug_samples(f, on_top),
+                DrawnInto::Ids => 1,
+            };
             let wire = what.variant == Variant::Main && frame.views[frustum.view].wireframe;
             let variant = if wire { Variant::Wire } else { what.variant };
-            let mut encoder = bundle_encoder(&frame.context, what.color_format, label);
+            let mut encoder = bundle_encoder(&frame.context, what.color_format, samples, label);
             encoder.set_bind_group(0, Some(&frustum.globals), &[]);
-            let drew = list.replay(&mut encoder, variant, Some(what.draws), f);
+            let drew = list.replay(&mut encoder, variant, Some(what.draws), f, samples);
             drew.then(|| encoder.finish(&wgpu::RenderBundleDescriptor { label: Some(label) }))
         })
         .collect();

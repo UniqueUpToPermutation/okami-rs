@@ -9,15 +9,20 @@
 // document (its undo, its save). (A particle effect's tracks are in its
 // inspector: materialPanel.js.)
 //
-//   Timeline ──time { seconds, animation }──▶ the editor's playhead (its helper draws that animation there)
+//   Timeline ──time { seconds, animation, playing }──▶ the editor's playhead (its helper draws that animation there, and lets its sounds be heard)
 //            ──track_edits { edits }─────────▶ the helper's `track` changes, one step to undo
+//            ──sound_edits { edits }─────────▶ `sound` changes, likewise
 //            ──key { edit }──────────────────▶ `key`
 //            ──animation_edit { edit }───────▶ `animation`
 //            ──fps { fps }───────────────────▶ `fps`
+//            ──look_through { entity, on }───▶ the editor's view through that camera (its helper: `through`), or back
 //            ──undo · redo───────────────────▶ the scene editor's undo
-//            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons } · clear── whenever the editor or its scene changes
-//                (`text`: its tracks and animations; `marks`: which fields are colours or have a range, from the helper;
-//                the icons: Codicons, the entities' as in the scene tree)
+//            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons, cameras, looking } · clear── whenever the editor or its scene changes
+//            ◀─waveforms { clips } · audio { config, listing }── when those change: how its sounds look (the helper's);
+//                the project's buses (config/audio.toml) and sound files
+//                (`text`: its tracks, sounds and animations; `marks`: which fields are colours or have a range, from the helper;
+//                the icons: Codicons, the entities' as in the scene tree;
+//                `cameras`: the entities with a `Camera`; `looking`: the one the view is through)
 "use strict";
 
 const vscode = require("vscode");
@@ -28,7 +33,7 @@ const sceneModel = require("./sceneModel");
 const sceneParts = require("./sceneParts");
 
 /** The scene's own tables it shows. */
-const PARTS = ["timeline", "animation", "track"];
+const PARTS = ["timeline", "animation", "track", "sound"];
 
 /**
  * Register the Timeline view (at activation).
@@ -59,10 +64,14 @@ function attach(view, log) {
   const post = (message) => {
     if (ready) view.webview.postMessage(message);
   };
+  /** What it was last told of sounds: these only when they change (waveforms are big). */
+  /** @type {{ editor?: any, waveforms?: any, sounds?: any }} */
+  let told = {};
   /** The scene the view shows, or `clear`. */
   const send = () => {
     const editor = sceneEditor.currentEditor();
     if (!editor) {
+      told = {};
       post({ type: "clear" });
       return;
     }
@@ -77,7 +86,15 @@ function attach(view, log) {
       marks: editor.fieldMarks,
       entity_icons: copy ? sceneModel.entityIcons(copy) : {},
       component_icons: editor.componentIcons,
+      cameras: copy ? sceneModel.cameraNames(copy) : [],
+      looking: (copy && editor.looking !== null && copy.nameOf(editor.looking)) || null,
     });
+    if (ready) {
+      const { waveforms, sounds } = editor;
+      if (told.editor !== editor || told.waveforms !== waveforms) post({ type: "waveforms", clips: waveforms });
+      if (told.editor !== editor || told.sounds !== sounds) post({ type: "audio", ...sounds });
+      told = { editor, waveforms, sounds };
+    }
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("animation", editor.document.uri.fsPath) : null;
     if (asked !== null) post({ type: "show", name: asked });
@@ -91,6 +108,7 @@ function attach(view, log) {
     if (!message || typeof message.type !== "string") return;
     if (message.type === "ready") {
       ready = true;
+      told = {};
       send();
       return;
     }
@@ -107,10 +125,13 @@ function attach(view, log) {
     };
     switch (message.type) {
       case "time":
-        editor.setTime(Number(message.seconds), typeof message.animation === "string" ? message.animation : undefined);
+        editor.setTime(Number(message.seconds), typeof message.animation === "string" ? message.animation : undefined, message.playing === true);
         return;
       case "track_edits":
         if (Array.isArray(message.edits)) await ask(...message.edits.map((/** @type {any} */ edit) => ({ change: "track", edit })));
+        return;
+      case "sound_edits":
+        if (Array.isArray(message.edits)) await ask(...message.edits.map((/** @type {any} */ edit) => ({ change: "sound", edit })));
         return;
       case "key":
         await ask({ change: "key", edit: message.edit });
@@ -120,6 +141,9 @@ function attach(view, log) {
         return;
       case "fps":
         await ask({ change: "fps", fps: Number(message.fps) });
+        return;
+      case "look_through":
+        if (!editor.lookThrough(String(message.entity), !!message.on)) send();
         return;
       case "undo":
       case "redo":

@@ -15,7 +15,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use okami_block::{Mark, Marked, Merge, MergeMode, PortType};
 
 use crate::{
-    Children, Component, Entity, Parent, SparseSet, Tags, Term, World, WorldTransform,
+    Children, Component, Easing, Entity, Parent, SparseSet, Tags, Term, World, WorldTransform,
     delta::{DeltaInfo, DeltaKind},
     storage::AnyStorage,
 };
@@ -258,6 +258,8 @@ impl World {
     /// blended from the previous frame's to the newest's, if it was written on
     /// the newest. As it is: without a history, if it's new, and if the
     /// entity (or one above it) [`Jump`]ed there.
+    ///
+    /// A `WorldTransform` the host put right lately is still on its way there ([`ease`](Self::ease)).
     pub fn shown<T: Component + Blend>(&self, entity: Entity) -> Option<Cow<'_, T>> {
         let newest = self.get::<T>(entity)?;
         let blended = || {
@@ -267,11 +269,25 @@ impl World {
             }
             Some(T::blend(self.get_at::<T>(entity, frame.checked_sub(1)?)?, newest, by))
         };
-        Some(blended().map_or(Cow::Borrowed(newest), Cow::Owned))
+        let shown = blended().map_or(Cow::Borrowed(newest), Cow::Owned);
+        let eased = self.eased.get(&entity).and_then(|correction| shown.corrected(correction));
+        Some(eased.map_or(shown, Cow::Owned))
+    }
+
+    /// What `entity`'s `WorldTransform` was before `frame`, the newest, turned out to be otherwise by
+    /// `correction`. `false`: it isn't drawn on its way from there.
+    pub(crate) fn corrected_past(&mut self, entity: Entity, frame: u64, correction: crate::Correction) -> bool {
+        let Some(history) = self.history_mut::<WorldTransform>() else { return false };
+        if history.written.get(entity) != Some(&frame) {
+            return false;
+        }
+        let Some((_, Some(was))) = history.past.get_mut(&entity).and_then(|past| past.last_mut()) else { return false };
+        *was = correction.undone(was);
+        true
     }
 
     /// Whether `entity` or one above it [`Jump`]ed on `frame`, the newest.
-    fn jumped(&self, entity: Entity, frame: u64) -> bool {
+    pub(crate) fn jumped(&self, entity: Entity, frame: u64) -> bool {
         let Some(jumps) = self.history::<Jump>().filter(|h| !h.now.is_empty()) else { return false };
         let mut at = Some(entity);
         while let Some(e) = at {
@@ -297,6 +313,11 @@ impl Component for Jump {}
 pub trait Blend: Clone {
     /// `by` of the way (0 to 1) from `from` to `to`.
     fn blend(from: &Self, to: &Self, by: f32) -> Self;
+
+    /// It, drawn `correction` from where it is. `None`: as it is (all but a place).
+    fn corrected(&self, _correction: &crate::Correction) -> Option<Self> {
+        None
+    }
 }
 
 impl Blend for WorldTransform {
@@ -311,6 +332,10 @@ impl Blend for WorldTransform {
         let mut world = Mat4::from_mat3(turned);
         world.w_axis = position.extend(1.0);
         Self(world)
+    }
+
+    fn corrected(&self, correction: &crate::Correction) -> Option<Self> {
+        Some(correction.drawn(self))
     }
 }
 
@@ -375,6 +400,8 @@ pub struct WorldTime {
     pub between: Option<f32>,
     /// The frames aren't numbered (any more): [`World::stop_frames`].
     pub unnumbered: bool,
+    /// What the host put right is eased, this many seconds after the last time ([`World::ease`]).
+    pub eased: Option<(Easing, f32)>,
 }
 
 impl WorldTime {
@@ -387,6 +414,9 @@ impl WorldTime {
         }
         if let Some(by) = self.between {
             world.show_between(by);
+        }
+        if let Some((easing, passed)) = self.eased {
+            world.ease(easing, passed);
         }
     }
 }
@@ -402,6 +432,7 @@ impl Merge for WorldTime {
         self.frame = other.frame.or(self.frame);
         self.between = other.between.or(self.between);
         self.unnumbered |= other.unnumbered;
+        self.eased = other.eased.or(self.eased);
     }
     fn drain(&mut self, other: &mut Self) {
         self.merge(&std::mem::take(other), MergeMode::Drain);

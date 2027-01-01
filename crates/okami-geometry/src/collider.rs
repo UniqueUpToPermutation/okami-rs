@@ -112,17 +112,19 @@ pub enum Flow {
     Stop,
 }
 
-/// How deep [`Part`]s go: instances in instances in instances, then a
-/// triangle.
+/// How deep [`Part`]s go: instances in instances in instances.
 pub const MAX_PART_DEPTH: usize = 8;
 
 /// What was hit, as the path of ids down to it: a TLAS adds its instance's
-/// id (in the sim, an entity), a mesh its triangle's index. A primitive adds
-/// nothing. Fixed size: nothing on a query's path allocates.
+/// id (in the sim, an entity). A mesh says which of its triangles, apart from
+/// the ids, so [`last`](Self::last) is always what was hit, whatever its
+/// shape. A primitive adds nothing. Fixed size: nothing on a query's path
+/// allocates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Part {
     ids: [u64; MAX_PART_DEPTH],
     len: u8,
+    triangle: Option<u64>,
 }
 
 impl Part {
@@ -131,9 +133,22 @@ impl Part {
         &self.ids[..self.len as usize]
     }
 
-    /// The innermost id, if any.
+    /// The innermost id, if any: whose collider it is (in the sim, the
+    /// entity), whichever [triangle](Self::triangle) of it was hit.
     pub fn last(&self) -> Option<u64> {
         self.ids().last().copied()
+    }
+
+    /// Which triangle of it, if it's made of them ([`crate::TriangleMesh`],
+    /// [`crate::HeightField`]).
+    pub fn triangle(&self) -> Option<u64> {
+        self.triangle
+    }
+
+    /// This path, at triangle `i` of what it leads to.
+    pub fn on_triangle(mut self, i: u64) -> Self {
+        self.triangle = Some(i);
+        self
     }
 
     /// This path with `id` added at the bottom. Past [`MAX_PART_DEPTH`] the
@@ -355,6 +370,9 @@ mod tests {
 
         let mut cx = QueryContext::default();
         let part = cx.within(7, |cx| cx.within(9, |cx| cx.part()));
+        let triangle = part.on_triangle(3);
+        assert_eq!((triangle.last(), triangle.triangle()), (Some(9), Some(3)), "a mesh's triangle isn't whose it is");
+        assert_eq!((part.triangle(), Part::default().on_triangle(3).last()), (None, None));
         assert_eq!(part.ids(), &[7, 9]);
         assert_eq!(cx.part().ids(), &[] as &[u64], "left as it was");
         let deep = (0..20).fold(Part::default(), |p, i| p.with(i));

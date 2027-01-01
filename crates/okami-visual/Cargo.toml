@@ -131,6 +131,11 @@ test = true
 name = "terrain"
 test = true
 
+# Smooth edges: none, FXAA and MSAA (antialiasing.md).
+[[example]]
+name = "antialiasing"
+test = true
+
 # Post-processing: fog and a vignette from a `PostProcess` under the camera.
 [[example]]
 name = "post"

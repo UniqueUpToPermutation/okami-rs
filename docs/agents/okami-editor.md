@@ -96,17 +96,17 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   then are held until it runs again.
 - `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
-  first step (`settings`: the project's **live settings**,
-  `okami_editor::live_settings`: sections of `PropertySchema`s, each at
+  first step (`configs`, `settings`: the modules' settings files with a page,
+  and what's in them, `EditorConfigs`, from `Registry::configure`: sections of `PropertySchema`s, each at
   `[<path>]` in its `file`, `config/render.toml`'s `shadows` and `terrain` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
-  (`describe`: one line `{"type":"settings","settings":[...]}`, checked
+  (`describe`: one line `{"type":"settings","settings":[...],"configs":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
   fields take, `okami_ecs::field_choices`, and the project's render layers and profiles (said again, `choices`, when a `config` text adds or removes a profile); `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
   file, text }` command says a settings file as edited: `config/engine.toml`'s
-  collision layers are declared, `config/render.toml` is read by
-  `render_settings` and mailed to the renderer's `Frame` on
+  collision layers are declared, `config/render.toml` and its profiles are read
+  together (`EditorConfigs::render`; no `text`: the file is gone) and mailed to the renderer's `Frame` on
   `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
   are mailed to the renderer and the play, and are `visualize`'s
   (`SHOWN_VISUALIZERS`). Both act during Play too.
@@ -201,6 +201,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   click or a box selects just that, a Ctrl/Cmd click adds or takes away,
   a Ctrl/Cmd box adds, with Alt takes away; another kind selected keeps
   only its elements; any other pick or `select` sets them anew; said in `picked { elements }`, the entities unchanged).
+  On a mesh of its own (`BrushBase::Mesh`, `edited_mesh`) the modes are
+  `point`, `edge` and `face` (`mesh_modes`: those it has, said in
+  `paint_sets { modes }` by `paint`); `elements` picks and boxes the mode's alone
+  (`CsgMode::selects`, `boxes`), draws points and lines that have no faces
+  itself, and it and `gizmo` move points by `MeshData::moved`, which needs
+  no solid. Written (`mesh_said`): only the components it has.
   `selection` follows `brush` and `csg_edit` too: in geometry edit a
   selected primitive becomes its object (`csg_holding`), out of it the
   elements go; in brush mode no face is selected (object mode: the
@@ -282,6 +288,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   override (the file's, `BrushMade` too): its components as the world has
   them (the brush's and the file's), `made_components { entity,
   components }`, said when it's selected and whenever they change.
+- `hear timeline` (`HearTimeline`, timeline.md §9; only with the project's `audio` module, whose `PREVIEW` it mails):
+  the scene's sounds at the playhead. `time { playing: true }`: each voice is said to play half a second
+  on from the last `time` (a Timeline closed goes quiet by itself), started again only if it's 0.1 s from where the
+  playhead has it, or the audio would click at every late frame. `playing` false and the playhead moved: 80 ms from there. No `time`
+  at all, or the same again: quiet.
+- `waveforms` (`Waveforms`): every clip the scene's sounds name, once loaded, said to the Timeline as
+  `waveforms { clips }`: its length and up to 200 peaks a second (lowest and highest, a byte each, base64).
 - `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
@@ -351,8 +364,34 @@ entity in view. **Looking through** (`through { on }`): the tab's camera
 follows the scene's (the first in the file, else one in a scene nested in
 it), at the playhead; turning, panning or zooming leaves it for the orbit
 camera from there. The orbit camera takes the scene camera's `exposure`,
-`tonemap` and `gamma`. Says `camera { through, available }` when either
-changes. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
+`tonemap` and `gamma`. Says `camera { through, available, entity }` when any
+changes. **Flying a camera** (`through { on, entity }`, timeline.md §5;
+`ViewState::piloted`): seen through that camera of the file's (`entity`, its
+index), and the pointer's turns, pans and wheel move it (`camera::move_camera`,
+as the orbit camera would go, keeping its roll) instead of leaving it. The
+pose is written as the gizmo's is (`moved { look }`, `tools.rs` keys it in the
+animation shown, even with no track yet) when the drag ends, or 0.6 s after
+the wheel's last turn; `look` numbers the gesture, so one is one step to undo.
+Play, and a view from a side, stop it. **Controllers** (`controller { orbit | fly }`, `CameraController`;
+owner, 2027-01-01): what moving the free view does. Both move the one
+`OrbitCamera`, so switching never moves the picture: `fly` turns about the eye
+(`look`; the target goes) and the wheel goes on past the target
+(`OrbitCamera::apply`, `move_camera`); back to `orbit`, the target is put as
+far ahead as what the view looks at: the surface drawn in the middle of the
+picture (`Measure`: a `DepthRequest` with the next frame due, its answer a step
+later, icons left out), and until then, or with nothing there, by boxes (`blocks/focus.rs`: the nearest thing in the
+middle of the picture, a box's middle, a CSG face or the ground; else the nearest
+object in the picture; else the ground below; what the camera is inside the
+box of doesn't count). To `fly`, `fly_speed` says how fast by the same distance (a
+second away, 1 to 200 units/s), once the scene's meshes are loaded; the page takes
+it as it's switched to and in a new tab, until the wheel sets another. `fly { on, right, up, forward, speed }`
+(`Flight`) says which way until the next one: `view` goes on by the
+time since its last step (`ViewState::flown`, at most 0.1 s), `motion` looks
+around, and `await editor` keeps the tab at full rate (`TabPace::flying`: a key held
+says nothing more). Stopped by `fly { on: false }`, `home`, `through`,
+another controller, a hidden tab, a side, a 2D scene, Play. Through a camera of the
+file's, a flight moves it and is one gesture (one key, one step to undo).
+Flat views and Play's own view orbit, whichever it is. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
 `Edited::is_2d`): the orbit camera is flat (`OrbitCamera::flat`: its eye
 500 in front of the target along +Z, orthographic, as tall as a
 perspective view `distance` away would be (`half_height`), so panning and
@@ -405,10 +444,24 @@ camera of its own it's seen, hit and drawn through that one
 CSG picking go through the scene's camera whatever the layer. A `LayerCamera`'s
 camera is never the scene's (`View::find_camera`).
 
+**By keys** (`transform`: `KeyTransform`; G/R/S, as in Blender): the same
+`Drag`, with `keys` set and no handle: `GizmoState::hold_keys` begins it on
+what the gizmo is on (selected elements, or the active entity and the rest),
+from where the pointer was last seen, and changes its gizmo's mode and axes
+(the world's, or the entity's own) and handle (`Axis`; `Plane`; `Centre`:
+free) at each key. `Drag::keyed` works out the change from where it all was:
+the amount typed, or the pointer, snapped as a handle's. Free, a turn is
+around the way the view looks, a scale is how much further the pointer is
+from the middle. The pointer's other events are swallowed until `done`
+(`said`, as a drag let go) or `cancel` (the held transforms or meshes
+written back). In four panes it stays in the pane it began in
+(`PaneRouter::keys`). The axes it keeps to are drawn across the view
+(`Gizmo::guides`). `transforming { on: false }` only when it ends unasked.
+
 **Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
 selected (`SelectionState::elements`; an edge its two ends; faces are
 dragged by `elements`, above), `GizmoState::points` puts the gizmo of
-the mode (W/E/R) on their centre in the world, along the world's axes,
+the mode (W/E/T) on their centre in the world, along the world's axes,
 and holds each primitive they're of (`HeldPoints`: its mesh data then;
 its own space to the world and back). A
 drag is the same `Drag` (`points` set, `held` empty, `start` the
@@ -602,6 +655,8 @@ nearest, so the entity stays under the pointer at any angle.
   with 2 entities, a frame the size asked for, no errors; Play: the game
   hears the size, a press, a key, a resize, loses the mouse when the view
   leaves its camera and gets it back; `quit` → success.
+  `the_timelines_sounds_are_heard`: the `sounds` project with a stand-in for its `audio` module that keeps each
+  `Preview`: a sound played over, stopped, dragged over. (`Session` has no audio module, so no `hear timeline`.)
 - By hand: `OKAMI_EDITOR=scenes/main.scene.toml
   target/debug/okami-examples static_mesh`, JSON lines on stdin
   (`{"type":"request_snapshot"}` for its engine, as VS Code asks).

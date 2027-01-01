@@ -23,9 +23,18 @@
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
 //!
-//! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
-//! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
+//! [antialiasing]               # docs/design/antialiasing.md
+//! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (several samples a pixel)
+//! samples = 4                  # how many: 2, 4 or 8 (the next lower there is, where the GPU lacks it)
+//!
+//! [corrections]                # playing together: what the host puts right is drawn there bit by bit
+//! half_life = 0.1              # seconds until half of it is made up for; 0: at once
+//! furthest = 4.0               # further off than this, it's there at once
 //! ```
+//!
+//! A profile (docs/design/profiles.md) is a file of its own,
+//! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
+//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain` and `antialiasing`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -50,6 +59,7 @@
 //!                                                       ─▶ HdrPasses: their bundles, one render pass (HDR)
 //!                                                       ─▶ PostEffects: the camera's effects over light
 //!                                                       ─▶ TonemapPass: to the target
+//!                                                       ─▶ Fxaa: its edges smoothed, if asked for
 //!                                                       ─▶ PostEffects: its effects over the screen's colours
 //!                                                       ─▶ DisplayPasses: the stack's passes after `post`
 //!                                                       ─▶ Present
@@ -103,20 +113,20 @@
 //!   the last frame until the next delta comes.
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
-use std::{collections::{BTreeMap, VecDeque}, time::Duration};
+use std::{collections::VecDeque, time::Duration};
 
 use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
 use okami_core::Instant;
-use okami_ecs::{Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
+use okami_ecs::{Easing, Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
 use okami_engine::{
-    Configure, Module, ModuleError, Registry, Schedule, Stage,
+    ConfigInfo, Configure, Module, ModuleError, PropertiesExt, PropertyEditor, PropertyValue, RENDER_CONFIG, Registry, Schedule, Settings, Stage, infer_properties,
     window::{WINDOW, WindowPort},
 };
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -152,7 +162,40 @@ const SHORTEST_FRAME: Duration = Duration::from_millis(2);
 
 /// Make the `render` module available to `config/engine.toml`.
 pub fn register(registry: &mut Registry) {
-    registry.add("render", |settings| Ok(Box::new(RenderModule::new(settings.parse()?))));
+    registry.add("render", |settings| Ok(Box::new(RenderModule::new(RenderSettings::read(settings)?))));
+    registry.configure("render", config_info());
+}
+
+/// The **Renderer Settings** in VS Code: what can change while it runs
+/// ([`RenderOptions`]' tables), and how corrections are eased, which a scene's profile can't change. Its layers the page reads from the file.
+fn config_info() -> ConfigInfo {
+    let shadows = infer_properties(&ShadowSettings::default())
+        .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
+        .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
+        .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
+        .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
+        .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(crate::MAX_CASCADES as i64) })
+        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
+    let terrain = infer_properties(&TerrainSettings::default())
+        .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
+        .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let antialiasing = infer_properties(&AntialiasingSettings::default())
+        .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: several samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
+        .editor("mode", PropertyEditor::Choice { options: crate::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
+        .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
+        .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
+    let corrections = infer_properties(&Easing::default())
+        .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
+        .doc("furthest", "Further off than this, in world units, it's there at once.")
+        .editor("half_life", PropertyEditor::Float { min: Some(0.0), max: Some(1.0) })
+        .editor("furthest", PropertyEditor::Float { min: Some(0.0), max: Some(100.0) });
+    ConfigInfo::new("Renderer Settings")
+        .icon("device-camera")
+        .about("Shadows, antialiasing and render layers")
+        .section("shadows", "Shadows", shadows)
+        .section("terrain", "Terrain", terrain)
+        .section("antialiasing", "Antialiasing", antialiasing)
+        .section("corrections", "Corrections", corrections)
 }
 
 /// What [`RenderSettings::queued_frames`] can be.
@@ -174,7 +217,11 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
-    /// Other settings scenes can ask for (`[profiles]`).
+    /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
+    pub antialiasing: AntialiasingSettings,
+    /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
+    pub corrections: Easing,
+    /// Other settings scenes can ask for (`config/profiles/render/`).
     pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
     pub stack: RenderStack,
@@ -190,6 +237,8 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            antialiasing: AntialiasingSettings::default(),
+            corrections: Easing::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
@@ -205,15 +254,18 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
-    profiles: BTreeMap<String, toml::Table>,
+    antialiasing: AntialiasingSettings,
+    corrections: Easing,
+    /// (Here once: files of their own now.)
+    profiles: Option<toml::Value>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
 }
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, antialiasing, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -222,28 +274,42 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
-        // (A profile that says nothing of `layers` has the project's: said of the project.)
-        let profiles = Profiles::new(&options, &file.profiles)?;
-        let all = std::iter::once((String::new(), &options)).chain(profiles.iter().map(|(name, its)| (format!("profiles.{name}."), its)));
-        for (of, options) in all {
-            if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
-                return Err(format!("`{of}shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
-            }
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, antialiasing: file.antialiasing };
+        if file.profiles.is_some() {
+            return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
+        }
+        if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
+            return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
         }
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
         }
-        let RenderOptions { shadows, terrain } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, profiles, stack, ..Self::default() })
+        let Easing { half_life, furthest } = file.corrections;
+        // (`inf` is fine: nothing's too far to ease.)
+        if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
+            return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
+        }
+        let RenderOptions { shadows, terrain, antialiasing } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, antialiasing, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
 impl RenderSettings {
+    /// The project's, with its profiles. An error names the file.
+    pub fn read(settings: &Settings) -> Result<Self, String> {
+        let mut read: Self = settings.parse().map_err(|err| format!("{RENDER_CONFIG}: {}", err.message()))?;
+        let profiles = settings.parse_profiles::<Self>("render")?;
+        read.profiles = Profiles::new(profiles.into_iter().map(|(name, its)| {
+            let more = (its.vsync, its.queued_frames, its.corrections, &its.stack) != (read.vsync, read.queued_frames, read.corrections, &read.stack);
+            (name, its.live().options, more)
+        }));
+        Ok(read)
+    }
+
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, antialiasing: self.antialiasing },
             profiles: self.profiles.clone(),
         }
     }
@@ -383,6 +449,8 @@ pub struct AwaitDeltas {
     /// Has stepped once (a rebuild doesn't draw an extra frame).
     #[state]
     started: bool,
+    /// How what the host puts right is eased.
+    easing: Easing,
 }
 
 #[okami_block::block]
@@ -413,7 +481,8 @@ impl Block for AwaitDeltas {
                             self.let_in(io, delta);
                         }
                         // Drawn as it is from now on, not on its way there.
-                        *io.write(self.time) = WorldTime { between: Some(1.0), unnumbered: true, ..WorldTime::default() };
+                        let eased = Some((self.easing, 0.0)); // none any more
+                        *io.write(self.time) = WorldTime { between: Some(1.0), unnumbered: true, eased, ..WorldTime::default() };
                     }
                     self.let_in(io, received);
                 }
@@ -426,13 +495,20 @@ impl Block for AwaitDeltas {
             playback.let_in(&tick);
             self.let_in(io, delta);
         }
-        *io.write(self.time) = WorldTime { between: Some(playback.between()), ..WorldTime::default() };
+        let passed = self.last_frame.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32());
+        *io.write(self.time) = WorldTime { between: Some(playback.between()), eased: Some((self.easing, passed)), ..WorldTime::default() };
         self.last_frame = Some(now);
         self.playback = Some(playback);
     }
 }
 
 impl AwaitDeltas {
+    /// Easing what the host puts right so.
+    pub fn with_easing(mut self, easing: Easing) -> Self {
+        self.easing = easing;
+        self
+    }
+
     /// With fixed ticks the display sets the pace: the next picture to draw
     /// into comes when it's ready for one ([`AwaitDisplay`]). Without a display that
     /// does (`vsync` off, a window minimised), [`SHORTEST_FRAME`].
@@ -489,6 +565,7 @@ impl AwaitDeltas {
 #[derive(okami_block::BlockDoc)]
 pub struct RenderBegin {
     parts: Option<Target>,
+    easing: Easing,
     pub display: Child<AwaitDisplay>,
     pub deltas: Child<AwaitDeltas>,
     /// The newest debug drawing (design/debug-draw.md).
@@ -501,12 +578,19 @@ impl RenderBegin {
     pub fn new(target: Target) -> Self {
         Self {
             parts: Some(target),
+            easing: Easing::default(),
             display: Child::default(),
             deltas: Child::default(),
             debug: Child::default(),
             target: Child::default(),
             uploader: Child::default(),
         }
+    }
+
+    /// Easing what the host puts right so (`[corrections]` in `config/render.toml`).
+    pub fn with_easing(mut self, easing: Easing) -> Self {
+        self.easing = easing;
+        self
     }
 }
 
@@ -524,7 +608,7 @@ impl Block for RenderBegin {
         // Registered once per build; a rebuild brings a fresh one.
         let Some(target) = self.parts.take() else { return };
         self.display = r.child("await display", AwaitDisplay::default());
-        self.deltas = r.child("await deltas", AwaitDeltas::default());
+        self.deltas = r.child("await deltas", AwaitDeltas::default().with_easing(self.easing));
         self.debug = r.child("await debug drawing", AwaitDebugDraw::default());
         self.target = r.child("acquire target", target);
         self.uploader = r.child("gpu uploader", GpuUploader::default());
@@ -586,7 +670,7 @@ pub enum StackBlock {
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
 /// draws ([`ColorPass`], [`TransparentPass`]), [`HdrPasses`] plays them in HDR,
 /// [`PostEffects`] draws its camera's effects over it,
-/// [`TonemapPass`] brings that to the target, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
+/// [`TonemapPass`] brings that to the target, [`Fxaa`] smooths its edges, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
 /// (a HUD's), [`Present`] shows it, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
 /// as what it reads is ready.
@@ -623,15 +707,17 @@ pub struct RenderParallel {
     pub post: Child<PostEffects>,
     /// Brings the HDR picture to the target.
     pub tonemap: Child<TonemapPass>,
+    /// Smooths the edges in it, where the settings ask for FXAA.
+    pub fxaa: Child<Fxaa>,
     /// Draws the effects over the screen's colours, after it.
     pub screen: Child<PostEffects>,
     /// Plays the stack's passes after `post`, and what's over everything.
     pub display: Child<DisplayPasses>,
     /// Shows the target.
     pub present: Child<Present>,
-    /// Takes the `PickRequest`s mailed (tag `PICK`).
+    /// Takes the `PickRequest`s (tag `PICK`) and `DepthRequest`s (tag `DEPTH`) mailed.
     pub picks: Child<Picks>,
-    /// Draws entity IDs when a `PickRequest` arrives.
+    /// Draws entity IDs when a `PickRequest` or a `DepthRequest` arrives.
     pub ids: Child<IdPass>,
 }
 
@@ -665,6 +751,7 @@ impl RenderParallel {
             animated: Child::default(),
             post: Child::default(),
             tonemap: Child::default(),
+            fxaa: Child::default(),
             screen: Child::default(),
             display: Child::default(),
             present: Child::default(),
@@ -723,6 +810,7 @@ impl Block for RenderParallel {
         self.animated = r.child("animated views", Animated::default());
         self.post = r.child("post effects (hdr)", PostEffects::over_light());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
+        self.fxaa = r.child("fxaa", Fxaa::default());
         self.screen = r.child("post effects (after tone mapping)", PostEffects::over_screen());
         self.display = r.child("draw display passes", DisplayPasses::new(drawn.clone()));
         self.present = r.child("present", Present::default());
@@ -743,7 +831,8 @@ impl Block for RenderParallel {
         // The picture, from one to the next.
         l.connect(l[self.hdr].hdr, l[self.post].image)?;
         l.connect(l[self.post].result, l[self.tonemap].hdr)?;
-        l.connect(l[self.tonemap].image, l[self.screen].image)?;
+        l.connect(l[self.tonemap].image, l[self.fxaa].image)?;
+        l.connect(l[self.fxaa].result, l[self.screen].image)?;
         l.connect(l[self.screen].result, l[self.display].image)?;
         l.connect(l[self.display].drawn, l[self.present].image)
     }
@@ -800,7 +889,7 @@ pub fn root_with_end<E: Block>(
         world.keep_history::<MaterialValues>(1);
         world.keep_history::<Jump>(1);
     }
-    okami_ecs::phased(scene, RenderBegin::new(target), RenderParallel::with_settings(passes, settings), end)
+    okami_ecs::phased(scene, RenderBegin::new(target).with_easing(settings.corrections), RenderParallel::with_settings(passes, settings), end)
         .named(Phase::Begin, "prepare frame")
         .named(Phase::Parallel, "draw frame")
 }
@@ -843,6 +932,11 @@ mod tests {
         assert_eq!(empty.shadows, ShadowSettings::DEFAULT);
         assert!(toml::from_str::<RenderSettings>("[shadows]\nradius = 3.0\n").is_err(), "a misspelt setting is an error");
         assert!(toml::from_str::<RenderSettings>("vsnyc = false\n").is_err());
+        let corrections = |text: &str| toml::from_str::<RenderSettings>(&format!("[corrections]\n{text}")).map(|s| s.corrections);
+        assert_eq!(corrections("half_life = 0.2").unwrap(), Easing { half_life: 0.2, ..Easing::default() });
+        assert_eq!(corrections("half_life = 0").unwrap().left(1.0), 0.0);
+        assert!(corrections("furthest = inf").is_ok());
+        assert!(corrections("half_life = -1.0").is_err() && corrections("furthest = nan").is_err());
     }
 
     /// The stack is the project's, checked as it's read; left out, it's the default.

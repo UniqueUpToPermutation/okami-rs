@@ -61,7 +61,7 @@ impl Block for PostEffects {
         let (frame, targets, images) = (io.read(self.frame), io.read(self.target), io.read(self.image));
         let mut out = io.write(self.result);
         out.clone_from(&images);
-        self.images.retain(&targets);
+        self.images.retain(|name| targets.get(name).is_some());
         let Some(frame) = &*frame else { return };
         let materials = io.read(self.materials);
         let materials = materials.view();
@@ -143,7 +143,7 @@ impl Block for PostEffects {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_pipeline(material.pipelines.get(Variant::Main).expect("always made"));
+                pass.set_pipeline(material.pipelines.get(Variant::Main, 1).expect("always made"));
                 pass.set_bind_group(0, &frame.frustums[view.frustum].globals, &[]);
                 pass.set_bind_group(1, &material.bind_group, &[]);
                 pass.set_bind_group(2, &picture, &[]);

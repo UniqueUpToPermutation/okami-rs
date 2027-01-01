@@ -25,6 +25,7 @@ black background while the scene loads).
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
   on the one step that starts it), `CHANGE_SCENE` (a game block's mail, or
   behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead;
+  `set_camera` → `okami_visual::Presented` on the camera, off the scene's others;
   `host_game`, `join_game`, `leave_game` → `MULTIPLAYER_REQUESTS`, mailed to okami-net, which answers by `MULTIPLAYER`; `on_text` hears `TEXT_INPUT`),
   `SCENE_CHANGED` (`DefaultScene` → `SceneClock`, that step) and `EMPTY_RENDER_DELTA` (Begin → End),
   `register`, `register_with_game`; `StepClock` re-exported.
@@ -199,6 +200,11 @@ begins and steps again from there (design/multiplayer.md §6):
   for: `STEP_AGAIN`. A block that mails something each step does it in these too.
 - **`Lead`** makes the next tick due sooner or later (`next_in`), or jumps, by `INPUT_SPARE`.
 - **`Prediction`** on the scene's root: how far ahead, how often wrong, by how much; logged every 600 states.
+- **`Corrections`** on the scene's root, for the renderer to ease: `begin` keeps where all that's predicted was shown, and `compare`
+  lists what's elsewhere once the world is at that tick again (the last few ticks' entries, as the renderer may take several at once).
+- **Other players near one's own are predicted too** (`near.rs`, design/multiplayer.md §6, "Players who touch"): `Near::look` says who,
+  only as a host's state is taken, before going back to it. Who's let go of is named to `StateReader::release`, which puts it right once more.
+  A new rule about "one's own player" asks `World::is_own`, not `is_predicted`.
 - `ScenePlay` on the root says which play it is, so a state of the one before isn't taken for this
   one's, and `in_step` once its ticks are the host's. Nothing is told the host before.
 - **`SimStep::time`** is the scene's own (`SceneTime`) while played together: the same in every program.
@@ -311,7 +317,9 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   `ColliderShape::node_collider` makes the world's node: a primitive, or
   for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
   the shared `Arc<TriangleMesh>` the asset's front end holds
-  (`NodeCollider::Asset`). `Collider` isn't `Copy` (the mesh's
+  (`NodeCollider::Asset`), or, for `Terrain` (`shape = "terrain"`), the
+  ground of the entity's `Terrain` (a `HeightField`; `waiting` while its
+  heightmap loads; design/terrain.md §6). `Collider` isn't `Copy` (the mesh's
   `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
   { size }`, `circle`, `capsule`; registered): `as_3d` the same 3D collider
@@ -370,6 +378,10 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   with its own capsule and a hat moving as one, removal and despawning, a
   collider with no scene skipped); behaviours' raycast tests.
 
+**What begins to touch** (`collisions.rs`, [collision](../design/collision.md) §13): `FindCollisions` (`collisions`, after the
+collision world) → `Collisions` (tag `COLLISIONS`) → `RunBehaviours`' `on_collision`; `Touching` keeps who touches whom in
+the world. A hit's `Part` ends with the entity (`part.last()`); which triangle of a mesh or terrain is apart (`part.triangle()`).
+
 ## Kinematic bodies (`kinematic.rs`)
 
 Built 2026-12-20 ([collision](../design/collision.md) §11). `KinematicBody`
@@ -385,7 +397,7 @@ the same step; `velocity` is the solver's record, written back each step
 gathers the bodies (one with no `WorldTransform` yet waits a step), leaves
 every body and its descendants out of world queries
 (`QueryContext::ignore`), works out riding (what each stood on last step
-carries it) and runs `move_bodies`: each body alone against the level,
+carries it: what it stands on moves first, and its move of this step is added) and runs `move_bodies`: each body alone against the level,
 then the contact solve (overlaps shared by inverse mass, 8 Jacobi rounds,
 what the level won't let one take going to the other), then ground and
 crushing. It writes each `Transform` (the solver's: don't write it from the
@@ -413,7 +425,8 @@ The components are okami-audio's (`scene.rs`), registered here. If the project h
 (`SimParallel::with_sounds`), `publish sounds` (`PublishSounds`) mails the audio's own world what each step changed,
 after database store ([design/audio.md](../design/audio.md)), so what a step starts is heard at once. `say who
 hears` looks up beforehand what isn't in components (the `Role`, the scenes left out: a block can't both query the world and take
-the step's delta). In Play too: its world holds the edited scene as well, left out.
+the step's delta). What `animate` started (`STARTED_SOUNDS`: an animation's `[[sound]]`s, design/timeline.md §9) goes
+with them, as `OneOff`s. In Play too: its world holds the edited scene as well, left out.
 
 ## Play (`play.rs`)
 

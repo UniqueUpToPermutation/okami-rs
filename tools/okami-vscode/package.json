@@ -130,6 +130,18 @@
         "category": "okami"
       },
       {
+        "command": "okami.profileNew",
+        "title": "Add New...",
+        "category": "okami",
+        "icon": "$(add)"
+      },
+      {
+        "command": "okami.profileDelete",
+        "title": "Delete",
+        "category": "okami",
+        "icon": "$(trash)"
+      },
+      {
         "command": "okami.contentNewFolder",
         "title": "New Folder\u2026",
         "category": "okami",
@@ -403,6 +415,21 @@
           "group": "inline"
         },
         {
+          "command": "okami.profileNew",
+          "when": "view == okami.projects && viewItem == settingsProfiles",
+          "group": "inline@1"
+        },
+        {
+          "command": "okami.profileNew",
+          "when": "view == okami.projects && viewItem == settingsProfiles",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "okami.profileDelete",
+          "when": "view == okami.projects && viewItem == settingsProfile",
+          "group": "1_edit@1"
+        },
+        {
           "command": "okami.contentNewFolder",
           "when": "view == okami.projects && viewItem == contentFolder",
           "group": "inline@1"
@@ -538,6 +565,14 @@
         },
         {
           "command": "okami.inspectFunction",
+          "when": "false"
+        },
+        {
+          "command": "okami.profileNew",
+          "when": "false"
+        },
+        {
+          "command": "okami.profileDelete",
           "when": "false"
         },
         {

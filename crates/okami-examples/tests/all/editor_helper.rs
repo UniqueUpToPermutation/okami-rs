@@ -216,16 +216,25 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // The project's config as edited: its shadows to the renderer (a new
     // map size: the maps made again), frames still coming.
     let render = |text: &str| serde_json::json!({"type": "config", "file": "config/render.toml", "text": text});
-    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n[profiles.low]\n"));
+    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascades = 1\n"}));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/audio/cave.toml", "text": ""}));
     shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
-    output.wait_for(shown, "the new profile to choose", |l| is(l, "choices") && l["choices"]["RenderProfile"]["name"][0] == "low");
+    let offered = |l: &serde_json::Value, component: &str, name: &str| is(l, "choices") && l["choices"][component]["name"][0] == name;
+    output.wait_for(shown, "the new profile to choose", |l| offered(l, "RenderProfile", "low"));
+    output.wait_for(shown, "an audio profile", |l| offered(l, "AudioProfile", "cave"));
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     // A text that doesn't read: said, nothing else changes.
     shown.say(render("[shadows]\ncascades = \"many\"\n"));
     output.wait_for(shown, "an error for a bad config", |l| is(l, "error"));
+    // A profile's too, its file named; and one that's gone isn't offered.
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascade = 1\n"}));
+    output.wait_for(shown, "an error for a bad profile", |l| is(l, "error") && l["message"].as_str().is_some_and(|m| m.starts_with("config/profiles/render/low.toml: ")));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml"}));
+    output.wait_for(shown, "the profile gone", |l| is(l, "choices") && l["choices"].get("RenderProfile").is_none());
     // Another stack of passes: said that it needs a new helper.
     shown.say(render("passes = [{ type = \"color\" }]\n"));
     let reopen = |l: &serde_json::Value| is(l, "error") && l["message"].as_str().is_some_and(|m| m.contains("render passes changed"));
@@ -247,6 +256,20 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
 
     // Not playing: the pointer is the editor's.
     shown.say(serde_json::json!({"type": "pointer", "kind": "move", "x": 1, "y": 1}));
+
+    // Flying, frames keep coming though nothing more is said (a key held
+    // says nothing): past when they'd be one every half a second.
+    shown.say(serde_json::json!({"type": "controller", "controller": "fly"}));
+    shown.say(serde_json::json!({"type": "fly", "on": true, "up": 1, "speed": 0.01}));
+    let began = Instant::now();
+    let frames = || output.lines().iter().filter(|l| is(l, "frame")).count();
+    output.wait_for(shown, "a while", |_| began.elapsed() > Duration::from_millis(2500));
+    let before = frames();
+    output.wait_for(shown, "frames while it flies", |_| began.elapsed() > Duration::from_millis(3300));
+    assert!(frames() >= before + 5, "{} frames in 0.8 s", frames() - before);
+    shown.say(serde_json::json!({"type": "fly", "on": false}));
+    shown.say(serde_json::json!({"type": "controller", "controller": "orbit"}));
+    shown.say(serde_json::json!({"type": "home"}));
 
     // Play: the scene runs on its own (frames keep coming), then stops.
     shown.say(serde_json::json!({"type": "play", "on": true}));
@@ -292,7 +315,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let last_camera = || output.lines().into_iter().rfind(|l| is(l, "camera"));
     output.wait_for(shown, "the view as it was", |_| last_camera().is_some_and(|l| l["through"] == false));
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
-    assert_eq!(errors.len(), 2, "only the bad config's and the changed passes': {errors:#?}");
+    assert_eq!(errors.len(), 3, "only the bad config's, the bad profile's and the changed passes': {errors:#?}");
 
     previews(&output, shown);
 
@@ -361,7 +384,7 @@ fn previews(output: &Output, shown: &mut Shown) {
     picture(shown, "p2");
     assert_eq!(frames("p1").len(), last, "closed");
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error") && l["tab"] != "p3").collect();
-    assert_eq!(errors.len(), 2, "still only the config's: {errors:#?}");
+    assert_eq!(errors.len(), 3, "still only the config's: {errors:#?}");
 }
 
 /// ▶ on the first person example (docs/design/first-person.md): the game asks for the
@@ -426,4 +449,84 @@ fn the_first_person_character_plays_in_the_scene_editor() {
     assert!(errors.is_empty(), "{errors:#?}");
     shown.say(serde_json::json!({"type": "quit"}));
     assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
+}
+
+/// Stands for the audio, so the test makes no noise: keeps what the editor lets hear.
+struct FakeAudio;
+
+static PREVIEWED: Mutex<Vec<Vec<okami_audio::scene::PreviewSound>>> = Mutex::new(Vec::new());
+
+#[derive(okami_block::Ports, Default)]
+struct HearsPreview {
+    #[inbox(provides = okami_audio::scene::PREVIEW)]
+    preview: Inbox<okami_audio::scene::Preview>,
+    #[inbox(provides = okami_audio::scene::SCENE_CHANGES)]
+    changes: Inbox<okami_audio::scene::SceneChanges>,
+    #[output(provides = okami_block::SHOULD_LOOP)]
+    again: okami_block::Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for HearsPreview {
+    fn process(&mut self, io: &Io) {
+        *io.write(self.again) = true;
+        io.wait_any(&[self.preview.into(), self.changes.into()], None);
+        io.receive(self.changes).for_each(drop);
+        PREVIEWED.lock().unwrap().extend(io.receive(self.preview).map(|preview| preview.0));
+    }
+}
+
+impl okami_engine::Module for FakeAudio {
+    fn configure(&mut self, cx: &mut okami_engine::Configure<'_>) -> Result<(), okami_engine::ModuleError> {
+        let workstream = okami_block::Workstream::build(HearsPreview::default())?;
+        cx.add_workstream(okami_audio::scene::WORKSTREAM, workstream, okami_engine::Schedule::Turn(okami_engine::Stage::Draw))?;
+        Ok(())
+    }
+}
+
+/// The Timeline's playhead over a sound (docs/design/timeline.md §9): played, it's
+/// heard on its bus; dragged, a little of it; stopped, not.
+#[test]
+fn the_timelines_sounds_are_heard() {
+    let _alone = crate::alone();
+    let (input, commands) = std::io::pipe().expect("a pipe");
+    let output = Output::default();
+    let written = output.clone();
+    let helper = thread::spawn(move || {
+        let mut registry = okami_engine::Registry::new();
+        okami_content::register(&mut registry);
+        okami_visual::register(&mut registry);
+        okami_sim::register(&mut registry);
+        registry.add("audio", |_| Ok(Box::new(FakeAudio)));
+        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("sounds_editor");
+        let dir = okami_examples::project_dir("sounds");
+        let code = okami_editor::run_helper(&dir, registry, "scenes/main.scene.toml", Some(&out), Some(Box::new(BufReader::new(input))), Box::new(written));
+        code == ExitCode::SUCCESS
+    });
+    let shown = &mut Shown { commands, frames: 0 };
+    output.wait_for(shown, "ready", |l| is(l, "ready"));
+    shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 90}));
+    let scene = std::fs::read_to_string(okami_examples::project_dir("sounds").join("content/scenes/main.scene.toml")).unwrap();
+    shown.say(serde_json::json!({"type": "scene", "text": scene}));
+    let told = output.wait_for(shown, "its waveforms", |l| is(l, "waveforms"));
+    assert!(told["clips"]["sounds/chord.ogg"]["seconds"].as_f64().unwrap() > 1.0);
+
+    let time = |seconds: f32, playing: bool| serde_json::json!({"type": "time", "seconds": seconds, "animation": "round", "playing": playing});
+    let last = || PREVIEWED.lock().unwrap().last().cloned().unwrap_or_default();
+    // The file has one at 1.5 s, twice as fast, on the right.
+    shown.say(time(1.4, true));
+    shown.say(time(1.6, true));
+    output.wait_for(shown, "it playing", |_| !last().is_empty());
+    let sound = last().remove(0);
+    assert_eq!((sound.clip.path(), sound.bus.as_str(), sound.pan, sound.speed), ("sounds/chord.ogg", "music", 0.8, 2.0));
+    assert!((sound.start - 0.2).abs() < 1e-3 && sound.end - sound.start > 0.5, "{sound:?}");
+    shown.say(time(1.6, false));
+    output.wait_for(shown, "it stopping", |_| last().is_empty());
+    shown.say(time(1.7, false));
+    output.wait_for(shown, "a little of it", |_| !last().is_empty());
+    let grain = last().remove(0);
+    assert!((grain.start - 0.4).abs() < 1e-3 && grain.end - grain.start < 0.2, "{grain:?}");
+    shown.say(serde_json::json!({"type": "quit"}));
+    assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
+    PREVIEWED.lock().unwrap().clear(); // (or its clips stay loaded)
 }

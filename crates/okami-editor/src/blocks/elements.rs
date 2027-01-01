@@ -63,6 +63,8 @@ struct FaceDrag {
     face: u32,
     start: MeshData,
     start_shape: MeshShape,
+    /// A CSG primitive: a push must leave it a solid.
+    solid: bool,
     /// How many world units along its normal one of the primitive's own
     /// units is (a scaled primitive's differ).
     per_unit: f32,
@@ -107,6 +109,7 @@ impl FaceDrag {
             face,
             start: part.mesh.clone(),
             start_shape: shape,
+            solid: sight.composed,
             per_unit,
             origin: point,
             normal: world_normal,
@@ -133,8 +136,13 @@ impl FaceDrag {
         if snapping && step.is_finite() && step > 0.0 {
             distance = (distance / step).round() * step;
         }
-        let pushed = self.start_shape.push(self.face as usize, distance / self.per_unit);
-        let Some(Ok(now)) = pushed.map(|(shape, made)| self.start.reshaped(&shape, &made)) else { return false };
+        let (face, distance) = (self.face as usize, distance / self.per_unit);
+        let now = if self.solid {
+            self.start_shape.push(face, distance).and_then(|(shape, made)| self.start.reshaped(&shape, &made).ok())
+        } else {
+            self.start_shape.pushed(face, distance).and_then(|corners| self.start.moved(corners))
+        };
+        let Some(now) = now else { return false };
         self.now = now;
         self.moved = true;
         true
@@ -176,11 +184,14 @@ type ElementTabs =
 type Meshes = Query<MeshItem>;
 type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgComposite>, Option<WorldTransform>);
 
-/// Face and vertex mode: brush mode on a CSG object
-/// ([`super::hide_made::brush_csg`]) with `csg_edit { mode }`. A click
+/// Geometry editing: brush mode on a CSG object
+/// ([`super::hide_made::brush_csg`]), or on a mesh of its own, with
+/// `csg_edit { mode }`: an object's face and vertex mode, a mesh's point,
+/// edge and face mode. A click
 /// ([`ElementAsk`], from the view) picks the element under the pointer:
 /// in vertex mode a vertex, else an edge, and a box (a left drag) the
-/// vertices inside it; in face mode the face, as it's pressed. Sent to
+/// vertices inside it; in point and edge mode only points and only edges,
+/// by clicks and boxes alike; in face mode the face, as it's pressed. Sent to
 /// the selection ([`ElementPick`]), which keeps the mode's (face mode's
 /// one face); what a click would pick is drawn (a corner's square, an
 /// edge, a face tinted), the box while it's dragged, and the elements
@@ -200,14 +211,15 @@ type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgC
 /// nearer ones are easier to hit, but at least [`VERTEX_PX`]'s (and
 /// [`EDGE_PX`]'s) fewest pixels and at most their most. A box takes the
 /// vertices inside it and seen (see [`box_pick`]). With X-ray
-/// (`csg_edit { xray }`, vertex mode) every vertex and edge is drawn
+/// (`csg_edit { xray }`, every mode but faces) every vertex and edge is drawn
 /// faintly and picked, seen or not.
 ///
 /// All of it is read from mesh data (docs/design/data-and-brushes.md §2):
 /// a CSG object's as composed ([`CsgComposite`]), a step behind a drag, or
 /// an entity's own points, edges and faces, whichever it has. Edits are
 /// written there too, if the file gives the entity a mesh: any other's
-/// elements are only selected.
+/// elements are only selected. A CSG primitive must stay a solid; a mesh of
+/// its own needn't be one ([`MeshData::moved`]).
 #[derive(Ports, Default)]
 pub struct Elements {
     #[input(requests = ELEMENT_ASK)]
@@ -291,7 +303,7 @@ impl Block for Elements {
             if mode != CsgMode::Face {
                 state.drag = None;
             }
-            let xray = mode == CsgMode::Vertex && view.xray();
+            let xray = mode.boxes() && view.xray();
             let Some(sight) = sight(object, &meshes, &camera, size, xray) else {
                 state.drag = None;
                 io.write(self.states).set(tab, state);
@@ -305,14 +317,14 @@ impl Block for Elements {
                 found.into_iter().filter_map(|(entity, part)| Some(CsgElement { entity: in_file(entity)?, part })).collect()
             };
             match asks.get(&tab).copied() {
-                Some(ElementAsk::Box { .. }) if mode != CsgMode::Vertex => state.rect = None,
+                Some(ElementAsk::Box { .. }) if !mode.boxes() => state.rect = None,
                 Some(ElementAsk::Click { x, y, toggle }) => {
                     let elements = elements_of(pick(&sight, Vec2::new(x, y), mode).into_iter().collect());
                     picks.insert(tab, ElementPick { elements, how: if toggle { ElementHow::Toggle } else { ElementHow::Replace } });
                 }
                 Some(ElementAsk::Box { from, to, how, done: true }) => {
                     state.rect = None;
-                    picks.insert(tab, ElementPick { elements: elements_of(box_pick(&sight, from, to)), how });
+                    picks.insert(tab, ElementPick { elements: elements_of(box_pick(&sight, from, to, mode)), how });
                 }
                 Some(ElementAsk::Box { from, to, done: false, .. }) => state.rect = Some((from, to)),
                 Some(ElementAsk::Cancel) => state.rect = None,
@@ -327,7 +339,7 @@ impl Block for Elements {
                         if mode == CsgMode::Face && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space =>
                     {
                         state.drag = sight.face_hit(at).and_then(|(part, face, point)| {
-                            let index = in_file(part.entity).filter(|&index| scene.is_some_and(|scene| super::mesh_in_file(scene, index)))?;
+                            let index = in_file(part.entity).filter(|&index| scene.is_some_and(|scene| super::mesh_in_file(scene, index, &part.mesh)))?;
                             FaceDrag::start(&sight, part, index, face, point, at)
                         });
                     }
@@ -336,6 +348,7 @@ impl Block for Elements {
                             let first = !drag.moved;
                             if drag.push_to(&camera, size, at, snap.on != pointer.ctrl, snap.translate) {
                                 io.write(self.points).set(drag.primitive, drag.now.points.clone());
+                                // (It has faces, so edges.)
                                 io.write(self.edges).set(drag.primitive, drag.now.edges.clone());
                                 io.write(self.faces).set(drag.primitive, drag.now.faces.clone());
                                 if first {
@@ -357,12 +370,14 @@ impl Block for Elements {
 
             let mut draw = io.write(self.draw);
             let layer = &mut draw.scene(root).on_top;
-            if xray {
+            // (Points and lines with no faces: nothing else draws them.)
+            let bare = !sight.composed && sight.solid.is_empty();
+            if xray || bare {
                 for part in &sight.parts {
                     for (a, b) in part.edges().filter_map(|[a, b]| part.point(a).zip(part.point(b))) {
                         layer.line_width(a, b, XRAY_EDGE, XRAY);
                     }
-                    for &at in &part.points {
+                    for &at in part.points.iter().filter(|_| mode != CsgMode::Edge) {
                         layer.square(at, VERTEX_SIZE * 0.75, XRAY);
                     }
                 }
@@ -425,8 +440,10 @@ struct Sight<'a> {
     view_proj: Mat4,
     world: Mat4,
     to_local: Mat4,
-    /// Every vertex and edge in sight (vertex mode's X-ray).
+    /// Every vertex and edge in sight (X-ray).
     xray: bool,
+    /// A CSG object's, composed of primitives; else a mesh of its own.
+    composed: bool,
 }
 
 /// `object` as seen through `camera` in a view of `size` (none: it isn't
@@ -446,7 +463,7 @@ fn sight<'a>(
         mesh,
         to_world,
     };
-    let (parts, solid) = if let Some(composite) = composite {
+    let (parts, solid) = if let Some(composite) = &composite {
         let parts = composite.parts().map(|(child, mesh, transform)| part(child, mesh.clone(), world * transform)).collect();
         (parts, Cow::Borrowed(&composite.solid))
     } else {
@@ -465,6 +482,7 @@ fn sight<'a>(
         world,
         to_local: world.inverse(),
         xray,
+        composed: composite.is_some(),
     })
 }
 
@@ -510,13 +528,16 @@ impl Sight<'_> {
 
 /// The element of `sight`'s object under pixel `pointer` that `mode`
 /// picks (see [`Elements`]): in vertex mode the nearest vertex within
-/// reach of the pointer, in sight, else the nearest such edge; in face
-/// mode the face seen there.
+/// reach of the pointer, in sight, else the nearest such edge; in point
+/// and edge mode only the one; in face mode the face seen there.
 fn pick(sight: &Sight, pointer: Vec2, mode: CsgMode) -> Option<(Entity, ElementPart)> {
     let hit = sight.face_hit(pointer).map(|(part, face, _)| (part, face));
+    let near = |vertices: bool| nearest(sight, pointer, hit.map(|(part, _)| part.entity), vertices);
     match mode {
         CsgMode::Object => None,
-        CsgMode::Vertex => [true, false].into_iter().find_map(|vertices| nearest(sight, pointer, hit.map(|(part, _)| part.entity), vertices)),
+        CsgMode::Vertex => near(true).or_else(|| near(false)),
+        CsgMode::Point => near(true),
+        CsgMode::Edge => near(false),
         CsgMode::Face => {
             let (part, face) = hit?;
             let name = part.mesh.faces.name(face);
@@ -567,13 +588,22 @@ fn nearest(sight: &Sight, pointer: Vec2, hit: Option<Entity>, vertices: bool) ->
 }
 
 /// The vertices of `sight`'s object inside a box from pixel `from` to
-/// `to`, in sight (a box selects only vertices; the gizmo moves them).
-fn box_pick(sight: &Sight, from: Vec2, to: Vec2) -> Vec<(Entity, ElementPart)> {
+/// `to`, in sight; in edge mode the edges, both ends inside it and their
+/// middle in sight.
+fn box_pick(sight: &Sight, from: Vec2, to: Vec2, mode: CsgMode) -> Vec<(Entity, ElementPart)> {
     let (low, high) = (from.min(to), from.max(to));
     let inside = |p: Vec2| p.cmpge(low).all() && p.cmple(high).all();
     let mut found = Vec::new();
     for part in &sight.parts {
-        for (i, at) in sight.on_screen(part).into_iter().enumerate() {
+        let on_screen = sight.on_screen(part);
+        if mode == CsgMode::Edge {
+            let within = |p: u32| on_screen.get(p as usize).copied().flatten().is_some_and(inside);
+            let middle_seen = |[a, b]: [u32; 2]| part.point(a).zip(part.point(b)).is_some_and(|(a, b)| sight.seen(a.midpoint(b)));
+            let edges = part.edges().filter(|&[a, b]| within(a) && within(b) && middle_seen([a, b]));
+            found.extend(edges.map(|ends| (part.entity, ElementPart::Edge(ends))));
+            continue;
+        }
+        for (i, at) in on_screen.into_iter().enumerate() {
             if at.is_some_and(inside) && sight.seen(part.points[i]) {
                 found.push((part.entity, ElementPart::Vertex(i as u32)));
             }

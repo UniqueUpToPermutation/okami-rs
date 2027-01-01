@@ -84,7 +84,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `Store::derived()` (what it only works out from other components). A type
   that isn't sent may be written: it's each program's own (the grid keeper's notes).
 - `PlayedBy { player }` (`marks.rs`) and `World::role` (`Role`: alone, host, client): on a client, only its own
-  player is predicted (design/multiplayer.md §3).
+  player is predicted (design/multiplayer.md §3), and those `predict_players` names, while near it. `is_own`: predicted and nobody
+  else's; `may_be_predicted`: marked so, whoever plays it. Going from predicted to followed, tell the `StateReader` (`release`).
 - `marks.rs`: `Server { predicted }` and `Client` (design/multiplayer.md §3). Unmarked is
   local; `Server` goes down the tree, `Client` under it is the way out, the nearest counts
   (`World::server`, `is_local`, `is_predicted`). `World::is_again`: the frame
@@ -194,6 +195,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `set` components are registered (unless `load_known`) and gives each
   such entity its `Behaviour`. `behaviours` is in
   `GeneratorFile::SCENE_KEYS`.
+  **Sounds** (`[[sound]]`, design/timeline.md §9): `TimedSound`s (the cue, its clip loaded), `sounds()`;
+  `advance_through(dt, started)` tells which were gotten to. An animator with only sounds moves nothing.
   **State machines** (design/state-machines.md): `AnimatorData` also holds
   the scene's built `machines` (okami-animation `Machine`s, from
   `[[machine]]`/`[[state]]`/`[[transition]]`, checked in `read_tracks` with
@@ -331,6 +334,10 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `T: Blend`); it's the newest without a history, unnumbered, or not told. An entity
   written on the newest frame is in `Changed<T>` whenever that moves on. `Jump`: put
   there, not moved: not blended, nor what's under it.
+- `correction.rs`: **what the host put right, eased** (design/multiplayer.md §6): `Corrections` (a component on a scene's root, said by the
+  sim), `World::ease(easing, passed)` once a frame (by `WorldTime::eased`): each entity's `Correction` shrinks, new ones are added.
+  `World::shown` adds it to a `WorldTransform` (`Blend::corrected`). As it's taken, the history's previous place is moved by it too
+  (`corrected_past`), so a picture between two ticks goes on from where the last one was. What's eased is in `Changed<WorldTransform>` every frame.
 - `changed.rs`: `Changed<T>` (`set()`, `removed()`; no values: read them
   through a query); `Marked` carries `ChangedInfo { port, component, take }`.
 - `query.rs`: `Term` (a component `T` = required `&T`; `Option<T>`;

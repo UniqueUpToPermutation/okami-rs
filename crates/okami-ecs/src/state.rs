@@ -434,9 +434,9 @@ fn has_name(world: &World, entity: Entity) -> bool {
     !world.is_made(entity) || world.made_from(entity).is_some()
 }
 
-/// What a client steps itself of the scene on `root`.
-fn predicted(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
-    world.entities().filter(move |&e| world.is_predicted(e) && world.scene_of(e) == root && has_name(world, e))
+/// What a client steps itself of the scene on `root`, or may ([`World::predict_players`]).
+fn may_be_predicted(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
+    world.entities().filter(move |&e| world.may_be_predicted(e) && world.scene_of(e) == root && has_name(world, e))
 }
 
 /// `entity`'s component as bytes: the names of the entities it refers to, then its value
@@ -519,13 +519,15 @@ pub struct StateReader {
     gone: BTreeSet<SharedName>,
     /// What each was last told to be, so that only what's changed is changed.
     told: HashMap<(Entity, usize), Vec<u8>>,
-    /// What each of the client's own ([`World::is_predicted`]) was made with. The host doesn't say
+    /// What each of those the client steps itself, or may, was made with. The host doesn't say
     /// what's still so there, and here it may not be.
     made_with: HashMap<Entity, HashMap<usize, Vec<u8>>>,
     /// Of those, each component as bytes, by which write of it that is.
     now: HashMap<(Entity, usize), (u64, Vec<u8>)>,
     /// Given another `Transform`.
     moved: Vec<Entity>,
+    /// Stepped here until now: see [`release`](Self::release).
+    released: HashSet<Entity>,
     warned: HashSet<String>,
 }
 
@@ -547,7 +549,7 @@ impl StateReader {
         }
         // (Not what this client made itself, ahead of the host: the host says nothing of it, whatever
         // becomes of it here.)
-        let new = predicted(world, root).filter(|&e| !self.made_with.contains_key(&e) && world.get::<SpawnedBy>(e).is_none());
+        let new = may_be_predicted(world, root).filter(|&e| !self.made_with.contains_key(&e) && world.get::<SpawnedBy>(e).is_none());
         let new: Vec<Entity> = new.filter(|&e| SharedName::of(world, root, e).is_some()).collect();
         for entity in new {
             let types = self.types.iter().enumerate();
@@ -555,6 +557,12 @@ impl StateReader {
             let with = with.map(|(i, sent)| (i, component(world, root, entity, sent))).collect();
             self.made_with.insert(entity, with);
         }
+    }
+
+    /// From the next state read on, `entities` are as the host says again, not stepped here
+    /// ([`World::predict_players`]): whatever they've become here is put right once.
+    pub fn release(&mut self, entities: impl IntoIterator<Item = Entity>) {
+        self.released.extend(entities);
     }
 
     /// The tick of the last state read of the scene followed: what the host needn't say again.
@@ -670,6 +678,8 @@ impl StateReader {
                 world.insert(entity, Parent::new(parent));
             }
         }
+        let released = std::mem::take(&mut self.released);
+        self.told.retain(|(e, _), _| !released.contains(e));
         for ToBe { name, components, .. } in &told {
             let Some(entity) = names.find(world, name).filter(|&e| !world.is_predicted(e)) else { continue };
             for &(i, bytes) in components {
@@ -678,9 +688,9 @@ impl StateReader {
         }
         // (Looked at again: one the host made may have become this client's own just now.)
         let own = told.iter().filter_map(|t| Some((names.find(world, t.name)?, &t.components)));
-        let own = own.filter(|&(e, _)| world.is_predicted(e)).map(|(e, components)| (e, components.iter().copied().collect()));
+        let own = own.filter(|&(e, _)| world.is_predicted(e) || released.contains(&e)).map(|(e, components)| (e, components.iter().copied().collect()));
         let own: HashMap<Entity, HashMap<usize, &[u8]>> = own.collect();
-        let corrected = self.correct(world, &mut names, &own);
+        let corrected = self.correct(world, &mut names, &own, &released);
         world.place_again(std::mem::take(&mut self.moved));
         self.told.retain(|(e, _), _| world.contains(*e));
         self.now.retain(|(e, _), _| world.contains(*e));
@@ -710,11 +720,12 @@ impl StateReader {
     }
 
     /// Make this client's own what the host has: what `told` says, else as they were made.
-    fn correct(&mut self, world: &mut World, names: &mut SharedNames, told: &HashMap<Entity, HashMap<usize, &[u8]>>) -> Corrected {
+    fn correct(&mut self, world: &mut World, names: &mut SharedNames, told: &HashMap<Entity, HashMap<usize, &[u8]>>, released: &HashSet<Entity>) -> Corrected {
         let mut corrected = Corrected::default();
         let root = names.root;
         let known = |e: &Entity| self.made_with.contains_key(e) || told.contains_key(e);
-        for entity in predicted(world, root).filter(known).collect::<Vec<_>>() {
+        let here = |e: &Entity| world.is_predicted(*e) || released.contains(e);
+        for entity in may_be_predicted(world, root).filter(here).filter(known).collect::<Vec<_>>() {
             for i in 0..self.types.len() {
                 let sent = &self.types[i];
                 if sent.goes_back || sent.component == TypeId::of::<Jump>() {
@@ -1254,6 +1265,40 @@ mod tests {
         assert_eq!(reader.read(&mut guest, root, &state).unwrap().components, 1);
         assert_eq!(guest.get::<Health>(player), Some(&Health(10.0)));
         assert_eq!(reader.read(&mut guest, root, &state), Some(Corrected::default()));
+    }
+
+    /// Another player stepped here for a while ([`World::predict_players`]): put right as one's own
+    /// is meanwhile, and as the host says once let go of, whatever it became here.
+    #[test]
+    fn another_player_is_predicted_and_let_go_of() {
+        let (mut host, [h_root, _, h_player, _]) = scene(0);
+        let (mut guest, [root, monster, player, _]) = scene(7);
+        guest.set_role(Role::Client { player: 1 });
+        let (mut writer, mut reader) = (StateWriter::default(), StateReader::default());
+        writer.follow(&host, h_root);
+        reader.follow(&guest, root);
+        host.insert(h_player, Health(4.0));
+        let state = whole(&mut writer, &host);
+        reader.read(&mut guest, root, &state).unwrap();
+        assert!(guest.is_followed(player) && guest.get::<Health>(player) == Some(&Health(4.0)));
+
+        guest.predict_players(HashSet::from([player]));
+        assert!(guest.is_predicted(player) && !guest.is_own(player) && !guest.is_controlled_here(player) && !guest.drops::<Health>(player));
+        guest.insert(player, Health(5.0));
+        assert_eq!(reader.read(&mut guest, root, &state).unwrap().components, 1);
+        assert_eq!(guest.get::<Health>(player), Some(&Health(4.0)));
+
+        // (What the host never said anything of too.)
+        guest.insert(player, Health(6.0));
+        guest.insert(player, Chases(monster));
+        guest.predict_players(HashSet::new());
+        reader.release([player]);
+        reader.read(&mut guest, root, &state).unwrap();
+        assert!(guest.is_followed(player));
+        assert_eq!((guest.get::<Health>(player), guest.get::<Chases>(player)), (Some(&Health(4.0)), None));
+        host.insert(h_player, Health(3.0));
+        reader.read(&mut guest, root, &whole(&mut writer, &host)).unwrap();
+        assert_eq!(guest.get::<Health>(player), Some(&Health(3.0)));
     }
 
     #[test]

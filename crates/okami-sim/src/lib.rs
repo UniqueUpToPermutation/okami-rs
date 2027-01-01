@@ -68,6 +68,7 @@ mod behaviours;
 mod blocks;
 pub mod clicks;
 pub mod collision;
+pub mod collisions;
 pub mod csg;
 pub mod kinematic;
 pub mod layers;
@@ -75,6 +76,7 @@ mod messages;
 mod module;
 mod multiplayer;
 mod navigation;
+mod near;
 mod players;
 pub mod play;
 mod remote;
@@ -107,6 +109,7 @@ pub mod voxel {
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
+pub use collisions::{COLLISIONS, Collisions, FindCollisions, Touching};
 pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
 pub use blocks::{
     BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
@@ -128,9 +131,9 @@ pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MA
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
-pub use okami_audio::scene::{Listener2D, Listener3D, Sound};
+pub use okami_audio::scene::{AudioProfile, Listener2D, Listener3D, Sound};
 pub use sound::{Hearing, PublishSounds, SayWhoHears};
-pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
+pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Collided, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
 pub use share::{HOSTS_STATE, SHARED_STATE, STATE_HELD, SceneState, ShareState, SharedScene, StateHeld};
@@ -195,7 +198,7 @@ pub use {okami_ecs, serde};
 /// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
 ///
 /// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),
-/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, or a signal of the game's. The rest of its
+/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, `collision` (it began to touch another), or a signal of the game's. The rest of its
 /// arguments are read from what it hears ([`FromSignal`]). Any others are its own.
 ///
 /// **An `async fn`** can wait: `.await` a time ([`Cx::wait`]), a timeline ([`Cx::play`]) or a signal
@@ -433,6 +436,7 @@ pub fn register_components() {
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
+        ("AudioProfile", "pulse"), // a wave
     ];
     for (name, icon) in icons {
         if let Err(err) = registry.set_icon(name, icon) {
@@ -440,7 +444,7 @@ pub fn register_components() {
         }
     }
     // Made while playing, and sent to others.
-    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
+    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<Touching>("Touching"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
     state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).
@@ -462,7 +466,8 @@ fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), oka
         registry.set_defaults("Sound", defaults)?;
     }
     registry.add_with_defaults::<Listener2D>("Listener2D")?;
-    registry.add_with_defaults::<Listener3D>("Listener3D")
+    registry.add_with_defaults::<Listener3D>("Listener3D")?;
+    registry.add_with_defaults::<AudioProfile>("AudioProfile")
 }
 
 /// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`;

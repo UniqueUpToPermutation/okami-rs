@@ -40,12 +40,67 @@ pub struct FrameInfo {
     pub frustums: Vec<FrustumInfo>,
     /// The project's layers.
     pub layers: Layers,
+    /// What the project's stack draws after `post`.
+    pub(crate) after_post: AfterPost,
     /// The renderer's own clock, in seconds: what scenes marked
     /// [`TimeFrom::Renderer`] go by.
     pub(crate) clock: f64,
 }
 
+/// What a project's stack of passes draws once the picture is tone mapped: a
+/// bit per layer. That picture has one sample a pixel, whatever the
+/// antialiasing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AfterPost {
+    opaque: u64,
+    blended: u64,
+    /// The layer's last pass is there: its debug drawing with it.
+    debug: u64,
+    /// The layers no pass draws: their debug drawing comes at the very end.
+    undrawn: u64,
+}
+
+impl AfterPost {
+    fn new(stack: &RenderStack) -> Self {
+        let mut after = Self { undrawn: bits(stack.layers().len()), ..Self::default() };
+        for pass in stack.drawn() {
+            let layer = 1 << pass.layer;
+            let there = if pass.display { layer } else { 0 };
+            match pass.draws {
+                crate::Draws::Opaque => after.opaque |= there,
+                crate::Draws::Blended => after.blended |= there,
+            }
+            after.debug = after.debug & !layer | there;
+            after.undrawn &= !layer;
+        }
+        after
+    }
+}
+
 impl FrameInfo {
+    /// How many samples a pixel has where a layer's `draws` are drawn, seen
+    /// by the camera of `frustum`.
+    pub(crate) fn samples(&self, frustum: usize, draws: crate::Draws) -> u32 {
+        let after = match draws {
+            crate::Draws::Opaque => self.after_post.opaque,
+            crate::Draws::Blended => self.after_post.blended,
+        };
+        self.samples_unless(frustum, self.frustums[frustum].layers & after != 0)
+    }
+
+    /// Where its debug drawing is: right after its last pass, or `on_top` of
+    /// everything.
+    pub(crate) fn debug_samples(&self, frustum: usize, on_top: bool) -> u32 {
+        let info = &self.frustums[frustum];
+        let at_the_end = on_top || info.layers & self.after_post.undrawn != 0;
+        let after = if at_the_end { self.views[info.view].display } else { info.layers & self.after_post.debug != 0 };
+        self.samples_unless(frustum, after)
+    }
+
+    fn samples_unless(&self, frustum: usize, after_post: bool) -> u32 {
+        if after_post { 1 } else { self.views[self.frustums[frustum].view].samples }
+    }
+
     /// The time a scene with `globals` is at, for materials and particles.
     pub(crate) fn time(&self, globals: &RenderSceneGlobals) -> f64 {
         time_of(globals, self.clock)
@@ -141,11 +196,17 @@ pub struct FrameView {
     pub effects: Vec<crate::ViewEffect>,
     /// Whether something is drawn once it's tone mapped: a pass after `post`
     /// with something in its layer, an effect, or what's over everything (the
-    /// editor's gizmo) where there are effects, for them to leave alone. Tone
+    /// editor's gizmo) where there are effects, for them to leave alone; or
+    /// its edges are smoothed there (FXAA). Tone
     /// mapping then leaves the target to [`Present`](crate::Present), after them.
     pub display: bool,
     /// How terrain is drawn in it: its scene's profile's.
     pub terrain: crate::TerrainSettings,
+    /// How its edges are smoothed: its scene's profile's.
+    pub antialiasing: crate::Antialiasing,
+    /// How many samples a pixel of its HDR picture is drawn with: 1 but with
+    /// MSAA, then as many as its settings ask for and the GPU has.
+    pub samples: u32,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]): the first layer's.
@@ -222,12 +283,16 @@ pub struct Frame {
     drawn: u64,
     /// Those one after `post` does.
     display: u64,
+    after_post: AfterPost,
     /// Layers the scene names that the project hasn't got, said once each.
     #[state]
     unknown: HashSet<String>,
     /// The profiles, likewise.
     #[state]
-    unknown_profiles: HashSet<String>,
+    told_profiles: HashSet<String>,
+    /// The numbers of MSAA samples this GPU hasn't got, likewise.
+    #[state]
+    missing_samples: HashSet<u32>,
     /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
     #[state]
     ignored: HashSet<okami_ecs::Entity>,
@@ -250,7 +315,7 @@ impl Frame {
         let passes = stack.drawn();
         let mask = |of: &dyn Fn(&crate::DrawnPass) -> bool| passes.iter().filter(|p| of(p)).fold(0, |mask, pass| mask | 1 << pass.layer);
         let (drawn, display) = (mask(&|_| true), mask(&|pass| pass.display));
-        Self { live: settings, visibility, layers: stack.layers().into(), drawn, display, ..Self::default() }
+        Self { live: settings, visibility, layers: stack.layers().into(), drawn, display, after_post: AfterPost::new(stack), ..Self::default() }
     }
 
     /// The layers something in the scene is in (but the first), with the
@@ -461,7 +526,7 @@ impl Block for Frame {
         if let Some(settings) = io.receive(self.settings).last() {
             self.live = settings;
             // Another set of profiles: those still missing are said again.
-            self.unknown_profiles.clear();
+            self.told_profiles.clear();
         }
         let now = Instant::now();
         let since = self.clock.1.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64());
@@ -511,16 +576,20 @@ impl Block for Frame {
         for active in active {
             let Some(target) = targets.get(&active.target).filter(|target| target.wanted != Wanted::No) else { continue };
             let in_scene = |e: okami_ecs::Entity| active.scene.is_none_or(|root| parents.scene_of(e) == root);
-            // The settings its scene asks for (docs/design/render-profiles.md).
+            // The settings its scene asks for (docs/design/profiles.md).
             let profile = profiles.iter().find(|&(e, _)| in_scene(e)).map(|(_, (profile,))| profile.name.as_str()).filter(|name| !name.is_empty());
             let options = match profile {
-                Some(name) => self.live.profiles.get(name).unwrap_or_else(|| {
-                    if !self.unknown_profiles.contains(name) {
-                        self.unknown_profiles.insert(name.to_owned());
-                        log::warn!("render: no profile \"{name}\" in `[profiles]` (config/render.toml): the project's own settings are used");
+                Some(name) => {
+                    let found = self.live.profiles.get(name);
+                    if (found.is_none() || self.live.profiles.has_more(name)) && !self.told_profiles.contains(name) {
+                        self.told_profiles.insert(name.to_owned());
+                        match found {
+                            None => log::warn!("render: no profile \"{name}\" (config/profiles/render/{name}.toml): the project's own settings are used"),
+                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows` and `terrain`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
+                        }
                     }
-                    &self.live.options
-                }),
+                    found.unwrap_or(&self.live.options)
+                }
                 None => &self.live.options,
             };
             // Which layers' things are in the shadow maps: the first's, unless they say.
@@ -664,6 +733,11 @@ impl Block for Frame {
                 crate::post::effects_of(&posts, world, camera, &mut ignored)
             });
             let effects = effects.unwrap_or_default();
+            let crate::AntialiasingSettings { mode: antialiasing, samples: wanted } = options.antialiasing;
+            let samples = if antialiasing == crate::Antialiasing::Msaa { context.sample_counts.nearest(wanted) } else { 1 };
+            if samples != wanted && samples > 1 && self.missing_samples.insert(wanted) {
+                log::warn!("render: this GPU has no MSAA with {wanted} samples a pixel: drawn with {samples}");
+            }
             // Edges are as bright whatever the camera's exposure and curve.
             let look = if wireframe { Camera::default() } else { camera.camera };
             views.push(FrameView {
@@ -678,9 +752,11 @@ impl Block for Frame {
                 exposure: look.exposure,
                 tonemap: look.tonemap,
                 gamma: look.gamma,
-                display: !effects.is_empty() || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
+                display: !effects.is_empty() || antialiasing == crate::Antialiasing::Fxaa || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 effects,
                 terrain: options.terrain,
+                antialiasing,
+                samples,
                 shadow,
                 frustum,
                 layers,
@@ -710,18 +786,19 @@ impl Block for Frame {
             }
         }
 
-        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), clock });
+        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), after_post: self.after_post, clock });
     }
 }
 
-/// The camera a scene is seen through: the first of its cameras with a
+/// The camera a scene is seen through: the one
+/// [`Presented`](crate::Presented), else the first of its cameras with a
 /// [`View`](crate::View), else its first.
 fn scene_camera(cameras: &CameraQuery, in_scene: impl Fn(okami_ecs::Entity) -> bool) -> Option<okami_ecs::Entity> {
     let cameras = cameras.view();
     let played = |e| !cameras.world().is_some_and(|w| w.is_unplayed(e));
-    let mut its = cameras.iter().filter(|&(e, _)| in_scene(e) && played(e)).map(|(e, (_, _, view, _))| (e, view.is_some()));
-    let first = its.next()?;
-    if first.1 { Some(first.0) } else { Some(its.find(|(_, viewed)| *viewed).unwrap_or(first).0) }
+    // The first of the highest (`min_by_key` keeps the first of equals).
+    let its = cameras.iter().filter(|&(e, _)| in_scene(e) && played(e));
+    its.min_by_key(|(_, (_, _, view, presented, _))| (presented.is_none(), view.is_none())).map(|(e, _)| e)
 }
 
 /// The shadow maps' size `shadows` asks for, kept to 256..8192 and what the
@@ -729,4 +806,27 @@ fn scene_camera(cameras: &CameraQuery, in_scene: impl Fn(okami_ecs::Entity) -> b
 fn map_size(shadows: &ShadowSettings, context: &RenderContext) -> u32 {
     let most = context.gpu().device.limits().max_texture_dimension_2d.min(8192);
     shadows.map_size.clamp(256, most.max(256))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LayerPass, StackPass};
+
+    /// Each thing is drawn with as many samples a pixel as the picture it's
+    /// played into has: what's after `post` with one.
+    #[test]
+    fn what_comes_after_post_is_known_by_layer() {
+        let of = |layer: &str| LayerPass { layer: Some(layer.into()), ..LayerPass::default() };
+        let passes = vec![
+            StackPass::Color(of("scene")),
+            StackPass::Color(of("marks")),
+            StackPass::Post {},
+            StackPass::Transparent(of("marks")),
+            StackPass::Color(of("hud")),
+        ];
+        let stack = RenderStack::new(["scene", "marks", "hud", "nowhere"].map(String::from).into(), passes).unwrap();
+        assert_eq!(AfterPost::new(&stack), AfterPost { opaque: 0b0100, blended: 0b0010, debug: 0b0110, undrawn: 0b1000 });
+        assert_eq!(AfterPost::new(&RenderStack::default()), AfterPost::default());
+    }
 }

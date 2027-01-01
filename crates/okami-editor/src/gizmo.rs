@@ -60,6 +60,10 @@ const SMALLEST_PLANE: f32 = 60.0;
 const PLANE_ALPHA: f32 = 0.45;
 const PLANE_ALPHA_ACTIVE: f32 = 0.7;
 
+/// A guide line ([`Gizmo::guides`]): its width in pixels, how much it covers.
+const GUIDE_WIDTH: f32 = 1.5;
+const GUIDE_ALPHA: f32 = 0.8;
+
 const COLORS: [[u8; 3]; 3] = [[230, 70, 70], [100, 205, 85], [80, 130, 245]];
 /// The handle under the pointer, or being dragged.
 pub const ACTIVE: [u8; 3] = [255, 215, 60];
@@ -242,6 +246,15 @@ impl Gizmo {
         let far = inverse.project_point3(ndc.extend(1.0));
         let direction = far - near;
         (direction.is_finite() && direction.length_squared() > 0.0).then_some((near, direction.normalize()))
+    }
+
+    /// The lines a transform by keys keeps to: `axes`, right across the view.
+    pub fn guides(&self, layer: &mut DebugLayer, axes: impl IntoIterator<Item = usize>) {
+        let half = 4.0 * self.unit * self.size.max_element();
+        for axis in axes {
+            let along = self.axes[axis] * half;
+            layer.line_width(self.origin - along, self.origin + along, GUIDE_WIDTH, linear(COLORS[axis], GUIDE_ALPHA));
+        }
     }
 
     /// Draw it as debug drawing (`layer`: the renderer's on-top layer, so

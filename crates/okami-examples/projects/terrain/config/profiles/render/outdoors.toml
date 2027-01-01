@@ -1,4 +1,4 @@
 # Scenes with a `RenderProfile` naming it are drawn with these.
-[profiles.outdoors.shadows]
+[shadows]
 distance = 700.0   # far enough for the hills' own
 map_size = 2048

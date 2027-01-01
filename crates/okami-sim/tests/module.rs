@@ -8,7 +8,7 @@ fn project(settings: &str) -> Project {
         kind: "sim".into(),
         settings: Settings::new(toml::from_str(settings).unwrap()),
     }];
-    let config = EngineConfig { modules, vscode: None, update_rate: 100.0, workers: None, threads: true };
+    let config = EngineConfig { modules, vscode: None, update_rate: 100.0, workers: None, threads: true, profiles: Default::default() };
     Project::in_memory(std::env::temp_dir(), "test", config)
 }
 

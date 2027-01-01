@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_geometry::{CsgOp, EdgeTopology, Points};
-use okami_sim::{Csg, CsgComposite};
+use okami_sim::{Collider, Collider2D, Csg, CsgComposite, effective_collider, flattened, visualizers::draw_collider};
 use okami_visual::{
     CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString,
     glam::{Mat4, Vec2, Vec3, Vec4},
@@ -42,6 +42,8 @@ type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>
 type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, Option<Parent>)>;
 /// CSG objects: their primitives, what they make, where they are.
 type CsgObjects = Query<(Csg, Option<Children>, Option<CsgComposite>, Option<WorldTransform>)>;
+/// Colliders, 3D or 2D, where they are, and the ground beside them.
+type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>)>;
 /// What draws a mesh, a sprite, text or ground, and where.
 type Drawn = Query<(
     WorldTransform,
@@ -55,7 +57,7 @@ type Drawn = Query<(
 
 /// A box round each selected entity, on top (the active one brighter):
 /// one mesh's, sprite's, text's or terrain's own (turned with it), the box holding all it draws (a group,
-/// a nested scene), or a small one where it is (nothing drawn), as big as
+/// a nested scene); for a trigger, or a collider on what draws nothing, the collider's shape; or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
 /// where things were as the step began (a step behind a drag), in the
 /// view of the tab whose scene it's in, through the camera of its layer.
@@ -86,10 +88,15 @@ pub struct Outline {
     pub meshes: In<Meshes>,
     #[input]
     pub csg_objects: In<CsgObjects>,
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     /// The tabs' views: in geometry edit, a selected CSG object gets no box
     /// (its elements are what's edited), only its cutters.
     #[input]
     pub tabs: In<Query<(super::EditorTab, Option<super::ViewState>)>>,
+    /// Drawn for a trigger, and for what has nothing else to show.
+    #[input]
+    pub colliders: In<Colliders>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
@@ -131,31 +138,9 @@ impl Outline {
         let mut boxes = Vec::new();
         let mut stack = vec![root];
         while let Some(entity) = stack.pop() {
-            // Its mesh's bounds, once loaded.
-            let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
             if let Some((world, mesh, skinned, sprite, text, string, terrain)) = drawn.get(entity) {
-                let world = world.matrix();
-                if let Some(sprite) = sprite.filter(|_| !icons.contains(&entity)) {
-                    boxes.push(sprite_box(sprite, world));
-                }
-                if let (Some(text), Some(string)) = (text, string)
-                    && let Some(bounds) = text.local_bounds(string.as_str())
-                {
-                    boxes.push(world * unit_cube_round(bounds.min, bounds.max));
-                }
-                if let Some(terrain) = terrain {
-                    // As high as it could be: the heightmap needn't use it all.
-                    let half = Vec3::new(terrain.size.x, 0.0, terrain.size.y) / 2.0;
-                    boxes.push(world * unit_cube_round(-half, half + Vec3::Y * terrain.height));
-                }
-                let mesh = match (mesh, skinned) {
-                    (Some(draw), _) => draw.mesh.get().and_then(bounds),
-                    (None, Some(draw)) => draw.mesh.get().and_then(bounds),
-                    (None, None) => None,
-                };
-                if let Some((min, max)) = mesh {
-                    boxes.push(world * unit_cube_round(min, max));
-                }
+                let sprite = sprite.filter(|_| !icons.contains(&entity));
+                boxes.extend(own_boxes(world.matrix(), mesh, skinned, sprite, text, string, terrain));
             }
             if let Some((kids,)) = children.get(entity) {
                 stack.extend(kids.iter());
@@ -187,6 +172,9 @@ impl Block for Outline {
         let selected = io.read(self.selected);
         let (meshes, objects) = (io.read(self.meshes), io.read(self.csg_objects));
         let (meshes, objects) = (meshes.view(), objects.view());
+        let pointed = io.read(self.pointed);
+        let colliders = io.read(self.colliders);
+        let colliders = colliders.view();
         let mut draw = io.write(self.draw);
         // CSG objects with something of theirs selected: (object, its scene).
         let mut csg = Vec::new();
@@ -216,6 +204,21 @@ impl Block for Outline {
                 }
             }
             let boxes = self.drawn_boxes(io, entity);
+            // A point set whose points are being edited: `elements` draws them.
+            let points = pointed.view().get(entity).is_some_and(|(points, ..)| !points.positions.is_empty());
+            if geometry && selected.active && points && boxes.is_empty() {
+                continue;
+            }
+            // Its collider: a trigger's always, as nothing else says how far it reaches.
+            let collider = colliders.get(entity).and_then(|(solid, flat, at, ground)| Some((effective_collider(solid, flat)?, at, ground)));
+            if let Some(((collider, flat), at, ground)) = collider.filter(|((c, _), ..)| c.trigger || boxes.is_empty()) {
+                let at = at.map_or(Mat4::IDENTITY, |w| w.matrix());
+                draw_collider(draw.layer(root, layer_of(entity)), &collider, ground, if flat { flattened(at) } else { at });
+                if boxes.is_empty() {
+                    continue;
+                }
+            }
+            let layer = &mut draw.layer(root, layer_of(entity)).on_top;
             match boxes[..] {
                 [one] => {
                     layer.box_lines_width(one, OUTLINE_WIDTH, color);
@@ -262,6 +265,35 @@ impl Block for Outline {
             }
         }
     }
+}
+
+/// The boxes of what one entity draws, placed by `world`, each as what
+/// places a unit cube (−0.5..0.5) round it (a mesh's once it's loaded).
+pub(super) fn own_boxes(
+    world: Mat4,
+    mesh: Option<&MeshDraw>,
+    skinned: Option<&SkinnedDraw>,
+    sprite: Option<&SpriteDraw>,
+    text: Option<&TextDraw>,
+    string: Option<&TextString>,
+    terrain: Option<&Terrain>,
+) -> impl Iterator<Item = Mat4> {
+    let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
+    let sprite = sprite.map(|sprite| sprite_box(sprite, world));
+    let text = text.zip(string).and_then(|(text, string)| text.local_bounds(string.as_str()));
+    let text = text.map(|bounds| world * unit_cube_round(bounds.min, bounds.max));
+    let terrain = terrain.map(|terrain| {
+        // As high as it could be: the heightmap needn't use it all.
+        let half = Vec3::new(terrain.size.x, 0.0, terrain.size.y) / 2.0;
+        world * unit_cube_round(-half, half + Vec3::Y * terrain.height)
+    });
+    let mesh = match (mesh, skinned) {
+        (Some(draw), _) => draw.mesh.get().and_then(bounds),
+        (None, Some(draw)) => draw.mesh.get().and_then(bounds),
+        (None, None) => None,
+    };
+    let mesh = mesh.map(|(min, max)| world * unit_cube_round(min, max));
+    [sprite, text, terrain, mesh].into_iter().flatten()
 }
 
 /// What places a unit cube (−0.5..0.5) round `min..max`.

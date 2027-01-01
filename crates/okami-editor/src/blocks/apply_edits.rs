@@ -31,6 +31,8 @@ const ANIMATIONS: u32 = u32::MAX;
 
 /// The tools' steps, past VS Code's (and whole as a JavaScript number).
 const TOOL_STEPS: u64 = 1 << 52;
+/// Those of the camera looked through, moved: one per gesture.
+const LOOK_STEPS: u64 = TOOL_STEPS + (1 << 51);
 
 /// A registry hands out a path's first asset: each play its own path.
 static PLAYS: AtomicU64 = AtomicU64::new(0);
@@ -295,7 +297,11 @@ impl ApplyEdits {
         }
         let mut placed = (*state.placed).clone();
         placed.apply(&there)?;
-        let step = TOOL_STEPS + state.tools;
+        let look = events.iter().find_map(|event| match event {
+            SceneEvent::Moved { look, .. } => *look,
+            _ => None,
+        });
+        let step = look.map_or(TOOL_STEPS + state.tools, |look| LOOK_STEPS + look);
         let changes: Vec<Change> = there.into_iter().chain(rest).collect();
         self.edit(state, checked, |scene, history| history.edit(scene, step, &changes))?;
         state.placed = Arc::new(placed);

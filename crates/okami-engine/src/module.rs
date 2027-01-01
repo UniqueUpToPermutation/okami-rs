@@ -11,7 +11,12 @@ use std::{
 use okami_block::{Block, Engine, Phase, Phased, Repeat, Workstream, WorkstreamId};
 use okami_core::Clock;
 
-use crate::{Controllers, Project, Settings};
+use okami_protocol::scene::{ConfigPage, SettingsSection};
+
+use crate::{
+    ConfigInfo, Controllers, Project, Settings,
+    modules::audio::{AudioModule, AudioSettings},
+};
 
 /// Anything a module can fail with (boxed, so `?` works on any error).
 pub type ModuleError = Box<dyn std::error::Error + Send + Sync>;
@@ -321,6 +326,7 @@ type Factory = Box<dyn Fn(&Settings) -> Result<Box<dyn Module>, ModuleError>>;
 #[derive(Default)]
 pub struct Registry {
     factories: BTreeMap<String, Factory>,
+    configs: BTreeMap<String, ConfigInfo>,
     controllers: Controllers,
 }
 
@@ -334,7 +340,8 @@ impl Registry {
     /// `okami-ui`: `okami_ui::register(&mut registry)`.)
     pub fn builtin() -> Self {
         let mut registry = Self::new();
-        registry.add("audio", |settings| Ok(Box::new(crate::modules::audio::AudioModule::new(settings.parse()?))));
+        registry.add("audio", |settings| Ok(Box::new(AudioModule::new(AudioSettings::read(settings)?))));
+        registry.configure("audio", ConfigInfo::new("Audio Settings").icon("unmute").about("The output device, and buses with their filters"));
         registry
     }
 
@@ -346,6 +353,30 @@ impl Registry {
     ) -> &mut Self {
         self.factories.insert(kind.to_owned(), Box::new(factory));
         self
+    }
+
+    /// Give the modules of `kind` a page in VS Code for their settings file
+    /// (`config/<kind>.toml`) and its profiles: what's in it. Only for
+    /// showing: the file and the profiles work the same without.
+    ///
+    /// ```
+    /// # use okami_engine::{ConfigInfo, Registry};
+    /// # let mut registry = Registry::new();
+    /// registry.configure("pulse", ConfigInfo::new("Pulse Settings").icon("pulse").about("How fast it beats"));
+    /// ```
+    pub fn configure(&mut self, kind: &str, info: ConfigInfo) -> &mut Self {
+        self.configs.insert(kind.to_owned(), info);
+        self
+    }
+
+    /// The settings files that have a page ([`configure`](Self::configure)).
+    pub fn config_pages(&self) -> Vec<ConfigPage> {
+        self.configs.iter().map(|(kind, info)| info.page(kind)).collect()
+    }
+
+    /// What's in them, described.
+    pub fn config_sections(&self) -> Vec<SettingsSection> {
+        self.configs.iter().flat_map(|(kind, info)| info.sections(kind)).collect()
     }
 
     /// Add a block that turns the window's input into the game's signals,

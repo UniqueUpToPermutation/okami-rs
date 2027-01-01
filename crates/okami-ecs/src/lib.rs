@@ -89,6 +89,7 @@ mod changed;
 #[doc(hidden)]
 pub mod fields;
 mod choices;
+mod correction;
 mod delta;
 mod dump;
 mod dynamic;
@@ -109,7 +110,7 @@ mod tags;
 mod wire;
 mod world;
 
-pub use animation::{Animated, Animator, InstanceTracks, Playback, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
+pub use animation::{Animated, Animator, InstanceTracks, Playback, TimedSound, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
 pub use behaviour::Behaviour;
 pub use blocks::{DatabaseLoad, DatabaseStore, EcsParallel, phased};
 pub use changed::Changed;
@@ -117,6 +118,7 @@ pub use choices::{field_choices, field_types};
 pub use delta::{Changes, ComponentSet, DatabaseDelta};
 pub use dynamic::DynamicDelta;
 pub use entity::Entity;
+pub use correction::{Correction, Corrections, Easing, PutRight};
 pub use history::{Blend, Jump, Shown, WorldTime};
 pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
 pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};

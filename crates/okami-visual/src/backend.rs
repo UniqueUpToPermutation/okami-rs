@@ -12,6 +12,7 @@ use okami_ecs::{Component, DatabaseDelta};
 
 use crate::{
     ParamInfo, RenderContext, Variant,
+    antialiasing::BySamples,
     params::{ParamLayout, ParamName, ParamValue},
     particles::ParticleBackend,
     skinned_mesh::Skeleton,
@@ -188,8 +189,11 @@ pub struct Pipelines {
     shader: ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
-    /// Coverage, ID, shadow, wire: `None` if it failed (said once).
-    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 4],
+    /// Coverage, ID, shadow: `None` if it failed (said once).
+    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 3],
+    /// The picture's: main (but [`main`](Self::main), for one sample a
+    /// pixel) and wire, by how many samples a pixel has (MSAA).
+    picture: [BySamples<OnceLock<Option<wgpu::RenderPipeline>>>; 2],
 }
 
 impl Pipelines {
@@ -200,38 +204,52 @@ impl Pipelines {
         blend: BlendMode,
         double_sided: bool,
     ) -> Self {
-        Self { main, context, shader, blend, double_sided, variants: Default::default() }
+        Self { main, context, shader, blend, double_sided, variants: Default::default(), picture: Default::default() }
     }
 
     /// Drawn by the transparent pass, not the colour pass. (The sky and
     /// effects ignore their material's blend: they cover everything.)
     pub(crate) fn blended(&self) -> bool {
-        self.blend != BlendMode::Opaque && !self.shader.kind.fullscreen()
+        self.blend != BlendMode::Opaque && !self.fullscreen()
     }
 
-    /// A wireframe view draws it as edges: a mesh's. Everything else (quads:
-    /// sprites, text, particles) is drawn there as anywhere.
+    /// A sky's or an effect's: they cover the picture.
+    pub(crate) fn fullscreen(&self) -> bool {
+        self.shader.kind.fullscreen()
+    }
+
+    /// A wireframe view draws it as edges: a mesh's, the ground's (its
+    /// patches). Quads (sprites, text, particles) and what covers the picture
+    /// (the sky, effects) are drawn there as anywhere.
     pub(crate) fn wired(&self) -> bool {
-        matches!(self.shader.kind, okami_asset::ShaderKind::Mesh | okami_asset::ShaderKind::Skinned)
+        // Every kind named: a new one is decided here.
+        use okami_asset::ShaderKind as Kind;
+        match self.shader.kind {
+            Kind::Mesh | Kind::Skinned | Kind::Terrain => true,
+            Kind::Sprite | Kind::Text | Kind::Sky | Kind::Post => false,
+        }
     }
 
     /// The pipeline drawing as `variant`, if the shader has it
-    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)).
-    pub(crate) fn get(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
+    /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)),
+    /// into an image with `samples` samples a pixel: 1, or, for the picture's
+    /// variants (main, wire), one of [`MSAA_SAMPLES`](crate::MSAA_SAMPLES).
+    pub(crate) fn get(&self, variant: Variant, samples: u32) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {
-            Variant::Main => return Some(&self.main),
-            Variant::Coverage => 0,
-            Variant::Id => 1,
-            Variant::Shadow => 2,
-            Variant::Wire if !self.wired() => return Some(&self.main),
-            Variant::Wire => 3,
+            Variant::Main if samples == 1 => return Some(&self.main),
+            Variant::Main => self.picture[0].get(samples),
+            Variant::Coverage => &self.variants[0],
+            Variant::Id => &self.variants[1],
+            Variant::Shadow => &self.variants[2],
+            Variant::Wire if !self.wired() => return self.get(Variant::Main, samples),
+            Variant::Wire => self.picture[1].get(samples),
         };
-        if variant != Variant::Wire && !self.shader.variants {
+        if !matches!(variant, Variant::Main | Variant::Wire) && !self.shader.variants {
             return None;
         }
-        self.variants[slot]
+        slot
             .get_or_init(|| {
-                crate::shader::pipeline(&self.context, &self.shader, self.blend, self.double_sided, variant)
+                crate::shader::pipeline(&self.context, &self.shader, self.blend, self.double_sided, variant, samples)
                     .inspect_err(|e| log::error!("render: {e}"))
                     .ok()
             })

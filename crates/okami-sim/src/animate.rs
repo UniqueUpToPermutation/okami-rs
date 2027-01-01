@@ -1,8 +1,11 @@
 //! [`Animate`]: plays scenes' animation tracks (docs/design/timeline.md §3).
 
 use bumpalo::collections::{CollectIn, Vec};
-use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Animated, Animator, Despawn, DynamicStore, Parent, Query, Store, TrackControl};
+use std::collections::HashMap;
+
+use okami_audio::scene::OneOff;
+use okami_block::{Block, In, Io, Out, Ports, Tag};
+use okami_ecs::{Animated, Animator, Despawn, DynamicStore, Entity, Parent, Query, Store, TrackControl};
 use okami_visual::Transform;
 
 use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
@@ -10,6 +13,13 @@ use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
 /// An animator, the instance it plays, and where it ends if a behaviour
 /// made it.
 type Playing = (Animator, Option<Parent>, Option<TimelineEnd>);
+
+/// The sounds the step's animations started, for [`PublishSounds`](crate::PublishSounds).
+pub(crate) const STARTED_SOUNDS: Tag<std::vec::Vec<OneOff>> = Tag::named("okami_sim::started_sounds");
+
+/// A client is told of a host's animation again and again, never quite where it
+/// went on to by itself: it starts a sound of it at most once in this many seconds.
+const AGAIN: f64 = 0.2;
 
 /// Plays every instance's animation tracks ([`Animator`]s): moves each
 /// playing track on by the step's `dt` (times its speed), then applies the
@@ -22,7 +32,10 @@ type Playing = (Animator, Option<Parent>, Option<TimelineEnd>);
 ///
 /// The only writer of `Animator`s (but for the timelines behaviours make:
 /// [`RunBehaviours`](crate::RunBehaviours)). An animated component belongs to its
-/// tracks: a game block writing the same one is overwritten. Writes only
+/// tracks: a game block writing the same one is overwritten.
+///
+/// A sound an animation gets to (`[[sound]]`) is started and let go
+/// ([`OneOff`]); in a step stepped again, it was heard already. Writes only
 /// while something moves (a track playing, a command, a new animator).
 #[derive(Ports, Default)]
 pub struct Animate {
@@ -50,12 +63,17 @@ pub struct Animate {
     /// The timelines called off ([`TrackControl::cancel`]).
     #[output]
     pub despawn: Out<Despawn>,
+    #[output(provides = STARTED_SOUNDS)]
+    pub started: Out<std::vec::Vec<OneOff>>,
+    /// On a client: when each sound of what follows the host was last started.
+    #[state]
+    heard: HashMap<(Entity, usize), f64>,
 }
 
 #[okami_block::block]
 impl Block for Animate {
     fn process(&mut self, io: &Io) {
-        let dt = io.read(self.step).dt;
+        let (dt, time) = (io.read(self.step).dt, io.read(self.step).time);
         let control = io.read(self.control);
         let commands = control.commands();
         let animators = io.read(self.animators);
@@ -64,6 +82,10 @@ impl Block for Animate {
         let shown = shown.view();
         let (mut set_animators, mut transforms, mut components) =
             (io.write(self.set_animators), io.write(self.transforms), io.write(self.components));
+        let mut started = io.write(self.started);
+        started.clear();
+        let world = view.world();
+        let again = world.is_some_and(|world| world.is_again());
         for (entity, (animator, parent, end)) in view.iter() {
             if end.is_some_and(|end| control.cancelled().contains(&end.target)) {
                 io.write(self.despawn).despawn(entity);
@@ -81,7 +103,22 @@ impl Block for Animate {
             let before = animator.playback(0).map_or(0.0, |p| p.time);
             // Moved on first: an animation started this step starts from
             // where it is; one sought shows the time asked for.
-            animator.advance(dt);
+            let followed = world.is_some_and(|world| world.is_followed(entity));
+            animator.advance_through(dt, |i, sound| {
+                if again || (followed && !self.first_heard((entity, i), time)) {
+                    return;
+                }
+                let cue = &sound.cue;
+                started.push(OneOff {
+                    source: entity,
+                    clip: sound.clip.clone(),
+                    bus: cue.bus.clone(),
+                    volume_db: cue.volume_db,
+                    pan: cue.pan,
+                    curves: sound.curves.clone(),
+                    speed: cue.speed,
+                });
+            });
             for command in mine {
                 animator.control(&command.animation, command.action);
             }
@@ -113,5 +150,17 @@ impl Block for Animate {
             }
             set_animators.set(entity, animator);
         }
+    }
+}
+
+impl Animate {
+    /// Whether `sound` wasn't started just now ([`AGAIN`]); it is now.
+    fn first_heard(&mut self, sound: (Entity, usize), time: f64) -> bool {
+        self.heard.retain(|_, at| (time - *at).abs() < AGAIN);
+        let first = !self.heard.contains_key(&sound);
+        if first {
+            self.heard.insert(sound, time);
+        }
+        first
     }
 }

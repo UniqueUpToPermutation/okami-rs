@@ -79,12 +79,14 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/debug/font.rs`, `font.bin` | Debug text's own font (Hack), baked: `cargo test -p okami-visual bake_the_font -- --ignored` writes it again |
 | `src/debug/prep.rs`, `debug.wgsl`, `text.wgsl` | `DebugPrep` (a prep block, `Passes::debug`): four growing vertex buffers, fixed pipelines (`DrawList::fixed_pipeline`: main variant only), per layer triangles → lines → points → text, then the screen's text, over everything; the shaders (screen-space line and point quads, antialiased) |
 | `src/id_pass.rs` | `Picks` block (Parallel): the `PickRequest`s in its inbox (tag `PICK`) as output `picks` (tag `PICKS`; left waiting while there's no frame). `IdPass` block: only with picks: every kind's ID bundles (`MESH_ID`..`TEXT_ID`, `IdBundles`: opaque and blended apart), played as the stack's passes are (its layers' cameras and clears: what's seen on top is picked), into its own `ID_FORMAT` image + depth (state, remade on resize); each request's square (`radius` around the pixel, clipped) copied back, mapped and waited for in the step (`map_and_wait`: for the callbacks themselves, not only `poll`, as another block's `submit` may be the one calling them; [dependency-notes](dependency-notes.md)); the nearest non-zero ID mapped to an entity through the draw queries; a `Picked { request, entity, region: IdRegion }` per request (outbox, tag `PICKED`). Requests wait while there's no frame |
+| `src/depth.rs` | Asking how far away what's drawn is ([render-passes](../design/render-passes.md) §4): `DepthRequest` (tag `DEPTH`) → `DepthRead` (tag `DEPTH_READ`) with a `Surface { entity, point, distance }`, by `Picks` and `IdPass` (`Ask`: a pick or a depth): the whole depth buffer copied after each render pass, `unproject`ed through the camera of the entity's layer; not for every frame |
 | `src/stack.rs` | The project's stack of passes (design/render-stack.md §2): `RenderStack` (checked when made: `new`), `StackPass`, `Below`; `runs`: the passes shared out among as few GPU render passes as can be (a clear begins one) |
 | `src/layers.rs` | Layers (design/render-stack.md §3): the components `Layer { name }` (inherited, the nearest above) and `LayerCamera { layer, place }` (beside a `Camera`: that layer's, not the scene's; `place`: where the view is, or where its entity is); `Layers` (the project's, looked up by name: `of`, `mask`, `camera`), `seen_from` (which camera an entity is seen through: the editor's gizmo), `MAX_LAYERS` |
 | `src/color_pass.rs` | `ColorPass`, `TransparentPass` blocks (Parallel): one per entry of the stack; each gathers its layer's bundles, in draw order (the sky first in one that clears the picture), as `PassDraws` |
 | `src/hdr_passes.rs` | The blocks (Parallel) that play the stack's passes, by `steps` (each layer's depth-tested debug drawing after its last pass, all that's on top last) and `play`: `HdrPasses`, those before `post`, into its own HDR image (`Rgba16Float`, state, with the depth buffer; tag `HDR`); `DisplayPasses`, those after it and what's on top of everything, over the tone mapped image, with the same depth buffer |
+| `src/antialiasing.rs`, `src/fxaa.wgsl` | `AntialiasingSettings` (`[antialiasing] mode`, `samples`), `Antialiasing`, `MSAA_SAMPLES` (2, 4, 8), `SampleCounts` (those the GPU has, and the nearest to one it hasn't), `BySamples` (a pipeline for each), and the `Fxaa` block (Parallel, after tone mapping). MSAA is in `hdr_passes.rs` (`Multisampled`, resolved by the last render pass); what's recorded for the picture takes its sample count from `FrameInfo::samples` / `debug_samples` (what's after `post` has 1), its pipelines from `Pipelines::get(variant, samples)`. [antialiasing](../design/antialiasing.md) |
 | `src/post/` | Post-processing (design/render-stack.md §5): `PostProcess` (`PostEffect`s: a material of the domain `post`, `after_tonemap`, `values`), `effects_of` (the nearest under a camera; `Frame` puts it on `FrameView::effects`), `PRELUDE` (`post_vs_main`, `PostIn`; group 2 the picture, 3 the effect's own values), `effects.rs`: the `PostEffects` block (Parallel), twice: over light, over the screen's colours; reads one image, draws into the other, in turns |
-| `src/merge_depth.rs`, `merge_depth.wgsl` | `MergeDepth` (`HdrPasses`' own): layers that clear the depth drawn with a buffer of their own where the depth is read later (effects), then stamped into the scene's, through its lens (`to_scene`: 2 × 2, from the two projections; `FrustumInfo::projection`) |
+| `src/merge_depth.rs`, `merge_depth.wgsl` | `MergeDepth` (`HdrPasses`' own): layers that clear the depth drawn with a buffer of their own where the depth is read later (effects), then stamped into the scene's, through its lens (`to_scene`: 2 × 2, from the two projections; `FrustumInfo::projection`). With MSAA the scene's own depth too, its first sample |
 | `src/kind_pass.rs` | `color_pass!` / `transparent_pass!` / `id_pass!` / `shadow_pass!`: define a kind's sub-block for that pass and its tag (each records the kind's list with `draws::record` as a `PassBundle` for its pass's formats; the ID one only when `Picks` has requests) |
 | `src/transparent.rs` | `TransparentSort` block (Parallel): every kind's blended draws (`TransparentDraws`, tags `<KIND>_TRANSPARENT`, from `transparent_pass!` sub-blocks) merged back to front per camera (`merge`: a stable sort of stretches already sorted; ties in the kinds' order; neighbours of a batch one draw), recorded as a `PassBundle` (tag `TRANSPARENT`) for `TransparentPass` |
 | `src/shadow.rs`, `src/<kind>/renderer.rs` | Shadows (design/render-passes.md, "Shadows"): cascades (`splits` of the camera's view, `cascade`: the light's texel-snapped camera over a slice's sphere, its bias; `MAX_CASCADES`), `ShadowUniform` (every cascade's matrix, far end and bias), `draw_shadow` (a kind's list into each cascade's layer, `Variant::Shadow`), `clear_shadow` (by `Frame`, the layers in use); `<Kind>Renderer` (every kind): a composite of the kind's prep and a sub-block per pass it takes part in (`<Kind>ColorPass`, `<Kind>IdPass`, and for those casting shadows `MeshShadow`/`SkinnedShadow`/`TerrainShadow`, tags `MESH_SHADOW`/`SKINNED_SHADOW`/`TERRAIN_SHADOW`, which `HdrPasses` requests) |
@@ -110,6 +112,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `examples/debug_text.rs` | Debug text: labels (hidden by the cube, on top of it), signs in the world, columns on the screen |
 | `examples/culling.rs` | Culling: 24 × 24 pillars, the camera in the middle, 4 cascades, a quarter turning, sprites (all three billboards, fixed ones spinning) and numbers (text) above some; `CullingExample<CULL, SHOW>`; tests: culling on/off pixel-identical, the camera's mesh and sprite instances (`Headless::mesh_instances`, `sprite_instances`) = what `Visible` says it sees, fewer glyphs (`glyph_instances`), `golden/culling.bounds.png` (the tree drawn) |
 | `examples/hud.rs` | A HUD (see-through panel, bar, text, a lit cube) after `post`, over patches of light at exposures −3 and 3: `HudExample<EXPOSURE, LINEAR, HUD_THERE>`; tests: its colours the same to the bit, a target that isn't sRGB the same picture, nothing in the layer (straight to the target), picking |
+| `examples/antialiasing.rs` | The same scene with none, FXAA and MSAA with 2, 4, 8 samples (golden images of none, FXAA and 4: every GPU has them), and a profile switching between them while it runs; tests: only edges change |
 | `examples/post.rs` | Fog (before tone mapping) and a vignette (after), from an entity under the camera; `PostExample<WITH>`; tests: the HUD and the debug line on top the same to the bit, each effect alone, a material of another domain ignored, the fog round a gun whose layer clears the depth the same as without it (`GUN`) |
 | `examples/layers.rs` | A gun (layer `weapon`, a lens of its own) pushed into a wall, a glow at its muzzle, a HUD text (layer `hud`, an orthographic camera at its entity), a debug line on the wall behind the gun; tests: which frustum sees what (the gun casts no shadow), the gun picked through the wall |
 | `examples/transparent.rs` | Blended things of every kind between each other (smoke, glass, a glow, text), a solid skinned tube behind glass, a floor with a `SortOffset`; drawn by two cameras at once, front and behind (`Headless::with_target`), a golden image each; another with a stack whose transparent pass clears depth |
@@ -140,11 +143,11 @@ once, at start: a running ECS workstream can't be rebuilt) and
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
 takes the settings; the editor and the examples' headless harness parse
 the project's `config/render.toml` though they don't run the module).
-`[terrain]` (`TerrainSettings`) and `[profiles.<name>]`
-(`src/profile.rs`, [render-profiles](../design/render-profiles.md): `RenderOptions`,
-`shadows` and `terrain`, with only what the profile says over the project's, whole in
-`Profiles`): a scene's `RenderProfile { name }` chooses one, `Frame` looks it up per
-view (the shadow maps are the view's own size; `FrameView::terrain`).
+`[terrain]` (`TerrainSettings`). Its profiles (`config/profiles/render/<name>.toml`,
+`src/profile.rs`, [profiles](../design/profiles.md)) are read whole by `RenderSettings::read`
+(use it, not `parse`, which leaves them out), and what a scene can have of each, `RenderOptions`
+(`shadows`, `terrain` and `antialiasing`), kept in `Profiles`: a scene's `RenderProfile { name }` chooses one, `Frame` looks it up per
+view (the shadow maps are the view's own size; `FrameView::terrain`, `antialiasing`).
 **Live settings** (`LiveRenderSettings`, `RenderSettings::live`: those options and
 the profiles) can change while it runs: `Frame`'s `settings` inbox
 provides `RENDER_SETTINGS`, and the last one mailed in a step is applied
@@ -194,6 +197,9 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
       fields that change at once (`at_once`: a parameter's `smooth = false`). Lights'
       own colours aren't blended yet. Debug drawing is the newest
       tick's, a little ahead of the scene.
+    - **What a game's host puts right is eased** (`[corrections]` in `config/render.toml`, `RenderSettings::corrections`,
+      design/multiplayer.md §6): `AwaitDeltas` says with `time` how long it is since the last frame, and the world does it
+      (okami-ecs `correction.rs`) as `Shown<WorldTransform>` is read.
     - `AwaitDeltas` waits for a delta mailed to `FRAME_DELTA`, **with no
       timeout: the thread parks until one comes** (owner, 2026-12-01: no
       redrawing unchanged frames; a resize shows the last frame until the
@@ -227,9 +233,9 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
     `DrawList`; the mesh kinds' shadow sub-blocks then draw theirs into
     the shadow map, which `Frame` cleared) → the stack's passes (`scene color pass`, `scene transparent pass`)
     → `HdrPasses` (one render pass into the HDR image) →
-    `PostEffects` → `TonemapPass` (into the target) → `PostEffects` (those
+    `PostEffects` → `TonemapPass` (into the target) → `Fxaa` (if asked for) → `PostEffects` (those
     after it) → `DisplayPasses` (the stack's passes after `post`) → `Present`, and
-    `IdPass` beside it (draws only when a `PickRequest` waits). Linked
+    `IdPass` beside it (draws only when a `PickRequest` or a `DepthRequest` waits). Linked
     by tags only. **The workstream steps only when a delta arrives**
     (`AwaitDeltas`): whoever sends a `PickRequest` mails a delta too (an
     empty one will do), or it waits for the next frame. A `Passes` set leaves kinds out (examples testing one):
@@ -376,7 +382,7 @@ says the source has them (not the sky's).
 view's main variant as `Variant::Wire`: the material's own `vs_main` with
 `PolygonMode::Line`, no culling, and a fragment stage of the renderer's own
 (one colour), so every material has it, whatever its source. Only meshes'
-(`Pipelines::wired`: static, skinned; their blended draws too, recorded with
+and the ground's (`Pipelines::wired`: static, skinned, terrain; their blended draws too, recorded with
 the opaque ones and left out of `TransparentDraws`); sprites, text, particles
 and debug drawing are drawn as always. `Frame` gives such a view a dark
 background and no sky, exposure, tone mapping or effects
@@ -443,7 +449,8 @@ globals + parts length. Mapping them back to the user file is a known TODO.
 2. **Database load:** both deltas applied; pins refreshed.
 3. **`Frame`:** the active views (`active_views`: every camera with a
    `View` whose scene, its `shows` or its own root, isn't `Disabled`, the
-   first per target; with no `View` anywhere, the first camera, or the
+   first per target (the main one through its scene's `Presented` camera, if it has one:
+   a behaviour's `set_camera`); with no `View` anywhere, the first camera, or the
    default, into `"main"`, seeing everything; a target the frame doesn't
    have (`FrameTargets`: main and `Target::with_named` ones) is skipped).
    Per view, from its scene: time and clear colour from the root's

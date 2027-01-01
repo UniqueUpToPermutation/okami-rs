@@ -325,7 +325,7 @@ impl okami_block::Block for AwaitPlay {
 }
 
 /// Every camera: its lens, and where it is.
-type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>, Option<okami_visual::View>)>;
+type Cameras = Query<(Camera, Option<WorldTransform>, Option<Transform>, Option<okami_visual::View>, Option<okami_visual::Presented>)>;
 
 /// The scene editor's view during Play, in the played world: the editor's
 /// camera (the one with the [`View`](okami_visual::View), showing the
@@ -359,9 +359,12 @@ impl okami_block::Block for FollowEditorView {
             EditorLook::At { camera, transform } => (camera, transform),
             EditorLook::Through(scene) => {
                 // The one the game itself looks through, if it chose
-                // (`View`: a player's own), as in its window.
-                let chosen = |(_, (_, _, _, view)): &(_, (_, _, _, Option<&okami_visual::View>))| view.is_some_and(|v| v.target == okami_visual::MAIN_TARGET);
-                let scene = cameras.iter().filter(|(e, _)| *e != editor).find(chosen).map_or(scene, |(e, _)| e);
+                // (`Presented`: a behaviour's `set_camera`; `View`: a player's own),
+                // as in its window.
+                let others = || cameras.iter().filter(|(e, _)| *e != editor);
+                let presented = others().find(|(_, (.., presented))| presented.is_some());
+                let viewed = || others().find(|(_, (_, _, _, view, _))| view.is_some_and(|v| v.target == okami_visual::MAIN_TARGET));
+                let scene = presented.or_else(viewed).map_or(scene, |(e, _)| e);
                 let Some((camera, world, ..)) = cameras.get(scene) else { return };
                 let matrix = world.map_or(Mat4::IDENTITY, |w| w.matrix());
                 *io.write(self.scene_view) = Some(PlacedCamera::new(*camera, matrix));
@@ -369,7 +372,7 @@ impl okami_block::Block for FollowEditorView {
                 (*camera, Transform { translation, rotation, scale })
             }
         };
-        if let Some((now, _, placed, _)) = cameras.get(editor) {
+        if let Some((now, _, placed, ..)) = cameras.get(editor) {
             if *now != lens {
                 io.write(self.lens).set(editor, lens);
             }

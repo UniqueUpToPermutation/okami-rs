@@ -80,6 +80,11 @@ impl Heightmap {
         &self.heights
     }
 
+    /// The heights, shared rather than copied: what a collider holds.
+    pub fn shared_heights(&self) -> Arc<[u16]> {
+        self.heights.clone()
+    }
+
     /// Cells across and down: one fewer than samples.
     pub fn cells(&self) -> UVec2 {
         UVec2::new(self.width - 1, self.height - 1)

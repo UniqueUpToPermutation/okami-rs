@@ -4,13 +4,14 @@
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
+use okami_animation::{SoundCurves, pan_gains};
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::SoundSamples;
 
 use super::{Smoothed, effects::db_to_gain};
 use crate::{
     AudioBuf, AudioConfig, AudioContext, CHANNELS,
-    sounds::{BusId, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame},
+    sounds::{BusId, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundId},
 };
 
 /// The newest frame, within the audio workstream.
@@ -41,15 +42,19 @@ impl Block for ReceiveSounds {
 type Ears = [f32; CHANNELS];
 
 struct Voice {
-    id: u64,
+    id: SoundId,
     samples: Arc<SoundSamples>,
     /// The next frame to play of its samples; between two, both are mixed.
     at: f64,
     speed: f64,
     looping: bool,
+    /// The frame of its samples it fades out at.
+    end: f64,
     /// Placed by a listener: its two channels are heard as one.
     placed: bool,
     ears: Ears,
+    /// How its volume and pan change as it goes on, over `ears`.
+    curves: Option<Arc<SoundCurves>>,
     gains: [Smoothed; CHANNELS],
     /// Whether the newest frame has it.
     found: bool,
@@ -102,17 +107,25 @@ impl BusSounds {
                 voice.found = true;
                 voice.speed = speed(sound);
                 voice.looping = sound.looping;
+                voice.end = end(sound);
                 (voice.ears, voice.placed) = (ears, placed);
+                // (The one it had is only let go of here: its sender frees it.)
+                voice.curves.clone_from(&sound.curves);
             } else if self.voices.len() < Self::VOICES {
-                let gain = |i: usize| Smoothed::new(ears[i], Self::GLIDE, self.config.sample_rate as f32);
+                let at = frame_at(sound, sound.start);
+                // From within a sound it fades in: there's no silence before it, so it would click.
+                let from = if at > 0.0 { [0.0; CHANNELS] } else { curved(ears, sound.curves.as_deref(), 0.0) };
+                let gain = |i: usize| Smoothed::new(from[i], Self::GLIDE, self.config.sample_rate as f32);
                 self.voices.push(Voice {
                     id: sound.id,
                     samples: sound.samples.clone(),
-                    at: 0.0,
+                    at,
                     speed: speed(sound),
                     looping: sound.looping,
+                    end: end(sound),
                     placed,
                     ears,
+                    curves: sound.curves.clone(),
                     gains: [gain(0), gain(1)],
                     found: true,
                     stopping: false,
@@ -125,7 +138,7 @@ impl BusSounds {
         }
     }
 
-    /// How loud `sound` is in each ear, and whether a listener placed it.
+    /// How loud `sound` is in each ear (but for what its curves say), and whether a listener placed it.
     fn heard(&self, frame: &SoundFrame, sound: &PlayingSound) -> (Ears, bool) {
         let placed = sound.position.and_then(|at| match self.listener? {
             ListenerKind::TwoD => {
@@ -146,14 +159,36 @@ impl BusSounds {
             }
             None => ([1.0; CHANNELS], false),
         };
-        let volume = db_to_gain(sound.volume_db);
+        // Where it has a curve, that alone counts.
+        let curves = sound.curves.as_deref();
+        let volume = if curves.is_some_and(|c| c.volume_db(0.0).is_some()) { 0.0 } else { sound.volume_db };
+        let side = if curves.is_some_and(|c| c.pan(0.0).is_some()) { 0.0 } else { sound.pan };
+        let (volume, [left, right]) = (db_to_gain(volume), pan_gains(side));
+        let gains = [gains[0] * left, gains[1] * right];
         // Whatever numbers a game comes up with.
         (gains.map(|gain| Some(gain * volume).filter(|g| g.is_finite()).unwrap_or(0.0)), placed)
     }
 }
 
+/// `ears`, `t` seconds into a sound with `curves`.
+fn curved(ears: Ears, curves: Option<&SoundCurves>, t: f32) -> Ears {
+    let Some(curves) = curves else { return ears };
+    let volume = curves.volume_db(t).filter(|db| db.is_finite()).map_or(1.0, db_to_gain);
+    let [left, right] = curves.pan(t).map_or([1.0; CHANNELS], pan_gains);
+    [ears[0] * volume * left, ears[1] * volume * right]
+}
+
 fn speed(sound: &PlayingSound) -> f64 {
     if sound.speed.is_finite() { f64::from(sound.speed.clamp(0.0, 16.0)) } else { 1.0 }
+}
+
+/// The frame of `sound`'s samples `seconds` into them (not a number: the first).
+fn frame_at(sound: &PlayingSound, seconds: f32) -> f64 {
+    f64::from(seconds.max(0.0)) * f64::from(sound.samples.rate())
+}
+
+fn end(sound: &PlayingSound) -> f64 {
+    sound.end.map_or(f64::INFINITY, |end| frame_at(sound, end))
 }
 
 /// How loud a sound is `distance` away: 1 up to `near`, then as sound
@@ -192,6 +227,9 @@ impl Voice {
     fn play(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: f32) -> bool {
         let frames = self.samples.frames();
         let step = self.speed * f64::from(self.samples.rate()) / f64::from(sample_rate);
+        // Once a buffer (a few milliseconds): the gains glide from one to the next.
+        let heard = if self.speed > 0.0 { self.at / f64::from(self.samples.rate()) / self.speed } else { 0.0 };
+        let wanted = curved(self.ears, self.curves.as_deref(), heard as f32);
         for (left, right) in left.iter_mut().zip(right) {
             if self.at >= frames as f64 {
                 if !self.looping || frames == 0 {
@@ -207,8 +245,9 @@ impl Voice {
             if self.placed {
                 sample = [(sample[0] + sample[1]) * 0.5; CHANNELS];
             }
-            *left += sample[0] * self.gains[0].next(self.ears[0]);
-            *right += sample[1] * self.gains[1].next(self.ears[1]);
+            let ears = if self.at < self.end { wanted } else { [0.0; CHANNELS] };
+            *left += sample[0] * self.gains[0].next(ears[0]);
+            *right += sample[1] * self.gains[1].next(ears[1]);
             self.at += step;
         }
         !(self.stopping && self.gains.iter().all(|gain| gain.value() < 1e-4))

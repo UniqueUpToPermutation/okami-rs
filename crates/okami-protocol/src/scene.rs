@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -80,6 +80,8 @@ pub enum EditChange {
     Key { edit: KeyEdit },
     Track { edit: TrackEdit },
     Animation { edit: AnimationEdit },
+    /// A sound in an animation (`[[sound]]`).
+    Sound { edit: SoundEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
     Machine { edit: MachineEdit },
@@ -182,6 +184,11 @@ pub enum SceneCommand {
     /// answered by [`SceneEvent::VoxelsPainted`]. Nothing selected, or
     /// something else: nothing changes, clicks select.
     Brush { on: bool },
+    /// Brush mode on a mesh of its own ([`BrushBase::Mesh`]): points, edges
+    /// or faces, each a mode picking (a click, a box) only its own, of those
+    /// it has ([`SceneEvent::PaintSets`]'s `modes`), or the entity whole
+    /// (object mode); dragged and moved as a CSG object's are.
+    ///
     /// Brush mode on a CSG object (csg.md §9): its [`CsgMode`] (Tab cycles
     /// them in the page): object mode (clicks select whole primitives, the
     /// gizmo moves them), face mode (a press picks the face seen under the
@@ -191,7 +198,7 @@ pub enum SceneCommand {
     /// takes away; a left drag a box selecting the vertices inside it,
     /// Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away). Said in `picked {
     /// elements }`; what a click would pick drawn. `xray`, in vertex mode
-    /// (on unless said otherwise): every vertex drawn and picked, seen or
+    /// and a mesh's points and edges (on unless said otherwise): every vertex drawn and picked, seen or
     /// not (else only those in sight).
     CsgEdit {
         #[serde(default)]
@@ -220,8 +227,15 @@ pub enum SceneCommand {
         repeat: bool,
     },
     /// The mouse moved this far (in the page's pixels, y down) while the
-    /// played game has the cursor ([`SceneEvent::Capture`]).
+    /// played game has the cursor ([`SceneEvent::Capture`]), or while the
+    /// view flies ([`Flight`]): it looks around.
     Motion { dx: f32, dy: f32 },
+    /// What moving the free view by hand does: turning around a point, or
+    /// flying. The view stays where it is. Orbit to start.
+    Controller { controller: CameraController },
+    /// The view flies, or stops ([`CameraController::Fly`]: with the
+    /// other one it's ignored, as in a flat view and while playing).
+    Fly(Flight),
     /// Draw frames this size (pixels).
     Resize { width: u32, height: u32 },
     /// The last frame was shown: send the next.
@@ -232,11 +246,14 @@ pub enum SceneCommand {
     /// The timeline's playhead, in seconds: the scene is drawn with
     /// `animation`'s tracks at that time (wrapped if it loops), the other
     /// animations' fields as the file has them (`None`: every animation at
-    /// that time). 0 to start.
+    /// that time). 0 to start. `playing`: it moves by itself, so its sounds
+    /// are heard as they're played; else, dragged, a little of them at a time.
     Time {
         seconds: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         animation: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        playing: bool,
     },
     /// Show the scene with these animations blended (a state machine's
     /// preview, docs/design/state-machines.md §5): each at its time, by its
@@ -246,10 +263,22 @@ pub enum SceneCommand {
     /// How gizmo drags snap (on to start; Ctrl/Cmd held while dragging:
     /// the other way).
     Snap(Snap),
+    /// What's selected moved, turned or scaled by keys, as in Blender (G, R,
+    /// S), with no button held: see [`KeyTransform`].
+    Transform(KeyTransform),
     /// Look through the scene's camera (`on`; its first, as the playhead
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
-    Through { on: bool },
+    ///
+    /// With an `entity` (its place in the file, one with a `Camera`): through
+    /// that camera instead, as the playhead has it, until told otherwise
+    /// (`on: false`). Turning, panning or zooming then moves the camera, and
+    /// says `moved` with a `look`: a key at the playhead. Not while playing.
+    Through {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+    },
     /// How the viewport shows the scene: seen from `side`; or `split` into
     /// four panes, free, top, front and side, `side` the one shown once it
     /// isn't any more; its meshes as wireframes. Nothing said: free, one
@@ -276,10 +305,15 @@ pub enum SceneCommand {
     /// there (a frame or so).
     Place { x: f32, y: f32 },
     /// One of the project's `config/` files as it is now (saved or not):
-    /// `file` is `config/engine.toml`, `config/render.toml`, ... Its live
+    /// `file` is `config/engine.toml`, `config/render.toml`, a profile's
+    /// (`config/profiles/render/low.toml`), ...; no `text`: there's none (any more). Its live
     /// settings ([`SceneEvent::Ready`]'s `settings`) take effect at once.
     /// Sent when the helper is ready and whenever the text changes.
-    Config { file: String, text: String },
+    Config {
+        file: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
     /// The debug visualizers turned on ([`HostMessage::Visualizers`](crate::HostMessage::Visualizers),
     /// which comes on the same pipe).
     Visualizers { shown: Vec<String> },
@@ -351,6 +385,47 @@ impl TabEvent {
     }
 }
 
+/// A transform by keys, as it is now, said whole at each key: begun by the
+/// first `hold`, which takes the gizmo's place, and worked out again from
+/// where it all was when another says something else. The pointer's moves
+/// drive it, unless there's an `amount`. Ended by `done` (said as a gizmo
+/// drag's end is: `moved`, `reshaped`) or `cancel` (all back where it was).
+/// [`SceneEvent::Transforming`] says when there's none.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyTransform {
+    pub phase: TransformPhase,
+    pub mode: GizmoMode,
+    /// Along (around) this axis only. None: moved facing the view, turned
+    /// around the way it looks, scaled evenly.
+    pub axis: Option<TransformAxis>,
+    /// Not `axis`, but the other two (Shift with its key).
+    pub plane: bool,
+    /// The axes the active entity's own (its key pressed twice), not the
+    /// world's. An entity is always scaled along its own.
+    pub local: bool,
+    /// Typed: world units, degrees or how many times as big. With no `axis`,
+    /// moved along X; of two axes, along the first.
+    pub amount: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformPhase {
+    #[default]
+    Hold,
+    Done,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformAxis {
+    X,
+    Y,
+    Z,
+}
+
 /// Gizmo drags in steps: a move in whole `translate`s along each axis, a
 /// turn in whole `rotate_degrees`, a scale in whole `scale`s (on its
 /// largest axis when scaling evenly). A step of 0 doesn't snap.
@@ -366,6 +441,40 @@ pub struct Snap {
 impl Default for Snap {
     fn default() -> Self {
         Self { on: true, translate: 0.25, rotate_degrees: 15.0, scale: 0.1 }
+    }
+}
+
+/// How the free view is moved by hand ([`SceneCommand::Controller`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraController {
+    /// A drag turns the view around a point ahead of it, which stays.
+    #[default]
+    Orbit,
+    /// A drag looks around from the eye, which stays; [`Flight`] moves it.
+    Fly,
+}
+
+/// The view flying: which way it goes until the next one says otherwise,
+/// each from -1 to 1, and how fast. All 0: it looks around from where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Flight {
+    /// `false`: it has stopped.
+    pub on: bool,
+    pub right: f32,
+    /// Along the world's Y, however the view is pitched.
+    pub up: f32,
+    /// Where the view looks.
+    pub forward: f32,
+    /// World units per second.
+    pub speed: f32,
+}
+
+impl Flight {
+    /// Whether it goes anywhere (or only looks around).
+    pub fn moves(&self) -> bool {
+        self.on && self.speed > 0.0 && (self.right, self.up, self.forward) != (0.0, 0.0, 0.0)
     }
 }
 
@@ -542,6 +651,9 @@ pub enum SceneEvent {
         /// edited in Properties): where each is in the project's `config/`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         settings: Vec<SettingsSection>,
+        /// The modules with a settings file of their own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        configs: Vec<ConfigPage>,
         /// The game's own blocks for behaviours: what the Behaviours view
         /// offers beside the engine's.
         #[serde(default)]
@@ -636,10 +748,16 @@ pub enum SceneEvent {
         /// which. Its transform's written into an override of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
+        /// `entity` is the camera looked through (`through { entity }`), moved
+        /// by moving the view: keyed in the animation shown even if nothing
+        /// of it is animated there yet. Those of the same number (a wheel's
+        /// turns) are one step to undo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<u64>,
     },
     /// Geometry edit changed an entity's mesh (csg.md §9: its vertices or
-    /// edges moved, a face of it pushed): its mesh data's components now,
-    /// whole, for the editor to write. One per entity, all but the last
+    /// edges moved, a face of it pushed): its mesh data's components now
+    /// (those it has: a point set's, its points alone), whole, for the editor to write. One per entity, all but the last
     /// `more`: one edit.
     Reshaped {
         entity: usize,
@@ -647,10 +765,27 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
+    /// Whether a transform by keys goes on ([`SceneCommand::Transform`]):
+    /// said when it ends unasked, or can't begin (nothing selected it can
+    /// move).
+    Transforming { on: bool },
     /// What the view looks through, said when it changes: the scene's
-    /// camera (`through`) or the orbit camera, and whether the scene has
-    /// a camera at all (`available`).
-    Camera { through: bool, available: bool },
+    /// camera (`through`) or the orbit camera, whether the scene has
+    /// a camera at all (`available`), and the camera the view was put
+    /// through (`through { entity }`), which then wins.
+    Camera {
+        through: bool,
+        available: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+        /// The free view is flat (a 2D scene's): it can't fly.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flat: bool,
+    },
+    /// How fast the view had better fly from where it is (world units per
+    /// second: what it looks at about a second away), said once it's
+    /// flown by hand ([`CameraController::Fly`]) and the scene is loaded.
+    FlySpeed { speed: f32 },
     /// Whether the scene is playing, said when it changes (or why it
     /// couldn't: `error` then too).
     Playing { on: bool },
@@ -695,6 +830,10 @@ pub enum SceneEvent {
     /// values where the emitter sets none. Said once they've loaded, and
     /// all again when one changes.
     Effects { effects: BTreeMap<String, EffectInfo> },
+    /// How the sounds in the scene's animations look, by the sound file's
+    /// path: drawn in the Timeline. Said once they've loaded, and all again
+    /// when one changes.
+    Waveforms { clips: BTreeMap<String, Waveform> },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity
@@ -723,6 +862,10 @@ pub enum SceneEvent {
         sets: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<BrushBase>,
+        /// A mesh of its own (`base` [`BrushBase::Mesh`]): the modes it can
+        /// be edited in: object and point, edge and face if it has any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modes: Vec<CsgMode>,
     },
     /// Content brush sets the painted grid names (a generator's `brushes`
     /// output, docs/design/content-brushes.md), loaded: each its brushes'
@@ -873,7 +1016,8 @@ fn yes() -> bool {
     true
 }
 
-/// Brush mode on a CSG object's modes ([`SceneCommand::CsgEdit`]).
+/// Geometry editing's modes ([`SceneCommand::CsgEdit`]): a CSG object's
+/// are object, face and vertex; a mesh of its own's object, point, edge and face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CsgMode {
@@ -884,6 +1028,10 @@ pub enum CsgMode {
     Face,
     /// Vertices and edges.
     Vertex,
+    /// Points alone.
+    Point,
+    /// Edges alone.
+    Edge,
 }
 
 impl CsgMode {
@@ -898,7 +1046,15 @@ impl CsgMode {
             CsgMode::Object => false,
             CsgMode::Face => matches!(part, ElementPart::Face(_)),
             CsgMode::Vertex => !matches!(part, ElementPart::Face(_)),
+            CsgMode::Point => matches!(part, ElementPart::Vertex(_)),
+            CsgMode::Edge => matches!(part, ElementPart::Edge(_)),
         }
+    }
+
+    /// Whether a left drag is a box selecting what's inside it, and X-ray
+    /// reaches what's out of sight: modes of vertices or edges.
+    pub fn boxes(self) -> bool {
+        matches!(self, CsgMode::Vertex | CsgMode::Point | CsgMode::Edge)
     }
 }
 
@@ -936,6 +1092,17 @@ pub struct EffectInfo {
     pub values: Vec<FieldDefault>,
 }
 
+/// How a sound looks ([`SceneEvent::Waveforms`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Waveform {
+    /// How long it is.
+    pub seconds: f32,
+    /// The lowest and the highest it gets in each of as many equal parts as
+    /// there are pairs, both sides together: an `i8` each (127: full
+    /// scale), as base64.
+    pub peaks: String,
+}
+
 /// Components' marked fields, by component and field ([`SceneEvent::Ready`]).
 pub type FieldMarks = BTreeMap<String, BTreeMap<String, FieldMark>>;
 
@@ -971,6 +1138,23 @@ pub struct SettingsSection {
     pub title: String,
     /// Its settings, with their defaults (what a key the file leaves out is).
     pub properties: Vec<crate::content::PropertySchema>,
+}
+
+/// A module's settings file, as VS Code shows it: an item in the Projects
+/// view, with the module's profiles under it. What the module said of it where it
+/// was registered (`okami_engine::ConfigInfo`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigPage {
+    /// The kind of module: a project without one hasn't the page.
+    pub kind: String,
+    /// `config/<kind>.toml`.
+    pub file: String,
+    /// `Renderer Settings`.
+    pub title: String,
+    /// A codicon's name.
+    pub icon: String,
+    /// What's in it, in a few words.
+    pub about: String,
 }
 
 /// [`SceneEvent::VoxelsPainted`]'s component when it says none.
@@ -1036,6 +1220,9 @@ mod tests {
                 delta: 0.0
             })
         );
+        let turn: SceneCommand = serde_json::from_str(r#"{"type":"transform","mode":"rotate","axis":"z","amount":90}"#).unwrap();
+        let keys = KeyTransform { mode: GizmoMode::Rotate, axis: Some(TransformAxis::Z), amount: Some(90.0), ..KeyTransform::default() };
+        assert_eq!(turn, SceneCommand::Transform(keys));
         let space: SceneCommand = serde_json::from_str(r#"{"type":"pointer","kind":"down","x":3,"y":4,"space":true}"#).unwrap();
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
@@ -1045,7 +1232,7 @@ mod tests {
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();
         assert_eq!(unknown, SceneCommand::Unknown);
         let moved =
-            SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None };
+            SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None, look: None };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
         let points = ComponentText { name: "Points".into(), text: "positions = [[0.0, 1.0, 0.0]]".into() };
         let reshaped = SceneEvent::Reshaped { entity: 1, components: vec![points], more: false };
@@ -1053,14 +1240,14 @@ mod tests {
             serde_json::to_string(&reshaped).unwrap(),
             r#"{"type":"reshaped","entity":1,"components":[{"name":"Points","text":"positions = [[0.0, 1.0, 0.0]]"}]}"#
         );
-        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
+        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None, look: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
         let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None, elements: vec![] };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
         let time: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":1.5}"#).unwrap();
-        assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None });
-        let shown: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":2,"animation":"intro"}"#).unwrap();
-        assert_eq!(shown, SceneCommand::Time { seconds: 2.0, animation: Some("intro".into()) });
+        assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None, playing: false });
+        let shown: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":2,"animation":"intro","playing":true}"#).unwrap();
+        assert_eq!(shown, SceneCommand::Time { seconds: 2.0, animation: Some("intro".into()), playing: true });
         let layers: SceneCommand =
             serde_json::from_str(r#"{"type":"layers","layers":[{"animation":"ajar","time":0.5,"weight":0.25}]}"#).unwrap();
         assert_eq!(layers, SceneCommand::Layers { layers: vec![ShownLayer { animation: "ajar".into(), time: 0.5, weight: 0.25 }] });
@@ -1069,15 +1256,21 @@ mod tests {
         let snap: SceneCommand = serde_json::from_str(r#"{"type":"snap","on":false,"rotate_degrees":5}"#).unwrap();
         assert_eq!(snap, SceneCommand::Snap(Snap { on: false, rotate_degrees: 5.0, ..Snap::default() }));
         let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true}"#).unwrap();
-        assert_eq!(through, SceneCommand::Through { on: true });
+        assert_eq!(through, SceneCommand::Through { on: true, entity: None });
+        let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true,"entity":3}"#).unwrap();
+        assert_eq!(through, SceneCommand::Through { on: true, entity: Some(3) });
         let view: SceneCommand = serde_json::from_str(r#"{"type":"view","side":"top","wireframe":true}"#).unwrap();
         assert_eq!(view, SceneCommand::View { side: ViewSide::Top, split: false, wireframe: true });
+        let controller: SceneCommand = serde_json::from_str(r#"{"type":"controller","controller":"fly"}"#).unwrap();
+        assert_eq!(controller, SceneCommand::Controller { controller: CameraController::Fly });
+        let fly: SceneCommand = serde_json::from_str(r#"{"type":"fly","on":true,"forward":1,"speed":8}"#).unwrap();
+        assert_eq!(fly, SceneCommand::Fly(Flight { on: true, forward: 1.0, speed: 8.0, ..Flight::default() }));
         let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
         assert_eq!(visible, SceneCommand::Visible { on: false });
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();
         assert_eq!(play, SceneCommand::Play { on: true });
         assert_eq!(serde_json::to_string(&SceneEvent::Playing { on: false }).unwrap(), r#"{"type":"playing","on":false}"#);
-        let camera = SceneEvent::Camera { through: false, available: true };
+        let camera = SceneEvent::Camera { through: false, available: true, entity: None, flat: false };
         assert_eq!(serde_json::to_string(&camera).unwrap(), r#"{"type":"camera","through":false,"available":true}"#);
     }
 }
