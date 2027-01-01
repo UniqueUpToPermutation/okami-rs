@@ -12,12 +12,14 @@ mod brush;
 mod patches;
 mod prep;
 mod renderer;
+mod sculpt;
 
 use glam::Vec2;
 use okami_asset::{Material, Resource};
 use okami_ecs::Component;
 
 pub use brush::{Grounds, TerrainBrush};
+pub use sculpt::{Dab, SCULPTED, SculptTool, Sculpted, Stroke};
 pub(crate) use brush::GroundTextures;
 pub(crate) use patches::Ground;
 pub use prep::TerrainPrep;

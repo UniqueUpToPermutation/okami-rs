@@ -29,7 +29,7 @@ thumbnails and tests).
 |---|---|
 | `scene files` | Reads the file (`load_file`, and `reload` when VS Code sees it change) |
 | `apply edits` | The only one that changes what the scene is: takes edits, writes the world, records what was there; `undo`, `redo` |
-| `save scene` | `save`, `backup`: apart from reading, so what's saved has the edits sent with it |
+| `save scene` | `save`, `backup`: apart from reading, so what's saved has the edits sent with it; the heightmaps sculpted, into their own files |
 | `describe scene` | Tells VS Code what the scene is, then only what changed |
 
 The gizmo, the paint tool and the CSG tools stop asking VS Code to write what they did (`moved`, `voxels_painted`): they hand
@@ -99,6 +99,9 @@ layout stay**, without keeping them in memory. A scene never saved is written pl
 
 `backup` writes the same to a place VS Code names, a moment after each edit (its hot exit): a helper that crashes, or VS Code closing,
 loses at most the last moment's edits, and the undo list.
+
+**Heightmaps sculpted** ([terrain-brushes](terrain-brushes.md) §4) are part of the scene held (`SceneModel::pictures`), though files of their own: undone with its edits,
+written when it's saved, kept beside its backup.
 
 ## 8. Play
 

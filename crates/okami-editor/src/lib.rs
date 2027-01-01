@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod pictures;
 pub mod scene;
 pub mod thumbnails;
 
@@ -610,6 +611,7 @@ impl Session {
     pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
         let (project, clear_color, render_settings) = editor_project(start, out, false)?;
         let name = project.name().to_owned();
+        let content = project.content_dir();
         let mut runtime = Runtime::start(project, registry);
         if let Some(failure) = runtime.failed().first() {
             let message = failure.to_string();
@@ -623,7 +625,7 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), content };
             let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();

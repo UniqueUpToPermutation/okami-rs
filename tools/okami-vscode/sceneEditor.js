@@ -229,6 +229,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** What the painting tool paints (`paint` command), likewise. */
   /** @type {any} */
   let paint;
+  /** The tip a terrain is sculpted with (`sculpt` command), likewise. */
+  /** @type {any} */
+  let sculpt;
   /** What the helper said: the component names it knows, the words its enum fields take, its last load error. */
   /** @type {string[]} */
   let components = [];
@@ -661,6 +664,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (brush) handle.send(brush);
             if (csgEdit) handle.send(csgEdit);
             if (paint) handle.send(paint);
+            if (sculpt) handle.send(sculpt);
             if (!panel.visible) handle.send({ type: "visible", on: false });
             document.open((command) => handle.send(command));
             // Always: without it the helper draws every animation's
@@ -1015,6 +1019,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         }
         if (command.type === "gizmo") gizmo = command;
         if (command.type === "brush") brush = command;
+        if (command.type === "sculpt") sculpt = command;
         if (command.type === "csg_edit") {
           csgEdit = command;
           editor.csgMode = typeof command.mode === "string" ? command.mode : "object";
@@ -1085,7 +1090,7 @@ const ICONS = [
   ],
   [
     "paint",
-    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); nothing selected, clicks select",
+    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a terrain, sculpt it; nothing selected, clicks select",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],
@@ -1103,6 +1108,13 @@ const CSG_XRAY_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 8s2.5-4.5 6.5-4.5S
 const CSG_GEOMETRY_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" stroke-dasharray="1.5 1.2"/><circle cx="2.5" cy="5.5" r="1.3"/><circle cx="12.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></svg>`;
 /** The painting tool's replace toggle's icon: two arrows round a square. */
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
+/** A terrain's sculpting tools: the `sculpt` command's `kind`, what the button says, its icon. */
+const SCULPT = /** @type {[string, string, string, string][]} */ ([
+  ["raise", "Raise", "Raise the ground where you drag (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
+  ["flatten", "Flatten", "Flatten the ground to the height where the drag begins", "M1.5 11.5h13M3 5.5c1.5-2 3-2 4.5 0s3.5 2 5.5 0M8 7.5v2.5"],
+  ["smooth", "Smooth", "Smooth the ground", "M1.5 9.5c2.2-4 4.3-4 6.5 0s4.3 4 6.5 0"],
+  ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
+]);
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;
 /**
@@ -1210,8 +1222,13 @@ function pageHtml(webview, media) {
   /* Painting: no paint button for a game without brush types, the kind and replace only while painting. */
   #modes button[data-mode="paint"].none { display: none; }
   #csg-xray.none { display: none; }
-  #paint-tools, #csg-tools { display: none; gap: 1px; margin-right: 6px; }
-  #paint-tools.on, #csg-tools.on { display: flex; }
+  #paint-tools, #csg-tools, #sculpt-tools { display: none; gap: 1px; margin-right: 6px; }
+  #paint-tools.on, #csg-tools.on, #sculpt-tools.on { display: flex; }
+  #sculpt-tools label { display: flex; align-items: center; gap: 4px; margin-left: 6px; font-size: 11px; }
+  #sculpt-tools input { box-sizing: border-box; width: 60px; }
+  #sculpt-tools input[type="number"] { height: 26px; padding: 0 4px; font: inherit; border-radius: 2px;
+                background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+                border: 1px solid var(--vscode-input-border, transparent); }
   /* What a click does while painting (the keys held), bottom right: the toolbar is top right, the snap
      bar bottom left; at most half the width, wrapping, so it reaches neither however narrow the view. */
   #paint-mode { display: none; position: absolute; right: 6px; bottom: 6px; max-width: 50%; text-align: right; padding: 3px 10px;
@@ -1269,7 +1286,7 @@ function pageHtml(webview, media) {
 <div id="viewport"><img id="view" alt=""></div>
 <div id="pane-names">${SIDES.map(([, name]) => `<span>${name}</span>`).join("")}</div>
 <div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><div id="sculpt-tools">${SCULPT.map(([kind, name, title, d]) => `<button id="sculpt-${kind}" title="${title}" aria-label="${name}"><svg viewBox="0 0 16 16"><path d="${d}"/></svg></button>`).join("")}<label title="The tip's radius, in metres ([ and ] in the viewport)">Size<input id="sculpt-size" type="number" min="0.1" step="any"></label><label title="How much a drag does">Strength<input id="sculpt-strength" type="range" min="0.02" max="1" step="0.02"></label><label title="How much of the tip fades out towards its edge">Softness<input id="sculpt-softness" type="range" min="0" max="1" step="0.05"></label></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
 <div id="context-menu" role="menu"></div>

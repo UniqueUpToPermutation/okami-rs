@@ -12,6 +12,7 @@ mod editor_helper;
 mod golden;
 mod players;
 mod scene_session;
+mod sculpt;
 mod turns;
 
 use std::{sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
@@ -21,6 +22,15 @@ fn alone() -> MutexGuard<'static, ()> {
     static RUNNING: Mutex<()> = Mutex::new(());
     // A test that failed holding it doesn't fail the others.
     RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A folder and all in it, for a test to change.
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let (from, to) = (entry.as_ref().unwrap().path(), to.join(entry.unwrap().file_name()));
+        if from.is_dir() { copy(&from, &to) } else { std::fs::write(to, std::fs::read(from).unwrap()).unwrap() }
+    }
 }
 
 /// Of what each round drew, and when: what can be judged for being between two ticks, with none

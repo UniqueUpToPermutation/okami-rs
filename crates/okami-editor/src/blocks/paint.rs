@@ -375,6 +375,9 @@ pub struct Paint {
     pub grids: In<Grids>,
     #[input]
     pub pixel_grids: In<PixelGrids>,
+    /// `sculpt`'s: only said that brush mode works on one.
+    #[input]
+    pub terrains: In<super::sculpt::Terrains>,
     #[input]
     pub brushes: In<Query<(BrushSets,)>>,
     /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
@@ -651,7 +654,7 @@ fn rect_preview(draw: &mut SceneDraw, grid: &VoxelGrid, flat: bool, world: Mat4,
 /// The ray through pixel `pointer` of a viewport of `size` seen through
 /// `view`, in the space of an entity placed by `world`: its origin (the
 /// near plane) and direction (not of unit length there).
-fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
+pub(super) fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
     let inverse = view.view_proj(size.x / size.y.max(1.0)).inverse();
     let ndc = Vec2::new(pointer.x / size.x.max(1.0) * 2.0 - 1.0, 1.0 - pointer.y / size.y.max(1.0) * 2.0);
     let near = inverse.project_point3(ndc.extend(0.0));
@@ -805,7 +808,11 @@ impl Paint {
                     let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &io.read(self.pointed));
                     match csg {
                         Some(object) => (Some(BrushBase::Csg), brushes_of(object)),
-                        None => (mesh().map(|_| BrushBase::Mesh), BrushSets::default()),
+                        None => {
+                            let terrain = || super::sculpt::sculpted_terrain(edited.root, &selected, &parents, &io.read(self.terrains));
+                            let base = mesh().map(|_| BrushBase::Mesh).or_else(|| terrain().map(|_| BrushBase::Terrain));
+                            (base, BrushSets::default())
+                        }
                     }
                 }
             };

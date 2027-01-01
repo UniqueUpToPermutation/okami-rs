@@ -95,24 +95,29 @@ river following the low ground, snow that lies where it's flat.
 
 ## 4. Sculpting, on the GPU
 
+Built (step 2).
+
 ```text
-editor                            render                                 editor
-`terrain tool` ── TextureEdit ──▶ `texture edits` ── sections ────────▶ `take sections` ─▶ tiles, undo
-  ray on the CPU's tiles            1 the tool's shader                   the first time a stroke brings a section:
-  tip, tool, strength, number       2 levels, slopes of what it touched   the tile there is the one before it
-                                    3 copied back, not waited for       ─▶ the keeper ─▶ collider, boxes, foliage
+editor                                render                                  editor
+`sculpt` ── the collection's stroke ─▶ `TerrainBrush` (`Sculptor`) ─ SCULPTED ─▶ `sculpt` ─▶ `apply edits`
+  ray on the CPU's heights              1 each new dab, by compute                 the heights so far, on the collection;
+  tool, dabs so far, over or not        2 levels and slopes of what it touched     once it's over: an edit of the scene's
+  (in the scene's delta)                3 copied back, not waited for
 ```
 
 - **The shaders work in buffers, not textures.** `R16Uint` (heights) and `Rg16Float` (slopes) can't be written by a compute shader in WebGPU. A
   buffer can, copying from it into those textures is allowed everywhere, and reading back is the same copy. The buffer holds `f32`s, so a light touch isn't rounded
   away; at the end of a stroke it's rounded to 16 bits, so what's seen, saved and undone is the same.
-- **Edits are mailed in order with the scene's deltas**, and never dropped, as deltas aren't.
-- **The CPU is a frame or two behind** during a stroke. The ray under the pointer and the patches' boxes use what it has; the boxes of sections being
-  raised are made taller by what the stroke could add, so they aren't culled by mistake.
-- **Tools**: raise, lower (Ctrl), smooth, flatten (to the height where the stroke began), noise; paint and erase for weights and density.
-- **Undo**: a stroke is one step of the scene's list, holding the tiles it replaced. Undo swaps them back, by the CPU's way in (§2), after any sections still on
-  their way have come. Oldest steps are dropped past a set size.
-- **Save** waits for the same, and writes the pictures with the scene. One open scene at a time may edit a file.
+- **A stroke travels on the `TextureCollection`** (`CollectionTexture::stroke`: a number, the tool, every `Dab` so far, whether it's over), in the scene's deltas,
+  so it's in order with everything else and never dropped. While it's there the ground drawn is the stroke's. Taken off before it came back whole, it's given up.
+- **The CPU is a frame or two behind** during a stroke: the ray under the pointer and the patches' boxes use the heights that have come.
+- **Tools**: raise, lower (Ctrl), flatten (to the height where the stroke began), smooth, noise. A dab every fifth of the tip's radius, whatever the frame rate; held still, nothing more.
+- **Undo**: a finished stroke is an edit of the scene's (`Change::Picture`): `SceneModel::pictures` has the heights of each heightmap changed, and an undo step the ones
+  before. Two share every section that's the same, so a step costs the sections it touched. The list isn't trimmed.
+- **What's asked while a stroke is on its way** (undo, save, an edit, Play) waits for it in `await editor`; one still pulled is let go.
+- **Save** writes the pictures with the scene (16-bit grey PNG). Heights that are the file's first ones again put its first bytes back. A backup keeps them beside it (`<backup>.heights`).
+- **One open scene at a time** may change a heightmap: a stroke in another is refused, and says so. What one saved, the others show (`SAVED_PICTURES`: content still has the older).
+- A heightmap past a storage buffer's limit (about 5400 samples a side) can't be sculpted.
 
 ## 5. Painting: four materials a section
 
@@ -195,14 +200,14 @@ it's measured.
 
 ## 7. In VS Code
 
-B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants. The tip is drawn on the ground. *Add
-Entity ▸ Terrain* makes flat ground and its pictures.
+B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (steps 3–5). The tip is drawn on the ground. *Add
+Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a running helper doesn't see a file new in the content folder.
 
 ## 8. Steps
 
 1. **`TextureCollection`**, with heights only. Built, but for the keeper (§3): tiles, `use`, the terrain brush, a changed section sent up alone; `Terrain.heightmap` replaced, both projects converted. *Done when:* the golden images are
    unchanged, and a crater made by a test is drawn and stood on, with only its sections sent.
-2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. *Done when:* a stroke undone gives the file back byte for byte.
+2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. Built, but for *Add Entity ▸ Terrain*. *Done when:* a stroke undone gives the file back byte for byte.
 3. **Layers and painting.** Texture arrays, the `layers` node, numbers and weights. *Done when:* sections with different fours side by side show no seam.
 4. **Ground cover**, from `grows` and painted density.
 5. **Trees**: the keeper of sections (§3), lasting ids for points, `Move`, points on the ground, the tool.

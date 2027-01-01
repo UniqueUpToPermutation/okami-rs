@@ -10,6 +10,8 @@ use okami_ecs::Component;
 use okami_geometry::Heights;
 use serde::{Deserialize, Serialize};
 
+use crate::terrain::Stroke;
+
 /// Textures by name, each with what it's used for:
 ///
 /// ```toml
@@ -39,6 +41,11 @@ pub struct CollectionTexture {
     /// What it is since.
     #[serde(skip)]
     changed: Option<Heights>,
+    /// A brush being pulled over it (the scene editor's): the GPU works it out,
+    /// and mails back what it makes ([`SCULPTED`](crate::terrain::SCULPTED)). While there is one,
+    /// what's drawn is the stroke's, not `changed`.
+    #[serde(skip)]
+    pub stroke: Option<Stroke>,
 }
 
 /// What a texture is for: its format, and what can be done to it, follow.
@@ -53,7 +60,7 @@ impl Component for TextureCollection {}
 
 impl CollectionTexture {
     pub fn new(file: Resource<Heightmap>, usage: TextureUse) -> Self {
-        Self { file, usage, changed: None }
+        Self { file, usage, changed: None, stroke: None }
     }
 
     /// As it is now (`None`: its file hasn't loaded).
@@ -64,6 +71,11 @@ impl CollectionTexture {
     /// As it is now, if that isn't what's in its file.
     pub fn changed(&self) -> Option<&Heights> {
         self.changed.as_ref()
+    }
+
+    /// Makes it `heights` (`None`: its file's again).
+    pub fn set_changed(&mut self, heights: Option<Heights>) {
+        self.changed = heights;
     }
 }
 
@@ -78,6 +90,11 @@ impl TextureCollection {
         self.textures.values().find(|texture| texture.usage == TextureUse::Height)
     }
 
+    /// The same, to change.
+    pub fn height_mut(&mut self) -> Option<&mut CollectionTexture> {
+        self.textures.values_mut().find(|texture| texture.usage == TextureUse::Height)
+    }
+
     /// Its heights as they are now (`None`: it has none, or they haven't loaded).
     pub fn heights(&self) -> Option<&Heights> {
         self.height()?.heights()
@@ -87,7 +104,7 @@ impl TextureCollection {
     /// `f` is given where each is and its height, and answers the new one
     /// ([`Heights::edit`]). `false`: there are none to change.
     pub fn edit_heights(&mut self, from: UVec2, to: UVec2, f: impl FnMut(UVec2, u16) -> u16) -> bool {
-        let Some(texture) = self.textures.values_mut().find(|texture| texture.usage == TextureUse::Height) else { return false };
+        let Some(texture) = self.height_mut() else { return false };
         let Some(mut heights) = texture.heights().cloned() else { return false };
         heights.edit(from, to, f);
         texture.changed = Some(heights);

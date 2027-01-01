@@ -8,7 +8,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use okami_block::{Delivery, MailReceiver, MailSender};
-use okami_visual::{Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible};
+use okami_visual::{Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible, terrain::{SCULPTED, Sculpted}};
 use image::{Rgba, RgbaImage};
 
 use super::{Example, GOLDEN_FPS, Simulation};
@@ -56,6 +56,9 @@ pub struct Headless<E: Example> {
     sim: Simulation<E>,
     pick: MailSender<PickRequest>,
     picked: MailReceiver<Picked>,
+    /// None: no terrain among its kinds.
+    sculpted: Option<MailReceiver<Sculpted>>,
+    frame: u64,
 }
 
 impl<E: Example> Headless<E> {
@@ -81,6 +84,7 @@ impl<E: Example> Headless<E> {
         let mut sim = Simulation::<E>::new(target);
         let pick = sim.engine.sender_tag(PICK).expect("the render workstream has an id pass");
         let picked = sim.engine.listen_tag(PICKED, Delivery::Queue(16)).expect("the id pass answers");
+        let sculpted = sim.engine.listen_tag(SCULPTED, Delivery::Queue(16)).ok();
 
         // Frames at a steady rate, as a window would see them, up to
         // GOLDEN_TIME, each frame's delta mailed in turn; then one frame
@@ -94,7 +98,17 @@ impl<E: Example> Headless<E> {
             }
         }
         sim.draw();
-        Self { gpu, offscreen, named, sim, pick, picked }
+        Self { gpu, offscreen, named, sim, pick, picked, sculpted, frame: frames }
+    }
+
+    /// One more frame, after `change` to the example: what strokes on the
+    /// ground came to in it.
+    pub fn next_frame(&mut self, change: impl FnOnce(&mut E)) -> Vec<Sculpted> {
+        change(&mut self.sim.example);
+        self.frame += 1;
+        self.sim.step(self.frame as f64 / GOLDEN_FPS);
+        self.sim.draw();
+        std::iter::from_fn(|| self.sculpted.as_ref()?.try_recv()).collect()
     }
 
     /// The example, to know its entities.

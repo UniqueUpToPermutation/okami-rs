@@ -61,7 +61,7 @@ function allowedKinds(editor) {
  * @returns {string | null}
  */
 function paletteEmpty(editor, groups) {
-  if (!editor.paintBase) return "Select a grid or a CSG object.";
+  if (!editor.paintBase) return "Select a grid, a CSG object or a terrain.";
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
     if (!groups.some((g) => (g.items || []).length)) return "No face brushes: drop a material on a face, or add brush sets in Properties (Brush Sets).";
@@ -70,6 +70,7 @@ function paletteEmpty(editor, groups) {
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
       : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
   }
+  if (editor.paintBase === "terrain") return "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar.";
   if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets (Brush Sets, in Properties)." : "The game has no brushes.";

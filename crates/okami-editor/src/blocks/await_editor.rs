@@ -11,7 +11,7 @@ use std::{
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports, RUN_PARALLEL, Waited};
 use okami_ecs::Ecs;
-use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{PLAYED, PlayFrame};
 
 use super::{
@@ -28,6 +28,8 @@ const IN_FLIGHT: u32 = 2;
 /// After a change, frames keep coming this long (what it named may still
 /// be loading); then only every [`IDLE`].
 const SETTLE: Duration = Duration::from_secs(2);
+/// How often a stroke on its way back is looked for, while commands wait for it.
+const STROKE_POLL: Duration = Duration::from_millis(50);
 const IDLE: Duration = Duration::from_millis(500);
 /// A frame that hasn't come back by then won't (it couldn't be read):
 /// ask for the next.
@@ -84,6 +86,10 @@ pub enum Pace {
 /// its picture, `tabs` its entity) and again with the tab's other commands
 /// of that step on the next, once its entity is in the world. ▶ plays
 /// the tab that sent it, one tab at a time.
+///
+/// **Strokes.** What edits, undoes or saves a scene waits while a stroke
+/// sculpting its terrain is on its way back from the renderer (one still
+/// pulled is let go): it's an edit of the scene's before them.
 ///
 /// **Panes.** How each tab's scene is shown (`view`) is kept here, and said
 /// every step ([`PANES`]); the tab that plays is in one free view. Split into
@@ -160,6 +166,8 @@ pub struct AwaitEditor {
     /// Commands for tabs opened last step, for this one (their entities
     /// are in the world now).
     next: Vec<TabCommand>,
+    /// Commands that wait for a stroke to be in the scene.
+    waiting: Vec<TabCommand>,
     /// A step asked of the play, not back yet: the next waits.
     stepping: bool,
     /// The stop's step has come back: the world is the editor's again.
@@ -251,6 +259,7 @@ impl AwaitEditor {
             play: PlayPhase::Off,
             playing: None,
             next: open.into_iter().map(|path| TabCommand::default_tab(SceneCommand::Open { path: Some(path) })).collect(),
+            waiting: Vec::new(),
             stepping: false,
             stop_back: false,
             held: Vec::new(),
@@ -277,8 +286,26 @@ impl AwaitEditor {
             (None, _) if !self.quitting => self.tabs.values().filter_map(TabPace::wants).min().map(|at| at.saturating_duration_since(now)),
             (None, _) => None, // nothing to do until something comes
         };
+        // (A hidden tab draws no frame that would bring its stroke back.)
+        let timeout = if self.waiting.is_empty() { timeout } else { Some(timeout.map_or(STROKE_POLL, |t| t.min(STROKE_POLL))) };
         io.wait_any(&[self.commands.into(), self.frames.into(), self.unsent.into(), self.played.into()], timeout)
     }
+}
+
+/// Whether `command` is about the scene as it is once a stroke is in it.
+fn waits_for_a_stroke(command: &SceneCommand) -> bool {
+    matches!(
+        command,
+        SceneCommand::Edit { .. }
+            | SceneCommand::Paste { .. }
+            | SceneCommand::Undo
+            | SceneCommand::Redo
+            | SceneCommand::Save { .. }
+            | SceneCommand::Backup { .. }
+            | SceneCommand::Reload
+            | SceneCommand::LoadFile { .. }
+            | SceneCommand::Play { on: true }
+    )
 }
 
 #[okami_block::block]
@@ -338,7 +365,16 @@ impl Block for AwaitEditor {
                     pace.spawn = Spawn::Yes;
                 }
             }
-            let mut incoming: Vec<TabCommand> = std::mem::take(&mut self.next);
+            let mut incoming: Vec<TabCommand> = std::mem::take(&mut self.waiting);
+            incoming.append(&mut self.next);
+            let sculpting: HashSet<String> = if self.play.away() {
+                HashSet::new()
+            } else {
+                let world = self.ecs.world();
+                let tabs = world.storage::<super::EditorTab>();
+                let tabs = tabs.iter().flat_map(|tabs| tabs.iter());
+                tabs.filter(|(tab, _)| world.get::<super::SculptState>(*tab).is_some_and(|s| s.is_busy())).map(|(_, tab)| tab.id.clone()).collect()
+            };
             incoming.extend(io.receive(self.commands));
             // The tabs whose view moved to another pane: the rest is for the next step.
             let mut crossed: HashSet<String> = HashSet::new();
@@ -349,6 +385,13 @@ impl Block for AwaitEditor {
                 );
                 if !global && crossed.contains(&tab) {
                     self.next.push(TabCommand { tab, command });
+                    continue;
+                }
+                if sculpting.contains(&tab) && waits_for_a_stroke(&command) {
+                    let (kind, button) = (PointerKind::Leave, PointerButton::default());
+                    let pointer = Pointer { kind, x: 0.0, y: 0.0, button, shift: false, ctrl: false, space: false, alt: false, delta: 0.0 };
+                    received.push(TabCommand { tab: tab.clone(), command: SceneCommand::Pointer(pointer) });
+                    self.waiting.push(TabCommand { tab, command });
                     continue;
                 }
                 if let SceneCommand::Resize { width, height } = command {

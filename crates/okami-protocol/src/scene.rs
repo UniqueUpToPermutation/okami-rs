@@ -133,8 +133,14 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
     },
-    /// Write the scene into `file`, still unsaved in its own.
-    Backup { file: String },
+    /// Write the scene into `file`, still unsaved in its own. `save_as`: a
+    /// scene of its own, not a backup: the heightmaps changed are written
+    /// into their files, as by a save (else kept beside `file`).
+    Backup {
+        file: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        save_as: bool,
+    },
     /// Do `changes` to the scene, all or none ([`SceneEvent::Refused`]).
     /// Edits after one another with the same `step` (a value dragged) are
     /// undone as one.
@@ -209,6 +215,8 @@ pub enum SceneCommand {
         #[serde(default)]
         shape: PaintShape,
     },
+    /// The tip brush mode sculpts a terrain with (docs/design/terrain-brushes.md).
+    Sculpt(SculptTip),
     /// The pointer over the viewport, in the frame's pixels.
     Pointer(Pointer),
     /// A key over the viewport while the scene plays: the game's. `key` is
@@ -420,6 +428,55 @@ pub enum BrushBase {
     /// An entity with mesh data of its own, of no CSG object: its points,
     /// edges and faces selected (and its mesh edited, if the file has it).
     Mesh,
+    /// A terrain: its heights sculpted ([`SceneCommand::Sculpt`]).
+    Terrain,
+}
+
+/// What a terrain's sculpting tool does where its tip goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SculptKind {
+    /// Up (Ctrl/Cmd held at the press: down).
+    #[default]
+    Raise,
+    /// Towards the height where the stroke began.
+    Flatten,
+    Smooth,
+    /// Uneven.
+    Noise,
+}
+
+/// The sculpting tool and its tip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SculptTip {
+    pub kind: SculptKind,
+    /// In the terrain's units (metres).
+    pub radius: f32,
+    /// 0 to 1.
+    pub strength: f32,
+    /// How much of the radius it fades out over: 0 none, 1 all.
+    pub softness: f32,
+}
+
+impl Default for SculptTip {
+    fn default() -> Self {
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7 }
+    }
+}
+
+impl SculptTip {
+    /// Within what a tip can be (what isn't a number: the usual).
+    pub fn sane(self) -> Self {
+        let usual = Self::default();
+        let within = |x: f32, usual: f32, least: f32, most: f32| if x.is_finite() { x.clamp(least, most) } else { usual };
+        Self {
+            kind: self.kind,
+            radius: within(self.radius, usual.radius, 0.01, 10_000.0),
+            strength: within(self.strength, usual.strength, 0.0, 1.0),
+            softness: within(self.softness, usual.softness, 0.0, 1.0),
+        }
+    }
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.
@@ -995,6 +1052,8 @@ mod tests {
         );
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"vertex","xray":true}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
+        let sculpt: SceneCommand = serde_json::from_str(r#"{"type":"sculpt","kind":"smooth","radius":3}"#).unwrap();
+        assert_eq!(sculpt, SceneCommand::Sculpt(SculptTip { kind: SculptKind::Smooth, radius: 3.0, ..SculptTip::default() }));
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: true }, "X-ray on unless said");
     }

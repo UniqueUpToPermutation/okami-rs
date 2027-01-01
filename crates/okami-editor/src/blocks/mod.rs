@@ -27,6 +27,8 @@
 //!                             (split), a camera and a target each; wireframes
 //!             paint           the painting tool (B): a voxel grid's cells painted
 //!                             where clicked or dragged → the grid; `voxels_painted`
+//!             sculpt          brush mode on a terrain: strokes → the renderer, their heights
+//!                             back → an edit; each terrain's heights as its scene has them
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
 //!             playhead        tracks at the playhead, or a state machine's preview
@@ -85,6 +87,7 @@ mod apply_edits;
 mod describe_scene;
 mod scene_files;
 mod tool_edits;
+mod sculpt;
 mod selection;
 mod tabs;
 mod to_game;
@@ -117,6 +120,7 @@ pub use pick::{Pick, PickState};
 pub use play_view::PlayView;
 pub use playhead::{Playhead, PlayheadState};
 pub use publish::PublishFrame;
+pub use sculpt::{Sculpt, SculptState, StrokeDone};
 pub use say::{CollectEvents, FrameDrawing, Say, SendFrame, ViewportSize};
 pub use apply_edits::{ApplyEdits, EditedRoot, EditedSceneState};
 pub use describe_scene::{DescribeScene, ToldState};
@@ -183,6 +187,9 @@ pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::e
 pub const PICKED_FILE: Tag<PerTab<PickedFile>> = Tag::named("okami_editor::picked_file");
 /// The pick requests to mail with this frame's delta (each naming its tab's target).
 pub const PICK_REQUEST: Tag<Vec<PickRequest>> = Tag::named("okami_editor::pick_request");
+/// The heightmaps written into the content folder, as written, by path:
+/// content has them as they were ([`SaveScene`]).
+pub const SAVED_PICTURES: Tag<HashMap<String, okami_geometry::Heights>> = Tag::named("okami_editor::saved_pictures");
 /// The view, from `view` to `play view` as the play starts (mail).
 pub const VIEW_HANDOVER: Tag<ViewHandover> = Tag::named("okami_editor::view_handover");
 /// Where the view was during Play, for `view` once it has stopped.
@@ -484,6 +491,8 @@ pub struct EditorParts {
     pub layers: okami_visual::Layers,
     /// The edited scene's background: its root's [`RenderSceneGlobals`](okami_visual::RenderSceneGlobals).
     pub clear_color: glam::Vec4,
+    /// The project's content folder: heightmaps are written there.
+    pub content: std::path::PathBuf,
 }
 
 /// The editor workstream's Parallel phase: see the [module docs](self).
@@ -500,6 +509,7 @@ pub struct EditorParallel {
     pub view: Child<View>,
     pub pane_cameras: Child<PaneCameras>,
     pub paint: Child<Paint>,
+    pub sculpt: Child<Sculpt>,
     pub hide_made: Child<HideMade>,
     pub made_list: Child<MadeList>,
     pub effects: Child<EffectSettings>,
@@ -530,6 +540,7 @@ impl EditorParallel {
             view: Child::default(),
             pane_cameras: Child::default(),
             paint: Child::default(),
+            sculpt: Child::default(),
             hide_made: Child::default(),
             made_list: Child::default(),
             effects: Child::default(),
@@ -564,14 +575,15 @@ impl Block for EditorParallel {
         let icons = if parts.icons { okami_preview::icons::EditorIcons::new(&parts.load) } else { None };
         self.tabs = r.child("tabs", TabsBlock::default());
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
-        self.scene_files = r.child("scene files", SceneFiles::default());
+        self.scene_files = r.child("scene files", SceneFiles::new(parts.content.clone()));
         self.apply_edits = r.child("apply edits", ApplyEdits::new(parts.load.clone(), parts.clear_color));
-        self.save_scene = r.child("save scene", SaveScene::default());
+        self.save_scene = r.child("save scene", SaveScene::new(parts.content.clone()));
         self.describe_scene = r.child("describe scene", DescribeScene::default());
         self.gizmo = r.child("gizmo", GizmoBlock::new(parts.layers.clone()));
         self.view = r.child("view", View::default());
         self.pane_cameras = r.child("pane cameras", PaneCameras::default());
         self.paint = r.child("paint", Paint::new(parts.voxel_sets.clone(), Some(parts.load.clone())));
+        self.sculpt = r.child("sculpt", Sculpt::new(parts.content.clone()));
         self.hide_made = r.child("hide made", HideMade::default());
         self.made_list = r.child("made list", MadeList::default());
         self.effects = r.child("effects", EffectSettings::default());
@@ -609,6 +621,7 @@ impl Block for EditorParallel {
             l[self.gizmo].events,
             l[self.view].events,
             l[self.paint].events,
+            l[self.sculpt].events,
             l[self.made_list].events,
             l[self.effects].events,
             l[self.pick].events,
@@ -618,7 +631,7 @@ impl Block for EditorParallel {
             l.connect(events, say)?;
         }
         let draws = l[self.frame_drawing].draws;
-        for draw in [l[self.gizmo].draw, l[self.paint].draw, l[self.outline].draw, l[self.visualize].draw] {
+        for draw in [l[self.gizmo].draw, l[self.paint].draw, l[self.sculpt].draw, l[self.outline].draw, l[self.visualize].draw] {
             l.connect(draw, draws)?;
         }
         Ok(())

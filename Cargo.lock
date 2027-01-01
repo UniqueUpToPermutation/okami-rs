@@ -3183,6 +3183,7 @@ name = "okami-editor"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
+ "image",
  "log",
  "okami-animation",
  "okami-block",

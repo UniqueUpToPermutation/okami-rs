@@ -21,7 +21,7 @@ use okami_visual::{RenderSceneGlobals, TimeFrom, Transform};
 
 use super::{
     COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
-    ToolEditsState, commands_for, component_texts, made_entity, SHOWN,
+    SculptState, StrokeDone, ToolEditsState, commands_for, component_texts, made_entity, SHOWN,
 };
 use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, tools, unique_name, wire};
 
@@ -31,6 +31,8 @@ const ANIMATIONS: u32 = u32::MAX;
 
 /// The tools' steps, past VS Code's (and whole as a JavaScript number).
 const TOOL_STEPS: u64 = 1 << 52;
+/// The strokes', past those.
+const STROKE_STEPS: u64 = TOOL_STEPS + (1 << 51);
 
 /// A registry hands out a path's first asset: each play its own path.
 static PLAYS: AtomicU64 = AtomicU64::new(0);
@@ -63,6 +65,8 @@ pub struct EditedSceneState {
     edited: Edited,
     /// The tools' edits done ([`ToolEditsState::count`]).
     tools: u64,
+    /// The strokes sculpted taken ([`SculptState::count`]).
+    strokes: u64,
     /// The tab isn't visible: the scene's root is [`Disabled`], its view not drawn.
     hidden: bool,
 }
@@ -82,7 +86,7 @@ impl EditedSceneState {
 }
 
 /// The tabs: their scenes, what the tools did in them, their playheads.
-pub type SceneTabs = Query<(EditorTab, Option<EditedSceneState>, Option<ToolEditsState>, Option<PlayheadState>)>;
+pub type SceneTabs = Query<(EditorTab, Option<EditedSceneState>, Option<ToolEditsState>, Option<PlayheadState>, Option<SculptState>)>;
 
 /// On a tab's scene's root: whose, and which one of the tab's (another is
 /// made when a scene is opened, and for Play).
@@ -553,7 +557,7 @@ impl Block for ApplyEdits {
         io.write(self.shows).clear();
         let mut said = PerTab::new();
         let mut events = Vec::new();
-        for (tab, (EditorTab { id }, state, tool_edits, playhead)) in tabs.view().iter() {
+        for (tab, (EditorTab { id }, state, tool_edits, playhead, sculpted)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let phase = play.of(id);
             let root_of = |state: &EditedSceneState| {
@@ -583,6 +587,20 @@ impl Block for ApplyEdits {
                     let at = playhead.map(|p| tools::At { animation: p.animation().map(str::to_owned), time: p.time() }).unwrap_or_default();
                     let refused = self.take_tools(io, &mut state, &mut checked, did, &at).err();
                     errors.extend(refused.map(|message| SceneEvent::Refused { message }));
+                }
+            }
+
+            // A stroke sculpted, over since: an edit too.
+            if let Some(sculpted) = sculpted.filter(|s| s.count != state.strokes) {
+                state.strokes = sculpted.count;
+                if let Some(StrokeDone { file, before, after }) = sculpted.done.as_ref().filter(|_| state.open && !playing) {
+                    let step = STROKE_STEPS + state.strokes;
+                    let refused = self.edit(&mut state, &mut checked, |scene, history| {
+                        // (Undone, it's what it was, whatever's been saved meanwhile.)
+                        scene.pictures.entry(file.clone()).or_insert_with(|| before.clone());
+                        history.edit(scene, step, &[Change::Picture { file: file.clone(), heights: Some(after.clone()) }])
+                    });
+                    errors.extend(refused.err().map(|message| SceneEvent::Refused { message }));
                 }
             }
 

@@ -101,7 +101,10 @@ impl Example for TerrainExample {
 /// `examples/golden/terrain.png` (see `common::assert_golden`).
 #[cfg(test)]
 mod tests {
-    use okami_visual::glam::UVec2;
+    use std::sync::Arc;
+
+    use okami_geometry::Heights;
+    use okami_visual::{glam::UVec2, okami_asset::Resource, terrain::{Dab, SculptTool, Stroke}};
 
     use super::*;
     use crate::common::Headless;
@@ -285,6 +288,148 @@ mod tests {
     fn a_crater_is_drawn() {
         assert_crater::<60>();
         assert_crater::<900>();
+    }
+
+    /// Ground `strokes` are made on, seen from `FROM` metres away; `map` is its file.
+    struct Sculpted<const FROM: u32> {
+        land: Entity,
+        file: Resource<Heightmap>,
+        stroke: Option<Stroke>,
+        changed: Option<Heights>,
+    }
+
+    thread_local! {
+        /// What [`Sculpted`]'s file holds (`None`: rough ground).
+        static FILE: std::cell::RefCell<Option<Heights>> = const { std::cell::RefCell::new(None) };
+    }
+
+    const SAMPLES: (u32, u32) = (513, 449);
+
+    fn rough_ground() -> Heightmap {
+        Heightmap::from_fn(SAMPLES.0, SAMPLES.1, |at| 0.5 + 0.3 * fbm(at * 30.0, 0.5, 2.0).value).unwrap()
+    }
+
+    impl<const FROM: u32> Example for Sculpted<FROM> {
+        const TITLE: &'static str = "sculpted";
+        const GOLDEN_TIME: f64 = 0.0;
+
+        fn init(setup: &mut Setup<'_>) -> Self {
+            let file = FILE.with_borrow(|file| file.as_ref().map(|h| Heightmap::new(SAMPLES.0, SAMPLES.1, h.iter().collect()).unwrap()));
+            let map = setup.heightmap("land", file.unwrap_or_else(rough_ground));
+            let material = setup.graph_material("ground", "ground", |m| m);
+            let sim = &mut setup.sim;
+            let land = sim.spawn();
+            sim.set(land, TextureCollection::of_heights(map.clone()));
+            sim.set(land, Terrain::new(material, Vec2::new(512.0, 448.0), 60.0));
+            let sun = sim.spawn();
+            sim.set(sun, Light::directional(Vec3::ONE, 1.5));
+            sim.set(sun, Transform::from_rotation(Quat::from_rotation_x(-0.7)));
+            sim.set(sun, Ambient { color: Vec3::ONE, intensity: 0.3 });
+            Self { land, file: map, stroke: None, changed: None }
+        }
+
+        fn simulate(&mut self, _time: f64, sim: &mut Sim<'_>) {
+            let from = Vec3::new(0.3, 0.8, 0.5) * FROM as f32;
+            sim.set_camera(Camera { far: 4000.0, ..Camera::default() }, Vec3::new(2.0, 30.0, 31.0) + from, Vec3::new(2.0, 30.0, 31.0));
+            let texture = sim.get_mut::<TextureCollection>(self.land).height_mut().unwrap();
+            texture.set_changed(self.changed.clone());
+            texture.stroke = self.stroke.clone();
+        }
+    }
+
+    /// Dabs from one corner of sections to beyond the next.
+    fn dabs(amount: f32, level: f32) -> Vec<Dab> {
+        let middle = |i: u32| Vec2::new(250.0 + 4.0 * i as f32, 255.0);
+        (0..6).map(|i| Dab { middle: middle(i), radius: Vec2::new(20.0, 16.0), softness: 0.7, amount, level }).collect()
+    }
+
+    /// A stroke made over some frames: what came of it, and the picture just
+    /// before it's over.
+    fn sculpt<const FROM: u32>(h: &mut Headless<Sculpted<FROM>>, id: u64, tool: SculptTool, dabs: &[Dab]) -> (Heights, image::RgbaImage) {
+        let stroke = |n: usize, done| Stroke { id, tool, dabs: Arc::new(dabs[..n].to_vec()), done };
+        for n in 1..=dabs.len() {
+            for made in h.next_frame(|e| e.stroke = Some(stroke(n, false))) {
+                assert!(made.stroke == id && !made.done);
+            }
+        }
+        let image = h.image();
+        for _ in 0..200 {
+            let made = h.next_frame(|e| e.stroke = Some(stroke(dabs.len(), true)));
+            if let Some(last) = made.into_iter().find(|m| m.done) {
+                // Taken: as the editor does.
+                h.next_frame(|e| (e.stroke, e.changed) = (None, Some(last.heights.clone())));
+                assert_eq!(h.sections_sent(), 0, "what came from the GPU isn't sent back");
+                return (last.heights, image);
+            }
+        }
+        panic!("it's never over");
+    }
+
+    /// The most any channel of any pixel differs by, and how many pixels do by over 2.
+    fn difference(a: &image::RgbaImage, b: &image::RgbaImage) -> (u8, usize) {
+        let each = a.pixels().zip(b.pixels()).map(|(a, b)| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap());
+        each.fold((0, 0), |(most, count), d| (most.max(d), count + usize::from(d > 2)))
+    }
+
+    fn assert_sculpted<const FROM: u32>() {
+        FILE.set(None);
+        let h = &mut Headless::<Sculpted<FROM>>::new();
+        let before = h.example().file.get().unwrap().heights().clone();
+        let (raised, while_raising) = sculpt(h, 1, SculptTool::Raise, &dabs(900.0, 0.0));
+        // Only the sections it's in are others: 230 to 290 by 239 to 271.
+        assert_eq!(raised.changed(&before).unwrap(), [(7, 7), (8, 7), (9, 7), (7, 8), (8, 8), (9, 8)].map(|(x, y)| UVec2::new(x, y)));
+        // All of it in the middle; nothing past the edge.
+        assert!(raised.get(260, 255) > before.get(260, 255) + 3000);
+        assert_eq!((raised.get(229, 255), raised.get(260, 272)), (before.get(229, 255), before.get(260, 272)));
+
+        // As it's drawn while it goes, from what the shaders made, and as it
+        // is from a file of those heights: the same but for rounding.
+        FILE.set(Some(raised.clone()));
+        let there = Headless::<Sculpted<FROM>>::new().image();
+        assert!(h.image() == there, "raised, from {FROM}");
+        let (most, many) = difference(&while_raising, &there);
+        assert!(most <= 24 && many < 400, "{most}, {many} pixels, from {FROM}");
+
+        // The others, on top of it.
+        let (flat, _) = sculpt(h, 2, SculptTool::Flatten, &dabs(0.9, 30_000.0));
+        assert!((29_900..=30_100).contains(&flat.get(260, 255)), "{}", flat.get(260, 255));
+        let (rough, _) = sculpt(h, 3, SculptTool::Noise, &dabs(800.0, 0.0));
+        let around = |h: &Heights| -> u32 { (250..270).map(|x| u32::from(h.get(x, 255).abs_diff(h.get(x + 1, 255)))).sum() };
+        assert!(around(&rough) > around(&flat) + 2000, "{} {}", around(&rough), around(&flat));
+        let (smooth, _) = sculpt(h, 4, SculptTool::Smooth, &dabs(1.0, 0.0));
+        assert!(around(&smooth) * 4 < around(&rough) * 3, "{} {}", around(&smooth), around(&rough));
+        FILE.set(Some(smooth));
+        assert!(h.image() == Headless::<Sculpted<FROM>>::new().image(), "after them all, from {FROM}");
+
+        // Undone: as at the start. One given up leaves nothing of it.
+        h.next_frame(|e| e.changed = None);
+        h.next_frame(|e| e.stroke = Some(Stroke { id: 5, tool: SculptTool::Raise, dabs: Arc::new(dabs(5000.0, 0.0)), done: false }));
+        FILE.set(None);
+        let first = Headless::<Sculpted<FROM>>::new().image();
+        assert!(h.image() != first);
+        h.next_frame(|e| (e.stroke, e.changed) = (None, Some(before.clone())));
+        assert!(h.image() == first, "given up");
+    }
+
+    /// Strokes are worked out on the GPU and come back: what's drawn after is
+    /// what a file of those heights would be, near and in its coarser levels.
+    #[test]
+    fn strokes_sculpt_the_ground() {
+        assert_sculpted::<60>();
+        assert_sculpted::<900>();
+    }
+
+    /// One over the heightmap's corner, and nonsense.
+    #[test]
+    fn strokes_past_the_edge_do_no_harm() {
+        FILE.set(None);
+        let h = &mut Headless::<Sculpted<60>>::new();
+        let dab = |middle, radius| Dab { middle, radius: Vec2::splat(radius), softness: 0.5, amount: 70_000.0, level: 0.0 };
+        let at = Vec2::new(SAMPLES.0 as f32, SAMPLES.1 as f32);
+        let dabs = [dab(at, 10.0), dab(Vec2::splat(-50.0), 10.0), dab(Vec2::NAN, 10.0), dab(at, f32::INFINITY), dab(Vec2::ZERO, 0.0)];
+        let (heights, _) = sculpt(h, 1, SculptTool::Raise, &dabs);
+        assert_eq!((heights.get(SAMPLES.0 - 1, SAMPLES.1 - 1), heights.get(0, 0)), (65535, 65535));
+        assert_eq!(heights.get(100, 100), rough_ground().heights().get(100, 100));
     }
 
     fn brightness<E: Example>() -> Vec<f32> {

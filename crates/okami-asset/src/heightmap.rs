@@ -164,6 +164,36 @@ pub struct HeightUpdate {
 /// From, up to (not with).
 type Rect = (UVec2, UVec2);
 
+/// What's made again at one level of a texture ([`HeightPyramid::reach`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelRect {
+    pub from: UVec2,
+    /// Not with it.
+    pub to: UVec2,
+    /// The samples the level has.
+    pub size: UVec2,
+    /// The texels its texture has: past the last sample, it again.
+    pub texture: UVec2,
+}
+
+/// The samples of a level of `size` made from any of `rect`'s, in the one
+/// before. A sample is made from those around it: one reads past each end.
+fn smaller((from, to): Rect, size: UVec2) -> Rect {
+    (from / 2, (to / 2 + 2).min(size))
+}
+
+/// The slopes, of so many `samples`, worked out from any of `rect`'s: from the
+/// sample before to the one after.
+fn sloping((from, to): Rect, samples: UVec2) -> Rect {
+    (from.saturating_sub(UVec2::ONE), (to + 1).min(samples))
+}
+
+/// The slopes of a level of `next` that cover any of `rect`'s, in one of `size`.
+fn smaller_slopes((from, to): Rect, size: UVec2, next: UVec2) -> Rect {
+    let to = UVec2::new((to.x * next.x).div_ceil(size.x), (to.y * next.y).div_ceil(size.y));
+    ((from * next / size).saturating_sub(UVec2::ONE), (to + 1).min(next))
+}
+
 impl HeightPyramid {
     /// Of `heights`; and their slopes, the finest level's, which aren't kept.
     fn new(heights: &Heights) -> (Self, Vec<u32>) {
@@ -212,6 +242,29 @@ impl HeightPyramid {
         if level == 0 { heights } else { &self.heights[level as usize - 1] }
     }
 
+    /// What's to be made again when the samples from `from` up to, not with, `to`
+    /// change: at each level of the heights, and of the slopes.
+    pub fn reach(&self, from: UVec2, to: UVec2) -> (Vec<LevelRect>, Vec<LevelRect>) {
+        let samples = self.tree.cells + 1;
+        let full = texture_size(samples);
+        let (mut rect, mut size) = ((from, to.min(samples)), samples);
+        let heights = (0..self.levels()).map(|level| {
+            if level > 0 {
+                size = half(size);
+                rect = smaller(rect, size);
+            }
+            LevelRect { from: rect.0, to: rect.1, size, texture: full >> level }
+        });
+        let heights = heights.collect();
+        let (mut rect, mut size) = (sloping((from, to.min(samples)), samples), samples);
+        let mut slopes = vec![LevelRect { from: rect.0, to: rect.1, size, texture: size }];
+        for level in &self.slopes {
+            (rect, size) = (smaller_slopes(rect, size, level.size), level.size);
+            slopes.push(LevelRect { from: rect.0, to: rect.1, size, texture: size });
+        }
+        (heights, slopes)
+    }
+
     /// Made again where `sections` of `heights` (of the size it's of) aren't
     /// what they were: that, and what's beside it, a little of each level.
     /// Gives what to write into the textures.
@@ -229,8 +282,7 @@ impl HeightPyramid {
                 let (finer, coarser) = self.heights.split_at_mut(level as usize - 1);
                 let above = finer.last().unwrap_or(heights);
                 let size = coarser[0].size();
-                // A sample is made from those around it: one reads past each end.
-                rects = each(&rects, |(from, to)| (from / 2, (to / 2 + 2).min(size)));
+                rects = each(&rects, |rect| smaller(rect, size));
                 for &(from, to) in &rects {
                     coarser[0].edit(from, to, |at, _| halved(above, at));
                 }
@@ -255,8 +307,7 @@ impl HeightPyramid {
                 }
             }
         }
-        // A slope is that from the sample before to the one after.
-        let mut rects = each(&changed, |(from, to)| (from.saturating_sub(UVec2::ONE), (to + 1).min(samples)));
+        let mut rects = each(&changed, |rect| sloping(rect, samples));
         let mut size = samples;
         for &rect in &rects {
             out.slopes.push(LevelPart { level: 0, from: rect.0, size: rect.1 - rect.0, texels: rows(rect).map(|at| slope(heights, at)).collect() });
@@ -265,10 +316,7 @@ impl HeightPyramid {
             let (finer, coarser) = self.slopes.split_at_mut(i);
             let level = Arc::make_mut(&mut coarser[0]);
             let next = level.size;
-            rects = each(&rects, |(from, to)| {
-                let to = UVec2::new((to.x * next.x).div_ceil(size.x), (to.y * next.y).div_ceil(size.y));
-                ((from * next / size).saturating_sub(UVec2::ONE), (to + 1).min(next))
-            });
+            rects = each(&rects, |rect| smaller_slopes(rect, size, next));
             let above = |at: UVec2| finer.last().map_or_else(|| slope(heights, at), |level| level.get(at));
             for &rect in &rects {
                 let texels: Vec<u32> = rows(rect).map(|at| mean(size, next, at, above)).collect();

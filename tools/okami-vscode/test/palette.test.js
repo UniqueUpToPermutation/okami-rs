@@ -171,7 +171,7 @@ test("a Rust brush registered by a loop or a constant is found where its name is
 });
 
 test("the palette asks for a grid until brush mode has one to paint", () => {
-  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{ items: [1] }]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
+  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{ items: [1] }]), "Select a grid, a CSG object or a terrain.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{ items: [1] }]), null);
   assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "object" }, [{ items: [1] }]), /^Object mode/);
@@ -179,6 +179,7 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{ items: [1] }]), /^Click a face/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{ items: [1] }]), /^A face selected/);
   assert.match(palette.paletteEmpty({ paintBase: "mesh" }, []), /no CSG object/);
+  assert.match(palette.paletteEmpty({ paintBase: "terrain" }, []), /sculpts it/);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets (Brush Sets, in Properties).");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });

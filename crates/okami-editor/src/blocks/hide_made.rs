@@ -55,7 +55,7 @@ pub(super) fn edited_mesh(
 }
 
 /// The active entity of the scene rooted at `root`.
-fn active_in(root: Entity, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>) -> Option<Entity> {
+pub(super) fn active_in(root: Entity, selected: &Query<(Selected,)>, parents: &Query<(Parent,)>) -> Option<Entity> {
     let parents = parents.view();
     selected.view().iter().find(|&(e, (s,))| s.active && parents.scene_of(e) == root).map(|(e, _)| e)
 }

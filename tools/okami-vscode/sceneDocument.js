@@ -114,7 +114,7 @@ function provider(resolve) {
     },
     async saveCustomDocumentAs(document, target) {
       // Another file: VS Code opens it in this one's place.
-      if (!(await document.session.backup(target.fsPath))) throw new Error("the scene editor's helper couldn't write it");
+      if (!(await document.session.backup(target.fsPath, true))) throw new Error("the scene editor's helper couldn't write it");
     },
     async revertCustomDocument(document) {
       document.backupFile = undefined;
@@ -126,7 +126,7 @@ function provider(resolve) {
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
       if (!(await document.session.backup(file))) throw new Error("the scene editor's helper couldn't back it up");
       document.backupFile = file;
-      return { id: file, delete: () => fs.rm(file, () => {}) };
+      return { id: file, delete: () => [file, `${file}.heights`].forEach((f) => fs.rm(f, () => {})) }; // (its sculpted heightmaps beside it)
     },
   };
 }

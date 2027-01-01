@@ -1414,6 +1414,14 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   that stops tells every tab, and the next tab starts another. Stopped
   with the extension (`stopAll` in `deactivate`). Tests:
   `test/sharedHelper.test.js` (a fake process).
+- **Sculpting** (brush mode with a terrain selected, `paint-allowed`'s
+  `base: "terrain"`): `#sculpt-tools` in the toolbar (raise, flatten,
+  smooth, noise; size, strength, softness), `[` and `]` the size, sent as
+  `sculpt { kind, radius, strength, softness }` and kept in the page's
+  state. It needs no brush types: the brush button shows once a terrain is
+  selected. A stroke can come in between an undo asked for and its answer:
+  `sceneSession.js` knows it by a step never seen. *Save As* sends `backup`
+  with `save_as`, so heightmaps go into their files, not beside it.
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged
   on arrival (`frame`); a `ResizeObserver` sends the size in device

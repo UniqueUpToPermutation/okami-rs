@@ -5351,3 +5351,16 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Slopes' smaller levels come from the 16-bit floats of the level above**, no longer from exact ones, so that a part made again is the same to the bit.
 - **No keeper in the sim yet**, though planned for this step: nothing there makes anything of sections until trees do.
 - A `RenderSet` can now have 30 components.
+
+## 2027-01-01: Sculpting: the GPU works strokes out, the scene holds the heights
+
+- **Owner:** keep the heights on the GPU and edit them with compute shaders, reading back. Read back as one paints, not at the save: the pointer's ray, culling and
+  Play need them.
+- **A stroke is data on the `TextureCollection`**, every dab so far, not edits mailed beside the deltas: one way in, in order, and a renderer that
+  missed a step (none was due) catches up by itself.
+- **What comes back is the whole `Heights`**, sharing the sections that are the same: as cheap as a list of sections, and nothing to put together.
+- **The heights are in `SceneModel`** (`pictures`), so undo, redo, VS Code's list and the unsaved mark needed nothing new. They're in no
+  scene's text, so the model carries them over when its file is read again.
+- **Undone to the first heights, a save puts the first bytes back**: a PNG encoded again would differ though its picture doesn't.
+- **Commands wait for a stroke in `await editor`**, one place, rather than in each block that takes them.
+- **Dabs by distance, not by time**: a stroke is the same at any frame rate. Held still it does nothing more.

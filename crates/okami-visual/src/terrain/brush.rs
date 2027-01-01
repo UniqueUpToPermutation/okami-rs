@@ -3,10 +3,12 @@
 use std::{collections::HashMap, sync::Arc};
 
 use okami_asset::{AssetKey, heightmap::{HeightPyramid, HeightTree, LevelPart}};
-use okami_block::{Block, In, Io, Out, Ports};
+use okami_block::{Block, In, Io, Out, Outbox, Ports};
 use okami_ecs::{Assets, Entity};
+use glam::UVec2;
 use okami_geometry::Heights;
 
+use super::{SCULPTED, Sculpted, Stroke, sculpt::{SculptPipelines, Sculptor, Textures}};
 use crate::{HeightmapBackend, RenderContext, TerrainQuery, target::CONTEXT};
 
 /// Keeps each terrain's textures on the GPU as its
@@ -17,6 +19,10 @@ use crate::{HeightmapBackend, RenderContext, TerrainQuery, target::CONTEXT};
 /// **sections** that differ from those it was last made of are sent: their
 /// heights at each level of detail and their slopes, with a little of those beside them
 /// (docs/design/terrain-brushes.md §3).
+///
+/// A [`Stroke`] on one is worked out on the GPU (§4), and what it makes mailed
+/// back to who put it there ([`SCULPTED`]); once it's over the textures are
+/// made of the heights that came back, as those of any other change.
 #[derive(Ports, Default)]
 pub struct TerrainBrush {
     #[input(requests = CONTEXT)]
@@ -27,9 +33,13 @@ pub struct TerrainBrush {
     pub heightmaps: In<Assets<HeightmapBackend>>,
     #[output]
     pub grounds: Out<Grounds>,
+    #[outbox(provides = SCULPTED)]
+    pub sculpted: Outbox<Sculpted>,
     /// Those that aren't as in their files.
     #[state]
     own: HashMap<Entity, Own>,
+    #[state]
+    pipelines: Option<SculptPipelines>,
 }
 
 /// [`TerrainBrush`]'s output: what each terrain is drawn from.
@@ -65,6 +75,10 @@ struct Own {
     /// What the textures are of.
     now: Heights,
     pyramid: HeightPyramid,
+    /// Once something's been sculpted.
+    sculptor: Option<Sculptor>,
+    /// The last stroke that's over: still on the collection for a frame or two.
+    finished: Option<u64>,
 }
 
 impl Own {
@@ -92,21 +106,66 @@ impl Own {
         // Now: what's written next is written before what's submitted after it.
         gpu.queue.submit([encoder.finish()]);
         let views = [&heights, &slopes].map(|texture| texture.create_view(&Default::default()));
-        Self { file, heights, slopes, views, now: of.now.clone(), pyramid: (*of.pyramid).clone() }
+        Self { file, heights, slopes, views, now: of.now.clone(), pyramid: (*of.pyramid).clone(), sculptor: None, finished: None }
     }
 
     /// Made again where `now` isn't what it's of: how many sections.
     fn follow(&mut self, ctx: &RenderContext, now: &Heights) -> usize {
         // (Of another size: never, by editing; it's drawn as it was.)
-        let sections = now.changed(&self.now).unwrap_or_default();
+        let mut sections = now.changed(&self.now).unwrap_or_default();
+        // A stroke given up: what it did is done away with.
+        if let Some(sculptor) = self.sculptor.as_mut().filter(|s| s.stroke().is_some()) {
+            sections.extend(sculptor.end());
+            sections.sort_by_key(UVec2::to_array);
+            sections.dedup();
+        }
         if sections.is_empty() {
             return 0;
         }
-        let update = self.pyramid.update(now, &sections);
+        self.now = now.clone();
+        self.write(ctx, &sections);
+        sections.len()
+    }
+
+    /// The textures made again in `sections` of `now`.
+    fn write(&mut self, ctx: &RenderContext, sections: &[UVec2]) {
+        let update = self.pyramid.update(&self.now, sections);
         update.heights.iter().for_each(|part| write(ctx, &self.heights, part));
         update.slopes.iter().for_each(|part| write(ctx, &self.slopes, part));
-        self.now = now.clone();
-        sections.len()
+    }
+
+    /// `stroke` followed as far as it has come: whether that made something
+    /// new of the heights here, and whether it's over.
+    fn sculpt(&mut self, ctx: &RenderContext, pipelines: &SculptPipelines, stroke: &Stroke) -> Option<bool> {
+        if self.finished == Some(stroke.id) {
+            return None;
+        }
+        if self.sculptor.is_none() {
+            self.sculptor = Sculptor::new(ctx, &self.now, &self.pyramid);
+        }
+        let Some(sculptor) = &mut self.sculptor else {
+            if stroke.done {
+                log::error!("render: a heightmap of {} samples is too big to sculpt on this GPU", self.now.size());
+                self.finished = Some(stroke.id);
+            }
+            return stroke.done.then_some(true);
+        };
+        if sculptor.stroke() != Some(stroke.id) {
+            sculptor.begin(ctx, pipelines, stroke.id, &self.now, &self.pyramid);
+        }
+        let textures = Textures { heights: &self.heights, slopes: &self.slopes };
+        sculptor.follow(ctx, pipelines, stroke, &self.pyramid, &textures);
+        let back = sculptor.read(ctx, &mut self.now);
+        if sculptor.is_settled(stroke) {
+            // As rounded to 16 bits, each level made as it would be from its file.
+            let touched = sculptor.end();
+            self.write(ctx, &touched);
+            self.finished = Some(stroke.id);
+            return Some(true);
+        }
+        // For the patches' boxes: how high they get.
+        self.pyramid.update(&self.now, &back);
+        (!back.is_empty()).then_some(false)
     }
 
     fn textures(&self) -> GroundTextures {
@@ -142,16 +201,27 @@ impl Block for TerrainBrush {
             let Some(texture) = textures.height() else { continue };
             let file = texture.file.key();
             let Some(backend) = heightmaps.get(file) else { continue };
-            let Some(now) = texture.changed() else {
+            let (now, stroke) = (texture.changed(), texture.stroke.as_ref());
+            if now.is_none() && stroke.is_none() {
                 self.own.remove(&entity);
                 grounds.by_entity.insert(entity, backend.textures());
                 continue;
-            };
+            }
             if self.own.get(&entity).is_none_or(|own| own.file != file) {
                 self.own.insert(entity, Own::new(context, file, backend));
             }
             let Some(own) = self.own.get_mut(&entity) else { continue };
-            grounds.sections_sent += own.follow(context, now);
+            // (It begins on what the collection has, whatever stroke is given up for it.)
+            let begins = stroke.is_none_or(|s| own.finished != Some(s.id) && own.sculptor.as_ref().and_then(Sculptor::stroke) != Some(s.id));
+            if begins {
+                grounds.sections_sent += own.follow(context, now.unwrap_or(&backend.now));
+            }
+            if let Some(stroke) = stroke {
+                let pipelines = self.pipelines.get_or_insert_with(|| SculptPipelines::new(context));
+                if let Some(done) = own.sculpt(context, pipelines, stroke) {
+                    io.send(self.sculpted, Sculpted { terrain: entity, stroke: stroke.id, heights: own.now.clone(), done });
+                }
+            }
             grounds.by_entity.insert(entity, own.textures());
         }
     }

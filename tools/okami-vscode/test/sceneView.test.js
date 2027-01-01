@@ -313,3 +313,35 @@ test("a game that asks has the cursor after a click: the mouse as how far it mov
   event({ type: "playing", on: false });
   assert.strictEqual(document.pointerLockElement, null, "given back when the play stops");
 });
+
+test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers; no brush types needed", async () => {
+  const page = fakePage();
+  const brushButton = page.byId("brush-button");
+  document.querySelector = (query) => (query.includes("paint") ? brushButton : null);
+  await import(`${pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href}?sculpt`);
+  const key = (k, more = {}) => page.fire("window", "keydown", { key: k, repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {}, ...more });
+  const sent = (type) => page.sent.splice(0).map((m) => m.command).filter((c) => c && c.type === type);
+  page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: [] } } });
+  assert.ok(brushButton.classList.contains("none"), "a game without brushes, nothing selected");
+  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7 }], "the helper knows the tip from the start");
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain" } });
+  assert.ok(!brushButton.classList.contains("none"));
+  assert.ok(!page.byId("sculpt-tools").classList.contains("on"));
+  key("b");
+  assert.deepStrictEqual(sent("brush"), [{ type: "brush", on: true }]);
+  assert.ok(page.byId("sculpt-tools").classList.contains("on") && !page.byId("paint-tools").classList.contains("on"));
+  assert.match(page.byId("paint-mode").textContent, /^Raise/);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Lower/);
+  page.sent.length = 0;
+  key("]");
+  key("[");
+  key("[");
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.radius), [9.6, 8, 6.67]);
+  page.fire("sculpt-smooth", "click", {});
+  page.byId("sculpt-strength").value = "0.25";
+  page.fire("sculpt-strength", "input", {});
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.strength]), [["smooth", 0.5], ["smooth", 0.25]]);
+  page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  assert.ok(!page.byId("sculpt-tools").classList.contains("on"), "not while playing");
+});
