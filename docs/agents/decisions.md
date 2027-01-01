@@ -5627,3 +5627,10 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Positions are written to a millionth** (a ten-thousandth before): a slanted face of four corners or more read back rounded was further
   off its plane than a face may be, and the next edit split it into triangles.
 - **Shift+D, not Ctrl+X, dissolves**, and D subdivides: Ctrl/Cmd keys are VS Code's.
+
+## 2027-01-01: The content browser's files as cards, folders as rows
+
+- **Owner** picked it from a picture of six changes ([settings-look](../design/settings-look.md), "The content browser"). Folders filled the view with black
+  squares, and every file said its kind in words.
+- **Kinds are told by an icon and its colour**, the same as the file icons the extension gives VS Code. Names have less room so; the path is on hover.
+- **Empty sections aren't shown** inside a scene: each said which tab makes what's missing, but four of them hid what was there.

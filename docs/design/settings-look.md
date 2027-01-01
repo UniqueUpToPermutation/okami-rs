@@ -57,6 +57,18 @@ One canvas draws them all (`okami_ui::canvas`), so the Behaviours, State Machine
 - **A machine's first state has a tab, *Start***; the one a preview is in is green.
 - **One bar** (`graph_bar.rs`), as the Timeline's: the name once, renaming and deleting behind a gear, how to use the graph in an ⓘ.
 
+## The content browser
+
+Shown to the owner as a picture first ("This is good. Start"). `assets.rs` draws its files and folders, the Scenes view's and the asset pickers'.
+
+- **A folder is a row**, its icon and name: it has no picture to show.
+- **A file is a card**, its picture to the edges, its kind told by a small coloured icon beside the name (`kind_glyph`), not by a second line. A
+  picture about the card's shape fills it; a longer one, a strip of tiles, is shown whole. The whole path is on hover.
+- **What's chosen has a blue outline**, not a blue block: the picture stays as it is. The button that goes inside shows on hover.
+- **One line on top:** the path, the filter in the middle, and at the right + (a new folder, importing), the size behind an icon, and Build, the
+  one button that's filled.
+- **Inside a scene, what it has none of isn't shown.** In a picker, outputs are under the file they're from.
+
 ## Menus and drop-downs
 
 The owner: the drop-downs look "kinda weak compared to vscode". Every one in the panels is drawn by `okami_ui`'s `menus.rs`, in the colours of VS

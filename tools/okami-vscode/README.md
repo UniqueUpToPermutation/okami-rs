@@ -173,16 +173,16 @@ What you see:
 It's the **Content** view in the bottom panel (next to Terminal and
 friends): click a content folder, or a folder or file in one, under a
 project in the **Projects** view (that's where the folder tree is) to
-show it there. Its top line is the folder's path and icon buttons
-(hover one for its name). The selection's settings are in the
+show it there. Its top line is the folder's path, the filter, **+** (a new folder, or
+importing), the tiles' size and **Build**. The selection's settings are in the
 **Properties** tab. Opening a scene (from the Explorer, say) also takes
 the browser inside it; switching back to a scene's tab points it there
 again without bringing it in front of the Timeline.
 
 - **Assets:** tiles with previews. Click a tile to edit its settings,
   click the background to edit the folder's; double-click opens a file
-  (a scene in the scene editor); the open folder in the corner of a scene's
-  or `.gen.toml` library's tile goes inside it: its generators, a scene's
+  (a scene in the scene editor); the open folder that shows in the corner of a scene's
+  or `.gen.toml` library's tile under the pointer goes inside it: its generators, a scene's
   animations, state machines and behaviours (double-click one to open the
   scene and its Timeline, State Machines or Behaviours tab on it), and the
   assets it uses;
@@ -190,9 +190,9 @@ again without bringing it in front of the Timeline.
   background (the first time compiles the drawing program, which takes
   a minute; it says what it did in the okami output channel);
   right-click for more. A dot on a tile: it has settings of its own.
-  **New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
+  **+ ▸ New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
   **Delete** it (Delete key; it goes to the trash, with its settings
-  file). **Import** (Files… or Folders…) copies things into the folder
+  file). **+ ▸ Import Files…** or **Import Folders…** copies things into the folder
   shown. You can also drag them in from the Explorer or your file
   manager, but **hold Shift as you drop**: otherwise VS Code opens them
   instead (it does that for any drop on an editor tab). Dropping onto a

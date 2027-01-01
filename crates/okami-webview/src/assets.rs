@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use egui::{Align2, Color32, FontId, Painter, Rect, Response, RichText, Sense, Ui, Vec2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Painter, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, epaint::RectShape, vec2,
+};
 use okami_ui::icons;
 use serde::Deserialize;
 
@@ -233,15 +235,11 @@ pub fn breadcrumb(ui: &mut Ui, folder: &str, inside: bool) -> Option<String> {
 /// How a tile looks.
 #[derive(Debug, Clone, Default)]
 pub struct TileLook {
-    /// The preview square's side, in points.
+    /// How wide it is, in points.
     pub side: f32,
-    pub is_dir: bool,
-    /// Under the name: the file's kind (`texture`), or `folder`.
+    /// The file's kind (`texture`), for the icon beside its name.
     pub kind: String,
     pub selected: bool,
-    /// Where a drag from outside is: a folder tile under it is highlighted
-    /// (it would drop there).
-    pub drag_hover: Option<egui::Pos2>,
     /// The file has settings of its own (a dot in the corner).
     pub has_settings: bool,
     /// The name shown, if not the path's file name (a generator's
@@ -249,24 +247,41 @@ pub struct TileLook {
     pub label: Option<String>,
 }
 
-/// A small button in the bottom-right corner of a tile's preview square
-/// (`tile`: the tile's rect, `side` its `TileLook::side`), showing
+/// How high the line with a tile's name is, under its picture.
+const NAME_ROW: f32 = 28.0;
+/// How round the corners of tiles and rows are.
+const ROUND: u8 = 6;
+
+/// How big a tile `side` wide is: a picture a little wider than high, and
+/// its name.
+fn tile_size(side: f32) -> Vec2 {
+    vec2(side, (side * 0.9).round() + NAME_ROW)
+}
+
+/// A tile's or row's shade and edge. (Of the text's colour, as the settings'
+/// cards: they show in a light theme as in a dark one.)
+fn surface(visuals: &egui::Visuals, hovered: bool) -> (Color32, Stroke) {
+    let text = visuals.text_color();
+    (text.gamma_multiply(if hovered { 0.13 } else { 0.06 }), Stroke::new(1.0, text.gamma_multiply(0.09)))
+}
+
+/// What's chosen (or would take a drop) has VS Code's blue round it.
+fn outline(painter: &Painter, rect: Rect, visuals: &egui::Visuals) {
+    painter.rect_stroke(rect, ROUND, Stroke::new(2.0, okami_ui::accent(visuals).0), StrokeKind::Inside);
+}
+
+/// A small button in the bottom-right corner of a tile's picture (`tile`:
+/// the tile's rect), there while the pointer's on the tile, showing
 /// `glyph`, saying `tip` on hover; `salt` names it (the tile's path). Made
 /// after the tile, so it's on top: a click on it isn't the tile's.
-pub fn corner_button(ui: &mut Ui, tile: Rect, side: f32, salt: &str, glyph: char, tip: &str) -> Response {
-    let square = Rect::from_min_size(tile.min + vec2(6.0, 6.0), Vec2::splat(side - 12.0));
-    let button = Rect::from_min_size(square.right_bottom() - vec2(26.0, 26.0), Vec2::splat(22.0));
+pub fn corner_button(ui: &mut Ui, tile: Rect, salt: &str, glyph: char, tip: &str) -> Response {
+    let button = Rect::from_min_size(tile.right_bottom() - vec2(28.0, NAME_ROW + 28.0), Vec2::splat(22.0));
     let response = ui.interact(button, ui.scope_id().with(("corner", salt)), Sense::click()).on_hover_text(tip);
-    if ui.is_rect_visible(button) {
+    if ui.is_rect_visible(button) && ui.rect_contains_pointer(tile) {
         let visuals = ui.visuals();
-        let (fill, color) = if response.hovered() {
-            (visuals.selection.bg_fill, visuals.selection.stroke.color)
-        } else {
-            (visuals.window_fill.gamma_multiply(0.85), visuals.text_color())
-        };
+        let (fill, color) = if response.hovered() { okami_ui::accent(visuals) } else { (visuals.window_fill, visuals.text_color()) };
         let painter = ui.painter_at(tile);
-        painter.rect_filled(button, 4.0, fill);
-        painter.rect_stroke(button, 4.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        painter.rect(button, 4.0, fill, visuals.window_stroke, StrokeKind::Inside);
         painter.text(button.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), color);
     }
     if response.hovered() {
@@ -275,43 +290,101 @@ pub fn corner_button(ui: &mut Ui, tile: Rect, side: f32, salt: &str, glyph: char
     response
 }
 
-/// One tile: a preview square and the name under it (the name and the
-/// kind elided to fit).
+/// One file as a card: its picture to the edges, and under it its kind's
+/// icon and its name (elided to fit; the whole path on hover).
 pub fn tile(ui: &mut Ui, path: &str, look: &TileLook, preview: Option<&Preview>) -> Response {
-    let side = look.side;
-    let text_height = 34.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(side, side + text_height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(tile_size(look.side), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let visuals = ui.visuals().clone();
-    let drop_here = look.is_dir && look.drag_hover.is_some_and(|p| rect.contains(p));
-    let fill = if look.selected || drop_here {
-        visuals.selection.bg_fill
-    } else if response.hovered() {
-        visuals.widgets.hovered.weak_bg_fill
-    } else {
-        Color32::TRANSPARENT
-    };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 6.0, fill);
-    let square = Rect::from_min_size(rect.min + vec2(6.0, 6.0), Vec2::splat(side - 12.0));
-    art(&painter, square, look.is_dir, path, preview, &visuals);
+    let (fill, edge) = surface(&visuals, ui.rect_contains_pointer(rect));
+    painter.rect_filled(rect, ROUND, fill);
+    let (picture, name_row) = rect.split_top_bottom_at_y(rect.bottom() - NAME_ROW);
+    let corners = CornerRadius { nw: ROUND, ne: ROUND, sw: 0, se: 0 };
+    art(&painter, picture, corners, path, preview, &visuals);
     if look.has_settings {
-        painter.circle_filled(square.right_top() + vec2(-8.0, 8.0), 4.0, visuals.selection.stroke.color);
+        painter.circle_filled(picture.right_top() + vec2(-10.0, 10.0), 4.0, okami_ui::accent(&visuals).0);
     }
 
-    let color = if look.selected { visuals.selection.stroke.color } else { visuals.text_color() };
-    let name = elided(ui, look.label.as_deref().unwrap_or(asset_name(file_name(path))), FontId::proportional(12.0), color, side - 8.0);
-    let text_pos = egui::pos2(rect.center().x - name.size().x / 2.0, square.bottom() + 6.0);
-    painter.galley(text_pos, name, visuals.text_color());
-    let kind = elided(ui, &look.kind, FontId::proportional(10.0), visuals.weak_text_color(), side - 8.0);
-    painter.galley(egui::pos2(rect.center().x - kind.size().x / 2.0, square.bottom() + 22.0), kind, visuals.weak_text_color());
+    let (glyph, color) = kind_glyph(path, &look.kind).unwrap_or((icons::FILE_BINARY, visuals.weak_text_color()));
+    painter.text(name_row.left_center() + vec2(15.0, 0.0), Align2::CENTER_CENTER, glyph, FontId::proportional(13.0), on_surface(color, &visuals));
+    let color = if look.selected { visuals.strong_text_color() } else { visuals.widgets.inactive.text_color() };
+    let name = look.label.as_deref().unwrap_or(asset_name(file_name(path)));
+    let name = elided(ui, name, FontId::proportional(12.0), color, look.side - 33.0);
+    painter.galley(name_row.left_center() + vec2(26.0, -name.size().y / 2.0), name, color);
+
+    if look.selected {
+        outline(&painter, rect, &visuals);
+    } else {
+        painter.rect_stroke(rect, ROUND, edge, StrokeKind::Inside);
+    }
     response.on_hover_text(path)
 }
 
-/// A tile's square: the preview (an image fitted in, a font's "Aa"), or an
-/// icon (a folder, a file, a warning when the preview failed).
+/// A row: an icon, and a name beside it, chosen or not.
+fn row(ui: &mut Ui, size: Vec2, (glyph, color): (char, Color32), name: &str, chosen: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        let (fill, edge) = surface(&visuals, response.hovered());
+        painter.rect(rect, ROUND, fill, edge, StrokeKind::Inside);
+        painter.text(rect.left_center() + vec2(17.0, 0.0), Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), on_surface(color, &visuals));
+        let text = if chosen { visuals.strong_text_color() } else { visuals.widgets.inactive.text_color() };
+        let name = elided(ui, name, FontId::proportional(13.0), text, size.x - 40.0);
+        painter.galley(rect.left_center() + vec2(31.0, -name.size().y / 2.0), name, text);
+        if chosen {
+            outline(&painter, rect, &visuals);
+        }
+    }
+    response
+}
+
+/// A kind's colour where it's an icon beside text: darker in a light theme, to
+/// stand out on it.
+fn on_surface(color: Color32, visuals: &egui::Visuals) -> Color32 {
+    if visuals.dark_mode { color } else { color.lerp_to_gamma(Color32::BLACK, 0.3) }
+}
+
+/// How big a [`folder_row`] is.
+const FOLDER_ROW: Vec2 = vec2(158.0, 32.0);
+
+/// A folder: a row with its name. One a drag from outside is over
+/// (`drag_hover`: where it is) is outlined: it would drop there.
+pub fn folder_row(ui: &mut Ui, path: &str, drag_hover: Option<egui::Pos2>) -> Response {
+    let icon = (icons::FOLDER, ui.visuals().weak_text_color());
+    let response = row(ui, FOLDER_ROW, icon, file_name(path), false);
+    if drag_hover.is_some_and(|p| response.rect.contains(p)) {
+        outline(ui.painter(), response.rect, ui.visuals());
+    }
+    response.on_hover_text(path)
+}
+
+/// The icon of a file (or a generator's output, `path` with a `#`) by its
+/// name and `kind`, and its colour; `None`: nothing we know.
+fn kind_glyph(path: &str, kind: &str) -> Option<(char, Color32)> {
+    let (file, kind) = match path.split_once('#') {
+        // (An output: only its kind says what it is.)
+        Some(_) if split_part_path(path).is_none() => (format!("output.{kind}.toml"), kind),
+        _ => (path.to_owned(), kind),
+    };
+    if let Some(glyph) = file_glyph(&file) {
+        return Some(glyph);
+    }
+    let of_file = kind_of(&file);
+    let (glyph, [r, g, b]) = match if kind.is_empty() { of_file.as_str() } else { kind } {
+        _ if of_file == "prefab" => ("package", [0x75, 0xBE, 0xFF]),
+        "scene" => ("globe", [0x75, 0xBE, 0xFF]),
+        "texture" | "heightmap" | "weights" | "density" => ("file-media", [0xD4, 0x5A, 0x97]),
+        "font" => ("text-size", [0x8A, 0x9B, 0xA8]),
+        "mesh" | "gltf" => ("symbol-structure", [0xA9, 0x8B, 0xF0]),
+        _ => return None,
+    };
+    Some((icons::by_name(glyph)?, Color32::from_rgb(r, g, b)))
+}
+
 /// The icon a file without a picture of its own is drawn with, by its
 /// name, and its colour (VS Code's for that kind of symbol); `None`: the
 /// plain file icon.
@@ -343,28 +416,26 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
     None
 }
 
-pub fn art(painter: &Painter, square: Rect, is_dir: bool, path: &str, preview: Option<&Preview>, visuals: &egui::Visuals) {
-    painter.rect_filled(square, 4.0, visuals.extreme_bg_color);
-    let side = square.width();
+/// A tile's picture, filling `area`: the preview (an image, a font's
+/// "Aa"), or an icon (a file, a warning when the preview failed).
+pub fn art(painter: &Painter, area: Rect, corners: impl Into<CornerRadius>, path: &str, preview: Option<&Preview>, visuals: &egui::Visuals) {
+    let corners = corners.into();
+    painter.rect_filled(area, corners, visuals.extreme_bg_color.gamma_multiply(0.4));
+    let side = area.height();
     let icon = |glyph: char, color: Color32| {
-        painter.text(square.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(side * 0.45), color);
+        painter.text(area.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(side * 0.45), color);
     };
-    if is_dir {
-        return icon(icons::FOLDER, visuals.weak_text_color());
-    }
     if let Some((texture, size)) = preview.and_then(|p| p.picture(painter.ctx())) {
-        let fit = Vec2::new(size[0] as f32, size[1] as f32);
-        let scale = (square.width() / fit.x).min(square.height() / fit.y);
-        let image = Rect::from_center_size(square.center(), fit * scale);
-        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        painter.image(texture, image, uv, Color32::WHITE);
+        let (image, uv) = placed(area, vec2(size[0] as f32, size[1] as f32));
+        let corners = if image == area { corners } else { CornerRadius::ZERO };
+        painter.add(RectShape::filled(image, corners, Color32::WHITE).with_texture(texture, uv));
         return;
     }
     match preview {
         Some(Preview::Image { .. } | Preview::Loop { .. }) => {} // drawn
         Some(Preview::Font { family }) => {
             let font = FontId::new(side * 0.38, family.clone());
-            painter.text(square.center(), Align2::CENTER_CENTER, "Aa", font, visuals.strong_text_color());
+            painter.text(area.center(), Align2::CENTER_CENTER, "Aa", font, visuals.strong_text_color());
         }
         Some(Preview::Failed(_)) => icon(icons::WARNING, visuals.warn_fg_color),
         Some(Preview::Requested) => icon(icons::FILE_MEDIA, visuals.weak_text_color()),
@@ -372,6 +443,20 @@ pub fn art(painter: &Painter, square: Rect, is_dir: bool, path: &str, preview: O
             Some((glyph, color)) => icon(glyph, color),
             None => icon(icons::FILE_BINARY, visuals.weak_text_color()),
         },
+    }
+}
+
+/// Where a picture of `size` goes in `area`, and which part of it: about
+/// the area's shape, it fills it, its edges cut; else the whole of it, as
+/// big as fits (a strip of tiles isn't cut to one).
+fn placed(area: Rect, size: Vec2) -> (Rect, Rect) {
+    let whole = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    let scale = area.size() / size;
+    let fill = area.size() / (size * scale.max_elem());
+    if fill.min_elem() >= 0.85 {
+        (area, Rect::from_center_size(whole.center(), fill))
+    } else {
+        (Rect::from_center_size(area.center(), size * scale.min_elem()), whole)
     }
 }
 
@@ -398,25 +483,7 @@ pub fn part_glyph(kind: PartKind) -> (char, Color32) {
 /// left of its name (its section says what kind it is). `tip` (its
 /// [`crate::inside::part_path`], say) shows on hover.
 pub fn part_row(ui: &mut Ui, tip: &str, kind: PartKind, name: &str, selected: bool, width: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, PART_ROW), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.visuals().clone();
-        let fill = if selected {
-            visuals.selection.bg_fill
-        } else if response.hovered() {
-            visuals.widgets.hovered.weak_bg_fill
-        } else {
-            visuals.extreme_bg_color
-        };
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, fill);
-        let (glyph, color) = part_glyph(kind);
-        painter.text(egui::pos2(rect.left() + 14.0, rect.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), color);
-        let text_color = if selected { visuals.selection.stroke.color } else { visuals.text_color() };
-        let label = elided(ui, name, FontId::proportional(13.0), text_color, width - 36.0);
-        painter.galley(egui::pos2(rect.left() + 28.0, rect.center().y - label.size().y / 2.0), label, text_color);
-    }
-    response.on_hover_text(tip)
+    row(ui, vec2(width, PART_ROW), part_glyph(kind), name, selected).on_hover_text(tip)
 }
 
 /// A [`part_row`]'s height.
@@ -692,50 +759,62 @@ impl AssetPicker {
             .copied()
             .filter(|o| parent(&o.file) == self.folder && (filter.is_empty() || o.name.to_lowercase().contains(&filter)))
             .collect();
-        outputs.sort_by_key(|o| o.file != scene);
+        outputs.sort_by_key(|o| (o.file != scene, &o.file));
         egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
             if dirs.is_empty() && files.is_empty() && outputs.is_empty() {
                 ui.weak(if kind.is_empty() { "Nothing here.".to_owned() } else { format!("No {kind} here.") });
             }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for dir in &dirs {
-                    let look = TileLook { side: PICKER_TILE, is_dir: true, kind: "folder".into(), ..TileLook::default() };
-                    if tile(ui, dir, &look, None).clicked() {
-                        self.folder = dir.clone();
+            let wrapped = |ui: &mut Ui, contents: &mut dyn FnMut(&mut Ui)| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    contents(ui);
+                });
+            };
+            if !dirs.is_empty() {
+                wrapped(ui, &mut |ui| {
+                    for dir in &dirs {
+                        if folder_row(ui, dir, None).clicked() {
+                            self.folder = dir.clone();
+                        }
                     }
-                }
-                for file in &files {
-                    let look = TileLook {
-                        side: PICKER_TILE,
-                        kind: kind_of(file),
-                        selected: file == current,
-                        ..TileLook::default()
-                    };
-                    // Its own picture, else its thumbnail (a scene's).
-                    let preview = listing.preview(&AssetRef::File(file.clone()), previews, reads);
-                    if tile(ui, file, &look, preview).clicked() {
-                        chosen = Some(file.clone());
+                });
+                ui.add_space(4.0);
+            }
+            if !files.is_empty() {
+                wrapped(ui, &mut |ui| {
+                    for file in &files {
+                        let look = TileLook { side: PICKER_TILE, kind: kind_of(file), selected: file == current, ..TileLook::default() };
+                        // Its own picture, else its thumbnail (a scene's).
+                        let preview = listing.preview(&AssetRef::File(file.clone()), previews, reads);
+                        if tile(ui, file, &look, preview).clicked() {
+                            chosen = Some(file.clone());
+                        }
                     }
-                }
-                for output in outputs {
-                    let asset = AssetRef::Output { file: output.file.clone(), name: output.name.clone() };
-                    let path = asset.path();
-                    let from = if output.file == scene { "this scene".to_owned() } else { asset_name(file_name(&output.file)).to_owned() };
-                    let look = TileLook {
-                        side: PICKER_TILE,
-                        // Where it's from (its kind is the field's).
-                        kind: from,
-                        selected: path == current,
-                        label: Some(output_name(&output.name, kind).to_owned()),
-                        ..TileLook::default()
-                    };
-                    let preview = listing.preview(&asset, previews, reads);
-                    if tile(ui, &path, &look, preview).clicked() {
-                        chosen = Some(output.value(scene));
+                });
+            }
+            // Outputs under the file they're from.
+            for outputs in outputs.chunk_by(|a, b| a.file == b.file) {
+                let file = &outputs[0].file;
+                ui.add_space(4.0);
+                ui.weak(if file == scene { "This scene" } else { asset_name(file_name(file)) }).on_hover_text(file);
+                wrapped(ui, &mut |ui| {
+                    for output in outputs {
+                        let asset = AssetRef::Output { file: output.file.clone(), name: output.name.clone() };
+                        let path = asset.path();
+                        let look = TileLook {
+                            side: PICKER_TILE,
+                            kind: kind.to_owned(),
+                            selected: path == current,
+                            label: Some(output_name(&output.name, kind).to_owned()),
+                            ..TileLook::default()
+                        };
+                        let preview = listing.preview(&asset, previews, reads);
+                        if tile(ui, &path, &look, preview).clicked() {
+                            chosen = Some(output.value(scene));
+                        }
                     }
-                }
-            });
+                });
+            }
         });
         chosen
     }
@@ -829,7 +908,7 @@ fn field(
             }
         };
         if !none {
-            art(&painter, square, false, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
+            art(&painter, square, 4.0, &asset.path(), if found { preview.as_ref() } else { Some(&missing) }, &visuals);
         }
         let left = square.right() + 8.0;
         let room = rect.right() - left - 20.0;
@@ -921,6 +1000,31 @@ mod tests {
     fn functions_have_an_icon() {
         assert!(file_glyph("functions/Rim.Function.toml").is_some());
         assert_eq!(file_glyph("textures/a.png"), None);
+    }
+
+    /// A file's icon is its name's, an output's its kind's.
+    #[test]
+    fn kinds_have_icons() {
+        let scene = kind_glyph("scenes/a.scene.toml", "scene").unwrap();
+        assert_ne!(kind_glyph("prefabs/a.prefab.toml", "scene").unwrap(), scene, "a prefab isn't a scene to play");
+        assert!(kind_glyph("textures/a.png", "").is_some());
+        let mesh = kind_glyph("ball.mesh.toml", "mesh");
+        assert!(mesh.is_some());
+        assert_eq!(kind_glyph("scenes/a.scene.toml#ball.mesh", "mesh"), mesh);
+        assert_eq!(kind_glyph("lib.gen.toml#rock.albedo", "texture"), kind_glyph("rock.texture.toml", "texture"));
+        assert_eq!(kind_glyph("data.bin", ""), None);
+    }
+
+    /// A picture about its tile's shape fills it, keeping its own; one much
+    /// longer is shown whole.
+    #[test]
+    fn pictures_fill_their_tiles() {
+        let area = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(100.0, 90.0));
+        let (image, uv) = placed(area, vec2(256.0, 256.0));
+        assert_eq!((image, uv.width()), (area, 1.0));
+        assert!((uv.height() - 0.9).abs() < 1e-4);
+        let (image, uv) = placed(area, vec2(400.0, 100.0));
+        assert_eq!((image.size(), image.center(), uv.size()), (vec2(100.0, 25.0), area.center(), vec2(1.0, 1.0)));
     }
 
     #[test]
