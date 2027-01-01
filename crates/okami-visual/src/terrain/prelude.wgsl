@@ -11,7 +11,8 @@
 //
 // and may declare `struct Material { .. }` / `struct Instance { .. }` as for
 // meshes. `terrain_point(vertex, patch_in)` is where a vertex goes;
-// `terrain_normal(uv)` the ground's normal, per pixel.
+// `terrain_normal(uv)` the ground's normal, per pixel; `okami_ground(uv,
+// normal, contrast)` the material's layers as they're painted there.
 
 struct PatchIn {
     @location(0) origin: vec2<u32>,  // its first vertex, in vertices of its level
@@ -34,6 +35,16 @@ struct OkamiTerrain {
 @group(2) @binding(1) var okami_heights: texture_2d<u32>;  // a level of detail per mip
 @group(2) @binding(2) var okami_slopes: texture_2d<f32>;   // the height's change per cell, across and down
 @group(2) @binding(3) var okami_slope_sampler: sampler;
+// The layers painted (docs/design/terrain-brushes.md): each section of 8 x 8
+// cells has four, `okami_numbers` says which (a texel a section), and
+// `okami_weights` how much of each: 9 x 9 samples a section, its own.
+@group(2) @binding(4) var okami_numbers: texture_2d<u32>;
+@group(2) @binding(5) var okami_weights: texture_2d<f32>;
+@group(2) @binding(6) var okami_layer_sampler: sampler;
+@group(2) @binding(7) var okami_layer_colors: texture_2d_array<f32>;
+@group(2) @binding(8) var okami_layer_normals: texture_2d_array<f32>;
+@group(2) @binding(9) var okami_layer_surfaces: texture_2d_array<f32>;
+@group(2) @binding(10) var<uniform> okami_layer_scales: array<vec4<f32>, 8>;
 @group(3) @binding(0) var<storage, read> instances: array<Instance>;
 
 fn instance_data(patch_in: PatchIn) -> Instance {
@@ -101,4 +112,60 @@ fn terrain_point(vertex: u32, patch_in: PatchIn) -> TerrainPoint {
     out.world_normal = okami_world_normal(textureSampleLevel(okami_slopes, okami_slope_sampler, okami_slope_uv(cells), f32(patch_in.level)).xy);
     out.world_tangent = vec4<f32>((okami_terrain.model * vec4<f32>(1.0, 0.0, 0.0, 0.0)).xyz, 1.0);
     return out;
+}
+
+struct OkamiGround {
+    color: vec3<f32>,
+    normal: vec3<f32>,
+    roughness: f32,
+    occlusion: f32,
+};
+
+// The layers painted at `uv`, blended: the higher over the lower as
+// `contrast` says (0: just by weight). `normal`: the ground's, which theirs
+// are on. Only what a layer weighs and is decides, never its place among its
+// section's four: two sections with other fours meet without a seam.
+fn okami_ground(uv: vec2<f32>, normal: vec3<f32>, contrast: f32) -> OkamiGround {
+    let cells = uv * okami_terrain.cells;
+    let metres = cells * okami_terrain.cell;
+    let across = dpdx(metres);
+    let down = dpdy(metres);
+    let section = min(vec2<u32>(max(cells, vec2<f32>(0.0)) / 8.0), textureDimensions(okami_numbers) - 1u);
+    let numbers = textureLoad(okami_numbers, section, 0);
+    let corner = vec2<f32>(section);
+    let at = (corner * 9.0 + 0.5 + cells - corner * 8.0) / vec2<f32>(textureDimensions(okami_weights));
+    let weights = textureSampleLevel(okami_weights, okami_slope_sampler, at, 0.0);
+
+    var surfaces: array<vec4<f32>, 4>;
+    var above: array<f32, 4>;
+    var highest = 0.0001;
+    for (var i = 0u; i < 4u; i += 1u) {
+        if weights[i] > 0.0 {
+            let n = numbers[i];
+            let scale = okami_layer_scales[n / 4u][n % 4u];
+            surfaces[i] = textureSampleGrad(okami_layer_surfaces, okami_layer_sampler, metres / scale, n, across / scale, down / scale);
+            above[i] = weights[i] * (surfaces[i].z + 0.1);
+            highest = max(highest, above[i]);
+        }
+    }
+    var color = vec3<f32>(0.0);
+    var bump = vec3<f32>(0.0);
+    var surface = vec2<f32>(0.0);
+    var sum = 0.0;
+    for (var i = 0u; i < 4u; i += 1u) {
+        if weights[i] > 0.0 {
+            let n = numbers[i];
+            let scale = okami_layer_scales[n / 4u][n % 4u];
+            let part = weights[i] * pow(above[i] / highest, max(contrast, 0.0));
+            color += part * textureSampleGrad(okami_layer_colors, okami_layer_sampler, metres / scale, n, across / scale, down / scale).xyz;
+            bump += part * (textureSampleGrad(okami_layer_normals, okami_layer_sampler, metres / scale, n, across / scale, down / scale).xyz * 2.0 - 1.0);
+            surface += part * surfaces[i].xy;
+            sum += part;
+        }
+    }
+    sum = max(sum, 0.0001);
+    let along = (okami_terrain.model * vec4<f32>(1.0, 0.0, 0.0, 0.0)).xyz;
+    let tangent = normalize(along - normal * dot(normal, along));
+    let world = tangent * bump.x + cross(normal, tangent) * bump.y + normal * max(bump.z, 0.0001);
+    return OkamiGround(color / sum, normalize(world), surface.x / sum, surface.y / sum);
 }

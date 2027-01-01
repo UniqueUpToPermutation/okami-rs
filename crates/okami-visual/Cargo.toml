@@ -131,6 +131,16 @@ test = true
 name = "terrain"
 test = true
 
+# A terrain painted with its material's layers (terrain-brushes.md §5).
+[[example]]
+name = "terrain_paint"
+test = true
+
+# Grass, flowers and pebbles growing on a terrain (terrain-brushes.md §6).
+[[example]]
+name = "ground_cover"
+test = true
+
 # Smooth edges: none, FXAA and MSAA (antialiasing.md).
 [[example]]
 name = "antialiasing"

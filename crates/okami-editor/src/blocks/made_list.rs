@@ -55,7 +55,7 @@ impl Block for MadeList {
             let mut items: Vec<MadeItem> = view
                 .iter()
                 // An override is the file's: listed from the text.
-                .filter(|&(entity, _)| files.get(entity).is_none())
+                .filter(|&(entity, _)| files.get(entity).is_none_or(|(at,)| Some(at.instance) != edited.root))
                 .filter_map(|(_, (made, parent))| {
                     let made_ref = super::made_ref(&edited, &indices, made)?;
                     // Under another of its maker's (same grid and key): by its name.
@@ -66,7 +66,7 @@ impl Block for MadeList {
                 })
                 .collect();
             items.sort_by(|a, b| {
-                let key = |i: &MadeItem| (i.made.grid, i.made.cell.clone(), i.made.chunk.clone(), i.made.generator.clone(), i.made.name.clone());
+                let key = |i: &MadeItem| (i.made.grid, i.made.cell.clone(), i.made.chunk.clone(), i.made.generator.clone(), i.made.point, i.made.name.clone());
                 key(a).cmp(&key(b))
             });
             if state.and_then(|s| s.said.as_ref()) != Some(&items) {

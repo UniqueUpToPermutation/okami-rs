@@ -462,9 +462,12 @@ impl Baker<'_> {
 /// A material's texture parameters naming this file's outputs, bound to
 /// the baked textures (`@textures/<key>`); another file's stay its path.
 fn bind_baked(graph: &mut MaterialGraph, baked: &HashMap<Part, Baked>) {
-    for parameter in graph.parameters.iter_mut().filter(|p| p.ty == Type::Texture) {
-        if let ParamDefault::Texture(Some(path)) = &mut parameter.default
-            && let Ok(part) = Part::parse(path)
+    let parameters = graph.parameters.iter_mut().filter(|p| p.ty == Type::Texture).filter_map(|p| match &mut p.default {
+        ParamDefault::Texture(Some(path)) => Some(path),
+        _ => None,
+    });
+    for path in parameters.chain(graph.layers.iter_mut().flat_map(|l| l.textures_mut().map(|(_, path)| path))) {
+        if let Ok(part) = Part::parse(path)
             && part.file.is_none()
             && let Some(texture) = baked.get(&part)
         {
@@ -535,6 +538,51 @@ value = { op = "cube", size = 1.0 }
         assert_eq!(super::super::redirect(&redirect, Some("rock.mesh")).unwrap().as_deref(), Some(built[1].path.as_str()));
         let (front, ()) = GeneratorImporter::load(&redirect, &LoadContext::default()).unwrap();
         assert_eq!(front.outputs.len(), 3);
+    }
+
+    /// A terrain's material lists its layers' baked textures; what's wrong with one is said.
+    #[test]
+    fn a_terrains_material_has_layers() {
+        let text = r##"
+[generators.land.nodes]
+ground = { op = "engine:functions/layers" }
+[generators.land.outputs]
+grass = { op = "vec3", x = "uv.x", y = 0.5, z = 0.25 }
+bumps = { op = "vec3", x = 0.5, y = 0.5, z = 1.0 }
+[generators.land.outputs.material]
+op = "material"
+domain = "terrain"
+color = "ground.color"
+[[generators.land.layers]]
+name = "grass"
+color = "grass"
+normal = "bumps"
+[[generators.land.layers]]
+name = "rock"
+color = "rock.png"
+scale = 2.5
+"##;
+        let cx = CompileContext::detached();
+        let built = build(text, &cx).unwrap();
+        let shared = cx.finish().shared;
+        let material = shared.iter().find(|(p, _)| p.starts_with(MATERIALS)).unwrap();
+        let file: toml::Table = std::str::from_utf8(&material.1).unwrap().parse().unwrap();
+        let layers = file["layers"].as_array().unwrap();
+        let of = |i: usize, key: &str| layers[i].get(key).and_then(toml::Value::as_str);
+        let baked = |part: &str| built.iter().find(|b| b.part.to_string() == part).map(|b| b.path.trim_end_matches(".ktx2"));
+        assert_eq!((of(0, "name"), of(0, "color"), of(0, "normal")), (Some("grass"), baked("#land.grass"), baked("#land.bumps")));
+        assert_eq!((of(1, "name"), of(1, "color"), of(1, "normal")), (Some("rock"), Some("rock.png"), None));
+        assert_eq!(layers[1]["scale"].as_float(), Some(2.5));
+
+        let refused = |from: &str, to: &str, why: &str| {
+            assert!(text.contains(from));
+            let said = format!("{:?}", build(&text.replace(from, to), &CompileContext::detached()).err());
+            assert!(said.contains(why), "{from} → {to}: {said}");
+        };
+        refused("color = \"grass\"", "color = \"gras\"", "makes no `gras`");
+        refused("color = \"grass\"", "color = \"material\"", "not a texture");
+        refused("name = \"rock\"", "name = \"grass\"", "two layers are named");
+        refused("domain = \"terrain\"", "domain = \"mesh\"", "domain");
     }
 
     #[test]

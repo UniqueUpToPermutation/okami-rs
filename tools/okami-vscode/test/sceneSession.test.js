@@ -98,3 +98,18 @@ test("a helper gone answers what was asked with nothing, and saving says so", as
   assert.strictEqual(await edit, false);
   await assert.rejects(s.save(), /helper isn't running/);
 });
+
+test("a stroke that comes in before the undo asked for is an edit of its own", async () => {
+  const s = new SceneSession({ onTold() {}, onStep: () => steps++, onRefused() {} });
+  let steps = 0;
+  s.start((command) => {
+    if (command.type !== "undo") return;
+    setImmediate(() => {
+      s.event({ type: "scene_changed", entities: [], step: 900 }); // the stroke
+      s.event({ type: "scene_changed", entities: [], step: null }); // undone
+    });
+  }, { file: "/a.scene.toml", path: "a.scene.toml" });
+  s.event(opened());
+  await s.history("undo");
+  assert.deepStrictEqual([steps, s.at], [1, null], "one to undo, and it's undone");
+});

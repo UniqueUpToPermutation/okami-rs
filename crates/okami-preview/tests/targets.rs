@@ -268,3 +268,36 @@ fn the_renderers_clock_plays_by_itself() {
     let images = r.step(delta);
     assert!(lit(&images[1], [0; 3]) > playing / 2, "{} of {playing}", lit(&images[1], [0; 3]));
 }
+
+/// A target asked for while the renderer already waits for the delta is
+/// drawn in the step that delta wakes, not the one after: nobody would hear
+/// back from it until then (the editor's frames stopped for two seconds).
+#[test]
+fn a_target_asked_for_while_the_renderer_waits_is_drawn_in_that_step() {
+    let mut r = Rendering::new();
+    r.add_as("tab:a", 16, true);
+    let ecs = Ecs::new();
+    let mut spawn = || ecs.world_mut().spawn();
+    let mut delta = RenderDelta::default();
+    scene(&mut delta, &mut spawn, Vec4::new(1.0, 0.0, 0.0, 1.0), "tab:a");
+    r.deltas.send(delta);
+    r.engine.workstream_mut(r.render).unwrap().step(); // the first step waits for nothing
+    assert_eq!(r.views.drain().count(), 0, "not asked for");
+
+    for other_mail in [false, true] {
+        if other_mail {
+            // Mail there before the step began, too.
+            r.add_as("tab:b", 16, true);
+        }
+        let (asks, deltas) = (r.targets.clone(), r.deltas.clone());
+        let asking = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100)); // the step waits by now
+            asks.send(TargetMail::Draw { names: vec!["tab:a".into()] });
+            deltas.send(RenderDelta::default());
+        });
+        r.engine.workstream_mut(r.render).unwrap().step();
+        asking.join().unwrap();
+        let drawn: Vec<_> = r.views.drain().collect();
+        assert_eq!(drawn.iter().map(|images| targets(images)).collect::<Vec<_>>(), [["tab:a"]], "other mail: {other_mail}");
+    }
+}

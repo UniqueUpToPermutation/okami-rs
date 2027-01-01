@@ -1,5 +1,6 @@
 //! [`Paint`]: the voxel painting tool.
 
+use okami_protocol::scene::{GroundLayer, PlacedBrush};
 use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
@@ -375,6 +376,13 @@ pub struct Paint {
     pub grids: In<Grids>,
     #[input]
     pub pixel_grids: In<PixelGrids>,
+    /// `sculpt`'s: only said that brush mode works on one.
+    #[input]
+    pub terrains: In<super::sculpt::Terrains>,
+    #[input]
+    pub covers: In<super::sculpt::Covers>,
+    #[input]
+    pub point_brushes: In<super::sculpt::Brushes>,
     #[input]
     pub brushes: In<Query<(BrushSets,)>>,
     /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
@@ -408,11 +416,14 @@ pub struct Paint {
     pub events: Out<Vec<TabEvent>>,
 }
 
+/// What was last said of what's painted: the base, its sets, a terrain's layers and plants.
+type SaidSets = (Option<BrushBase>, Vec<String>, [Vec<GroundLayer>; 2], Vec<PlacedBrush>);
+
 /// Each tab's painting tool, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default)]
 pub struct PaintState {
     /// What brush mode works on, and its sets, as last said.
-    said_sets: Option<(Option<BrushBase>, Vec<String>, Vec<CsgMode>)>,
+    said_sets: Option<(SaidSets, Vec<CsgMode>)>,
     /// Brush mode is on (B): the tool paints whenever a grid is selected.
     brush: bool,
     kind: Option<String>,
@@ -651,7 +662,7 @@ fn rect_preview(draw: &mut SceneDraw, grid: &VoxelGrid, flat: bool, world: Mat4,
 /// The ray through pixel `pointer` of a viewport of `size` seen through
 /// `view`, in the space of an entity placed by `world`: its origin (the
 /// near plane) and direction (not of unit length there).
-fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
+pub(super) fn local_ray(world: Mat4, view: &PlacedCamera, size: Vec2, pointer: Vec2) -> Option<(Vec3, Vec3)> {
     let inverse = view.view_proj(size.x / size.y.max(1.0)).inverse();
     let ndc = Vec2::new(pointer.x / size.x.max(1.0) * 2.0 - 1.0, 1.0 - pointer.y / size.y.max(1.0) * 2.0);
     let near = inverse.project_point3(ndc.extend(0.0));
@@ -796,6 +807,7 @@ impl Paint {
             let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
             let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents), selection);
             let brushes_of = |e: Entity| io.read(self.brushes).view().get(e).map(|(b,)| b.clone()).unwrap_or_default();
+            let (mut ground, mut placed) = ([Vec::new(), Vec::new()], Vec::new());
             // A mesh of its own: the modes it can be edited in.
             let mut modes = Vec::new();
             let (base, brushes) = match target {
@@ -809,9 +821,16 @@ impl Paint {
                     match csg {
                         Some(object) => (Some(BrushBase::Csg), brushes_of(object)),
                         None => {
+                            let terrain = || super::sculpt::sculpted_terrain(edited.root, &selected, &parents, &io.read(self.terrains));
                             let mesh = mesh();
                             modes = mesh.map(|e| super::hide_made::mesh_modes(e, &pointed)).unwrap_or_default();
-                            (mesh.map(|_| BrushBase::Mesh), BrushSets::default())
+                            let base = mesh.map(|_| BrushBase::Mesh).or_else(|| {
+                                let terrain = terrain()?;
+                                ground = [super::sculpt::ground_layers(&io.read(self.terrains), terrain), super::sculpt::ground_plants(&io.read(self.covers), terrain)];
+                                placed = super::sculpt::ground_placed(&io.read(self.point_brushes), terrain);
+                                Some(BrushBase::Terrain)
+                            });
+                            (base, BrushSets::default())
                         }
                     }
                 }
@@ -824,11 +843,11 @@ impl Paint {
                 self.say_content_sets(&brushes, events);
             }
             let sets = brushes.sets;
-            let said = (base, sets, modes);
+            let said = ((base, sets, ground, placed), modes);
             if !catching_up && state.said_sets.as_ref() != Some(&said) {
-                let (base, sets, modes) = said.clone();
+                let ((base, sets, [layers, plants], placed), modes) = said.clone();
                 state.said_sets = Some(said);
-                events.push(SceneEvent::PaintSets { sets, base, modes });
+                events.push(SceneEvent::PaintSets { sets, base, layers, plants, placed, modes });
             }
         }
         let pointers = io.read(self.pointer);

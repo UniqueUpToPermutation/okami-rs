@@ -39,8 +39,11 @@ pub enum MadeKey {
     /// together. The same after the object is combined again, and in every
     /// program playing.
     Face { child: u32, face: u32 },
-    /// A mesh's point or edge, by its number.
+    /// A mesh's point or edge, by its place.
     Point { point: u32 },
+    /// A point with a lasting number ([`ID`](super::elements::ID)), by that:
+    /// what it made can have a [`BrushOverride`].
+    PointId { id: u32 },
     Edge { edge: u32 },
     /// All of a CSG object's faces, by a global brush's name: its meshes, its
     /// collider.
@@ -49,9 +52,11 @@ pub enum MadeKey {
 
 impl MadeKey {
     /// Whether it's of what a brush on mesh data makes: a CSG object's
-    /// faces' (its meshes and collider too), a mesh's points' or edges'.
+    /// faces' (its meshes and collider too), a mesh's points' or edges'; not
+    /// what's placed on it ([`PointId`](Self::PointId)).
     pub fn is_of_mesh(&self) -> bool {
-        Faces::made(self) || Elements::<AtPoints>::made(self) || Elements::<OnEdges>::made(self)
+        let placed = matches!(self, MadeKey::PointId { .. }); // (things put on it, not it)
+        Faces::made(self) || Elements::<AtPoints>::made(self) && !placed || Elements::<OnEdges>::made(self)
     }
 
     /// The cell, if it's a brush's (a pixel's at z = 0).
@@ -120,15 +125,28 @@ pub struct Made {
     pub entities: Vec<MadeEntity>,
 }
 
+/// What `key` of `grid` made, moved: its entities stay, with all that's been
+/// done to them, each named one's `Transform` now this.
+#[derive(Debug)]
+pub struct Moved {
+    pub grid: Entity,
+    pub key: MadeKey,
+    pub to: Vec<(String, Transform)>,
+}
+
 /// A block's descriptions this step: every brush type's and chunk
 /// generator's `Out<BrushOutputs>` is linked to the spawner (by
 /// [`BrushOutputLinks`]), which drains them all.
 #[derive(Debug, Default)]
-pub struct BrushOutputs(Vec<Made>);
+pub struct BrushOutputs(Vec<Made>, Vec<Moved>);
 
 impl BrushOutputs {
     pub fn push(&mut self, made: Made) {
         self.0.push(made);
+    }
+
+    pub fn push_move(&mut self, moved: Moved) {
+        self.1.push(moved);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Made> {
@@ -143,8 +161,8 @@ impl BrushOutputs {
         self.0.is_empty()
     }
 
-    fn take(&mut self) -> Vec<Made> {
-        std::mem::take(&mut self.0)
+    fn take(&mut self) -> (Vec<Made>, Vec<Moved>) {
+        (std::mem::take(&mut self.0), std::mem::take(&mut self.1))
     }
 }
 
@@ -155,11 +173,13 @@ impl Merge for BrushOutputs {
     }
     fn clear(&mut self) {
         self.0.clear();
+        self.1.clear();
     }
     /// Never called: copying isn't supported (see `supports`).
     fn merge(&mut self, _other: &Self, _mode: MergeMode) {}
     fn drain(&mut self, other: &mut Self) {
         self.0.append(&mut other.0);
+        self.1.append(&mut other.1);
     }
 }
 
@@ -252,7 +272,8 @@ impl Component for BrushMade {
 ///
 /// For a chunk generator's: `chunk = [0, 0, 0]` and `generator = "Maze"`
 /// (its component's name) in place of `cell`. A pixel grid's have two
-/// numbers (`cell = [3, 1]`).
+/// numbers (`cell = [3, 1]`); of what a point with a lasting number made
+/// (docs/design/terrain-brushes.md §6), that: `point = 7`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "OverrideFile", into = "OverrideFile")]
 pub struct BrushOverride {
@@ -272,6 +293,8 @@ struct OverrideFile {
     chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    point: Option<u32>,
     name: String,
 }
 
@@ -279,6 +302,11 @@ impl TryFrom<OverrideFile> for BrushOverride {
     type Error = String;
 
     fn try_from(file: OverrideFile) -> Result<Self, String> {
+        if let Some(id) = file.point {
+            let alone = file.cell.is_none() && file.chunk.is_none() && file.generator.is_none();
+            let key = alone.then_some(MadeKey::PointId { id }).ok_or("an override is of a `point`, or a `cell`, or a `chunk`")?;
+            return Ok(Self { key, name: file.name });
+        }
         let key = match (file.cell, file.chunk, file.generator) {
             (Some(cell), None, None) => match cell[..] {
                 [x, y, z] => MadeKey::Cell(IVec3::new(x, y, z)),
@@ -291,7 +319,7 @@ impl TryFrom<OverrideFile> for BrushOverride {
                 _ => return Err(format!("chunk: {} numbers (3 for a voxel grid's, 2 for a pixel grid's)", chunk.len())),
             },
             (None, Some(_), None) => return Err("a chunk's override needs its `generator`".into()),
-            _ => return Err("an override has a `cell`, or a `chunk` and its `generator`".into()),
+            _ => return Err("an override has a `cell`, a `chunk` and its `generator`, or a `point`".into()),
         };
         Ok(Self { key, name: file.name })
     }
@@ -299,7 +327,12 @@ impl TryFrom<OverrideFile> for BrushOverride {
 
 impl From<BrushOverride> for OverrideFile {
     fn from(o: BrushOverride) -> Self {
+        let mut point = None;
         let (cell, chunk, generator) = match o.key {
+            MadeKey::PointId { id } => {
+                point = Some(id);
+                (None, None, None)
+            }
             MadeKey::Cell(cell) => (Some(cell.to_array().to_vec()), None, None),
             MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
             MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
@@ -307,7 +340,7 @@ impl From<BrushOverride> for OverrideFile {
             // (Files have no overrides of what brushes on meshes make.)
             MadeKey::Face { .. } | MadeKey::AllFaces { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. } => (None, None, None),
         };
-        Self { cell, chunk, generator, name: o.name }
+        Self { cell, chunk, generator, point, name: o.name }
     }
 }
 
@@ -316,7 +349,8 @@ impl From<BrushOverride> for OverrideFile {
 /// [`BrushMade`]), its entities spawned under the grid's entity, each
 /// marked. An entity a [`BrushOverride`] names is that override entity,
 /// given the brush's components but those it has of its own (its parent
-/// too). A `Remove` (a cell erased or repainted) despawns what its brush
+/// too). What's only [`Moved`] stays, placed anew. A `Remove` (a cell erased
+/// or repainted) despawns what its brush
 /// made, unless a description for it comes the same step (a repaint);
 /// a grid's `VoxelGrid` (or an object's `Csg`) gone despawns all it made. At the end of the
 /// step, like every write: a removed brush's entities are still there
@@ -363,7 +397,7 @@ pub struct BrushSpawner {
 #[okami_block::block]
 impl Block for BrushSpawner {
     fn process(&mut self, io: &Io) {
-        let made = io.take(self.made).take();
+        let (made, moved) = io.take(self.made).take();
         let going = [
             Going::of(&io.read(self.changes)),
             Going::of(&io.read(self.pixel_changes)),
@@ -374,7 +408,7 @@ impl Block for BrushSpawner {
         let removed: Vec<&(Entity, MadeKey)> = going.iter().flat_map(|going| &going.keys).collect();
         // By its kind of data: an entity may have others left.
         let cleared = |source: Entity, key: &MadeKey| going.iter().any(|going| going.all.contains(&source) && (going.made)(key));
-        if made.is_empty() && removed.is_empty() && going.iter().all(|going| going.all.is_empty()) {
+        if made.is_empty() && moved.is_empty() && removed.is_empty() && going.iter().all(|going| going.all.is_empty()) {
             return;
         }
         // What each key made, from the world as the step began.
@@ -432,6 +466,16 @@ impl Block for BrushSpawner {
                 components.set(id, component);
             }
         };
+        for m in moved.iter().filter(|m| !last.contains_key(&(m.grid, m.key.clone())) && !cleared(m.grid, &m.key)) {
+            for &entity in by_key.get(&(m.grid, &m.key)).into_iter().flatten() {
+                let Some((mark,)) = existing.get(entity) else { continue };
+                // (An override's own place is the file's.)
+                let ours = overrides.get(entity).is_none() || mark.written.contains(&TypeId::of::<Transform>());
+                if let Some((_, to)) = m.to.iter().find(|(name, _)| ours && *name == mark.name) {
+                    give(entity, Box::new(*to));
+                }
+            }
+        }
         for (i, m) in made.into_iter().enumerate() {
             if last.get(&(m.grid, m.key.clone())) != Some(&i) || cleared(m.grid, &m.key) {
                 continue;

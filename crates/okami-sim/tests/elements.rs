@@ -5,13 +5,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use okami_block::Workstream;
-use okami_ecs::{Ecs, Entity, Parent};
+use okami_ecs::{Ecs, Entity, Name, Parent, Prefab, PrefabInstance};
 use okami_geometry::{BRUSH, CsgOp, EdgeTopology, FaceBvh, MeshRef, PointBvh, Points, PrimitiveShape, Ray};
 use okami_sim::{
     Csg, SimParallel, SimSettings,
-    brush::{BrushMade, BrushTypes, EdgeBrushes, ElementChange, MadeEntity, MadeKey, Output, PointBrushes},
+    brush::{BrushMade, BrushOverride, BrushTypes, EdgeBrushes, ElementChange, ID, MadeEntity, MadeKey, Output, PointBrushes, ROTATION, SCALE},
 };
-use okami_visual::{Transform, glam::Vec3};
+use okami_visual::{
+    TextureCollection, Transform,
+    glam::{self, Vec2, Vec3},
+    okami_asset::{ContentPort, Heightmap, Material, Registry, import::LoadContext},
+    terrain::Terrain,
+};
 
 /// What ran, in order: `p1 Created`, `e0 Touched`.
 type Ran = Arc<Mutex<Vec<String>>>;
@@ -80,6 +85,7 @@ impl Game {
             .filter_map(|(e, m)| {
                 let key = match m.key {
                     MadeKey::Point { point } => format!("p{point}"),
+                    MadeKey::PointId { id } => format!("i{id}"),
                     MadeKey::Edge { edge } => format!("e{edge}"),
                     _ => return None,
                 };
@@ -279,4 +285,107 @@ fn trees_are_kept_for_what_asks_for_one() {
     assert_eq!(seen(&g), (None, None));
     let world = g.ecs.world();
     assert_eq!(world.entities().filter(|&e| world.get::<PointBvh>(e).is_some() || world.get::<FaceBvh>(e).is_some()).count(), 1);
+}
+
+/// `positions` with the lasting numbers `ids`, all of brush 1.
+fn numbered(positions: &[Vec3], ids: &[u32]) -> Points {
+    let mut points = Points::new(positions.to_vec());
+    assert!(points.channels.set(ID, ids.to_vec()) && points.channels.set(BRUSH, vec![1u32; ids.len()]));
+    points
+}
+
+#[test]
+fn points_with_lasting_numbers_keep_what_they_made() {
+    let mut on = None;
+    let at = |x: f32| Vec3::X * x;
+    let mut g = Game::new(|world| {
+        let e = world.spawn();
+        world.insert(e, Transform::default());
+        world.insert(e, numbered(&[at(0.0), at(1.0), at(2.0)], &[4, 7, 9]));
+        world.insert(e, points_set("palette.1 = { type = \"post\" }"));
+        on = Some(e);
+    });
+    let on = on.unwrap();
+    assert_eq!(g.step().len(), 3);
+    let first = g.made(on);
+    assert_eq!(first.keys().collect::<Vec<_>>(), ["i4", "i7", "i9"]);
+    // One in the middle is gone: nothing else runs, or is made anew.
+    g.ecs.world_mut().insert(on, numbered(&[at(0.0), at(2.0)], &[4, 9]));
+    assert!(g.step().is_empty());
+    let second = g.made(on);
+    assert_eq!((second.len(), second["i4"], second["i9"]), (2, first["i4"], first["i9"]));
+    // In another order, one moved, one new: those two.
+    g.ecs.world_mut().insert(on, numbered(&[at(5.0), at(0.0), at(3.0)], &[9, 4, 10]));
+    let mut ran = g.step();
+    ran.sort();
+    assert_eq!(ran, ["p0 Changed []", "p2 Created []"]);
+    // Two of one number, or 0: by their places, and nothing breaks.
+    g.ecs.world_mut().insert(on, numbered(&[at(0.0), at(1.0), at(2.0)], &[4, 4, 0]));
+    g.step();
+    assert_eq!(g.made(on).keys().collect::<Vec<_>>(), ["i4", "p1", "p2"]);
+}
+
+/// Trees stand on the ground, go with it when it's sculpted (the same
+/// entities, as changed since), and one overridden keeps what's its own.
+#[test]
+fn prefabs_at_points_on_a_terrain_follow_the_ground() {
+    let registry = Registry::new();
+    let heights = registry.load(&ContentPort::from_fn(|_| {}), "slope.heightmap.png");
+    let material = registry.load::<Material>(&ContentPort::made_in_code(|_| {}), "ground.material.toml");
+    let cx = LoadContext::new(registry);
+    cx.set_port(ContentPort::<Prefab>::made_in_code(|_| {}));
+    let set = "brush = 1\npalette.1 = { type = \"prefab\", prefab = \"trees/oak.prefab.toml\" }\npalette.2 = { type = \"prefab\", prefab = \"rock.prefab.toml\", lean = true }";
+    let set: PointBrushes = cx.enter(|| toml::from_str(set)).unwrap();
+    let mut points = numbered(&[Vec3::ZERO, Vec3::new(4.0, 0.5, 0.0), Vec3::new(-4.0, 0.0, 0.0)], &[1, 2, 3]);
+    points.channels.set(BRUSH, vec![0u32, 1, 2]);
+    points.channels.set(ROTATION, vec![Vec3::Y * 90.0; 3]);
+    points.channels.set(SCALE, vec![Vec3::ONE, Vec3::splat(2.0), Vec3::ONE]);
+    let mut on = None;
+    let mut g = Game::new(|world| {
+        let land = world.spawn();
+        world.insert(land, Transform::default());
+        // Over 16 × 8 metres, 4 high.
+        world.insert(land, Terrain::new(material, Vec2::new(16.0, 8.0), 4.0));
+        world.insert(land, TextureCollection::of_heights(heights.clone()));
+        world.insert(land, points.clone());
+        world.insert(land, set);
+        // The second's own: one thing more, and where it is the brush's.
+        let own = world.spawn();
+        world.insert(own, Parent::new(land));
+        world.insert(own, toml::from_str::<BrushOverride>("point = 2\nname = \"oak\"").unwrap());
+        world.insert(own, Name::new("mine"));
+        on = Some((land, own));
+    });
+    let (land, own) = on.unwrap();
+    g.step();
+    assert!(g.made(land).is_empty(), "the ground hasn't come");
+    // Rising along x, from 0 to 1.
+    assert!(heights.fulfil(Heightmap::from_fn(33, 17, |at| at.x).unwrap()));
+    g.step();
+    let first = g.made(land);
+    assert_eq!(first.len(), 3);
+    assert_eq!(first["i2"].0, own);
+    for (key, height) in [("i1", 2.0), ("i2", 3.5), ("i3", 1.0)] {
+        assert!((first[key].1.y - height).abs() < 1e-3, "{key}: {}", first[key].1);
+    }
+    let (oak, rock) = (first["i1"].0, first["i3"].0);
+    {
+        let mut world = g.ecs.world_mut();
+        let up = |e| world.get::<Transform>(e).unwrap().rotation * Vec3::Y;
+        assert!(up(oak).distance(Vec3::Y) < 1e-4 && up(rock).distance(Vec3::new(-1.0, 4.0, 0.0).normalize()) < 1e-3, "{}", up(rock));
+        assert_eq!(world.get::<Transform>(own).unwrap().scale, Vec3::splat(2.0));
+        assert!(world.get::<PrefabInstance>(oak).is_some_and(|p| p.prefab.path() == "trees/oak.prefab.toml"));
+        // (Changed since.)
+        world.insert(oak, Name::new("the old oak"));
+        assert!(world.get_mut::<TextureCollection>(land).unwrap().edit_heights(glam::UVec2::ZERO, glam::UVec2::new(33, 17), |_, _| 0));
+    }
+    g.step();
+    let second = g.made(land);
+    for (key, height) in [("i1", 0.0), ("i2", 0.5), ("i3", 0.0)] {
+        assert_eq!(second[key].0, first[key].0, "the same entity");
+        assert!((second[key].1.y - height).abs() < 1e-3, "{key}: {}", second[key].1);
+    }
+    let world = g.ecs.world();
+    assert_eq!(world.get::<Name>(oak).unwrap().as_str(), "the old oak");
+    assert!((world.get::<Transform>(rock).unwrap().rotation * Vec3::Y).distance(Vec3::Y) < 1e-4);
 }

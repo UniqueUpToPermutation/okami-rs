@@ -385,7 +385,7 @@ viewport.addEventListener("pointerdown", (e) => {
   // (Held, the pointer has no place to capture.)
   if (!captured()) viewport.setPointerCapture(e.pointerId);
   const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
-  if (paintingNow() && e.button === 0 && gettingFocus) {
+  if (brushingNow() && e.button === 0 && gettingFocus) {
     focusPress = true;
     return;
   }
@@ -402,7 +402,7 @@ viewport.addEventListener("pointerdown", (e) => {
 // click picked it); a click alone doesn't. Not while playing (the game's),
 // nor painting (clicks paint).
 viewport.addEventListener("dblclick", (e) => {
-  if (e.button !== 0 || paintingNow() || play.classList.contains("on")) return;
+  if (e.button !== 0 || brushingNow() || play.classList.contains("on")) return;
   vscode.postMessage({ type: "show_properties" });
 });
 /**
@@ -410,7 +410,7 @@ viewport.addEventListener("dblclick", (e) => {
  * preview, as the keys that change it (Ctrl/Cmd) don't reach the page. The
  * pointer said to have left, once; it comes back with focus.
  */
-const unfocused = () => paintingNow() && !document.hasFocus();
+const unfocused = () => brushingNow() && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
   if (flyPress) return flyMove(e);
@@ -480,7 +480,7 @@ for (const type of ["keydown", "keyup"]) {
 }
 window.addEventListener("blur", () => {
   spaceHeld = false;
-  if (paintingNow() && over) {
+  if (brushingNow() && over) {
     showPaintMode(false);
     pointer("leave", /** @type {any} */ ({ ...over, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }));
     leftUnfocused = true;
@@ -573,10 +573,14 @@ function setMode(next) {
 
 /** Brush mode on: kept across the page's reloads. */
 let brush = !!(vscode.getState() || {}).brush || (vscode.getState() || {}).mode === "paint";
-/** What brush mode works on (`voxels`, `pixels`, `csg`, `mesh`; null: nothing selected for it). @type {string | null} */
+/** What brush mode works on (`voxels`, `pixels`, `csg`, `mesh`, `terrain`; null: nothing selected for it). @type {string | null} */
 let brushBase = null;
 /** Whether clicks paint now: brush mode on, a grid selected, not playing (a CSG object: the gizmo edits it, clicks select). */
 const paintingNow = () => brush && (brushBase === "voxels" || brushBase === "pixels") && !play.classList.contains("on");
+/** Whether a left drag sculpts now: brush mode on, a terrain selected, not playing. */
+const sculptingNow = () => brush && brushBase === "terrain" && !play.classList.contains("on");
+/** Whether a left press is a brush's. */
+const brushingNow = () => paintingNow() || sculptingNow();
 /** @param {boolean} on */
 function setBrush(on) {
   brush = on;
@@ -587,8 +591,8 @@ function setBrush(on) {
   if (brush) sendPaint();
   showBrushTools();
 }
-/** Whether brush mode has anything to work on: the game's brush types, or a CSG object or a mesh selected. */
-const canBrush = () => kinds.length > 0 || brushBase === "csg" || brushBase === "mesh";
+/** Whether brush mode has anything to work on: the game's brush types, or a CSG object, a mesh or a terrain selected. */
+const canBrush = () => kinds.length > 0 || brushBase === "csg" || brushBase === "mesh" || brushBase === "terrain";
 /** B or the brush button: brush mode on or off. */
 function toggleBrush() {
   setBrush(!brush && canBrush());
@@ -602,6 +606,7 @@ function showBrushTools() {
   paintTools.classList.toggle("on", paintingNow());
   csgTools.classList.toggle("on", csgNow() && brushBase === "csg");
   meshTools.classList.toggle("on", csgNow() && brushBase === "mesh");
+  sculptTools.classList.toggle("on", sculptingNow());
   showBrushButton();
   showPaintMode();
 }
@@ -705,6 +710,56 @@ window.addEventListener("keydown", (e) => {
   vscode.postMessage({ type: "face-brush-key", digit: e.key });
 });
 
+// ---- a terrain's sculpting tools ----------------------------------------------------------
+//
+// Brush mode on a terrain: a left drag raises (Ctrl/Cmd: lowers), flattens,
+// smooths or roughens it. The tip: the toolbar's, [ and ] its size.
+
+const sculptTools = /** @type {HTMLElement} */ (document.getElementById("sculpt-tools"));
+const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint", "plant", "place"];
+/** What the terrain can be painted with (`paint-allowed`'s `layers`). @type {string[]} */
+let groundLayers = [];
+/** What grows on it (its `plants`). @type {string[]} */
+let groundPlants = [];
+/** What can be placed on it (its `placed`). @type {{ number: number, name: string }[]} */
+let groundPlaced = [];
+/** The tool and its tip: kept across the page's reloads. */
+let sculpt = { kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", brush: 0, ...((vscode.getState() || {}).sculpt || {}) };
+if (!SCULPT_KINDS.includes(sculpt.kind)) sculpt.kind = "raise";
+const sculptInput = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (document.getElementById(`sculpt-${id}`));
+/** @param {Partial<typeof sculpt>} change */
+function setSculpt(change) {
+  sculpt = { ...sculpt, ...change };
+  // Painting begins with the layer after the ground's own, if none of its is chosen.
+  if (sculpt.kind === "paint" && groundLayers.length && !groundLayers.includes(sculpt.layer)) sculpt.layer = groundLayers[1] ?? groundLayers[0];
+  if (sculpt.kind === "plant" && groundPlants.length && !groundPlants.includes(sculpt.plant)) sculpt.plant = groundPlants[0];
+  if (sculpt.kind === "place" && groundPlaced.length && !groundPlaced.some((p) => p.number === sculpt.brush)) sculpt.brush = groundPlaced[0].number;
+  vscode.setState({ ...(vscode.getState() || {}), sculpt });
+  for (const kind of SCULPT_KINDS) document.getElementById(`sculpt-${kind}`)?.classList.toggle("on", kind === sculpt.kind);
+  sculptInput("size").value = String(sculpt.radius);
+  sculptInput("strength").value = String(sculpt.strength);
+  sculptInput("softness").value = String(sculpt.softness);
+  send({ type: "sculpt", ...sculpt });
+  showPaintMode();
+}
+for (const kind of SCULPT_KINDS) document.getElementById(`sculpt-${kind}`)?.addEventListener("click", () => setSculpt({ kind }));
+sculptInput("size").addEventListener("change", () => {
+  const radius = Number(sculptInput("size").value);
+  setSculpt(radius > 0 && Number.isFinite(radius) ? { radius } : {});
+});
+for (const what of /** @type {const} */ (["strength", "softness"])) {
+  const input = sculptInput(what);
+  input.addEventListener("input", () => setSculpt({ [what]: Number(input.value) }));
+  // Keys are the viewport's again once it's let go.
+  input.addEventListener("change", () => input.blur());
+}
+window.addEventListener("keydown", (e) => {
+  if (!["[", "]"].includes(e.key) || e.ctrlKey || e.metaKey || !sculptingNow() || e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  const radius = Math.min(1000, Math.max(0.1, sculpt.radius * (e.key === "]" ? 1.2 : 1 / 1.2)));
+  setSculpt({ radius: Number(radius.toPrecision(3)) });
+});
+
 // ---- the painting tool -----------------------------------------------------------------
 
 /** The game's voxel brush types (the helper's `ready`). */
@@ -723,15 +778,40 @@ let erasing = false;
 /** The badge saying what a click does while painting: add, replace, or (Ctrl/Cmd) erase. @param {boolean} [held] */
 function showPaintMode(held = erasing) {
   erasing = held;
+  const mac = /Mac/.test(navigator.platform);
+  const ctrl = mac ? "⌘" : "Ctrl";
+  if (sculptingNow()) {
+    if (sculpt.kind === "paint") {
+      const layer = held ? groundLayers[0] : sculpt.layer;
+      paintMode.className = `on ${held ? "erase" : "add"}`;
+      paintMode.textContent = groundLayers.length ? `Paint ${layer}  ·  ${ctrl} for ${groundLayers[0]}  ·  [ ] size` : "This terrain's material has no layers to paint";
+      return;
+    }
+    if (sculpt.kind === "plant") {
+      paintMode.className = `on ${held ? "erase" : "add"}`;
+      paintMode.textContent = groundPlants.length ? `${held ? "Less" : "More"} ${sculpt.plant}  ·  ${ctrl} for ${held ? "more" : "less"}  ·  [ ] size` : "Nothing grows on this terrain (Ground Cover, in Properties)";
+      return;
+    }
+    if (sculpt.kind === "place") {
+      const name = groundPlaced.find((p) => p.number === sculpt.brush)?.name;
+      paintMode.className = `on ${held ? "erase" : "add"}`;
+      paintMode.textContent = name ? `${held ? "Take away" : "Place"} ${name}  ·  ${ctrl} to ${held ? "place" : "take away"}  ·  [ ] size` : "Nothing to place yet: add a prefab in the Brush Palette";
+      return;
+    }
+    const lower = held && sculpt.kind === "raise";
+    const name = lower ? "Lower" : sculpt.kind[0].toUpperCase() + sculpt.kind.slice(1);
+    paintMode.className = `on ${lower ? "erase" : "add"}`;
+    paintMode.textContent = `${name}  ·  ${sculpt.kind === "raise" ? `${ctrl} to lower  ·  ` : ""}[ ] size`;
+    return;
+  }
   const on = paintingNow();
   const what = erasing ? "erase" : painting.replace ? "replace" : "add";
   paintMode.className = on ? `on ${what}` : "";
   const names = { add: "Add", replace: "Replace", erase: "Erase" };
-  const mac = /Mac/.test(navigator.platform);
   const shape = painting.shape === "rect" ? " rectangle" : "";
   const height = shape ? "  ·  ⇧ while dragging: height" : "";
   const outside = what !== "erase" && !allowed(painting.kind) ? " (not in this grid's sets)" : "";
-  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}${outside}`}  ·  ${mac ? "⌘" : "Ctrl"} to erase${height}`;
+  paintMode.textContent = `${names[what]}${shape}${what === "erase" ? "" : `: ${painting.kind}${outside}`}  ·  ${ctrl} to erase${height}`;
 }
 function sendPaint() {
   if (!kinds.includes(painting.kind)) painting.kind = kinds[0] || "";
@@ -744,8 +824,10 @@ function sendPaint() {
 /** @param {unknown} list */
 function setKinds(list) {
   kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
+  // (Nothing's known to be selected yet: a terrain's brush mode is B again.)
   if (brush && !canBrush()) setBrush(false);
   showBrushButton();
+  showBrushTools();
 }
 paintRect.addEventListener("click", () => {
   painting = { ...painting, shape: painting.shape === "rect" ? "free" : "rect" };
@@ -903,6 +985,7 @@ window.addEventListener("keydown", (e) => {
 setMode(mode);
 setBrush(brush);
 showEdit();
+setSculpt({});
 
 // ---- the palette ------------------------------------------------------------------------
 //
@@ -917,6 +1000,25 @@ function allowed(kind) {
 }
 /** Paint with `kind`, painting from now. @param {string} kind */
 function pickKind(kind) {
+  if (kind.startsWith("layer:")) {
+    if (!groundLayers.includes(kind.slice(6))) return;
+    setSculpt({ kind: "paint", layer: kind.slice(6) });
+    if (!brush) setBrush(true);
+    return;
+  }
+  if (kind.startsWith("plant:")) {
+    if (!groundPlants.includes(kind.slice(6))) return;
+    setSculpt({ kind: "plant", plant: kind.slice(6) });
+    if (!brush) setBrush(true);
+    return;
+  }
+  if (kind.startsWith("place:")) {
+    const number = Number(kind.slice(6));
+    if (!groundPlaced.some((p) => p.number === number)) return;
+    setSculpt({ kind: "place", brush: number });
+    if (!brush) setBrush(true);
+    return;
+  }
   if (!kinds.includes(kind)) return;
   painting = { ...painting, kind };
   if (!brush) setBrush(true);
@@ -929,6 +1031,12 @@ window.addEventListener("message", (e) => {
   if (m && m.type === "paint-allowed") {
     allowedKinds = Array.isArray(m.kinds) ? m.kinds.filter((k) => typeof k === "string") : null;
     brushBase = typeof m.base === "string" ? m.base : null;
+    const strings = (/** @type {unknown} */ list) => (Array.isArray(list) ? list.filter((l) => typeof l === "string") : []);
+    groundLayers = strings(m.layers);
+    groundPlants = strings(m.plants);
+    groundPlaced = Array.isArray(m.placed) ? m.placed.filter((/** @type {any} */ p) => p && Number.isInteger(p.number) && typeof p.name === "string") : [];
+    const gone = (/** @type {string} */ kind, /** @type {string[]} */ names, /** @type {string} */ name) => sculpt.kind === kind && names.length > 0 && !names.includes(name);
+    if (gone("paint", groundLayers, sculpt.layer) || gone("plant", groundPlants, sculpt.plant) || (sculpt.kind === "place" && groundPlaced.length && !groundPlaced.some((p) => p.number === sculpt.brush))) setSculpt({});
     if (brushBase === "mesh") meshModes = Array.isArray(m.modes) ? m.modes : ["object"];
     showEdit();
     showBrushTools();
@@ -938,7 +1046,7 @@ window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement || play.classList.contains("on") || csgNow()) return;
   const kind = paletteKeys[e.key];
-  if (kind && kinds.includes(kind) && allowed(kind)) {
+  if (kind && (brushBase === "terrain" ? /^(layer|plant|place):/.test(kind) : kinds.includes(kind) && allowed(kind))) {
     e.preventDefault();
     pickKind(kind);
   }

@@ -7,12 +7,12 @@ use okami_sim::{
     Collider, NavIndex,
     visualizers::{draw_collider, draw_nav_graph},
 };
-use okami_visual::{DebugDraw, glam::Mat4, terrain::Terrain};
+use okami_visual::{DebugDraw, TextureCollection, glam::Mat4, terrain::Terrain};
 
 use super::{PLAY_PHASE, Play, SHOWN_VISUALIZERS};
 
 /// Every collider, where its entity is, and the terrain it may be of.
-type Colliders = Query<(Collider, Option<WorldTransform>, Option<Terrain>)>;
+type Colliders = Query<(Collider, Option<WorldTransform>, Option<Terrain>, Option<TextureCollection>)>;
 
 /// The visualizers turned on in VS Code's Debugging tab (`visualizers`),
 /// drawn of the scene as the file has it, as the sim draws them when it
@@ -52,8 +52,9 @@ impl Block for Visualize {
         }
         if shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (entity, (collider, world, terrain)) in io.read(self.colliders).view().iter() {
-                draw_collider(draw.scene(parents.scene_of(entity)), collider, terrain, placed(world));
+            for (entity, (collider, world, terrain, textures)) in io.read(self.colliders).view().iter() {
+                let ground = terrain.zip(textures.and_then(TextureCollection::heights));
+                draw_collider(draw.scene(parents.scene_of(entity)), collider, ground, placed(world));
             }
         }
     }

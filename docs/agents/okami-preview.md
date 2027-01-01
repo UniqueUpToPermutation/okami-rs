@@ -147,9 +147,10 @@ thread of its own; the rest are the helper's:
 - **Targets on demand** (`TargetMail::Add { on_demand }`, `Draw { names }`;
   the editor's tabs too): a step draws the ones asked for, so previews at 60
   a second don't draw the scenes again. `Readback` mails each side only the
-  answer to what it asked for. The `Draw` goes before the delta. If the
-  renderer takes it in a step already begun, the picture is one frame old and
-  the next frame puts it right.
+  answer to what it asked for. The `Draw` goes before the delta,
+  and `Target` takes it in the step the delta wakes, though that began before
+  it came. If the renderer takes it in the step before, the picture is one
+  frame old and the next frame puts it right.
 - **Assets:** in the project's global registry, so a preview's own are at
   `gen:preview/<n>/...` (`Assets::prefix`) and its font at
   `gen:preview/fonts/`. Shaders are at `@shaders/<key>`, shared with what

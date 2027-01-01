@@ -3,6 +3,7 @@
 //! (GpuUploader builds pipelines with them, the passes bind against them, so
 //! they must be the same objects).
 
+use crate::terrain::{LayerArrays, Paint};
 use std::sync::Arc;
 
 use okami_asset::{ShaderKind, TextureFilter};
@@ -66,6 +67,12 @@ pub struct Inner {
     pub(crate) terrain_layout: wgpu::BindGroupLayout,
     /// Filters slopes; clamped at the edge.
     pub(crate) slope_sampler: wgpu::Sampler,
+    /// A terrain's layers': repeating, seen at a slant.
+    pub(crate) layer_sampler: wgpu::Sampler,
+    /// Those of a terrain's material without any.
+    pub(crate) no_layers: Arc<LayerArrays>,
+    /// What's bound where a terrain isn't painted: its numbers and weights.
+    pub(crate) no_paint: [wgpu::TextureView; 2],
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
@@ -243,6 +250,17 @@ impl RenderContext {
             ],
         );
 
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let array = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        };
         let terrain_layout = layout(
             "terrain layout",
             &[
@@ -259,6 +277,22 @@ impl RenderContext {
                 },
                 texture(2, both),
                 sampler(3, both),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture(5, fragment),
+                sampler(6, fragment),
+                array(7),
+                array(8),
+                array(9),
+                uniform(10, fragment, None),
             ],
         );
 
@@ -294,6 +328,18 @@ impl RenderContext {
             ..Default::default() // clamp to edge
         });
 
+        let layer_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain layer sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let no_layers = Arc::new(LayerArrays::new(&gpu, &[], |_| None));
+        let no_paint = Paint::none(&gpu);
         let slope_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("terrain slope sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -388,6 +434,9 @@ impl RenderContext {
             picture_layout,
             terrain_layout,
             slope_sampler,
+            layer_sampler,
+            no_layers,
+            no_paint,
             particles_layout,
             particle_tracks_layout,
             material_sampler,

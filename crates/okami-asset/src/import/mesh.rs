@@ -71,6 +71,13 @@ pub enum MeshSource {
         #[serde(default = "along")]
         along: u32,
     },
+    Tuft {
+        height: f32,
+        width: f32,
+        spread: f32,
+        blades: u32,
+        seed: f32,
+    },
 }
 
 fn segments() -> u32 {
@@ -88,7 +95,7 @@ fn along() -> u32 {
 
 impl MeshSource {
     /// The primitives, as `primitive` names them: the op table's mesh ops.
-    pub const PRIMITIVES: [&str; 4] = crate::graph::ops::MESH_PRIMITIVES;
+    pub const PRIMITIVES: [&str; 5] = crate::graph::ops::MESH_PRIMITIVES;
 
     /// From a table (`primitive = "cube"`, its sizes).
     pub fn from_table(table: toml::Table) -> Result<MeshSource, String> {
@@ -131,6 +138,12 @@ impl MeshSource {
                 }
                 let (radius, length) = (positive("radius", radius)?, positive("length", length)?);
                 SkinnedMeshData::tube(radius, length, around, along, joints).into()
+            }
+            Self::Tuft { height, width, spread, blades, seed } => {
+                if !(1..=1000).contains(&blades) || !(spread >= 0.0 && spread.is_finite()) {
+                    return Err(ContentError::Invalid("blades must be 1 to 1000, spread 0 or more".into()));
+                }
+                MeshData::tuft(positive("height", height)?, positive("width", width)?, spread, blades, seed.to_bits()).into()
             }
         })
     }

@@ -153,6 +153,21 @@ function readThumbnails(out) {
   return { type: "thumbnails", items };
 }
 
+/**
+ * The thumbnail drawn from the built file `image` (`@textures/<key>`: a generator's output
+ * as what uses it names it), in the built folder's thumbnails, or null.
+ * @param {string} out @param {string} image @returns {string | null}
+ */
+function thumbnailDrawnFrom(out, image) {
+  try {
+    const index = JSON.parse(fs.readFileSync(path.join(out, THUMBNAILS, "index.json"), "utf8"));
+    const item = Object.values(index.items).find((i) => typeof i.key === "string" && i.key.includes(image));
+    return typeof item?.file === "string" ? item.file : null;
+  } catch {
+    return null; // not drawn yet
+  }
+}
+
 /** The build's manifest in a built content folder (okami-content's `MANIFEST`). */
 const MANIFEST = "content-manifest.toml";
 
@@ -660,6 +675,7 @@ module.exports = {
   readPreview,
   readAsset,
   readThumbnails,
+  thumbnailDrawnFrom,
   thumbnailsStale,
   gameThumbnailsStale,
   drawGameThumbnails,

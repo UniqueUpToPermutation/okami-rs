@@ -171,7 +171,7 @@ test("a Rust brush registered by a loop or a constant is found where its name is
 });
 
 test("the palette asks for a grid until brush mode has one to paint", () => {
-  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{ items: [1] }]), "Select a grid or a CSG object.", "nothing selected: no brushes shown");
+  assert.strictEqual(palette.paletteEmpty({ paintBase: null }, [{ items: [1] }]), "Select a grid, a CSG object or a terrain.", "nothing selected: no brushes shown");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels" }, [{ items: [1] }]), null);
   assert.match(palette.paletteEmpty({ paintBase: "csg" }, []), /No face brushes/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "object" }, [{ items: [1] }]), /^Object mode/);
@@ -179,8 +179,28 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{ items: [1] }]), /^Click a face/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{ items: [1] }]), /^A face selected/);
   assert.match(palette.paletteEmpty({ paintBase: "mesh" }, []), /no CSG object/);
+  assert.match(palette.paletteEmpty({ paintBase: "terrain" }, []), /sculpts it.*no layers/);
+  assert.strictEqual(palette.paletteEmpty({ paintBase: "terrain" }, [{ items: [1] }]), null);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets (Brush Sets, in Properties).");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
+});
+
+test("a terrain's palette: its material's layers, the one painted with marked, and its plants", () => {
+  const editor = {
+    groundLayers: [{ name: "grass", image: "@textures/1" }, { name: "rock", image: "t/rock.png" }],
+    groundPlants: [{ name: "rock", image: "t/pebble.mesh.toml" }],
+    groundPlaced: [{ number: 3, name: "oak", image: "trees/oak.prefab.toml" }],
+    groundKind: "layer:rock",
+    iconFile: (/** @type {string} */ image) => (image === "t/rock.png" ? "/rock.png" : null),
+  };
+  const [group, plants, placed, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
+  assert.deepStrictEqual(rest, []);
+  assert.deepStrictEqual(group.items.map((i) => [i.kind, i.label, i.src, i.key, i.current]), [["layer:grass", "grass", null, null, false], ["layer:rock", "rock", "src:/rock.png", "2", true]]);
+  assert.deepStrictEqual([plants.set, plants.items.map((i) => [i.kind, i.label, i.current])], ["plants", [["plant:rock", "rock", false]]]);
+  assert.deepStrictEqual([placed.set, placed.items.map((i) => [i.kind, i.label])], ["placed", [["place:3", "oak"], ["place:+", "add prefab…"]]]);
+  assert.deepStrictEqual(["plant:a", "layer:a", "place:3", "brush:1"].map(palette.isGroundKind), [true, true, true, false]);
+  assert.deepStrictEqual([palette.layerOf("layer:a:b"), palette.layerOf("wall")], ["a:b", null]);
+  assert.deepStrictEqual(palette.layerGroups({ iconFile: () => null }, {}, String).map((g) => g.set), ["placed"], "a prefab can be added to any");
 });
 
 test("a CSG object's palette: its material brushes, always there, then its brush sets'", () => {
