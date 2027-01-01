@@ -42,4 +42,6 @@ component -> delete".
 - **A number with a range** (`ComponentRegistry::set_range`, a behaviour's `#[range]`) is a slider; in a vector, its boxes drag within it.
   A value outside it in the file stays until it's edited. Written whole (`3`), it goes by whole steps.
 - **Units** are told by the end of a field's name (`unit_of`: `_degrees`, `_db`, `_hz`, `_seconds`), which is left off it. Files are as they were.
-- **Ideas not built:** tinted icons, a folded component's summary, folding away defaults, bigger previews.
+- **A folded component says what it is** beside its name (`Summary`): of what the file writes, its colours, its words and assets, its first
+  number or vector (a `Transform`'s place). A ⚠ if something in it is wrong: a word it can't be, a file that's gone. Nothing in it is by component.
+- **Ideas not built:** tinted icons, folding away defaults, bigger previews.

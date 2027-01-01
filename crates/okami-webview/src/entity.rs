@@ -35,7 +35,7 @@ use okami_ui::{humanize, icons, spaced};
 
 use crate::{
     assets::{self, AssetRef, Listing},
-    audio_settings,
+    audio_settings, content,
     inside::PartKind,
     preview::Previews,
     settings_ui::{self, Form, Hovered},
@@ -628,6 +628,10 @@ impl EntityView {
                     settings_ui::chevron(ui, open.is_open());
                 }
                 self.component_header(ui, component);
+                if !bare && !open.is_open() {
+                    let runs = self.model.as_ref().and_then(|m| m.runs.as_deref()).filter(|_| component.name == "Behaviour");
+                    Summary::of(component, runs.unwrap_or_default(), assets.listing, &scene).show(ui);
+                }
             });
             header.context_menu(|ui| delete |= delete_button(ui));
             if bare {
@@ -1043,19 +1047,107 @@ fn key_button(ui: &mut Ui, animated: bool, hovered: bool) -> egui::Response {
 
 /// A drop-down of `field`'s words; one not in the list (a typo, or a word
 /// the helper doesn't know) is shown as written, marked.
+/// One of `field`'s choices, as it's shown.
+fn choice_label(component: &str, field: &Field, word: &str) -> String {
+    if (component, field.key.as_str()) == ("Sound", "bus") {
+        // By the name it has in the project's settings, as it's written there.
+        return audio_settings::bus_label(word, field.choice_icons.get(word).map(String::as_str));
+    }
+    // An `EditorIcon`'s: the icon itself before its name.
+    let glyph = icons::by_name(word).filter(|_| field.key == "icon");
+    glyph.map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)))
+}
+
+/// What a closed component says of itself, beside its name: of what the file
+/// writes, its colours, its words and assets, and its first number (or vector: a
+/// `Transform`'s place).
+#[derive(Debug, Default, PartialEq)]
+struct Summary {
+    colors: Vec<egui::Color32>,
+    text: String,
+    /// Something's wrong in it.
+    warning: bool,
+}
+
+impl Summary {
+    fn of(component: &ComponentModel, runs: &[RunModel], listing: Option<&Listing>, scene: &str) -> Self {
+        let mut summary = Self::default();
+        let mut parts: Vec<String> = runs.iter().map(|run| run.graph.clone()).collect();
+        let mut measured = false;
+        for field in component.fields.iter().filter(|f| !f.default) {
+            summary.warning |= field.warning.is_some();
+            let unit = unit_of(&field.key).1;
+            match &field.value {
+                Some(Value::String(word)) if word.is_empty() => {}
+                Some(Value::String(word)) if !field.choices.is_empty() => {
+                    summary.warning |= !field.choices.contains(word);
+                    parts.push(choice_label(&component.name, field, word));
+                }
+                Some(Value::String(text)) => match listing.and_then(|l| Some((l, AssetRef::of(text, l, scene)?))) {
+                    Some((listing, asset)) => {
+                        summary.warning |= !asset.exists(listing);
+                        parts.push(match &asset {
+                            AssetRef::File(path) => content::display_name(content::file_name(path)).to_owned(),
+                            AssetRef::Output { name, .. } => name.clone(),
+                        });
+                    }
+                    None => parts.push(text.lines().next().unwrap_or_default().to_owned()),
+                },
+                // (One: of several, nothing would say which is which.)
+                Some(Value::Number(n)) if !measured => {
+                    measured = true;
+                    parts.push(short(n.as_f64().unwrap_or(0.0)) + unit);
+                }
+                Some(Value::Array(items)) if (2..=4).contains(&items.len()) && items.iter().all(Value::is_number) => {
+                    let numbers: Vec<f64> = items.iter().filter_map(Value::as_f64).collect();
+                    if items.len() > 2 && (field.color || is_color(&field.key)) {
+                        let [r, g, b] = [0, 1, 2].map(|i| numbers[i].clamp(0.0, 1.0) as f32);
+                        summary.colors.push(egui::Rgba::from_rgb(r, g, b).into());
+                    } else if !measured {
+                        measured = true;
+                        parts.push(numbers.iter().map(|n| short(*n) + unit).collect::<Vec<_>>().join(", "));
+                    }
+                }
+                _ => {}
+            }
+        }
+        summary.text = parts.join(" · ");
+        summary
+    }
+
+    /// At the right of the line, cut short if there's no room.
+    fn show(&self, ui: &mut Ui) {
+        const SWATCH: egui::Vec2 = egui::vec2(18.0, 10.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if self.warning {
+                ui.label(RichText::new(icons::WARNING).color(ui.visuals().warn_fg_color));
+            }
+            let swatches = self.colors.len() as f32 * (SWATCH.x + ui.spacing().item_spacing.x);
+            if !self.text.is_empty() {
+                let room = (ui.available_width() - swatches).max(0.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(room);
+                    ui.add(egui::Label::new(RichText::new(&self.text).weak()).truncate());
+                });
+            }
+            for color in self.colors.iter().rev() {
+                let (rect, _) = ui.allocate_exact_size(SWATCH, egui::Sense::hover());
+                ui.painter().rect_filled(rect, 3.0, *color);
+            }
+        });
+    }
+}
+
+/// `n` with two digits after the point at most: 12, 0.5.
+fn short(n: f64) -> String {
+    let n = (n * 100.0).round() / 100.0;
+    (n + 0.0).to_string() // (-0 is 0)
+}
+
 fn choice(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
     let current = field.value.as_ref().and_then(Value::as_str);
     let known = current.is_some_and(|word| field.choices.iter().any(|c| c == word));
-    // An `EditorIcon`'s: the icon itself before its name.
-    let glyph = |word: &str| icons::by_name(word).filter(|_| field.key == "icon");
-    let bus = (component, field.key.as_str()) == ("Sound", "bus");
-    let label = |word: &str| {
-        if bus {
-            // By the name it has in the project's settings, as it's written there.
-            return audio_settings::bus_label(word, field.choice_icons.get(word).map(String::as_str));
-        }
-        glyph(word).map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)))
-    };
+    let label = |word: &str| choice_label(component, field, word);
     let shown = match current {
         Some(word) if known => RichText::new(label(word)),
         // Not chosen yet (a `Layer` just added): no mistake.
@@ -1635,6 +1727,26 @@ mod tests {
             let view = ranged(serde_json::json!(value), &format!("{value:?}"), [-60.0, 12.0]);
             assert_eq!(changed_by(view, vec![vec![]; 4]), []);
         }
+    }
+
+    #[test]
+    fn a_closed_component_says_what_it_is() {
+        let field = |key: &str, value: Value| Field { key: key.into(), value: Some(value), ..Field::default() };
+        let of = |name: &str, fields: Vec<Field>| {
+            Summary::of(&ComponentModel { name: name.into(), fields, note: None }, &[], Some(&listing()), "main.scene.toml")
+        };
+        let kind = Field { choices: vec!["point".into(), "directional".into()], ..field("kind", "point".into()) };
+        let color = Field { color: true, ..field("color", serde_json::json!([1.0, 0.0, 0.0])) };
+        let shadows = Field { default: true, ..field("shadows", true.into()) };
+        let light = of("Light", vec![kind.clone(), color, field("intensity", 12.0.into()), field("range", 8.0.into()), shadows]);
+        assert_eq!(light, Summary { colors: vec![egui::Color32::RED], text: "Point · 12".into(), warning: false });
+        assert!(of("Light", vec![Field { value: Some("pont".into()), ..kind }]).warning, "a mistake isn't folded away");
+        let place = vec![field("translation", serde_json::json!([0.0, 2.504, -0.001])), field("scale", 2.0.into())];
+        assert_eq!(of("Transform", place).text, "0, 2.5, 0");
+        let cube = of("MeshDraw", vec![field("mesh", "meshes/cube.mesh.toml".into())]);
+        assert_eq!(cube, Summary { text: "cube".into(), ..Summary::default() });
+        assert!(of("MeshDraw", vec![field("mesh", "meshes/gone.mesh.toml".into())]).warning);
+        assert_eq!(of("Sound", vec![field("volume_db", (-6.0).into())]).text, "-6 dB");
     }
 
     #[test]
