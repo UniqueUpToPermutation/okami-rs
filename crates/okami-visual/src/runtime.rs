@@ -24,7 +24,8 @@
 //! detail = 1.0                 # times each terrain's own
 //!
 //! [antialiasing]               # docs/design/antialiasing.md
-//! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (4 samples a pixel)
+//! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (several samples a pixel)
+//! samples = 4                  # how many: 2, 4 or 8 (the next lower there is, where the GPU lacks it)
 //!
 //! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
 //! distance = 700.0             # of `shadows`, `terrain` and `antialiasing`, for scenes with a `RenderProfile` naming it

@@ -1048,8 +1048,10 @@ pub fn live_settings() -> Vec<okami_protocol::scene::SettingsSection> {
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
     let antialiasing = infer_properties(&okami_visual::AntialiasingSettings::default())
-        .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: four samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
-        .editor("mode", PropertyEditor::Choice { options: okami_visual::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() });
+        .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: several samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
+        .editor("mode", PropertyEditor::Choice { options: okami_visual::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
+        .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
+        .editor("samples", PropertyEditor::Choice { options: okami_visual::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
     let section = |path: &str, title: &str, properties| okami_protocol::scene::SettingsSection {
         file: okami_engine::RENDER_CONFIG.to_owned(),
         path: vec![path.to_owned()],
@@ -1078,6 +1080,7 @@ mod tests {
         assert_eq!((&line["settings"][0]["file"], &line["settings"][0]["path"][0]), (&"config/render.toml".into(), &"shadows".into()));
         let last = &line["settings"][2];
         assert_eq!((&last["path"][0], &last["properties"][0]["options"]), (&"antialiasing".into(), &serde_json::json!(["none", "fxaa", "msaa"])));
+        assert_eq!((&last["properties"][1]["name"], &last["properties"][1]["options"]), (&"samples".into(), &serde_json::json!([2, 4, 8])));
         assert_eq!(render_settings("[antialiasing]\nmode = \"msaa\"\n").unwrap().antialiasing.mode, okami_visual::Antialiasing::Msaa);
         assert_eq!(render_settings("[shadows]\ncascades = 2\n").unwrap().shadows.cascades, 2);
         assert!(render_settings("[modules.render]\n").is_err());

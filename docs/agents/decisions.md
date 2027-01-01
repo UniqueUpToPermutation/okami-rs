@@ -5339,3 +5339,10 @@ entity it's about, its state its own fields instead of a component beside it.
   tone mapping, and it's a question of detail (a profile's), not of a scene's look (`PostProcess`).
 - **MSAA is always 4 samples**, WebGPU's one promise, resolved by the GPU before effects, so they and everything later are as they were.
 - **Depth for effects is one sample's**, not an average: an average is a distance at which there's nothing.
+
+## 2027-01-01: MSAA with 2, 4 or 8 samples
+
+- **Owner:** "add MSAA 2 and 8 with the fallback". Replaces "always 4" above. ([antialiasing](../design/antialiasing.md) §3.)
+- **A number beside the mode** (`samples`, 4 as left out), not modes `msaa2`, `msaa8`: a profile can change just one of them.
+- **A GPU without it draws with the next lower it has, and 4 in place of 2**: never with none, and it's said once in the log.
+- **No golden images of 2 and 8**: many GPUs (the browser, CI's software one) haven't got them. Their test compares them with 4.

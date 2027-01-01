@@ -19,7 +19,7 @@ mod common;
 use common::{Example, Setup, Sim};
 use okami_ecs::{Entity, Parent};
 use okami_visual::{
-    Antialiasing, Below, BlendMode, Camera, InstanceValues, Layer, LayerCamera, LayerPass, LayerPlace, Light, Param, PostEffect, PostProcess, Projection,
+    Antialiasing, AntialiasingSettings, Below, BlendMode, Camera, InstanceValues, Layer, LayerCamera, LayerPass, LayerPlace, Light, Param, PostEffect, PostProcess, Projection,
     RenderStack, SceneDraw, StackPass, Tonemap, Transform,
     glam::{Quat, Vec2, Vec3, Vec4},
     okami_asset::mesh::MeshData,
@@ -52,7 +52,8 @@ struct PostExample<const WITH: u8> {
 
 impl<const WITH: u8> Example for PostExample<WITH> {
     const TITLE: &'static str = "post-processing";
-    const ANTIALIASING: Antialiasing = if WITH & MSAA != 0 { Antialiasing::Msaa } else { Antialiasing::None };
+    const ANTIALIASING: AntialiasingSettings =
+        AntialiasingSettings::new(if WITH & MSAA != 0 { Antialiasing::Msaa } else { Antialiasing::None });
 
     fn stack() -> RenderStack {
         let over = |layer: &str| LayerPass { layer: Some(layer.into()), depth: Below::Clear, ..Default::default() };

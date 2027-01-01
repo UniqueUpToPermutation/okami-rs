@@ -119,7 +119,7 @@ mod tests {
     fn a_profile_changes_only_what_it_says() {
         let settings = read(
             "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n[antialiasing]\nmode = \"fxaa\"\n\
-             [profiles.outdoors.antialiasing]\nmode = \"msaa\"\n[profiles.outdoors.shadows]\ndistance = 700\n[profiles.plain]\n",
+             [profiles.outdoors.antialiasing]\nmode = \"msaa\"\nsamples = 8\n[profiles.outdoors.shadows]\ndistance = 700\n[profiles.plain]\n",
         )
         .unwrap();
         let live = settings.live();
@@ -129,6 +129,7 @@ mod tests {
         assert_eq!((outdoors.shadows.distance, outdoors.shadows.cascades, outdoors.terrain.detail), (700.0, 2, 1.5));
         assert_eq!(live.options.shadows.distance, 60.0);
         assert_eq!((live.options.antialiasing.mode, outdoors.antialiasing.mode), (Antialiasing::Fxaa, Antialiasing::Msaa));
+        assert_eq!((live.options.antialiasing.samples, outdoors.antialiasing.samples), (4, 8));
     }
 
     #[test]

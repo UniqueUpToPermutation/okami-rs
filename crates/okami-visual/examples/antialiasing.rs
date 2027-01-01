@@ -1,10 +1,10 @@
 //! Smooth edges (docs/design/antialiasing.md): the same scene without, with
-//! **FXAA** (edges found in the finished picture) and with **MSAA** (four
-//! samples a pixel).
+//! **FXAA** (edges found in the finished picture) and with **MSAA** (two, four
+//! and eight samples a pixel, or what the GPU has).
 //!
 //! Everything in it is hard to draw without stairs: cubes and a fence turned
 //! a little, posts a pixel or two wide far off, a pane of glass in front, lines of
-//! debug drawing behind and over it all. In the window the three take turns,
+//! debug drawing behind and over it all. In the window the five take turns,
 //! two seconds each: a render profile each, which the scene asks for in turn.
 //!
 //! Run with:   cargo run -p okami-visual --example antialiasing
@@ -14,7 +14,7 @@ mod common;
 use common::{Example, Setup, Sim};
 use okami_ecs::Entity;
 use okami_visual::{
-    Antialiasing, BlendMode, Camera, Light, Profiles, RenderOptions, RenderProfile, SceneDraw, Transform,
+    Antialiasing, AntialiasingSettings, BlendMode, Camera, Light, Profiles, RenderOptions, RenderProfile, SceneDraw, Transform,
     glam::{Quat, Vec3, Vec4},
     okami_asset::mesh::MeshData,
     sprite::SpriteDraw,
@@ -25,25 +25,33 @@ fn main() {
     common::run::<AntialiasingExample<IN_TURN>>();
 }
 
-/// By [`Antialiasing::ALL`]'s order, or each in turn.
-const IN_TURN: usize = 3;
+/// What there is to choose from, and the profile asking for it.
+const CHOICES: [(&str, AntialiasingSettings); 5] = [
+    ("none", AntialiasingSettings::new(Antialiasing::None)),
+    ("fxaa", AntialiasingSettings::new(Antialiasing::Fxaa)),
+    ("msaa2", AntialiasingSettings::msaa(2)),
+    ("msaa4", AntialiasingSettings::msaa(4)),
+    ("msaa8", AntialiasingSettings::msaa(8)),
+];
+/// Each in turn, instead of one of them.
+const IN_TURN: usize = CHOICES.len();
 
 struct AntialiasingExample<const MODE: usize> {
     scene: Entity,
 }
 
 impl<const MODE: usize> Example for AntialiasingExample<MODE> {
-    const TITLE: &'static str = "antialiasing: none, FXAA, MSAA";
-    const ANTIALIASING: Antialiasing = if MODE == IN_TURN { Antialiasing::None } else { Antialiasing::ALL[MODE] };
+    const TITLE: &'static str = "antialiasing: none, FXAA, MSAA with 2, 4, 8 samples";
+    const ANTIALIASING: AntialiasingSettings = if MODE == IN_TURN { CHOICES[0].1 } else { CHOICES[MODE].1 };
     // Its settings are switched while it runs: drawn before and after.
     const GOLDEN_DRAWS_ALL: bool = MODE == IN_TURN;
 
     fn profiles() -> Profiles {
-        let profile = |mode: Antialiasing| {
-            let table = toml::from_str(&format!("[antialiasing]\nmode = \"{}\"\n", mode.name())).unwrap();
-            (mode.name().to_owned(), table)
+        let profile = |(name, antialiasing): (&str, AntialiasingSettings)| {
+            let options = RenderOptions { antialiasing, ..RenderOptions::default() };
+            (name.to_owned(), toml::Table::try_from(options).unwrap())
         };
-        Profiles::new(&RenderOptions::default(), &Antialiasing::ALL.map(profile).into()).unwrap()
+        Profiles::new(&RenderOptions::default(), &CHOICES.map(profile).into()).unwrap()
     }
 
     fn init(setup: &mut Setup<'_>) -> Self {
@@ -85,9 +93,8 @@ impl<const MODE: usize> Example for AntialiasingExample<MODE> {
     fn simulate(&mut self, time: f64, sim: &mut Sim<'_>) {
         if MODE == IN_TURN {
             // (At the golden image's time, the last.)
-            let turn = if cfg!(test) { time * 2.5 } else { time / 2.0 };
-            let mode = Antialiasing::ALL[turn as usize % Antialiasing::ALL.len()];
-            sim.set(self.scene, RenderProfile::new(mode.name()));
+            let turn = if cfg!(test) { time * 4.5 } else { time / 2.0 };
+            sim.set(self.scene, RenderProfile::new(CHOICES[turn as usize % CHOICES.len()].0));
         }
     }
 
@@ -114,7 +121,7 @@ mod tests {
     fn matches_golden_images() {
         assert_golden_image("antialiasing.none", &drawn::<0>());
         assert_golden_image("antialiasing.fxaa", &drawn::<1>());
-        assert_golden_image("antialiasing.msaa", &drawn::<2>());
+        assert_golden_image("antialiasing.msaa", &drawn::<3>());
     }
 
     /// Only edges change, and there's less of a step across them.
@@ -122,7 +129,7 @@ mod tests {
     fn only_edges_change() {
         let none = drawn::<0>();
         let off = |a: &Rgba<u8>, b: &Rgba<u8>| a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
-        for (mode, smooth) in [("fxaa", drawn::<1>()), ("msaa", drawn::<2>())] {
+        for (mode, smooth) in [("fxaa", drawn::<1>()), ("msaa2", drawn::<2>()), ("msaa4", drawn::<3>()), ("msaa8", drawn::<4>())] {
             let mut changed = 0;
             for (x, y, was) in none.enumerate_pixels() {
                 if off(was, smooth.get_pixel(x, y)) <= 3 {
@@ -141,6 +148,19 @@ mod tests {
     /// Switched while it runs, each leaves nothing of itself behind.
     #[test]
     fn a_profile_switches_it() {
-        assert_eq!(drawn::<IN_TURN>(), drawn::<2>());
+        assert_eq!(drawn::<IN_TURN>(), drawn::<4>());
+    }
+
+    /// The more samples, the more shades there are along edges; a GPU without
+    /// 2 or 8 draws with 4. (No golden images of those: not every GPU has them.)
+    #[test]
+    fn more_samples_are_smoother() {
+        let shades = |image: &RgbaImage| image.pixels().collect::<std::collections::HashSet<_>>().len();
+        let images = [drawn::<0>(), drawn::<2>(), drawn::<3>(), drawn::<4>()];
+        let [none, two, four, eight] = images.each_ref().map(shades);
+        println!("shades with 1, 2, 4, 8 samples: {none}, {two}, {four}, {eight}");
+        assert!(none < two && two <= four && four <= eight);
+        assert!(two < four || images[1] == images[2], "2 samples, or 4 instead");
+        assert!(four < eight || images[3] == images[2], "8 samples, or 4 instead");
     }
 }

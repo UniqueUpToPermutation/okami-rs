@@ -98,7 +98,7 @@ impl FrameInfo {
     }
 
     fn samples_unless(&self, frustum: usize, after_post: bool) -> u32 {
-        if after_post { 1 } else { self.views[self.frustums[frustum].view].antialiasing.samples() }
+        if after_post { 1 } else { self.views[self.frustums[frustum].view].samples }
     }
 
     /// The time a scene with `globals` is at, for materials and particles.
@@ -204,6 +204,9 @@ pub struct FrameView {
     pub terrain: crate::TerrainSettings,
     /// How its edges are smoothed: its scene's profile's.
     pub antialiasing: crate::Antialiasing,
+    /// How many samples a pixel of its HDR picture is drawn with: 1 but with
+    /// MSAA, then as many as its settings ask for and the GPU has.
+    pub samples: u32,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]): the first layer's.
@@ -287,6 +290,9 @@ pub struct Frame {
     /// The profiles, likewise.
     #[state]
     unknown_profiles: HashSet<String>,
+    /// The numbers of MSAA samples this GPU hasn't got, likewise.
+    #[state]
+    missing_samples: HashSet<u32>,
     /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
     #[state]
     ignored: HashSet<okami_ecs::Entity>,
@@ -723,7 +729,11 @@ impl Block for Frame {
                 crate::post::effects_of(&posts, world, camera, &mut ignored)
             });
             let effects = effects.unwrap_or_default();
-            let antialiasing = options.antialiasing.mode;
+            let crate::AntialiasingSettings { mode: antialiasing, samples: wanted } = options.antialiasing;
+            let samples = if antialiasing == crate::Antialiasing::Msaa { context.sample_counts.nearest(wanted) } else { 1 };
+            if samples != wanted && samples > 1 && self.missing_samples.insert(wanted) {
+                log::warn!("render: this GPU has no MSAA with {wanted} samples a pixel: drawn with {samples}");
+            }
             // Edges are as bright whatever the camera's exposure and curve.
             let look = if wireframe { Camera::default() } else { camera.camera };
             views.push(FrameView {
@@ -742,6 +752,7 @@ impl Block for Frame {
                 effects,
                 terrain: options.terrain,
                 antialiasing,
+                samples,
                 shadow,
                 frustum,
                 layers,

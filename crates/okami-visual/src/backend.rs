@@ -12,6 +12,7 @@ use okami_ecs::{Component, DatabaseDelta};
 
 use crate::{
     ParamInfo, RenderContext, Variant,
+    antialiasing::BySamples,
     params::{ParamLayout, ParamName, ParamValue},
     particles::ParticleBackend,
     skinned_mesh::Skeleton,
@@ -188,9 +189,11 @@ pub struct Pipelines {
     shader: ShaderBackend,
     blend: BlendMode,
     double_sided: bool,
-    /// Coverage, ID, shadow, wire, then main and wire into an image with
-    /// several samples a pixel (MSAA): `None` if it failed (said once).
-    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 6],
+    /// Coverage, ID, shadow: `None` if it failed (said once).
+    variants: [OnceLock<Option<wgpu::RenderPipeline>>; 3],
+    /// The picture's: main (but [`main`](Self::main), for one sample a
+    /// pixel) and wire, by how many samples a pixel has (MSAA).
+    picture: [BySamples<OnceLock<Option<wgpu::RenderPipeline>>>; 2],
 }
 
 impl Pipelines {
@@ -201,7 +204,7 @@ impl Pipelines {
         blend: BlendMode,
         double_sided: bool,
     ) -> Self {
-        Self { main, context, shader, blend, double_sided, variants: Default::default() }
+        Self { main, context, shader, blend, double_sided, variants: Default::default(), picture: Default::default() }
     }
 
     /// Drawn by the transparent pass, not the colour pass. (The sky and
@@ -224,22 +227,21 @@ impl Pipelines {
     /// The pipeline drawing as `variant`, if the shader has it
     /// ([`Variant::Wire`]: the main one's of what isn't [`wired`](Self::wired)),
     /// into an image with `samples` samples a pixel: 1, or, for the picture's
-    /// variants (main, wire), [`MSAA_SAMPLES`](crate::MSAA_SAMPLES).
+    /// variants (main, wire), one of [`MSAA_SAMPLES`](crate::MSAA_SAMPLES).
     pub(crate) fn get(&self, variant: Variant, samples: u32) -> Option<&wgpu::RenderPipeline> {
         let slot = match variant {
             Variant::Main if samples == 1 => return Some(&self.main),
-            Variant::Main => 4,
-            Variant::Coverage => 0,
-            Variant::Id => 1,
-            Variant::Shadow => 2,
+            Variant::Main => self.picture[0].get(samples),
+            Variant::Coverage => &self.variants[0],
+            Variant::Id => &self.variants[1],
+            Variant::Shadow => &self.variants[2],
             Variant::Wire if !self.wired() => return self.get(Variant::Main, samples),
-            Variant::Wire if samples == 1 => 3,
-            Variant::Wire => 5,
+            Variant::Wire => self.picture[1].get(samples),
         };
         if !matches!(variant, Variant::Main | Variant::Wire) && !self.shader.variants {
             return None;
         }
-        self.variants[slot]
+        slot
             .get_or_init(|| {
                 crate::shader::pipeline(&self.context, &self.shader, self.blend, self.double_sided, variant, samples)
                     .inspect_err(|e| log::error!("render: {e}"))

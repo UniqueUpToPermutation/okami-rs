@@ -17,4 +17,5 @@ map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2
 # layers = ["scene"] # which layers cast them; left out, the first
 
 [antialiasing]   # the staircases along edges
-mode = "none"        # "fxaa": smoothed in the finished picture, cheap; "msaa": four samples a pixel, sharper, more memory
+mode = "none"        # "fxaa": smoothed in the finished picture, cheap; "msaa": several samples a pixel, sharper, more memory
+samples = 4          # with "msaa": 2, 4 or 8 (where the GPU has it)

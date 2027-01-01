@@ -37,6 +37,7 @@ What one can set is `RenderOptions`: the tables `shadows`, `terrain` and `antial
 | `shadows.distance`, `cascades`, `map_size`, `layers` | [`ShadowSettings`](render-passes.md) |
 | `terrain.detail` | times each terrain's own `detail`; the two together never less than 1, below which patches would crack ([terrain](terrain.md)) |
 | `antialiasing.mode` | `none`, `fxaa` or `msaa` ([antialiasing](antialiasing.md)) |
+| `antialiasing.samples` | with `msaa`: 2, 4 or 8 samples a pixel |
 
 `vsync` and `queued_frames` are the window's, not a scene's. `layers` and `passes` are blocks made once, when the renderer starts
 ([render-stack](render-stack.md) §5). A profile that has any of them is refused as the settings are read, as is a field that doesn't exist.

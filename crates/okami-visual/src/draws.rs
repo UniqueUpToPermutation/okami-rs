@@ -20,6 +20,7 @@ use okami_ecs::Entity;
 
 use wgpu::util::RenderEncoder;
 
+use crate::antialiasing::BySamples;
 use crate::{RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
@@ -122,23 +123,9 @@ pub struct DrawList {
     runs: Vec<BlendedRun>,
 }
 
-/// A pipeline of the renderer's own, for an image with one sample a pixel and
-/// with several (MSAA): either missing if no view has such a one.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FixedPipeline {
-    single: Option<wgpu::RenderPipeline>,
-    multisampled: Option<wgpu::RenderPipeline>,
-}
-
-impl FixedPipeline {
-    pub(crate) fn get(&self, samples: u32) -> Option<&wgpu::RenderPipeline> {
-        if samples == 1 { self.single.as_ref() } else { self.multisampled.as_ref() }
-    }
-
-    pub(crate) fn get_mut(&mut self, samples: u32) -> &mut Option<wgpu::RenderPipeline> {
-        if samples == 1 { &mut self.single } else { &mut self.multisampled }
-    }
-}
+/// A pipeline of the renderer's own, by how many samples a pixel the image
+/// drawn into has (MSAA): missing where no view has such a one.
+pub(crate) type FixedPipeline = BySamples<Option<wgpu::RenderPipeline>>;
 
 /// What a pass does, in order. Group 0 is never set: it's the pass's.
 #[derive(Clone, Debug)]
@@ -283,7 +270,7 @@ impl DrawList {
                     }
                 }
                 Command::Fixed(pipeline) => {
-                    let pipeline = pipeline.get(samples).filter(|_| matches!(variant, Variant::Main | Variant::Wire));
+                    let pipeline = pipeline.get(samples).as_ref().filter(|_| matches!(variant, Variant::Main | Variant::Wire));
                     drawing = pipeline.is_some();
                     if let Some(pipeline) = pipeline {
                         pass.set_pipeline(pipeline);
@@ -400,7 +387,7 @@ pub(crate) fn record(
                 return None;
             }
             let samples = match what.into {
-                DrawnInto::Picture if background => frame.views[frustum.view].antialiasing.samples(),
+                DrawnInto::Picture if background => frame.views[frustum.view].samples,
                 DrawnInto::Picture => frame.samples(f, what.draws),
                 DrawnInto::Debug { on_top } => frame.debug_samples(f, on_top),
                 DrawnInto::Ids => 1,

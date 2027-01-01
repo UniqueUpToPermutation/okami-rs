@@ -552,8 +552,10 @@ mod tests {
                     }
                     // The picture's, with MSAA too (effects come after it).
                     if matches!(variant, Variant::Main | Variant::Wire) && (!kind.fullscreen() || (kind, variant) == (ShaderKind::Sky, Variant::Main)) {
-                        pipeline(&ctx, &shader, blend, false, variant, crate::MSAA_SAMPLES)
-                            .unwrap_or_else(|e| panic!("{kind} {blend:?} {variant:?}, multisampled: {e}"));
+                        for samples in crate::MSAA_SAMPLES.map(|n| ctx.sample_counts.nearest(n)) {
+                            pipeline(&ctx, &shader, blend, false, variant, samples)
+                                .unwrap_or_else(|e| panic!("{kind} {blend:?} {variant:?}, {samples} samples: {e}"));
+                        }
                     }
                 }
             }

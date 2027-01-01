@@ -11,7 +11,7 @@ use std::{
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
 
 use crate::{
-    Antialiasing, RenderContext,
+    RenderContext,
     DEBUG_COLOR,
     color_pass::PassDraws,
     debug::DebugBundles,
@@ -74,6 +74,7 @@ fn steps(stack: &[DrawnPass], layers: usize, display: bool) -> [Vec<Step>; 2] {
 /// together (resolved) into its [`HdrImage`] at the end.
 struct Multisampled {
     size: (u32, u32),
+    samples: u32,
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
 }
@@ -99,6 +100,7 @@ impl Multisampled {
         let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
         Self {
             size,
+            samples,
             color: texture("okami hdr (multisampled)", context.color_format, drawn),
             // (Read to bring it into the picture's own depth.)
             depth: texture("okami depth (multisampled)", context.depth_format, drawn | wgpu::TextureUsages::TEXTURE_BINDING),
@@ -138,7 +140,7 @@ fn play(
         Step::Debug { .. } => Clears::default(),
     };
     let (color, scene_depth) = multisampled.map_or((&image.view, &image.depth), |many| (&many.color, &many.depth));
-    let samples = if multisampled.is_some() { view.antialiasing.samples() } else { 1 };
+    let samples = if multisampled.is_some() { view.samples } else { 1 };
     let over = |step: &Step| clears(step).depth && !clears(step).color;
     let other = read_depth
         .as_mut()
@@ -321,7 +323,7 @@ impl Block for HdrPasses {
         let kept = self.stack.iter().find(|pass| pass.display).is_some_and(|pass| !pass.clears.depth);
         let read = |view: &FrameView| !view.effects.is_empty() || view.display && kept;
         // (The scene's own too, with MSAA.)
-        let merges = |view: &&FrameView| layers_over + usize::from(view.antialiasing == Antialiasing::Msaa);
+        let merges = |view: &&FrameView| layers_over + usize::from(view.samples > 1);
         self.merge.begin(&frame.context, frame.views.iter().filter(|view| read(view)).map(|view| merges(&view)).sum());
         for (i, view) in frame.views.iter().enumerate() {
             let Some(target) = targets.get(&view.target) else {
@@ -330,11 +332,11 @@ impl Block for HdrPasses {
             };
             let image = self.images.of(frame, &view.target, (target.width, target.height), None);
             let [steps, _] = steps(&self.stack, frame.layers.len(), view.display);
-            let samples = view.antialiasing.samples();
+            let samples = view.samples;
             let multisampled = (samples > 1).then(|| {
                 let size = (target.width.max(1), target.height.max(1));
                 let many = self.multisampled.entry(view.target.clone()).or_insert_with(|| Multisampled::new(&frame.context, size, samples));
-                if many.size != size {
+                if (many.size, many.samples) != (size, samples) {
                     *many = Multisampled::new(&frame.context, size, samples);
                 }
                 &*many
@@ -348,7 +350,7 @@ impl Block for HdrPasses {
         gpu.queue.submit([encoder.finish()]);
         self.images.retain(|name| targets.get(name).is_some());
         // (A view that stopped asking for it gives its memory back.)
-        let asks = |name: &str| frame.views.iter().find(|v| v.target == name).is_none_or(|v| v.antialiasing == Antialiasing::Msaa);
+        let asks = |name: &str| frame.views.iter().find(|v| v.target == name).is_none_or(|v| v.samples > 1);
         self.multisampled.retain(|name, _| targets.get(name).is_some() && asks(name));
         self.merge.retain(&targets);
     }

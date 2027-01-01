@@ -153,13 +153,10 @@ impl Block for DebugPrep {
             }
         }
         let pipelines = self.pipelines.as_mut().expect("made above");
-        // Those for images with one sample a pixel, with several: made when
-        // a view first has such a one.
-        let several = |view: &crate::frame::FrameView| view.antialiasing.samples() > 1;
-        for (wanted, samples) in
-            [(frame.views.iter().any(|v| !several(v) || v.display), 1), (frame.views.iter().any(several), crate::MSAA_SAMPLES)]
-        {
-            if let Err(e) = if wanted { pipelines.make(context, samples) } else { Ok(()) } {
+        // Those for images with so many samples a pixel: made when a view
+        // first has such a one (what's after `post` has one sample).
+        for samples in frame.views.iter().flat_map(|view| [Some(view.samples), view.display.then_some(1)]).flatten() {
+            if let Err(e) = pipelines.make(context, samples) {
                 log::error!("render: debug drawing: {e}");
                 return;
             }
