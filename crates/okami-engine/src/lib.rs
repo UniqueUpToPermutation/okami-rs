@@ -31,6 +31,7 @@
 //! - [`Runtime`]: does all of the above and connects to the VS Code
 //!   extension (`okami-vscode`), which shows every workstream's graph.
 
+mod config;
 mod files;
 mod module;
 mod pace;
@@ -50,10 +51,13 @@ pub use okami_vscode::visualizers;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+pub use config::{ConfigFiles, ConfigInfo, PROFILES_DIR, PropertiesExt, config_file, config_of, infer_properties, overlay, profile_file};
 pub use files::{Bundle, Files};
+/// How a module's settings are described ([`ConfigInfo`]).
+pub use okami_protocol::content::{PropertyEditor, PropertySchema, PropertyValue};
 pub use controllers::{Controller, Controllers};
 pub use module::{Configure, Context, HostLoop, Module, ModuleError, Registry, Schedule, Stage};
-pub use project::{AUDIO_CONFIG, ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, RENDER_CONFIG, SETTINGS_FILES, Settings};
+pub use project::{AUDIO_CONFIG, ENGINE_CONFIG, EngineConfig, MANIFEST, ModuleConfig, Project, ProjectError, RENDER_CONFIG, Settings};
 pub use pace::{Every, TICK, Tick};
 pub use runtime::{Host, ModuleFailure, Runtime, SHUTDOWN, STARTUP, StopHandle};
 pub use template::{

@@ -1,9 +1,14 @@
 // @ts-check
 // A project's settings in the Properties view (owner, 2026-12-10: "config
 // settings that are project globals ... editable via the properties
-// window"), a page for each of its files (projects.js's SETTINGS_PAGES):
+// window"), a page for each of its files (projects.js's settingsPages):
 // Project Settings (config/engine.toml), and those of the modules it has:
-// Renderer Settings (config/render.toml), Audio Settings (config/audio.toml).
+// Renderer Settings (config/render.toml), Audio Settings (config/audio.toml),
+// and any other module's that described one (config/<kind>.toml).
+//
+// A module's profiles (config/profiles/<kind>/<name>.toml,
+// docs/design/profiles.md) are pages too, each over its module's settings: made
+// and deleted from the Projects view.
 //
 // A page's values are its file's text. An edit in Properties comes back as
 // the file's new text (`settings_edit`), written as one edit with its own
@@ -11,8 +16,8 @@
 // from); every change of the file (edited here, typed, undone) goes to the
 // project's scene editors (`config { file, text }`), which show it at once.
 //
-// The renderer's settings that can change while it runs (shadows, ...) are
-// described by the project's scene editor helper (its `ready { settings }`,
+// What's in a module's file (the renderer's shadows, ...), and which modules have
+// a page, is described by the project's scene editor helper (its `ready { settings, configs }`,
 // kept per project so they show without a scene open). With no scene open,
 // nor ever opened, the project's app is asked (describeSettings.js), building
 // it first if need be. The rest is read from the text; Project Settings'
@@ -22,6 +27,7 @@
 // Shown by the Projects view's items and by selecting the file in the Explorer.
 "use strict";
 
+const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
 const properties = require("./propertiesView");
@@ -32,15 +38,15 @@ const content = require("./content");
 const projects = require("./projects");
 const { FileEdits } = require("./fileEdits");
 
-/** A project's own settings, and where the helper's described ones are. */
+/** A project's own settings; and the audio's, whose page knows what's in them. */
 const ENGINE = "config/engine.toml";
-const RENDER = "config/render.toml";
+const AUDIO = "config/audio.toml";
 /**
  * globalState key: each project's last described settings, by folder. The
  * number goes up when a section is taken away, so none kept from before still
- * offers it (2: Visibility), or their shape changes (3: `file`).
+ * offers it (2: Visibility), or their shape changes (3: `file`; 4: `{ sections, configs }`).
  */
-const SCHEMAS = "okami.projectSettings.schemas.3";
+const SCHEMAS = "okami.projectSettings.schemas.4";
 
 /** @type {vscode.ExtensionContext} */
 let context;
@@ -50,12 +56,16 @@ let log;
 /**
  * One per page shown or edited: its Properties source, its edits (with
  * their Undo/Redo), and how often it was refreshed.
- * @typedef {{ dir: string, file: string, source: import("./propertiesView").Source, edits: FileEdits, refreshes: number }} Project
+ * @typedef {{ dir: string, file: string, source: import("./propertiesView").Source, edits: FileEdits, refreshes: number, watcher: vscode.Disposable }} Project
  */
 /** @type {Map<string, Project>} by the file's path */
 const shown = new Map();
-/** @type {vscode.EventEmitter<{ dir: string, file: string, text: string }>} */
+/** (`text: null`: there's no such file any more.) @type {vscode.EventEmitter<{ dir: string, file: string, text: string | null }>} */
 const configChanged = new vscode.EventEmitter();
+/** Which pages and profiles a project has may have changed. @type {vscode.EventEmitter<void>} */
+const pagesChanged = new vscode.EventEmitter();
+/** Modules whose app was asked what's in their settings since VS Code started: `dir:kind`. @type {Set<string>} */
+const asked = new Set();
 /** Projects whose app is being asked for its settings, by folder. @type {Set<string>} */
 const describing = new Set();
 /** What Properties says while a project has no schema: being read, or why it couldn't be. @type {Map<string, string>} */
@@ -65,8 +75,17 @@ const notes = new Map();
 function register(ctx, output) {
   context = ctx;
   log = output;
+  const profiles = vscode.workspace.createFileSystemWatcher("**/config/profiles/*/*.toml");
+  const onDisk = (/** @type {vscode.Uri} */ uri) => void changedOnDisk(uri.fsPath).catch(failed);
   context.subscriptions.push(
     configChanged,
+    pagesChanged,
+    profiles,
+    profiles.onDidChange(onDisk),
+    profiles.onDidCreate(onDisk),
+    profiles.onDidDelete(onDisk),
+    vscode.commands.registerCommand("okami.profileNew", (/** @type {any} */ item) => newProfile(item).catch(failed)),
+    vscode.commands.registerCommand("okami.profileDelete", (/** @type {any} */ item) => deleteProfile(item).catch(failed)),
     vscode.commands.registerCommand("okami.projectSettings", (/** @type {any} */ arg) => {
       const dir = projectOf(arg);
       if (dir) show(dir, (arg && arg.settings) || ENGINE);
@@ -92,19 +111,38 @@ function projectOf(arg) {
 function pagesOf(dir) {
   // As typed, if it's open: a module just listed has its page.
   const open = openConfig(dir, ENGINE);
-  return projects.settingsPages(open ? projects.moduleKinds(open.getText()) : projects.describe(dir).kinds);
+  const kinds = open ? projects.moduleKinds(open.getText()) : projects.describe(dir).kinds;
+  return projects.settingsPages(kinds, schemaOf(dir).configs, (kind) => projects.hasConfig(dir, kind));
+}
+
+/** The page whose settings `file` of project `dir` holds, or is a profile of. @param {string} dir @param {string} file */
+function pageOf(dir, file) {
+  const config = projects.configAt(path.join(dir, ...file.split("/")));
+  return config ? pagesOf(dir).find((page) => page.file === `config/${config.kind}.toml`) : undefined;
 }
 
 /**
- * The project the file at `at` is a settings page of, and which.
+ * The project the file at `at` is a settings page of (or a profile's), and which.
  * @param {string} at @returns {{ dir: string, file: string } | null}
  */
 function settingsAt(at) {
-  const dir = path.dirname(path.dirname(at));
-  const file = `${path.basename(path.dirname(at))}/${path.basename(at)}`;
-  if (!file.startsWith("config/") || !file.endsWith(".toml") || !projects.isProject(dir)) return null;
-  return pagesOf(dir).some((page) => page.file === file) ? { dir, file } : null;
+  const config = projects.configAt(at);
+  if (!config || !projects.isProject(config.dir)) return null;
+  const page = pageOf(config.dir, config.file);
+  // (`config/profiles/engine/x.toml` is nothing: the project's own has none.)
+  return page && (page.kind !== null || config.profile === null) ? { dir: config.dir, file: config.file } : null;
 }
+
+/**
+ * The files of the settings project `dir` has, its profiles' too.
+ * @param {string} dir @returns {string[]}
+ */
+function filesOf(dir) {
+  return pagesOf(dir).flatMap(({ file, kind }) => [file, ...(kind === null ? [] : projects.profilesOf(dir, kind).map((name) => profileFile(kind, name)))]);
+}
+
+/** @param {string} kind @param {string} name */
+const profileFile = (kind, name) => `${projects.profilesFolder(kind)}/${name}.toml`;
 
 /** @param {string} dir @param {string} file */
 const configUri = (dir, file) => vscode.Uri.file(path.join(dir, ...file.split("/")));
@@ -134,23 +172,25 @@ async function diskText(dir, file) {
   }
 }
 
-/** The project's settings as last described (`[]`: no helper has yet). @param {string} dir @returns {any[]} */
+/** The project's settings as last described (`known: false`: no helper has yet). @param {string} dir @returns {{ sections: any[], configs: any[], known: boolean }} */
 function schemaOf(dir) {
   const all = context.globalState.get(SCHEMAS) || {};
-  return Array.isArray(all[dir]) ? all[dir] : [];
+  return all[dir] ? { ...all[dir], known: true } : { sections: [], configs: [], known: false };
 }
 
 /**
  * The helper of project `dir` described its settings (its `ready`): kept,
  * and what Properties shows of it updated.
- * @param {string} dir @param {any} sections
+ * @param {string} dir @param {any} sections @param {any} [configs] the modules with a page
  */
-async function described(dir, sections) {
+async function described(dir, sections, configs) {
   if (!Array.isArray(sections)) return;
+  const now = { sections, configs: Array.isArray(configs) ? configs : [] };
   const all = { ...(context.globalState.get(SCHEMAS) || {}) };
-  if (JSON.stringify(all[dir]) !== JSON.stringify(sections)) {
-    all[dir] = sections;
+  if (JSON.stringify(all[dir]) !== JSON.stringify(now)) {
+    all[dir] = now;
     await context.globalState.update(SCHEMAS, all);
+    pagesChanged.fire();
   }
   await refreshAll(dir);
 }
@@ -166,13 +206,13 @@ function describe(dir) {
   notes.set(dir, "Reading this project's settings (building it first if needed: this can take a while)…");
   log.appendLine(`project settings: asking ${path.basename(dir)}'s app for its settings`);
   describeSettings(helperRun(dir), { log: (line) => log.appendLine(`project settings: ${line}`) })
-    .then(async (sections) => {
+    .then(async ({ sections, configs }) => {
       notes.delete(dir);
-      await described(dir, sections);
+      await described(dir, sections, configs);
     })
     .catch((err) => {
       log.appendLine(`project settings: ${err.message}`);
-      notes.set(dir, `This project's settings couldn't be read: ${err.message}\n\nShow Renderer Settings again to retry (the okami output has the details).`);
+      notes.set(dir, `This project's settings couldn't be read: ${err.message}\n\nShow this page again to retry (the okami output has the details).`);
     })
     .finally(() => {
       describing.delete(dir);
@@ -204,6 +244,7 @@ function projectFor(dir, file) {
       refused: (why) => refused(made, why).catch(failed),
     }),
     refreshes: 0,
+    watcher: new vscode.Disposable(() => {}),
     source: {
       key,
       state: null,
@@ -232,8 +273,9 @@ function projectFor(dir, file) {
   properties.track(made.source);
   // Changed on disk while it isn't open here (another branch, another editor).
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), file));
-  const again = () => void refresh(made).catch(failed);
-  context.subscriptions.push(watcher, watcher.onDidChange(again), watcher.onDidCreate(again), watcher.onDidDelete(again));
+  const again = () => void refreshFile(dir, file).catch(failed);
+  made.watcher = vscode.Disposable.from(watcher, watcher.onDidChange(again), watcher.onDidCreate(again), watcher.onDidDelete(again));
+  context.subscriptions.push(made.watcher);
   shown.set(at, made);
   return made;
 }
@@ -243,16 +285,29 @@ async function refreshAll(dir) {
   await Promise.all([...shown.values()].filter((page) => page.dir === dir).map(refresh));
 }
 
+/** The pages that show `file`: its own, and its profiles'. @param {string} dir @param {string} file */
+async function refreshFile(dir, file) {
+  const shows = (/** @type {Project} */ page) => page.dir === dir && (page.file === file || pageOf(dir, page.file)?.file === file);
+  await Promise.all([...shown.values()].filter(shows).map(refresh));
+}
+
 /** The Properties message for `project`, made again. @param {Project} project */
 async function refresh(project) {
   const count = ++project.refreshes;
-  const text = await configText(project.dir, project.file);
+  const { dir, file } = project;
+  const page = pageOf(dir, file);
+  const text = await configText(dir, file);
+  // A profile: with the settings it goes over.
+  const name = projects.configAt(configUri(dir, file).fsPath)?.profile;
+  const profile = name && page ? { name, file: page.file, text: await configText(dir, page.file) } : undefined;
   if (count !== project.refreshes) return; // a newer one is on its way
   properties.update(project.source, {
     type: "settings",
-    title: path.basename(project.dir),
-    file: project.file,
-    sections: schemaOf(project.dir),
+    title: path.basename(dir),
+    page: page ? page.title : "",
+    file,
+    profile,
+    sections: schemaOf(dir).sections,
     text,
     source: project.source.key,
     note: notes.get(project.dir),
@@ -265,7 +320,17 @@ async function refresh(project) {
  */
 async function show(dir, file, options = {}) {
   const project = projectFor(dir, file);
-  if (file === RENDER && schemaOf(dir).length === 0) describe(dir);
+  const page = pageOf(dir, file);
+  if (page && page.kind !== null && page.file !== AUDIO) {
+    const schema = schemaOf(dir);
+    // (A module it didn't speak of may be newer than what's kept: asked once.)
+    const key = `${dir}:${page.kind}`;
+    const unheard = !schema.configs.some((c) => c && c.kind === page.kind) && !asked.has(key);
+    if (!schema.known || unheard) {
+      asked.add(key);
+      describe(dir);
+    }
+  }
   await refresh(project);
   properties.follow(project.source);
   if (options.reveal !== false) await properties.reveal();
@@ -316,8 +381,70 @@ function changed(document) {
   const at = settingsAt(document.uri.fsPath);
   if (!at) return;
   configChanged.fire({ ...at, text: plain(document.getText()) });
-  const page = shown.get(document.uri.fsPath);
-  if (page) refresh(page).catch(failed);
+  refreshFile(at.dir, at.file).catch(failed);
 }
 
-module.exports = { register, described, configText, pagesOf, show, onConfig: configChanged.event };
+/** A profile's file came, changed or went, here or elsewhere. @param {string} at */
+async function changedOnDisk(at) {
+  const found = settingsAt(at);
+  if (!found) return;
+  const there = fs.existsSync(at);
+  const text = there ? await configText(found.dir, found.file) : null;
+  configChanged.fire({ ...found, text });
+  if (!there) close(at);
+  pagesChanged.fire();
+}
+
+/** The page of the file at `at` is no more. @param {string} at */
+function close(at) {
+  const page = shown.get(at);
+  if (!page) return;
+  shown.delete(at);
+  page.watcher.dispose();
+  properties.forget(page.source);
+}
+
+/** "Add New..." on a module's Profiles: named, made (changing nothing yet) and shown. @param {any} item */
+async function newProfile(item) {
+  const dir = projectOf(item);
+  const kind = item && item.profilesOf;
+  if (!dir || typeof kind !== "string") return;
+  const names = projects.profilesOf(dir, kind);
+  const name = await vscode.window.showInputBox({
+    title: `New ${kind} profile`,
+    prompt: `What it changes of config/${kind}.toml goes in ${projects.profilesFolder(kind)}/<name>.toml`,
+    placeHolder: "Profile name",
+    validateInput: (typed) => projects.profileNameProblem(typed, names),
+  });
+  if (!name) return;
+  const file = profileFile(kind, name.trim());
+  const uri = configUri(dir, file);
+  // (Made meanwhile: that one's shown, not emptied.)
+  if (!fs.existsSync(uri.fsPath)) await vscode.workspace.fs.writeFile(uri, new Uint8Array());
+  await changedOnDisk(uri.fsPath);
+  await show(dir, file);
+}
+
+/** A profile deleted, once it's been confirmed: its file goes to the trash. @param {any} item */
+async function deleteProfile(item) {
+  const dir = projectOf(item);
+  const config = dir && item.settings && projects.configAt(configUri(dir, item.settings).fsPath);
+  if (!dir || !config || !config.profile) return;
+  const { kind, profile } = config;
+  const start = projects.startProfile(await configText(dir, ENGINE), kind) === profile;
+  const detail = start
+    ? `The project starts with it: it won't run until [profiles] in ${ENGINE} names another, or none.`
+    : "Scenes asking for it get the project's own settings.";
+  const sure = await vscode.window.showWarningMessage(`Delete the ${kind} profile "${profile}"?`, { modal: true, detail: `${detail}\n\nIts file goes to the trash.` }, "Delete");
+  if (sure !== "Delete") return;
+  const uri = configUri(dir, item.settings);
+  try {
+    await vscode.workspace.fs.delete(uri, { useTrash: true });
+  } catch (/** @type {any} */ err) {
+    vscode.window.showErrorMessage(`Couldn't delete ${item.settings}: ${err.message}`);
+    return;
+  }
+  await changedOnDisk(uri.fsPath);
+}
+
+module.exports = { register, described, configText, pagesOf, filesOf, show, onConfig: configChanged.event, onPages: pagesChanged.event };

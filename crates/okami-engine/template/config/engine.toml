@@ -5,7 +5,8 @@
 [engine]
 # Created and configured in this order. The names refer to the
 # [modules.<name>] sections below; the kind is the name unless `kind = ...`.
-# `render`'s settings are in render.toml, `audio`'s in audio.toml, beside this.
+# `render`'s settings are in render.toml, `audio`'s in audio.toml, beside this; another
+# module's can be too, in <kind>.toml.
 # `winit` and `content` come first, so later modules can connect to the
 # window's input (okami_ui::winit::find) and to content loaders
 # (okami_content::runtime::find). `render` finds the window by tag at
@@ -38,6 +39,12 @@ server_tick_rate = 60.0 # ticks a second in multiplayer; played alone, the game 
 max_players = 4        # how many can play together, whoever hosts too
 clear_color = [0.02, 0.02, 0.04] # linear RGB behind everything
 tags = []            # what entities can be tagged (Tags, in Properties) and behaviours look for (`child`)
+
+# A module's profiles each change some of its settings: profiles/render/low.toml, beside
+# this. Which one each kind of module starts with; left out, its settings as they are.
+# (A scene can ask for one too: RenderProfile, AudioProfile.)
+# [profiles]
+# render = "low"
 
 [vscode]
 # Where the okami VS Code extension listens ("off" to not connect). The

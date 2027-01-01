@@ -1,13 +1,14 @@
 //! The **Audio Settings** in Properties (docs/design/audio.md): the device
 //! sound plays on, and the project's buses with their filters in order, read
-//! from `config/audio.toml`'s text and edited in it.
+//! from `config/audio.toml`'s text and edited in it. Or a profile's
+//! (`config/profiles/audio/<name>.toml`): the same, with what it changes over them.
 
 use egui::{ComboBox, DragValue, RichText, Ui};
 use okami_ui::icons;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
-    project_settings::table_at,
+    project_settings::{remove, table_at},
     render_layers::{array_in, insert, remove_at},
 };
 
@@ -96,6 +97,9 @@ enum Change {
     Device(String),
     AddBus(String),
     RemoveBus(String),
+    /// In a profile: a bus as it is in the project's settings; and the device.
+    ResetBus(String),
+    ResetDevice,
     Volume(String, f64),
     /// `master`: into it, as when it's left out.
     Output(String, String),
@@ -154,6 +158,48 @@ impl Audio {
     }
 }
 
+/// What `over` says, over `under`: tables into each other, the rest in its
+/// place (okami-engine's `overlay`, by which a profile is read).
+fn overlay(under: &mut dyn TableLike, over: &dyn TableLike) {
+    for (key, item) in over.iter() {
+        match (under.get_mut(key).and_then(Item::as_table_like_mut), item.as_table_like()) {
+            (Some(under), Some(over)) => overlay(under, over),
+            _ => _ = under.insert(key, item.clone()),
+        }
+    }
+}
+
+/// What `doc` says of bus `name`.
+fn bus_item<'a>(doc: &'a DocumentMut, name: &str, key: &str) -> Option<&'a Item> {
+    doc.get("buses")?.get(name)?.get(key)
+}
+
+/// `change` written into a profile's file, which goes over `base`.
+fn edit_profile(doc: &mut DocumentMut, base: &DocumentMut, change: &Change) {
+    match change {
+        Change::ResetDevice => _ = doc.remove("device"),
+        Change::ResetBus(name) => _ = remove(doc.as_table_mut(), &["buses".into()], name),
+        // Left out, it would be the project's.
+        Change::Output(bus, output) if output == MASTER && bus_item(base, bus, "output").is_some() => {
+            table_at(doc, &["buses", bus]).insert("output", Item::Value(MASTER.into()));
+        }
+        Change::AddFilter(bus, _) | Change::RemoveFilter(bus, _) | Change::FilterUp(bus, _) | Change::Set(bus, ..) => {
+            // A list goes in the place of the project's whole: its own copy.
+            let projects = bus_item(base, bus, "filters");
+            if let Some(filters) = projects
+                && bus_item(doc, bus, "filters").is_none()
+            {
+                table_at(doc, &["buses", bus]).insert("filters", filters.clone());
+            }
+            edit(doc, change);
+            if projects.is_some() && bus_item(doc, bus, "filters").is_none() {
+                table_at(doc, &["buses", bus]).insert("filters", Item::Value(Array::new().into()));
+            }
+        }
+        _ => edit(doc, change),
+    }
+}
+
 /// `change` written into the file.
 fn edit(doc: &mut DocumentMut, change: &Change) {
     let set = |doc: &mut DocumentMut, path: &[&str], name: &str, value: Value| {
@@ -182,6 +228,8 @@ fn edit(doc: &mut DocumentMut, change: &Change) {
                 doc.remove("buses");
             }
         }
+        // (Nothing it goes back to.)
+        Change::ResetBus(_) | Change::ResetDevice => {}
         Change::Volume(bus, db) => set(doc, &["buses", bus], "volume_db", (*db).into()),
         Change::Output(bus, output) if output == MASTER => _ = table_at(doc, &["buses", bus]).remove("output"),
         Change::Output(bus, output) => set(doc, &["buses", bus], "output", output.as_str().into()),
@@ -258,6 +306,24 @@ fn bus_name_problem(name: &str, audio: &Audio) -> Option<String> {
     }
 }
 
+/// A profile (`own`) and the settings it goes over.
+#[derive(Clone, Copy)]
+struct Over<'a> {
+    base: &'a DocumentMut,
+    own: &'a DocumentMut,
+}
+
+impl Over<'_> {
+    fn has(&self, doc: &DocumentMut, bus: &str) -> bool {
+        doc.get("buses").and_then(|buses| buses.get(bus)).is_some()
+    }
+}
+
+/// A button that takes back what a profile changes.
+fn reset(ui: &mut Ui) -> bool {
+    ui.small_button(icons::DISCARD.to_string()).on_hover_text("As in the project's settings again").clicked()
+}
+
 /// The page's fields being typed in or dragged.
 #[derive(Default)]
 pub struct AudioPage {
@@ -268,10 +334,20 @@ pub struct AudioPage {
 }
 
 impl AudioPage {
-    /// The page; the file's new text, if something was changed.
-    pub fn ui(&mut self, ui: &mut Ui, doc: &DocumentMut) -> Option<String> {
-        let audio = Audio::read(doc);
+    /// The page; the file's new text, if something was changed. A profile's
+    /// goes over `base`.
+    pub fn ui(&mut self, ui: &mut Ui, doc: &DocumentMut, base: Option<&DocumentMut>) -> Option<String> {
+        let whole = base.map(|base| {
+            let mut whole = base.clone();
+            overlay(whole.as_table_mut(), doc.as_table());
+            whole
+        });
+        let audio = Audio::read(whole.as_ref().unwrap_or(doc));
+        let over = base.map(|base| Over { base, own: doc });
         let mut change = None;
+        if over.is_some() {
+            ui.weak("The project's settings with what this profile changes, for the scenes that ask for it: with an `AudioProfile` component, on any entity.");
+        }
         ui.weak("Heard the next time the game starts. For ▶ in the scene editor, close and reopen the project's scenes.");
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("Output").strong()).id_salt("audio output").default_open(true).show(ui, |ui| {
@@ -292,7 +368,13 @@ impl AudioPage {
                         change = Some(Change::Device(device.into()));
                     }
                 }
+                if over.is_some() && doc.contains_key("device") && reset(ui) {
+                    change = Some(Change::ResetDevice);
+                }
             });
+            if over.is_some() {
+                ui.weak("Only if the game starts with this profile: `[profiles]` in config/engine.toml.");
+            }
         });
         egui::CollapsingHeader::new(RichText::new("Buses").strong()).id_salt("audio buses").default_open(true).show(ui, |ui| {
             ui.weak("A Sound names the bus it plays on. A bus's sound goes through its filters, from the top, then its volume, into another bus.");
@@ -300,7 +382,7 @@ impl AudioPage {
                 ui.add_space(4.0);
                 ui.group(|ui| {
                     ui.set_width(ui.available_width());
-                    self.bus_ui(ui, &audio, bus, &mut change);
+                    self.bus_ui(ui, &audio, bus, over, &mut change);
                 });
             }
             ui.add_space(4.0);
@@ -317,11 +399,14 @@ impl AudioPage {
             });
         });
         let mut doc = doc.clone();
-        edit(&mut doc, &change?);
+        match base {
+            Some(base) => edit_profile(&mut doc, base, &change?),
+            None => edit(&mut doc, &change?),
+        }
         Some(doc.to_string())
     }
 
-    fn bus_ui(&mut self, ui: &mut Ui, audio: &Audio, bus: &Bus, change: &mut Option<Change>) {
+    fn bus_ui(&mut self, ui: &mut Ui, audio: &Audio, bus: &Bus, over: Option<Over<'_>>, change: &mut Option<Change>) {
         let name = &bus.name;
         ui.horizontal(|ui| {
             // A mixer's faders; the speakers for what they play.
@@ -332,7 +417,15 @@ impl AudioPage {
             ui.strong(name);
             if name == MASTER {
                 ui.weak("what the speakers play");
-            } else {
+            }
+            // (The master is the project's, named there or not.)
+            if let Some(over) = over.filter(|over| name == MASTER || over.has(over.base, name)) {
+                if !over.has(over.own, name) {
+                    ui.weak("as in the project's settings");
+                } else if reset(ui) {
+                    *change = Some(Change::ResetBus(name.clone()));
+                }
+            } else if name != MASTER {
                 let remove = ui.small_button(icons::CLOSE.to_string());
                 if remove.on_hover_text(format!("Remove bus `{name}` (what plays on it, or goes into it, goes to `{MASTER}`)")).clicked() {
                     *change = Some(Change::RemoveBus(name.clone()));
@@ -478,6 +571,41 @@ output = "world"
         assert_eq!(read(&steps).buses[1].filters[0].kind, "listener_3d");
     }
 
+    /// A profile's page shows the whole, and writes only what it changes.
+    #[test]
+    fn a_profile_says_only_what_it_changes() {
+        let base: DocumentMut = FILE.parse().unwrap();
+        let change = |own: &str, change: Change| {
+            let mut doc: DocumentMut = own.parse().unwrap();
+            edit_profile(&mut doc, &base, &change);
+            let mut whole = base.clone();
+            overlay(whole.as_table_mut(), doc.as_table());
+            (doc.to_string(), Audio::read(&whole))
+        };
+        let bus = || "world".to_owned();
+        let (own, whole) = change("", Change::Volume(bus(), -6.0));
+        assert_eq!(own, "[buses.world]\nvolume_db = -6.0\n");
+        assert_eq!((whole.buses[0].volume_db, whole.buses[0].filters.len(), whole.buses.len()), (-6.0, 2, 3));
+        // The filters: all of them, then changed.
+        let (own, whole) = change(&own, Change::Set(bus(), 1, "time", 0.9));
+        assert!(!own.contains("device") && own.contains("volume_db = -6.0"), "{own}");
+        assert_eq!(whole.buses[0].filters[1].given, [("time".to_owned(), 0.9)]);
+        assert_eq!(whole.buses[0].filters[0].kind, "listener_3d");
+        // Taken away, every one: none, not the project's.
+        let (own, _) = change("", Change::RemoveFilter(bus(), 0));
+        let (own, whole) = change(&own, Change::RemoveFilter(bus(), 0));
+        assert!(whole.buses[0].filters.is_empty(), "{own}");
+        let (own, whole) = change("", Change::Output("steps".into(), MASTER.into()));
+        assert_eq!((own.as_str(), whole.buses[1].output.as_deref()), ("[buses.steps]\noutput = \"master\"\n", Some(MASTER)));
+        // As the project has it again.
+        assert_eq!(change(&own, Change::ResetBus("steps".into())).0, "");
+        assert_eq!(change("device = \"none\"\n", Change::ResetDevice).0, "");
+        // A bus of its own.
+        let (own, whole) = change("", Change::AddBus("cave".into()));
+        assert!(whole.buses.iter().any(|b| b.name == "cave"));
+        assert_eq!(change(&own, Change::RemoveBus("cave".into())).0, "");
+    }
+
     #[test]
     fn a_bus_added_and_removed() {
         let music = change(FILE, Change::AddBus("music".into()));
@@ -537,7 +665,7 @@ output = "world"
         let doc: DocumentMut = FILE.parse().unwrap();
         let mut page = AudioPage::default();
         for _ in 0..3 {
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| assert_eq!(page.ui(ui, &doc), None));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| assert_eq!(page.ui(ui, &doc, None), None));
             out.textures_delta.clear();
         }
     }

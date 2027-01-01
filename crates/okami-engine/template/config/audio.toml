@@ -1,5 +1,6 @@
 # Where sound plays, and the buses it goes through. Also in VS Code: the
-# project's Audio Settings.
+# project's Audio Settings. Files in profiles/audio/ change some of this, for
+# scenes with an AudioProfile.
 
 device = "default"   # an output whose name contains this, "default", or "none"
 

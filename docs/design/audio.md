@@ -33,6 +33,11 @@ filters = [                      # in order
 - What's wrong (an output that isn't there, a loop, a number out of range) stops the project from
   starting, saying which bus.
 
+### Profiles
+
+`config/profiles/audio/<name>.toml` changes some of this (a cave's echoes, the music turned down) for a scene with an `AudioProfile { name }`,
+or for the whole project ([profiles.md](profiles.md)). Sounds play on while the buses change.
+
 ## Sounds
 
 A sound file (`wav`, `ogg` Vorbis, `mp3`, `flac`) in `content/` is an asset (`SoundClip`), decoded

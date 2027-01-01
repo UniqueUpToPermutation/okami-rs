@@ -67,7 +67,7 @@ use crate::{
     behaviours::{BehaviourEdit, BehaviourItem},
     machine_form::MachineForm,
     machines::MachineItem,
-    project_settings::{ConfigEdit, SettingsView},
+    project_settings::{ConfigEdit, SettingsPage, SettingsView},
     entity::{AssetsAt, EntityChange, EntityModel, EntityView, OpenBehaviour},
     history::{self, HistoryRequest},
     inspect::{InspectChange, InspectModel, Section},
@@ -117,20 +117,12 @@ pub enum PropertiesMessage {
     },
     /// A page of a project's settings ([`crate::project_settings`]).
     Settings {
-        title: String,
-        /// Whose page it is: `config/render.toml`.
-        #[serde(default = "engine_config")]
-        file: String,
-        #[serde(default)]
-        sections: Vec<okami_protocol::scene::SettingsSection>,
+        #[serde(flatten)]
+        page: SettingsPage,
         text: String,
         /// The page (the extension's name for it).
         #[serde(default)]
         source: String,
-        /// Said when there are no `sections` yet: they're being read, or
-        /// why they couldn't be.
-        #[serde(default)]
-        note: Option<String>,
     },
     /// The content folder of the scene editor, or the project's settings, followed.
     Assets {
@@ -211,11 +203,6 @@ enum Shown {
     Settings(Box<SettingsView>, String),
 }
 
-/// [`PropertiesMessage::Settings`]'s file when it says none.
-fn engine_config() -> String {
-    crate::project_settings::ENGINE_CONFIG.to_owned()
-}
-
 /// The Properties view's app: see the [module docs](self).
 pub struct PropertiesApp {
     shown: Shown,
@@ -284,10 +271,10 @@ impl PropertiesApp {
                     view.set_time(time);
                 }
             }
-            Ok(PropertiesMessage::Settings { title, file, sections, text, source, note }) => {
+            Ok(PropertiesMessage::Settings { page, text, source }) => {
                 match &mut self.shown {
-                    Shown::Settings(view, shown) if *shown == source => view.set(title, sections, text, note),
-                    _ => self.shown = Shown::Settings(Box::new(SettingsView::new(title, file, sections, text, note)), source),
+                    Shown::Settings(view, shown) if *shown == source => view.set(page, text),
+                    _ => self.shown = Shown::Settings(Box::new(SettingsView::new(page, text)), source),
                 }
             }
             Ok(PropertiesMessage::Assets { listing }) => {

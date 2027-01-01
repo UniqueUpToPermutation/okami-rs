@@ -54,7 +54,7 @@ use std::{
 
 use okami_block::{Engine, MailReceiver, MailSender};
 use okami_ecs::{Ecs, Entity, World};
-use okami_engine::{EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
+use okami_engine::{ConfigFiles, EngineConfig, ModuleConfig, Project, Registry, Runtime, Settings};
 use okami_preview::vscode_link::{ErrorLog, VsCodeMail, Threads};
 use okami_protocol::scene::{CsgMode, Pointer, SceneCommand, SceneEvent, ShownLayer, Snap, TabCommand, TabEvent};
 use okami_visual::{PlacedCamera, glam::Vec3, runtime::RenderSettings};
@@ -74,8 +74,8 @@ pub use okami_protocol::scene::GizmoMode;
 /// helper, not the project.
 pub const EDITOR_VAR: &str = "OKAMI_EDITOR";
 
-/// Set to `settings`: print the project's live settings ([`live_settings`])
-/// as one JSON line, `{"type":"settings","settings":[...]}`, and exit,
+/// Set to `settings`: print what its modules' settings files have
+/// (`Registry::configure`) as one JSON line, `{"type":"settings","settings":[...],"configs":[...]}`, and exit,
 /// running nothing. VS Code's Project Settings asks this when no scene
 /// editor has described them yet. Checked before [`EDITOR_VAR`]: the
 /// extension sets both, so an app built before this mode existed starts
@@ -133,7 +133,7 @@ pub fn describe(start: &Path, what: &str, registry: &Registry) -> ExitCode {
         }
     };
     let line = match what {
-        "settings" => describe_settings(),
+        "settings" => describe_settings(registry),
         "brush_types" => match describe_brush_types(&project, registry) {
             Ok(line) => line,
             Err(err) => {
@@ -154,10 +154,10 @@ pub fn describe(start: &Path, what: &str, registry: &Registry) -> ExitCode {
 }
 
 /// The settings description line for a project configured by `config`.
-fn describe_settings() -> String {
+fn describe_settings(registry: &Registry) -> String {
     // `json!` builds a `serde_json::Value` from JSON-like syntax; the
     // sections are `Serialize` (they go in `ready` too), so they nest as-is.
-    serde_json::json!({ "type": "settings", "settings": live_settings() }).to_string()
+    serde_json::json!({ "type": "settings", "settings": registry.config_sections(), "configs": registry.config_pages() }).to_string()
 }
 
 /// The game's content brush types, as one line (`{ type: "brush_types",
@@ -174,7 +174,7 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
         return Err("the project has no sim module".into());
     }
     for module in &mut config.modules {
-        let mut table = module.settings.table().clone();
+        let table = module.settings.table_mut();
         if module.kind == "content" {
             table.insert("build".into(), false.into());
         } else {
@@ -182,7 +182,6 @@ fn describe_brush_types(project: &Project, registry: &Registry) -> Result<String
             table.insert("paused".into(), true.into());
             table.insert("play".into(), false.into());
         }
-        module.settings = Settings::new(table);
     }
     let project = Project::in_memory(project.root(), project.name(), config).without_vscode();
     let mut runtime = okami_engine::Runtime::start(project, registry);
@@ -223,7 +222,7 @@ pub fn run_helper(
     input: Option<Box<dyn BufRead + Send>>,
     output: Box<dyn Write + Send>,
 ) -> ExitCode {
-    let (project, clear_color, render) = match editor_project(start, out, true) {
+    let (project, clear_color, render, configs) = match editor_project(start, &registry, out, true) {
         Ok(found) => found,
         Err(message) => {
             eprintln!("error: the scene editor's helper didn't start: {message}");
@@ -232,7 +231,7 @@ pub fn run_helper(
     };
     let quit = Arc::new(AtomicBool::new(false));
     let app = format!("{} · scene editor · {scene}", project.name());
-    let io = EditorIo { input, output, app, scene: scene.to_owned(), clear_color, render, quit: quit.clone(), thumbnails: None };
+    let io = EditorIo { input, output, app, scene: scene.to_owned(), clear_color, render, configs, quit: quit.clone(), thumbnails: None };
     run_module(project, registry, io, "the scene editor's helper")
 }
 
@@ -244,7 +243,7 @@ pub fn run_helper(
 pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
     log::set_logger(&ERRORS).ok();
     log::set_max_level(log::LevelFilter::Warn);
-    let (project, clear_color, render) = match editor_project(start, None, false) {
+    let (project, clear_color, render, configs) = match editor_project(start, &registry, None, false) {
         Ok(found) => found,
         Err(message) => {
             eprintln!("error: the scene thumbnails weren't drawn: {message}");
@@ -276,6 +275,7 @@ pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
         scene: String::new(),
         clear_color,
         render,
+        configs,
         quit,
         thumbnails: Some(run),
     };
@@ -337,17 +337,15 @@ fn run_module(project: Project, mut registry: Registry, io: EditorIo, what: &str
 /// its shadows), for the editor's view to draw as the game does.
 ///
 /// With `sound`, its `audio` too, for Play to be heard.
-fn editor_project(start: &Path, out: Option<&Path>, sound: bool) -> Result<(Project, [f32; 3], RenderSettings), String> {
+fn editor_project(start: &Path, registry: &Registry, out: Option<&Path>, sound: bool) -> Result<(Project, [f32; 3], RenderSettings, EditorConfigs), String> {
     let project = Project::find(start).map_err(|err| err.to_string())?;
     let mut config: EngineConfig = project.engine().clone();
-    let render = match config.modules.iter().find(|m| m.kind == "render") {
-        Some(module) => module.settings.parse().map_err(|err| format!("{}: {err}", okami_engine::RENDER_CONFIG))?,
-        None => RenderSettings::default(),
-    };
+    let configs = EditorConfigs::new(&project, registry)?;
+    let render = configs.render()?;
     config.modules.retain(|m| m.kind == "content" || m.kind == "sim" || (sound && m.kind == "audio"));
     let mut clear_color = [0.0; 3];
     for module in &mut config.modules {
-        let mut table = module.settings.table().clone();
+        let table = module.settings.table_mut();
         if module.kind == "content" {
             table.insert("build".into(), true.into());
             if let Some(out) = out {
@@ -358,13 +356,12 @@ fn editor_project(start: &Path, out: Option<&Path>, sound: bool) -> Result<(Proj
             table.insert("paused".into(), true.into());
             // Waiting for the scene editor's Play.
             table.insert("play".into(), true.into());
-            if let Ok(settings) = Settings::new(table.clone()).parse::<okami_sim::SimSettings>() {
+            if let Ok(settings) = module.settings.parse::<okami_sim::SimSettings>() {
                 clear_color = settings.clear_color;
             }
         }
-        module.settings = Settings::new(table);
     }
-    Ok((Project::in_memory(project.root(), project.name(), config).without_vscode(), clear_color, render))
+    Ok((Project::in_memory(project.root(), project.name(), config).without_vscode(), clear_color, render, configs))
 }
 
 /// Every component name scene files can use in this program, sorted.
@@ -375,13 +372,13 @@ pub fn components() -> Vec<String> {
 
 /// For each component scene files can use, the words its enum fields take
 /// (`okami_ecs::field_choices`); components with none left out. Where a
-/// field names one of the project's render layers or profiles, those of `render`.
-pub fn choices(render: &RenderSettings) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+/// field names one of the project's render layers, those of `render`, or a
+/// profile, those of `configs`.
+pub fn choices(render: &RenderSettings, configs: &EditorConfigs) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
     let layers = render.stack.layers().to_vec();
-    let profiles = render.profiles.names().map(str::to_owned).collect();
-    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", profiles)] {
+    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", configs.profiles("render")), ("AudioProfile", "name", configs.profiles("audio"))] {
         // (None: a field to type in, not an empty drop-down.)
         if !words.is_empty() && let Some(fields) = choices.get_mut(component) {
             fields.insert(field.to_owned(), words);
@@ -608,7 +605,7 @@ impl Session {
     /// into `out` if given, else where its settings say), the scene's path
     /// in its content folder `scene` (what its `#gen.out` parts are of).
     pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
-        let (project, clear_color, render_settings) = editor_project(start, out, false)?;
+        let (project, clear_color, render_settings, configs) = editor_project(start, registry, out, false)?;
         let name = project.name().to_owned();
         let mut runtime = Runtime::start(project, registry);
         if let Some(failure) = runtime.failed().first() {
@@ -623,7 +620,7 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone() };
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), configs };
             let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
@@ -1030,37 +1027,37 @@ impl Drop for Session {
     }
 }
 
-/// The project's settings that change while it runs (its "globals"):
-/// which of its files each is in, and where there, described for Properties.
-/// Sent in `ready`; edited there, the file's new text comes back as a
-/// `config` command ([`render_settings`]).
-pub fn live_settings() -> Vec<okami_protocol::scene::SettingsSection> {
-    use okami_content::{PropertiesExt, infer_properties};
-    use okami_protocol::content::{PropertyEditor, PropertyValue};
-    let shadows = infer_properties(&okami_visual::ShadowSettings::default())
-        .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
-        .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
-        .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
-        .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
-        .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(okami_visual::MAX_CASCADES as i64) })
-        .editor("map_size", PropertyEditor::Choice { options: okami_visual::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
-    let terrain = infer_properties(&okami_visual::TerrainSettings::default())
-        .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
-        .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
-    let section = |path: &str, title: &str, properties| okami_protocol::scene::SettingsSection {
-        file: okami_engine::RENDER_CONFIG.to_owned(),
-        path: vec![path.to_owned()],
-        title: title.to_owned(),
-        properties,
-    };
-    // (Each is also what a render profile can set: `RenderOptions`' tables.)
-    vec![section("shadows", "Shadows", shadows), section("terrain", "Terrain", terrain)]
+/// The project's settings files, for VS Code's Projects view and Properties:
+/// what the modules registered say is in them, and what the files say now.
+#[derive(Debug, Clone, Default)]
+pub struct EditorConfigs {
+    /// Those with a page.
+    pub pages: Vec<okami_protocol::scene::ConfigPage>,
+    /// What's in them. Sent in `ready`; edited there, the file's new text comes
+    /// back as a `config` command.
+    pub sections: Vec<okami_protocol::scene::SettingsSection>,
+    /// By kind of module: their files, as they're written.
+    pub files: BTreeMap<String, ConfigFiles>,
 }
 
-/// The render settings `text` (`config/render.toml`, as edited) gives.
-pub fn render_settings(text: &str) -> Result<RenderSettings, String> {
-    let table: toml::Table = text.parse().map_err(|err: toml::de::Error| err.to_string())?;
-    Settings::new(table).parse().map_err(|err| err.to_string())
+impl EditorConfigs {
+    pub fn new(project: &Project, registry: &Registry) -> Result<Self, String> {
+        let kinds: std::collections::BTreeSet<&String> = project.engine().modules.iter().map(|m| &m.kind).collect();
+        let files = kinds.into_iter().map(|kind| Ok((kind.clone(), project.config_files(kind)?)));
+        let files = files.collect::<Result<_, okami_engine::ProjectError>>().map_err(|err| err.to_string())?;
+        Ok(Self { pages: registry.config_pages(), sections: registry.config_sections(), files })
+    }
+
+    /// The render settings they give.
+    pub fn render(&self) -> Result<RenderSettings, String> {
+        let settings = self.files.get("render").map(ConfigFiles::read).transpose()?;
+        RenderSettings::read(&settings.unwrap_or_default())
+    }
+
+    /// `kind`'s profiles, sorted.
+    fn profiles(&self, kind: &str) -> Vec<String> {
+        self.files.get(kind).into_iter().flat_map(|files| files.profiles.keys().cloned()).collect()
+    }
 }
 
 #[cfg(test)]
@@ -1070,10 +1067,13 @@ mod tests {
     /// Each section says which file it's in, so an edit in Properties lands there.
     #[test]
     fn settings_are_described_with_their_file() {
-        let line: serde_json::Value = serde_json::from_str(&describe_settings()).unwrap();
+        let mut registry = Registry::builtin();
+        okami_visual::register(&mut registry);
+        registry.configure("pulse", okami_engine::ConfigInfo::new("Pulse Settings").icon("pulse"));
+        let line: serde_json::Value = serde_json::from_str(&describe_settings(&registry)).unwrap();
         assert_eq!(line["type"], "settings");
         assert_eq!((&line["settings"][0]["file"], &line["settings"][0]["path"][0]), (&"config/render.toml".into(), &"shadows".into()));
-        assert_eq!(render_settings("[shadows]\ncascades = 2\n").unwrap().shadows.cascades, 2);
-        assert!(render_settings("[modules.render]\n").is_err());
+        let pages: Vec<_> = line["configs"].as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["title"].as_str().unwrap())).collect();
+        assert_eq!(pages, [("audio", "Audio Settings"), ("pulse", "Pulse Settings"), ("render", "Renderer Settings")], "a game's own module's too");
     }
 }

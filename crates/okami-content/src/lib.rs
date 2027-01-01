@@ -51,7 +51,9 @@ pub mod runtime;
 
 pub use build::{BuildOptions, BuildReport, BUILD_WORKSTREAM, Inspect, build};
 pub use bundle::{BUNDLED, bundle};
-pub use describe::{ImporterProperties, PropertiesExt, infer_properties};
+pub use describe::ImporterProperties;
+/// Describing settings for editors: importers' here, modules' there.
+pub use okami_engine::{PropertiesExt, infer_properties};
 pub use importer::Importers;
 pub use inspect_material::{inspect, inspect_function, inspect_generator};
 // The importers live in okami-asset (render-blocks.md V5); re-exported so

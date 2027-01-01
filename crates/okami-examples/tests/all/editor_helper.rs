@@ -216,16 +216,25 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // The project's config as edited: its shadows to the renderer (a new
     // map size: the maps made again), frames still coming.
     let render = |text: &str| serde_json::json!({"type": "config", "file": "config/render.toml", "text": text});
-    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n[profiles.low]\n"));
+    shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascades = 1\n"}));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/audio/cave.toml", "text": ""}));
     shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
-    output.wait_for(shown, "the new profile to choose", |l| is(l, "choices") && l["choices"]["RenderProfile"]["name"][0] == "low");
+    let offered = |l: &serde_json::Value, component: &str, name: &str| is(l, "choices") && l["choices"][component]["name"][0] == name;
+    output.wait_for(shown, "the new profile to choose", |l| offered(l, "RenderProfile", "low"));
+    output.wait_for(shown, "an audio profile", |l| offered(l, "AudioProfile", "cave"));
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");
     // A text that doesn't read: said, nothing else changes.
     shown.say(render("[shadows]\ncascades = \"many\"\n"));
     output.wait_for(shown, "an error for a bad config", |l| is(l, "error"));
+    // A profile's too, its file named; and one that's gone isn't offered.
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascade = 1\n"}));
+    output.wait_for(shown, "an error for a bad profile", |l| is(l, "error") && l["message"].as_str().is_some_and(|m| m.starts_with("config/profiles/render/low.toml: ")));
+    shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml"}));
+    output.wait_for(shown, "the profile gone", |l| is(l, "choices") && l["choices"].get("RenderProfile").is_none());
     // Another stack of passes: said that it needs a new helper.
     shown.say(render("passes = [{ type = \"color\" }]\n"));
     let reopen = |l: &serde_json::Value| is(l, "error") && l["message"].as_str().is_some_and(|m| m.contains("render passes changed"));
@@ -292,7 +301,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let last_camera = || output.lines().into_iter().rfind(|l| is(l, "camera"));
     output.wait_for(shown, "the view as it was", |_| last_camera().is_some_and(|l| l["through"] == false));
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
-    assert_eq!(errors.len(), 2, "only the bad config's and the changed passes': {errors:#?}");
+    assert_eq!(errors.len(), 3, "only the bad config's, the bad profile's and the changed passes': {errors:#?}");
 
     previews(&output, shown);
 
@@ -361,7 +370,7 @@ fn previews(output: &Output, shown: &mut Shown) {
     picture(shown, "p2");
     assert_eq!(frames("p1").len(), last, "closed");
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error") && l["tab"] != "p3").collect();
-    assert_eq!(errors.len(), 2, "still only the config's: {errors:#?}");
+    assert_eq!(errors.len(), 3, "still only the config's: {errors:#?}");
 }
 
 /// ▶ on the first person example (docs/design/first-person.md): the game asks for the

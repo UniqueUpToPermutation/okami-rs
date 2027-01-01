@@ -87,8 +87,9 @@ fn targets(images: &[Image]) -> Vec<&str> {
 /// asking for none the project has, with the project's settings.
 #[test]
 fn each_scene_is_drawn_with_its_own_profile() {
-    let settings = "[terrain]\ndetail = 3.0\n[profiles.low.shadows]\ncascades = 1\nmap_size = 256\n[profiles.low.terrain]\ndetail = 0.5\n";
-    let mut r = Rendering::with(&toml::from_str(settings).unwrap());
+    let low = "[shadows]\ncascades = 1\nmap_size = 256\n[terrain]\ndetail = 0.5\n".parse().unwrap();
+    let settings = okami_engine::Settings::new("[terrain]\ndetail = 3.0\n".parse().unwrap()).with_profiles([("low".to_owned(), low)].into());
+    let mut r = Rendering::with(&RenderSettings::read(&settings).unwrap());
     let ecs = Ecs::new();
     let mut spawn = || ecs.world_mut().spawn();
     let mut delta = RenderDelta::default();

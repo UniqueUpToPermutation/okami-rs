@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Plain settings ([`Buses`]), made into nodes of an [`AudioEngine`] by
-//! [`build_buses`].
+//! [`BusNodes`], which can go over to others while sounds play.
 
 use std::collections::BTreeMap;
 
@@ -32,6 +32,18 @@ pub struct BusSettings {
     pub output: Option<String>,
     /// What its sound goes through, in order.
     pub filters: Vec<Filter>,
+}
+
+impl BusSettings {
+    /// What its sounds go through: its filters, then its volume, each with the
+    /// parameters given.
+    fn nodes(&self) -> impl Iterator<Item = (NodeDesc, Vec<(&'static str, f32)>)> {
+        let volume = (NodeDesc::Gain, vec![("db", self.volume_db)]);
+        // Quieter than silent is silent.
+        let audible = |(name, value)| (name, if name == "db" { f32::max(value, -60.0) } else { value });
+        let nodes = self.filters.iter().filter_map(Filter::node).chain([volume]);
+        nodes.map(move |(desc, params)| (desc, params.into_iter().map(audible).collect()))
+    }
 }
 
 /// A bus's filter, by its `kind`. What isn't given is as the node has it.
@@ -100,9 +112,18 @@ pub fn bus_names(buses: &Buses) -> Vec<String> {
     names
 }
 
-/// Whether `buses` make sense, but for their filters' numbers.
-fn check(buses: &Buses) -> Result<(), BusError> {
+/// Whether `buses` make sense.
+pub fn check_buses(buses: &Buses) -> Result<(), BusError> {
     for (name, bus) in buses {
+        for (desc, given) in bus.nodes() {
+            for (param, value) in given {
+                let Some(info) = desc.params().iter().find(|p| p.name == param) else { continue };
+                let (min, max) = (info.min, info.max);
+                if !(min..=max).contains(&value) {
+                    return Err(BusError::OutOfRange { bus: name.clone(), node: desc.title(), param: param.into(), value, min, max });
+                }
+            }
+        }
         if bus.filters.iter().skip(1).any(|f| f.listener().is_some()) {
             return Err(BusError::LateListener(name.clone()));
         }
@@ -131,46 +152,73 @@ fn check(buses: &Buses) -> Result<(), BusError> {
 /// Make `buses` (and `master`) out of `audio`'s nodes, heard at the
 /// speakers: the world to submit, with nothing submitted yet.
 pub fn build_buses(audio: &mut impl AudioEngine, buses: &Buses) -> Result<AudioWorld, BusError> {
-    check(buses)?;
-    let mut world = AudioWorld::new();
-    // Each bus's first node past its sounds, and its last.
-    let mut ends: BTreeMap<String, (NodeId, NodeId)> = BTreeMap::new();
-    let nothing = BusSettings::default();
-    for name in bus_names(buses) {
-        let bus = buses.get(&name).unwrap_or(&nothing);
-        let listener = bus.filters.first().and_then(Filter::listener);
-        let sounds = audio.create_node(&NodeDesc::Sounds { bus: BusId::of(&name), listener })?;
-        let volume = (NodeDesc::Gain, vec![("db", bus.volume_db)]);
-        let (mut first, mut last) = (None, sounds);
-        for (desc, params) in bus.filters.iter().filter_map(Filter::node).chain([volume]) {
-            let node = audio.create_node(&desc)?;
-            for (param, value) in params {
-                let range = audio.node_params(node).into_iter().flatten().find(|p| p.name == param).map(|p| (p.min, p.max));
-                // Quieter than silent is silent.
-                let value = if param == "db" { value.max(-60.0) } else { value };
-                if let Some((min, max)) = range
-                    && !(min..=max).contains(&value)
-                {
-                    return Err(BusError::OutOfRange { bus: name, node: desc.title(), param: param.into(), value, min, max });
+    BusNodes::default().world(audio, buses)
+}
+
+/// What a node is of its bus: a bus's sounds, or its filter at this place
+/// (of this kind), or its volume.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Sounds,
+    Filter(usize),
+    Volume,
+}
+
+/// The nodes some buses are made of, kept to make others of: another
+/// profile's (docs/design/profiles.md). What both have is the same node, so
+/// sounds play on, and numbers glide to what they become.
+#[derive(Debug, Default)]
+pub struct BusNodes(Vec<(String, Part, NodeDesc, NodeId)>);
+
+impl BusNodes {
+    /// The world with `buses`, to submit in the place of the one before.
+    pub fn world(&mut self, audio: &mut impl AudioEngine, buses: &Buses) -> Result<AudioWorld, BusError> {
+        check_buses(buses)?;
+        let mut world = AudioWorld::new();
+        // Each bus's first node past its sounds, and its last.
+        let mut ends: BTreeMap<String, (NodeId, NodeId)> = BTreeMap::new();
+        let nothing = BusSettings::default();
+        for name in bus_names(buses) {
+            let bus = buses.get(&name).unwrap_or(&nothing);
+            let listener = bus.filters.first().and_then(Filter::listener);
+            let sounds = self.node(audio, &name, Part::Sounds, NodeDesc::Sounds { bus: BusId::of(&name), listener })?;
+            let (mut first, mut last) = (None, sounds);
+            let nodes: Vec<_> = bus.nodes().collect();
+            for (i, (desc, given)) in nodes.iter().enumerate() {
+                let part = if i + 1 == nodes.len() { Part::Volume } else { Part::Filter(i) };
+                let node = self.node(audio, &name, part, *desc)?;
+                // All of them: one that isn't given may have been, by the buses before.
+                for info in desc.params() {
+                    let value = given.iter().find(|(param, _)| *param == info.name).map_or(info.default, |(_, value)| *value);
+                    let key = audio.param::<f32>(node, &info.name)?;
+                    world.set_param(node, key, value);
                 }
-                let key = audio.param::<f32>(node, param)?;
-                world.set_param(node, key, value);
+                world.connect(last, node);
+                first.get_or_insert(node);
+                last = node;
             }
-            world.connect(last, node);
-            first.get_or_insert(node);
-            last = node;
+            ends.insert(name, (first.unwrap_or(last), last));
         }
-        ends.insert(name, (first.unwrap_or(last), last));
+        for (name, &(_, last)) in &ends {
+            if name == MASTER {
+                world.connect(last, NodeId::SPEAKERS);
+                continue;
+            }
+            let output = buses.get(name).and_then(|b| b.output.as_deref()).unwrap_or(MASTER);
+            if let Some(&(first, _)) = ends.get(output) {
+                world.connect(last, first);
+            }
+        }
+        Ok(world)
     }
-    for (name, &(_, last)) in &ends {
-        if name == MASTER {
-            world.connect(last, NodeId::SPEAKERS);
-            continue;
+
+    /// The one there is, or a new one.
+    fn node(&mut self, audio: &mut impl AudioEngine, bus: &str, part: Part, desc: NodeDesc) -> Result<NodeId, AudioError> {
+        if let Some((.., node)) = self.0.iter().find(|(b, p, d, _)| b == bus && *p == part && *d == desc) {
+            return Ok(*node);
         }
-        let output = buses.get(name).and_then(|b| b.output.as_deref()).unwrap_or(MASTER);
-        if let Some(&(first, _)) = ends.get(output) {
-            world.connect(last, first);
-        }
+        let node = audio.create_node(&desc)?;
+        self.0.push((bus.to_owned(), part, desc, node));
+        Ok(node)
     }
-    Ok(world)
 }

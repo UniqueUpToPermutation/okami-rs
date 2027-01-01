@@ -1,8 +1,8 @@
 // @ts-check
 // A project described by its app, run with `OKAMI_DESCRIBE=<what>`
 // (okami-editor's `describe`), which prints one line and exits:
-// - `settings`: its live settings, `{ type: "settings", settings }`, without
-//   a scene open. Project Settings asks this when no scene editor has
+// - `settings`: what its modules' settings files have, `{ type: "settings",
+//   settings, configs }` (sections; the files with a page), without a scene open. Project Settings asks this when no scene editor has
 //   described them yet.
 // - `brush_types`: its game's content brush types, `{ type: "brush_types",
 //   types }`, for the inspector's tile grid (in Properties).
@@ -22,14 +22,16 @@ const TIMEOUT_MS = 10 * 60 * 1000;
 const STDERR_LINES = 20;
 
 /**
- * The settings sections the program `run` describes.
+ * The settings sections the program `run` describes, and its modules' pages.
  * @param {{ command: string, args: string[], cwd: string }} run how the project's app is run (helperRun)
  * @param {{ log?: (line: string) => void, timeoutMs?: number }} [options]
- * @returns {Promise<any[]>}
+ * @returns {Promise<{ sections: any[], configs: any[] }>}
  */
 function describeSettings(run, options = {}) {
   return describe(run, "settings", (event) => {
-    if (event.type === "settings" || event.type === "ready") return Array.isArray(event.settings) ? event.settings : [];
+    if (event.type === "settings" || event.type === "ready") {
+      return { sections: Array.isArray(event.settings) ? event.settings : [], configs: Array.isArray(event.configs) ? event.configs : [] };
+    }
     return undefined;
   }, options);
 }

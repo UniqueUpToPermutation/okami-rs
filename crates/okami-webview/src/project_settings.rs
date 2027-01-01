@@ -1,7 +1,8 @@
 //! A project's settings in the Properties view, a page for each of its files:
 //! **Project Settings** (`config/engine.toml`), **Renderer Settings**
-//! (`config/render.toml`) and **Audio Settings** (`config/audio.toml`:
-//! [`audio_settings`](crate::audio_settings)). A page is made from the file's
+//! (`config/render.toml`), **Audio Settings** (`config/audio.toml`:
+//! [`audio_settings`](crate::audio_settings)), and any other module's
+//! (`config/<kind>.toml`: what it described). A page is made from the file's
 //! text, which the extension sends; an edit makes the file's new text here,
 //! with `toml_edit` (its comments and layout kept), and posts it back for the
 //! extension to write: one edit, one undo there.
@@ -11,13 +12,15 @@
 //! and where in it). The rest is read from the text alone: **Simulation** (the
 //! sim module's `scene`, `server_tick_rate` and `max_players`, which a game
 //! reads as it starts), **Collision Layers**, and **Render Layers**
-//! ([`render_layers`](crate::render_layers)). Below the renderer's, **Render
-//! Profiles** (docs/design/render-profiles.md): its sections again for each,
-//! over the project's values.
+//! ([`render_layers`](crate::render_layers)).
+//!
+//! A **profile** (`config/profiles/render/low.toml`, docs/design/profiles.md) is a page
+//! too: the same settings, over the project's. Only what's set there is in its file.
 
 use egui::{RichText, Ui};
 use okami_protocol::{content::{PropertySchema, PropertyValue}, scene::SettingsSection};
 use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
+use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::{
@@ -49,20 +52,60 @@ pub struct ConfigEdit {
     pub text: String,
 }
 
+/// Which page it is, and what's known of what's in it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SettingsPage {
+    /// What the view is headed with (the project's name).
+    pub title: String,
+    /// `Renderer Settings`.
+    #[serde(default)]
+    pub page: String,
+    /// The file: `config/engine.toml`.
+    #[serde(default = "engine_config")]
+    pub file: String,
+    /// What's been described, of any file.
+    #[serde(default)]
+    pub sections: Vec<SettingsSection>,
+    /// It's a profile's, over these settings.
+    #[serde(default)]
+    pub profile: Option<ProfileOf>,
+    /// Shown while there are no sections: they're being read, or why not.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What a profile's page is of.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProfileOf {
+    /// The profile's.
+    pub name: String,
+    /// The project's settings it goes over: `config/render.toml`, and its text.
+    pub file: String,
+    pub text: String,
+}
+
+/// A page's file when it says none.
+fn engine_config() -> String {
+    ENGINE_CONFIG.to_owned()
+}
+
+impl SettingsPage {
+    /// The settings' own file: a profile's is the one it goes over.
+    fn settings_file(&self) -> &str {
+        self.profile.as_ref().map_or(&self.file, |of| &of.file)
+    }
+}
+
 /// The project's live settings, as Properties shows them.
 pub struct SettingsView {
-    /// What the view is headed with (the project's name).
-    title: String,
-    /// Which file's page it is: `config/engine.toml`.
-    file: String,
-    /// Those of that file.
-    sections: Vec<SettingsSection>,
+    /// (Its sections are those of its file.)
+    page: SettingsPage,
+    /// For a profile: the settings it goes over.
+    base: Option<DocumentMut>,
     /// The file as it is now.
     text: String,
     /// It doesn't read: shown, nothing editable.
     error: Option<String>,
-    /// Shown while there are no sections: they're being read, or why not.
-    note: Option<String>,
     doc: DocumentMut,
     /// Made since last taken.
     edits: Vec<ConfigEdit>,
@@ -72,8 +115,6 @@ pub struct SettingsView {
     new_layer: String,
     /// A render layer's, likewise.
     new_render_layer: String,
-    /// A render profile's, likewise.
-    new_profile: String,
     /// The tick rate being typed or dragged, until it's let go.
     rate: Option<f64>,
     /// The player limit, likewise.
@@ -82,34 +123,30 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(title: String, file: String, sections: Vec<SettingsSection>, text: String, note: Option<String>) -> Self {
+    pub fn new(page: SettingsPage, text: String) -> Self {
         let mut view = Self {
-            title,
-            sections: sections.into_iter().filter(|s| s.file == file).collect(),
-            file,
+            page: SettingsPage::default(),
+            base: None,
             text: String::new(),
             error: None,
-            note,
             doc: DocumentMut::new(),
             edits: Vec::new(),
             sent: Vec::new(),
             new_layer: String::new(),
             new_render_layer: String::new(),
-            new_profile: String::new(),
             rate: None,
             players: None,
             audio: AudioPage::default(),
         };
+        view.set_page(page);
         view.set_text(text);
         view
     }
 
     /// The same project's settings again (the file changed, or the schema
     /// came): what's typed in a field stays, being the inspector's.
-    pub fn set(&mut self, title: String, sections: Vec<SettingsSection>, text: String, note: Option<String>) {
-        self.title = title;
-        self.sections = sections.into_iter().filter(|s| s.file == self.file).collect();
-        self.note = note;
+    pub fn set(&mut self, page: SettingsPage, text: String) {
+        self.set_page(page);
         // An edit made here, heard back while later ones (a drag's) are
         // still on their way: those stay, or the next would be made from an
         // old text, and refused.
@@ -128,13 +165,21 @@ impl SettingsView {
         self.sent.clear();
     }
 
+    fn set_page(&mut self, mut page: SettingsPage) {
+        let file = page.settings_file().to_owned();
+        page.sections.retain(|s| s.file == file);
+        // (One that doesn't read, half typed: the last that did.)
+        self.base = page.profile.as_ref().map(|of| of.text.parse().ok().or(self.base.take()).unwrap_or_default());
+        self.page = page;
+    }
+
     fn set_text(&mut self, text: String) {
         match text.parse::<DocumentMut>() {
             Ok(doc) => {
                 self.doc = doc;
                 self.error = None;
             }
-            Err(err) => self.error = Some(format!("{} doesn't read: {err}", self.file)),
+            Err(err) => self.error = Some(format!("{} doesn't read: {err}", self.page.file)),
         }
         self.text = text;
     }
@@ -144,60 +189,84 @@ impl SettingsView {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
-        ui.label(RichText::new(&self.title).heading());
-        let page = match self.file.as_str() {
-            RENDER_CONFIG => "Renderer settings",
-            AUDIO_CONFIG => "Audio settings",
-            _ => "Project settings",
+        let page = match (self.page.page.as_str(), self.page.settings_file()) {
+            ("", RENDER_CONFIG) => "Renderer Settings",
+            ("", AUDIO_CONFIG) => "Audio Settings",
+            ("", _) => "Project Settings",
+            (page, _) => page,
         };
-        ui.weak(format!("{page}: {}", self.file));
+        let SettingsPage { title, file, .. } = &self.page;
+        match &self.page.profile {
+            Some(of) => {
+                ui.label(RichText::new(&of.name).heading());
+                ui.weak(format!("A profile of {title}'s {page}: {file}"));
+            }
+            None => {
+                ui.label(RichText::new(title).heading());
+                ui.weak(format!("{page}: {file}"));
+            }
+        }
         ui.separator();
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
             return;
         }
-        match self.file.as_str() {
+        match self.page.settings_file() {
             RENDER_CONFIG => {
                 // Read from the text: shown whether the helper has said the rest yet.
-                self.render_layers_ui(ui);
+                // (Which there are, and their passes, is the project's alone.)
+                if self.base.is_none() {
+                    self.render_layers_ui(ui);
+                }
                 self.sections_ui(ui);
             }
             AUDIO_CONFIG => {
-                if let Some(text) = self.audio.ui(ui, &self.doc) {
+                if let Some(text) = self.audio.ui(ui, &self.doc, self.base.as_ref()) {
                     self.edited(text);
                 }
             }
-            _ => {
+            ENGINE_CONFIG => {
                 self.simulation_ui(ui, assets);
                 self.collision_layers_ui(ui);
             }
+            _ => self.sections_ui(ui),
         }
     }
 
-    /// The live settings, as the helper described them.
+    /// The settings the module described.
     fn sections_ui(&mut self, ui: &mut Ui) {
-        if self.sections.is_empty() {
-            ui.weak(self.note.as_deref().unwrap_or("This project's settings haven't been read yet."));
+        if self.page.sections.is_empty() {
+            let none = "Nothing in this file has been described (`Registry::configure`, where the module is registered): edit the file itself.";
+            ui.weak(self.page.note.as_deref().unwrap_or(none));
             return;
         }
-        ui.weak(format!("Click {} to modify a value. Shown at once in the scene editor; a running game gets them when restarted.", icons::EDIT));
+        let renderers = self.page.settings_file() == RENDER_CONFIG;
+        if self.base.is_some() {
+            ui.weak(if renderers {
+                "What this profile changes of the project's settings, for the scenes that ask for it: with a `RenderProfile` component, on any entity."
+            } else {
+                "What this profile changes of the project's settings. `[profiles]` in config/engine.toml says which one the game starts with."
+            });
+        }
+        let when = if renderers { "Shown at once in the scene editor; a running game gets them when restarted." } else { "Used the next time the game starts." };
+        ui.weak(format!("Click {} to modify a value. {when}", icons::EDIT));
         ui.add_space(4.0);
         let mut changes = Vec::new();
-        for (i, section) in self.sections.iter().enumerate() {
+        for (i, section) in self.page.sections.iter().enumerate() {
             egui::CollapsingHeader::new(RichText::new(&section.title).strong())
                 .id_salt(("settings", i))
                 .default_open(true)
                 .show(ui, |ui| {
                     let table_name = format!("[{}]", section.path.join("."));
-                    let table = section_table(&self.doc, section);
                     let rows: Vec<Property<'_>> = section
                         .properties
                         .iter()
-                        .map(|schema| Property {
-                            schema,
-                            inherited: schema.default.clone(),
-                            inherited_from: "the engine's default".to_owned(),
-                            own: table.and_then(|t| t.get(&schema.name)).and_then(read_value).map(|v| like(&schema.default, v)),
+                        .map(|schema| {
+                            let (inherited, from) = match self.base.as_ref().and_then(|base| value_in(base, section, schema)) {
+                                Some(value) => (value, "the project's settings"),
+                                None => (schema.default.clone(), "the default"),
+                            };
+                            Property { schema, inherited, inherited_from: from.to_owned(), own: value_in(&self.doc, section, schema) }
                         })
                         .collect();
                     for change in PropertyInspector::new(("settings", &table_name)).show(ui, &rows) {
@@ -206,74 +275,8 @@ impl SettingsView {
                 });
         }
         for (i, change) in changes {
-            let section = self.sections[i].clone();
+            let section = self.page.sections[i].clone();
             self.apply(&section, &change);
-        }
-        self.profiles_ui(ui);
-    }
-
-    /// The project's render profiles (`[profiles]`): each
-    /// removable, with the settings it changes, and one to add.
-    fn profiles_ui(&mut self, ui: &mut Ui) {
-        let names = profiles(&self.doc);
-        let (mut change, mut set) = (None, Vec::new());
-        egui::CollapsingHeader::new(RichText::new("Render Profiles").strong()).id_salt("render profiles").default_open(true).show(ui, |ui| {
-            ui.weak("Each changes some of the settings above, for the scenes that ask for it: with a `RenderProfile` component, on any entity.");
-            for name in &names {
-                ui.horizontal(|ui| {
-                    let remove = ui.small_button(icons::CLOSE.to_string());
-                    if remove.on_hover_text(format!("Remove profile `{name}` (scenes asking for it get the project's settings)")).clicked() {
-                        change = Some(ProfileChange::Remove(name.clone()));
-                    }
-                    ui.label(RichText::new(name).strong());
-                });
-                ui.indent(("profile", name), |ui| {
-                    for (i, section) in self.sections.iter().enumerate() {
-                        ui.label(&section.title);
-                        let (project, its) = (section_table(&self.doc, section), profile_section(section, name));
-                        let own = section_table(&self.doc, &its);
-                        let value = |table: Option<&dyn TableLike>, schema: &PropertySchema| {
-                            table.and_then(|t| t.get(&schema.name)).and_then(read_value).map(|v| like(&schema.default, v))
-                        };
-                        let rows: Vec<Property<'_>> = section
-                            .properties
-                            .iter()
-                            .map(|schema| Property {
-                                schema,
-                                inherited: value(project, schema).unwrap_or_else(|| schema.default.clone()),
-                                inherited_from: "the project's settings".to_owned(),
-                                own: value(own, schema),
-                            })
-                            .collect();
-                        for change in PropertyInspector::new(("profile", name, i)).show(ui, &rows) {
-                            set.push((name.clone(), its.clone(), change));
-                        }
-                    }
-                });
-            }
-            ui.horizontal(|ui| {
-                let field = ui.add(egui::TextEdit::singleline(&mut self.new_profile).hint_text("new profile").desired_width(140.0));
-                let name = self.new_profile.trim().to_owned();
-                let problem = profile_name_problem(&name, &names);
-                let good = problem.is_none();
-                let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
-                if add.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && good) {
-                    self.new_profile.clear();
-                    change = Some(ProfileChange::Add(name));
-                }
-            });
-        });
-        for (name, section, property) in set {
-            let mut doc = self.doc.clone();
-            edit(&mut doc, &section, &property);
-            // Its last setting taken away: it's still a profile.
-            edit_profiles(&mut doc, &ProfileChange::Add(name));
-            self.edited(doc.to_string());
-        }
-        if let Some(change) = change {
-            let mut doc = self.doc.clone();
-            edit_profiles(&mut doc, &change);
-            self.edited(doc.to_string());
         }
     }
 
@@ -492,52 +495,6 @@ fn simulation(doc: &DocumentMut) -> SettingsSection {
     SettingsSection { file: ENGINE_CONFIG.into(), path: vec!["modules".into(), sim_module(doc)], title: "Simulation".into(), properties: Vec::new() }
 }
 
-/// What the Render Profiles section changed, but for a profile's settings.
-#[derive(Debug, Clone, PartialEq)]
-enum ProfileChange {
-    /// (There already: as it is.)
-    Add(String),
-    Remove(String),
-}
-
-/// The names of the project's render profiles, in the file's order.
-fn profiles(doc: &DocumentMut) -> Vec<String> {
-    let profiles = doc.get("profiles").and_then(Item::as_table_like);
-    profiles.into_iter().flat_map(|p| p.iter()).map(|(name, _)| name.to_owned()).collect()
-}
-
-/// `section`, a profile's own: `[profiles.<name>.shadows]`.
-fn profile_section(section: &SettingsSection, name: &str) -> SettingsSection {
-    let path = ["profiles".to_owned(), name.to_owned()].into_iter().chain(section.path.iter().cloned()).collect();
-    SettingsSection { path, ..section.clone() }
-}
-
-fn edit_profiles(doc: &mut DocumentMut, change: &ProfileChange) {
-    match change {
-        ProfileChange::Add(name) => {
-            if !profiles(doc).contains(name) {
-                table_at(doc, &["profiles", name]);
-            }
-        }
-        ProfileChange::Remove(name) => {
-            remove(doc.as_table_mut(), &["profiles".into()], name);
-        }
-    }
-}
-
-/// Why `name` can't be a new profile, if it can't.
-fn profile_name_problem(name: &str, names: &[String]) -> Option<String> {
-    if name.is_empty() {
-        Some("Type its name".into())
-    } else if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        Some("A profile is letters, digits, `_` and `-`".into())
-    } else if names.iter().any(|n| n == name) {
-        Some(format!("There's a profile `{name}` already"))
-    } else {
-        None
-    }
-}
-
 /// The collision matrix as the file has it.
 #[derive(Debug, Default, PartialEq)]
 struct LayerMatrix {
@@ -699,6 +656,12 @@ fn section_table<'a>(doc: &'a DocumentMut, section: &SettingsSection) -> Option<
     Some(table)
 }
 
+/// What `doc` sets `schema`'s property in `section` to, if it does.
+fn value_in(doc: &DocumentMut, section: &SettingsSection, schema: &PropertySchema) -> Option<PropertyValue> {
+    let value = read_value(section_table(doc, section)?.get(&schema.name)?)?;
+    Some(like(&schema.default, value))
+}
+
 /// A TOML value as a property's (a whole number in a float's place is read
 /// as one: `distance = 40`).
 fn read_value(item: &Item) -> Option<PropertyValue> {
@@ -813,6 +776,10 @@ mod tests {
         }
     }
 
+    fn page() -> SettingsPage {
+        SettingsPage { file: RENDER_CONFIG.into(), sections: vec![shadows()], ..SettingsPage::default() }
+    }
+
     fn set(text: &str, name: &str, value: PropertyValue) -> String {
         let mut doc: DocumentMut = text.parse().unwrap();
         edit(&mut doc, &shadows(), &PropertyChange::Set { name: name.to_owned(), value });
@@ -823,12 +790,12 @@ mod tests {
     #[test]
     fn hearing_an_older_edit_back_keeps_the_newer_ones() {
         let config = |distance: u32| format!("[shadows]\ndistance = {distance}\n");
-        let mut view = SettingsView::new(String::new(), RENDER_CONFIG.into(), vec![shadows()], config(1), None);
+        let mut view = SettingsView::new(page(), config(1));
         let drag = |view: &mut SettingsView, to: u32| {
             view.apply(&shadows(), &PropertyChange::Set { name: "distance".into(), value: PropertyValue::Int(to.into()) });
             view.take_edits().remove(0)
         };
-        let hear = |view: &mut SettingsView, distance: u32| view.set(String::new(), vec![shadows()], config(distance), None);
+        let hear = |view: &mut SettingsView, distance: u32| view.set(page(), config(distance));
         drag(&mut view, 2);
         drag(&mut view, 3);
         hear(&mut view, 2);
@@ -886,8 +853,8 @@ mod tests {
     #[test]
     fn values_are_read_from_the_text_and_an_edit_posts_the_new_text() {
         let text = "[shadows]\ndistance = 40\n";
-        let view = SettingsView::new("lights".into(), RENDER_CONFIG.into(), vec![shadows()], text.into(), None);
-        let table = section_table(&view.doc, &view.sections[0]).unwrap();
+        let view = SettingsView::new(page(), text.into());
+        let table = section_table(&view.doc, &view.page.sections[0]).unwrap();
         assert_eq!(table.get("distance").and_then(read_value), Some(PropertyValue::Int(40)));
         assert_eq!(table.get("cascades").and_then(read_value), None);
 
@@ -967,41 +934,27 @@ mod tests {
         assert!(layer_name_problem("two", &["one".into()], 1).is_some());
     }
 
+    /// What a profile's page sets is over the project's; only that is in its file.
     #[test]
-    fn a_profile_is_added_set_and_removed_and_stays_when_it_changes_nothing() {
-        let change = |text: &str, change: ProfileChange| {
-            let mut doc: DocumentMut = text.parse().unwrap();
-            edit_profiles(&mut doc, &change);
-            doc.to_string()
-        };
-        let named = |text: &str| profiles(&text.parse().unwrap());
-        let text = "vsync = true\n";
-        let added = change(text, ProfileChange::Add("low".into()));
-        assert_eq!(added, "vsync = true\n\n[profiles.low]\n");
-        assert_eq!(named(&added), ["low"]);
-
-        let section = profile_section(&shadows(), "low");
-        let mut doc: DocumentMut = added.parse().unwrap();
-        edit(&mut doc, &section, &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
-        assert!(doc.to_string().ends_with("[profiles.low.shadows]\ncascades = 2\n"), "{doc}");
-        edit(&mut doc, &section, &PropertyChange::Reset { name: "cascades".into() });
-        edit_profiles(&mut doc, &ProfileChange::Add("low".into()));
-        assert_eq!(profiles(&doc), ["low"], "{doc}");
-        assert_eq!(change(&doc.to_string(), ProfileChange::Remove("low".into())), text);
-
-        // Written by hand on one line: read, and what's in it kept.
-        let inline = "[profiles]\nlow = { shadows = { distance = 9 } }\n";
-        let section = profile_section(&shadows(), "low");
-        let mut doc: DocumentMut = inline.parse().unwrap();
-        edit(&mut doc, &section, &PropertyChange::Set { name: "cascades".into(), value: PropertyValue::Int(2) });
-        let table = section_table(&doc, &section).unwrap();
-        assert_eq!((table.get("distance").and_then(Item::as_integer), table.get("cascades").and_then(Item::as_integer)), (Some(9), Some(2)), "{doc}");
-        assert!(profile_name_problem("low", &["low".into()]).is_some() && profile_name_problem("a.b", &[]).is_some());
+    fn a_profiles_page_shows_the_projects_values_under_its_own() {
+        let of = |text: &str| ProfileOf { name: "low".into(), file: RENDER_CONFIG.into(), text: text.into() };
+        let page = |base: &str| SettingsPage { file: "config/profiles/render/low.toml".into(), profile: Some(of(base)), ..page() };
+        let mut view = SettingsView::new(page("[shadows]\ndistance = 60\n"), "[shadows]\ncascades = 2\n".into());
+        let value = |doc: &DocumentMut, i: usize| value_in(doc, &shadows(), &shadows().properties[i]);
+        let base = view.base.clone().unwrap();
+        assert_eq!((value(&base, 0), value(&base, 1)), (Some(PropertyValue::Float(60.0)), None));
+        assert_eq!((value(&view.doc, 0), value(&view.doc, 1)), (None, Some(PropertyValue::Int(2))));
+        assert_eq!(view.page.sections.len(), 1, "described for the file it's over");
+        view.apply(&shadows(), &PropertyChange::Reset { name: "cascades".into() });
+        assert_eq!(view.take_edits()[0].text, "", "a profile that changes nothing");
+        // Half typed: the last that read.
+        view.set(page("[shadows"), String::new());
+        assert_eq!(view.base.as_ref().unwrap().to_string(), base.to_string());
     }
 
     #[test]
     fn a_text_that_doesnt_read_is_shown_not_edited() {
-        let view = SettingsView::new("x".into(), RENDER_CONFIG.into(), vec![shadows()], "[modules\n".into(), None);
+        let view = SettingsView::new(page(), "[modules\n".into());
         assert!(view.error.is_some());
     }
 }

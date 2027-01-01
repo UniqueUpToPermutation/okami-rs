@@ -12,9 +12,14 @@ runtime and its threads, the project template.
 - `project.rs`: `Project` (`load(root)`, `vscode_address()` (`OKAMI_VSCODE`, else `[vscode] address`; shared by the runtime and the content builder; `None` always after `without_vscode()`, which the scene editor's helper uses: it talks to VS Code on its pipes), `find(start)` walks up to
   `okami.toml`, `in_memory` for tests), `EngineConfig::parse` (checks
   `engine.toml`; `deny_unknown_fields` on okami's own sections), `Settings`
-  (a module's table minus `kind`; `parse::<T>()` via serde). `SETTINGS_FILES`: the kinds
-  (`render`, `audio`) whose settings are a file of their own instead, put into their modules' `Settings`
-  as the project is read (left in `engine.toml`: an error saying where they go).
+  (a module's table minus `kind`; `parse::<T>()` via serde), or `config/<kind>.toml` if there is one
+  (`render`'s and `audio`'s always: left in `engine.toml`, an error saying where they go), with
+  its **profiles** ([design/profiles.md](../design/profiles.md)): `config/profiles/<kind>/*.toml`,
+  `Settings::profile(name)` whole, `parse_profiles`; the one `[profiles]` names is already over them.
+  Change one with `table_mut`: a `Settings::new` of its table has no profiles. `bundle_config` packs them all.
+- `config.rs`: where those files are (`config_file`, `profile_file`, `config_of`), `overlay`, `ConfigFiles` (a kind's
+  files as written, to read again as they're edited: the scene editor's helper), and `ConfigInfo`, what a module says is
+  in its file (`Registry::configure`; `infer_properties` describes a struct), for VS Code.
 - `module.rs`: `Module`, `Configure` (derefs to `Context`;
   `add_workstream`, `add_startup`, `add_shutdown`, `schedule(label, id,
   schedule)` for a workstream a module added to the engine itself, as

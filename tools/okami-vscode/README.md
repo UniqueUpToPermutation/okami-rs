@@ -204,7 +204,11 @@ again without bringing it in front of the Timeline.
   **Properties**: the default scene, multiplayer and collision layers;
   shadows and render layers; the output device, and the buses with their
   filters. The last two are there only if the project has a `render` or
-  `audio` module. Edits are written into the file (with Undo/Redo). The
+  `audio` module; a module of your own has one too, once it describes its
+  settings and you've opened a scene. In each module's settings is a
+  **Profiles** folder: right-click it and choose **Add New...** to make a set
+  of changes to those settings (`config/profiles/render/low.toml`), click one
+  to edit it, right-click it to delete it. Edits are written into the file (with Undo/Redo). The
   scene editor redraws with new shadows straight away; the rest is used
   when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one

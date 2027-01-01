@@ -14,7 +14,10 @@
 //! audio thread can't have one itself: it may neither allocate nor miss a
 //! delta. So it's still told in whole what plays, by this workstream.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use glam::Vec3;
 use okami_asset::{Resource, SoundClip};
@@ -125,6 +128,31 @@ pub struct Listener3D {}
 
 impl Component for Listener3D {}
 
+/// Which of the project's audio profiles (`config/profiles/audio/<name>.toml`) the
+/// scene is heard with: what each changes of `config/audio.toml`'s buses, a cave's
+/// echoes or music turned down.
+///
+/// On any entity of the scene (its first one counts); without one, or with an
+/// empty name, its sounds play on the project's buses as they are. It can
+/// change while the game runs: sounds play on. A profile the project hasn't
+/// got is as none (the log says so).
+///
+/// In a scene file: `[entity.AudioProfile]` with `name = "cave"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioProfile {
+    /// Empty: the project's settings as they are.
+    pub name: String,
+}
+
+impl AudioProfile {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+impl Component for AudioProfile {}
+
 /// Every component the audio reads: what a sim watches and sends
 /// ([`SceneDelta`]).
 pub type AudioSet = (
@@ -138,6 +166,7 @@ pub type AudioSet = (
     Sound,
     Listener2D,
     Listener3D,
+    AudioProfile,
 );
 
 /// What changed in what's heard of the scene. None may be skipped.
@@ -160,13 +189,22 @@ pub const SCENE_CHANGES: Tag<SceneChanges> = Tag::named("okami_audio::scene_chan
 /// Where the deltas go back to, emptied, for the sim to fill again.
 pub const APPLIED: Tag<SceneDelta> = Tag::named("okami_audio::applied");
 
+/// Says which profile the scene asks for, whenever it's another (empty: none).
+/// The `audio` module listens, and goes over to its buses.
+pub const PROFILE: Tag<String> = Tag::named("okami_audio::profile");
+
 /// The label of the audio's scene workstream.
 pub const WORKSTREAM: &str = "audio scene";
 
 /// The `audio scene` workstream, for a project with these buses.
 pub fn workstream(buses: impl Into<Arc<[String]>>) -> Result<Workstream, BuildError> {
+    workstream_with_profiles(buses, BTreeMap::new())
+}
+
+/// With these profiles, by name: the buses each has.
+pub fn workstream_with_profiles(buses: impl Into<Arc<[String]>>, profiles: BTreeMap<String, Vec<String>>) -> Result<Workstream, BuildError> {
     let ecs = Ecs::new();
-    let root = okami_ecs::phased(&ecs, AwaitScene::new(&ecs), PlaySounds::new(buses.into()), Repeat::default());
+    let root = okami_ecs::phased(&ecs, AwaitScene::new(&ecs), PlaySounds::new(buses.into(), profiles), Repeat::default());
     Workstream::build(root.named(Phase::Begin, "await scene").named(Phase::Parallel, "hear scene"))
 }
 
@@ -223,25 +261,38 @@ type SoundQuery = Query<EvenDisabled<(Sound, Option<WorldTransform>)>>;
 pub struct PlaySounds {
     /// The project's, by name.
     buses: Arc<[String]>,
+    /// Each profile's.
+    profiles: BTreeMap<String, Vec<String>>,
     #[input]
     pub sounds: In<SoundQuery>,
     #[input]
     pub listeners_2d: In<ListenerQuery<Listener2D>>,
     #[input]
     pub listeners_3d: In<ListenerQuery<Listener3D>>,
+    #[input]
+    pub asked: In<Query<EvenDisabled<(AudioProfile,)>>>,
     #[outbox(requests = SOUNDS)]
     pub mail: Outbox<SentFrame>,
+    #[outbox(provides = PROFILE)]
+    pub profile: Outbox<String>,
+    /// The profile last said.
+    #[state]
+    said: String,
     #[state]
     keeper: SoundKeeper,
-    /// Buses that aren't there, warned about already.
+    /// Buses and profiles that aren't there, warned about already.
     #[state]
     missing: HashSet<String>,
 }
 
 impl PlaySounds {
-    pub fn new(buses: Arc<[String]>) -> Self {
+    pub fn new(buses: Arc<[String]>, profiles: BTreeMap<String, Vec<String>>) -> Self {
         Self {
             buses,
+            profiles,
+            asked: In::default(),
+            profile: Outbox::default(),
+            said: String::new(),
             sounds: In::default(),
             listeners_2d: In::default(),
             listeners_3d: In::default(),
@@ -253,11 +304,12 @@ impl PlaySounds {
 
     /// The bus called `name`; `master` if there's none, said once.
     fn bus(&mut self, name: &str) -> BusId {
-        if self.buses.iter().any(|bus| bus == name) {
+        let buses = self.profiles.get(&self.said).map_or(&self.buses[..], |buses| buses);
+        if buses.iter().any(|bus| bus == name) {
             return BusId::of(name);
         }
         if self.missing.insert(name.to_owned()) {
-            log::warn!("a Sound's bus `{name}` isn't in config/audio.toml ([buses]: {}); played on `{MASTER}`", self.buses.join(", "));
+            log::warn!("a Sound's bus `{name}` isn't one of the project's ({}); played on `{MASTER}`", buses.join(", "));
         }
         BusId::of(MASTER)
     }
@@ -272,6 +324,21 @@ fn own<'a, Q: QueryData>(listeners: &'a QueryView<'_, Q>) -> Option<Q::Item<'a>>
 #[okami_block::block]
 impl Block for PlaySounds {
     fn process(&mut self, io: &Io) {
+        {
+            let asked = io.read(self.asked);
+            let asked = asked.view();
+            let mut name = asked.iter().next().map_or("", |(_, (profile,))| profile.name.as_str());
+            if !name.is_empty() && !self.profiles.contains_key(name) {
+                if self.missing.insert(format!("profile {name}")) {
+                    log::warn!("audio: no profile \"{name}\" (config/profiles/audio/{name}.toml): the project's own settings are used");
+                }
+                name = "";
+            }
+            if name != self.said {
+                self.said = name.to_owned();
+                io.send(self.profile, self.said.clone());
+            }
+        }
         let sounds = io.read(self.sounds);
         let sounds = sounds.view();
         let mut frame = SoundFrame::default();

@@ -276,10 +276,15 @@ pub enum SceneCommand {
     /// there (a frame or so).
     Place { x: f32, y: f32 },
     /// One of the project's `config/` files as it is now (saved or not):
-    /// `file` is `config/engine.toml`, `config/render.toml`, ... Its live
+    /// `file` is `config/engine.toml`, `config/render.toml`, a profile's
+    /// (`config/profiles/render/low.toml`), ...; no `text`: there's none (any more). Its live
     /// settings ([`SceneEvent::Ready`]'s `settings`) take effect at once.
     /// Sent when the helper is ready and whenever the text changes.
-    Config { file: String, text: String },
+    Config {
+        file: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
     /// The debug visualizers turned on ([`HostMessage::Visualizers`](crate::HostMessage::Visualizers),
     /// which comes on the same pipe).
     Visualizers { shown: Vec<String> },
@@ -542,6 +547,9 @@ pub enum SceneEvent {
         /// edited in Properties): where each is in the project's `config/`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         settings: Vec<SettingsSection>,
+        /// The modules with a settings file of their own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        configs: Vec<ConfigPage>,
         /// The game's own blocks for behaviours: what the Behaviours view
         /// offers beside the engine's.
         #[serde(default)]
@@ -971,6 +979,23 @@ pub struct SettingsSection {
     pub title: String,
     /// Its settings, with their defaults (what a key the file leaves out is).
     pub properties: Vec<crate::content::PropertySchema>,
+}
+
+/// A module's settings file, as VS Code shows it: an item in the Projects
+/// view, with the module's profiles under it. What the module said of it where it
+/// was registered (`okami_engine::ConfigInfo`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigPage {
+    /// The kind of module: a project without one hasn't the page.
+    pub kind: String,
+    /// `config/<kind>.toml`.
+    pub file: String,
+    /// `Renderer Settings`.
+    pub title: String,
+    /// A codicon's name.
+    pub icon: String,
+    /// What's in it, in a few words.
+    pub about: String,
 }
 
 /// [`SceneEvent::VoxelsPainted`]'s component when it says none.
