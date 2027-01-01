@@ -116,6 +116,7 @@ impl Under<'_> {
             bus: cue.bus.clone(),
             volume_db: cue.volume_db,
             pan: cue.pan,
+            curves: self.sound.curves.clone(),
             speed: cue.speed,
             start: self.at,
             end: self.at + seconds * cue.speed,
@@ -210,6 +211,7 @@ impl HearTimeline {
                 if let Some(u) = under.iter().find(|u| u.of == voice.of) {
                     let cue = &u.sound.cue;
                     (voice.sound.volume_db, voice.sound.pan) = (cue.volume_db, cue.pan);
+                    voice.sound.curves.clone_from(&u.sound.curves);
                     voice.sound.bus.clone_from(&cue.bus);
                 }
             }
@@ -262,7 +264,7 @@ mod tests {
             let port = ContentPort::made_in_code(|_| {});
             let samples = okami_core::SoundSamples::new(1000, vec![vec![0.5; 1000]]).unwrap();
             let clip = SoundClip::insert(&Registry::new(), &port, "gen:steady", samples);
-            let sound = TimedSound { cue: SoundCue { speed, ..SoundCue::new("main", 1.0, "gen:steady") }, clip };
+            let sound = TimedSound::new(SoundCue { speed, ..SoundCue::new("main", 1.0, "gen:steady") }, clip);
             Self { block: HearTimeline::default(), sound, began: Instant::now(), cycle }
         }
 

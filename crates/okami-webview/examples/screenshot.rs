@@ -9,7 +9,7 @@
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
-//! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…]
+//! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…] [size=1100,420] [scale=2]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
 //! ```
@@ -217,8 +217,15 @@ fn main() {
         "machines" | "behaviours" => [1100.0, 360.0],
         _ => [1400.0, 800.0],
     };
+    // `size=` the window's, in points; `scale=` pixels to a point.
+    let number = |name: &str| rest.iter().find_map(|a| a.strip_prefix(name)).map(str::to_owned);
+    let size = number("size=").map_or(size, |s| {
+        let (w, h) = s.split_once(',').expect("size=width,height");
+        [w.parse().expect("width"), h.parse().expect("height")]
+    });
+    let scale: f32 = number("scale=").map_or(1.0, |s| s.parse().expect("scale=factor"));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(size),
+        viewport: egui::ViewportBuilder::default().with_inner_size(size.map(|s| s * scale)),
         ..Default::default()
     };
     // `zoom=`, and `x,y` arguments: points to click first.
@@ -228,7 +235,7 @@ fn main() {
     });
     let clicks = rest
         .iter()
-        .filter(|a| !a.starts_with("zoom="))
+        .filter(|a| !["zoom=", "size=", "scale="].iter().any(|name| a.starts_with(name)))
         .filter_map(|a| {
             let (at, with) = match a.strip_prefix("right=") {
                 Some(at) => (at, egui::PointerButton::Secondary),
@@ -239,5 +246,8 @@ fn main() {
         })
         .collect();
     let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
-    eframe::run_native("screenshot", options, Box::new(|_| Ok(Box::new(shot)))).expect("runs");
+    eframe::run_native("screenshot", options, Box::new(move |cx| {
+        cx.egui_ctx.set_zoom_factor(scale);
+        Ok(Box::new(shot))
+    })).expect("runs");
 }

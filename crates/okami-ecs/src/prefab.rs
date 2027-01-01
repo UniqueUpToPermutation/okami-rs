@@ -627,7 +627,7 @@ fn animator(
     } else {
         for cue in file_tracks.sounds {
             let clip = cx.load::<SoundClip>(&cue.clip).map_err(|err| invalid(format!("sound `{}`: {err}", cue.label())))?;
-            sounds.push(TimedSound { cue, clip });
+            sounds.push(TimedSound::new(cue, clip));
         }
     }
     let mut clip_of = vec![0; file_tracks.tracks.len()];

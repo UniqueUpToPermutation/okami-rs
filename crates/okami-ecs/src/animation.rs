@@ -8,7 +8,7 @@
 use std::{any::TypeId, sync::Arc};
 
 use bumpalo::{Bump, collections::Vec as BumpVec};
-use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, SoundCue, Track, Value, blend_rotations, blend_values};
+use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, SoundCue, SoundCurves, Track, Value, blend_rotations, blend_values};
 use okami_block::{Block, InterfaceKind, Mark, Marked, Merge, MergeMode, Phase, PortType, Ports, Registrar, Unlinked};
 
 use okami_asset::{Resource, SoundClip, Transform};
@@ -76,6 +76,14 @@ impl Placed {
 pub struct TimedSound {
     pub cue: SoundCue,
     pub clip: Resource<SoundClip>,
+    /// The cue's volume and pan as it goes on, made once for all it starts.
+    pub curves: Option<Arc<SoundCurves>>,
+}
+
+impl TimedSound {
+    pub fn new(cue: SoundCue, clip: Resource<SoundClip>) -> Self {
+        Self { curves: cue.curves().map(Arc::new), cue, clip }
+    }
 }
 
 /// What every instance of a scene shares.

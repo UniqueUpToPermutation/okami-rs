@@ -75,6 +75,7 @@ fn playing_sounds_never_allocates_nor_frees() {
     use std::sync::{Arc, Mutex};
 
     use okami_audio::{BusId, Listener3d, PlayingSound, SoundId, SOUNDS, SoundFrame, SoundKeeper, build_buses};
+    use okami_animation::{Interpolation, Key, SoundCue, Value};
     use okami_core::SoundSamples;
 
     let engine = Arc::new(Mutex::new(okami_block::Engine::new()));
@@ -83,6 +84,12 @@ fn playing_sounds_never_allocates_nor_frees() {
     let mut world = build_buses(&mut audio, &buses).unwrap();
     audio.submit(&world).unwrap();
     let mail = engine.lock().unwrap().sender_tag(SOUNDS).unwrap();
+    let curves = |n: f32| {
+        let key = |time, value| Key::new(time, Value::number(value), Interpolation::Bezier);
+        let volume_keys = vec![key(0.0, -n), key(0.005, 0.0), key(0.01, -6.0)];
+        let cue = SoundCue { volume_keys, pan_keys: vec![key(0.0, -1.0), key(0.02, 1.0)], ..SoundCue::new("main", 0.0, "a.wav") };
+        Arc::new(cue.curves().unwrap())
+    };
     let mut keeper = SoundKeeper::default();
     let mut out = vec![0.0f32; 480 * 2];
     let mut now = Timestamp::ZERO + Duration::from_secs(1);
@@ -98,6 +105,7 @@ fn playing_sounds_never_allocates_nor_frees() {
                     speed: 1.5,
                     pan: n as f32 / count as f32,
                     looping: n % 3 == 0,
+                    curves: (n % 2 == 0).then(|| curves(n as f32)),
                     start: 0.001 * (n % 4) as f32,
                     end: (n % 5 == 0).then_some(0.01),
                     position: Some(glam::Vec3::new(n as f32 - 20.0, step as f32, 0.0)),

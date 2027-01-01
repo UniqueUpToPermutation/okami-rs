@@ -5343,3 +5343,13 @@ entity it's about, its state its own fields instead of a component beside it.
   playing. Each says how far to play, so a Timeline that closes goes quiet in half a second.
 - **Scrubbing plays 80 ms from the playhead**, no pitch following the speed of the drag: simpler, and one hears which syllable it is.
 - **Waveforms come from the helper**, which has the clips decoded: the webview would need a decoder per format.
+
+## 2027-01-01: A sound's volume and pan are lanes with keys
+
+- **Owner:** "editing pan and volume ... I would like them as dropdown tracks from the sound" ([timeline.md](../design/timeline.md) §9).
+- **Keys inside the `[[sound]]`, timed from its start**, not `[[track]]`s naming a sound: a sound has no name to be found by, and its
+  fades must move, and go, with it.
+- **Keys count instead of `volume_db` and `pan`, not on top of them**: what a lane shows is what's heard.
+- **A lane of volume and one of pan for each lane of sounds**, not two for each sound: a lane's sounds follow each other, so their curves do.
+- **Sampled on the audio thread** (sampling never allocates; the `SoundKeeper` holds the curves as it does samples): the sim steps 60 times
+  a second and a preview is mailed when the playhead moves, both too seldom for a fade to be smooth.

@@ -21,6 +21,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use glam::Vec3;
+use okami_animation::SoundCurves;
 use okami_asset::{Resource, SoundClip};
 use okami_block::{Block, BuildError, In, Inbox, Io, Out, Outbox, Phase, Ports, Repeat, Tag, Waited, Workstream};
 use okami_core::Instant;
@@ -161,6 +162,8 @@ pub struct OneOff {
     pub volume_db: f32,
     /// -1: only the left; 1: only the right.
     pub pan: f32,
+    /// Its volume and pan as it goes on, those it has keys for.
+    pub curves: Option<Arc<SoundCurves>>,
     pub speed: f32,
 }
 
@@ -178,6 +181,7 @@ pub struct PreviewSound {
     pub bus: String,
     pub volume_db: f32,
     pub pan: f32,
+    pub curves: Option<Arc<SoundCurves>>,
     pub speed: f32,
     /// Where in the clip it starts, and where it's silent from, in seconds.
     pub start: f32,
@@ -393,6 +397,7 @@ impl PlaySounds {
             frame.sounds.push(PlayingSound {
                 volume_db: one.sound.volume_db,
                 pan: one.sound.pan,
+                curves: one.sound.curves.clone(),
                 speed,
                 start,
                 ..PlayingSound::new(SoundId::OneOff(one.id), clip.samples.clone(), self.bus(&one.sound.bus))
@@ -436,6 +441,7 @@ impl Block for PlaySounds {
             frame.sounds.push(PlayingSound {
                 volume_db: sound.volume_db,
                 pan: sound.pan,
+                curves: sound.curves.clone(),
                 speed: sound.speed,
                 start: sound.start,
                 end: Some(sound.end),

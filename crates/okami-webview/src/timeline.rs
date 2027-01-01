@@ -596,6 +596,8 @@ struct KeyBox {
     /// It began on the sounds' lanes: it takes sounds (these, when it adds
     /// to those selected already), not keys.
     sounds: Option<BTreeSet<usize>>,
+    /// Likewise, on a sound's volume or pan: their keys.
+    sound_keys: Option<sounds::SoundKeys>,
 }
 
 /// Keys, each its track (a row) and its place on it.
@@ -647,6 +649,8 @@ pub struct TimelineApp {
     window: Window,
     /// Fit the window to the animation next frame (a new file or animation).
     fit: bool,
+    /// The toolbar's width, and the most height it has needed at that.
+    bar: (f32, f32),
     /// Which fields are colours or have a range (the helper's; none yet: empty).
     marks: FieldMarks,
     /// The entities' icons, and the components'.
@@ -683,6 +687,7 @@ impl Default for TimelineApp {
             names_width: NAMES,
             window: Window { start: 0.0, px_per_s: 100.0 },
             fit: true,
+            bar: (0.0, 0.0),
             marks: FieldMarks::new(),
             entity_icons: BTreeMap::new(),
             component_icons: BTreeMap::new(),
@@ -866,7 +871,7 @@ impl TimelineApp {
         self.name_edit = None;
         self.length_edit = None;
         self.fit = true;
-        self.sounds.selected.clear();
+        self.sounds.deselect();
         self.tell_time();
     }
 
@@ -954,7 +959,7 @@ impl TimelineApp {
             self.value_edit = None;
         }
         if !keys.is_empty() {
-            self.sounds.selected.clear();
+            self.sounds.deselect();
         }
         self.keys = keys;
     }
@@ -1323,7 +1328,8 @@ impl TimelineApp {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         // A whole Transform's key is wide: on to a second line when it must.
-        ui.horizontal_wrapped(|ui| {
+        let width = ui.available_width();
+        let bar = ui.horizontal_wrapped(|ui| {
             if self.playhead {
                 self.playhead_controls(ui);
             }
@@ -1331,11 +1337,22 @@ impl TimelineApp {
                 self.fit = true;
             }
             ui.separator();
-            match self.sounds.selected.is_empty() {
-                true => self.key_bar(ui),
-                false => self.sound_bar(ui),
+            match (self.sounds.keys.is_empty(), self.sounds.selected.is_empty()) {
+                (false, _) => self.sound_key_bar(ui),
+                (true, false) => self.sound_bar(ui),
+                (true, true) => self.key_bar(ui),
             }
         });
+        // It keeps the height it once needed: what's selected must not move
+        // the lanes, or a double-click's second click lands beside the first.
+        let height = bar.response.rect.height();
+        if self.bar.0 != width {
+            self.bar = (width, 0.0);
+        }
+        self.bar.1 = self.bar.1.max(height);
+        if self.bar.1 > height {
+            ui.add_space(self.bar.1 - height);
+        }
     }
 
     /// To the start, play or pause, the time, a key there.
@@ -1568,20 +1585,24 @@ impl TimelineApp {
         let adding = ui.input(|i| i.modifiers.command);
         if ground.clicked() && !adding {
             self.keys.clear();
-            self.sounds.selected.clear();
+            self.sounds.deselect();
         }
         // From where it was pressed: the drag is told some pixels later.
         if ground.drag_started()
             && let Some(at) = ui.input(|i| i.pointer.press_origin())
         {
             let base = if adding { self.keys.clone() } else { Keys::new() };
+            let sound_keys = self.sounds.on_part(at).then(|| if adding { self.sounds.keys.clone() } else { Default::default() });
             let sounds = (at.y < self.sounds.bottom).then(|| if adding { self.sounds.selected.clone() } else { BTreeSet::new() });
-            self.boxed = Some(KeyBox { time: self.window.time(lanes, at.x), y: at.y - top, base, sounds });
+            self.boxed = Some(KeyBox { time: self.window.time(lanes, at.x), y: at.y - top, base, sounds, sound_keys });
         }
         let Some(boxed) = &self.boxed else { return };
         if let Some(at) = ground.interact_pointer_pos() {
             let area = Rect::from_two_pos(pos2(self.window.x(lanes, boxed.time), top + boxed.y), at);
-            if let Some(base) = &boxed.sounds {
+            if let Some(base) = &boxed.sound_keys {
+                let keys = base.iter().copied().chain(self.sounds.keys_in(area)).collect();
+                self.select_sound_keys(keys);
+            } else if let Some(base) = &boxed.sounds {
                 let within = self.sounds.blocks.iter().filter(|(_, block)| area.intersects(*block)).map(|(i, _)| *i);
                 let sounds = base.iter().copied().chain(within).collect();
                 self.keys.clear();
@@ -1589,7 +1610,7 @@ impl TimelineApp {
             } else {
                 let mut keys = boxed.base.clone();
                 keys.extend(self.centers.iter().filter(|(_, center)| area.contains(*center)).map(|(key, _)| *key));
-                self.sounds.selected.clear();
+                self.sounds.deselect();
                 self.select(keys);
             }
             let color = ui.visuals().selection.stroke.color;
@@ -1800,7 +1821,7 @@ impl TimelineApp {
         if pick.clicked() || pick.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
-            self.sounds.selected.clear();
+            self.sounds.deselect();
         }
         self.track_menu(&pick, i, None);
         let error = row.track.as_ref().err().cloned();
@@ -1896,7 +1917,7 @@ impl TimelineApp {
         if background.clicked() || background.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
-            self.sounds.selected.clear();
+            self.sounds.deselect();
         }
         self.track_menu(&background, i, None);
         if background.double_clicked()

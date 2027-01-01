@@ -424,12 +424,18 @@ fn sound_table(cue: &SoundCue) -> Result<Value, String> {
     good_name(&cue.animation)?;
     cue.check()?;
     let mut value = Value::try_from(cue).map_err(|err| err.to_string())?;
-    for x in value.as_table_mut().into_iter().flatten().map(|(_, value)| value) {
-        if let Value::Float(f) = *x {
-            *x = number(f as f32);
-        }
-    }
+    shorten(&mut value);
     Ok(value)
+}
+
+/// Every number in `value` as short as it's meant.
+fn shorten(value: &mut Value) {
+    match value {
+        Value::Float(f) => *value = number(*f as f32),
+        Value::Array(items) => items.iter_mut().for_each(shorten),
+        Value::Table(table) => table.iter_mut().for_each(|(_, value)| shorten(value)),
+        _ => {}
+    }
 }
 
 pub fn fps(parts: &mut Table, fps: f32) -> Result<(), String> {

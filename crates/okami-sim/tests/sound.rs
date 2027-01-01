@@ -286,6 +286,15 @@ fn an_animation_starts_its_sounds_once() {
     assert_eq!(rig.heard_after(100), [0.0; 2]);
 }
 
+#[test]
+fn an_animations_sound_follows_its_keys() {
+    let mut rig = Rig::new();
+    let ends = "interpolation = \"constant\" }, { time = 0.1, value";
+    place_animated(&rig, &format!("volume_keys = [{{ time = 0, value = 0, {ends} = -6.0206 }}]\npan_keys = [{{ time = 0, value = -1, {ends} = 1 }}]"));
+    assert_eq!(rig.heard_after(4), [0.5, 0.0]);
+    assert_eq!(rig.heard_after(3), [0.0, 0.25]);
+}
+
 /// Its scene gone, a sound is too: another scene isn't to hear the last one's.
 #[test]
 fn a_sound_stops_with_what_started_it() {
@@ -301,7 +310,7 @@ fn a_sound_stops_with_what_started_it() {
 fn an_editor_lets_hear_a_part_of_a_sound() {
     let mut rig = Rig::new();
     // 50 ms of it, from 20 ms on: over before the 100 ms looked at are.
-    let sound = |end| PreviewSound { id: 7, clip: clip(48_000), bus: "music".into(), volume_db: 0.0, pan: -1.0, speed: 1.0, start: 0.02, end };
+    let sound = |end| PreviewSound { id: 7, clip: clip(48_000), bus: "music".into(), volume_db: 0.0, pan: -1.0, curves: None, speed: 1.0, start: 0.02, end };
     let mut hear = |sounds: Vec<PreviewSound>| {
         rig.preview.send(Preview(sounds));
         rig.scene.step();

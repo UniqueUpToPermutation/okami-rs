@@ -40,7 +40,7 @@
 //! time = 1.5
 //! clip = "sounds/whoosh.ogg"
 //! bus = "effects"
-//! volume_db = -6.0
+//! volume_keys = [{ time = 0, value = -60 }, { time = 1, value = -6 }]   # fades in (or volume_db = -6)
 //! pan = -0.5                          # a little to the left
 //! ```
 //!
@@ -55,7 +55,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod edit;
 pub mod machine;
 mod sound;
-pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, pan_gains};
+pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, SoundCurves, SoundPart, pan_gains};
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
 /// The animation a track without `animation` belongs to.

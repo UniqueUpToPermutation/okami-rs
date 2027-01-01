@@ -18,6 +18,7 @@ use std::{
 };
 
 use glam::{Vec2, Vec3};
+use okami_animation::SoundCurves;
 use okami_block::Tag;
 use okami_core::SoundSamples;
 
@@ -54,6 +55,10 @@ pub struct PlayingSound {
     pub volume_db: f32,
     /// -1: only its left side; 0: as it's recorded; 1: only its right.
     pub pan: f32,
+    /// What it has of these counts instead of `volume_db` and `pan`, by the
+    /// seconds it has been playing at its speed (had it been played from
+    /// its samples' beginning).
+    pub curves: Option<Arc<SoundCurves>>,
     /// 1: as recorded; 2: twice as fast, an octave up.
     pub speed: f32,
     /// Starts again at its end. Otherwise it's silent from there on.
@@ -82,6 +87,7 @@ impl PlayingSound {
             bus,
             volume_db: 0.0,
             pan: 0.0,
+            curves: None,
             speed: 1.0,
             looping: false,
             start: 0.0,
@@ -144,6 +150,7 @@ struct Kept {
     frames: Vec<Arc<SoundFrame>>,
     /// By address.
     samples: HashMap<usize, Arc<SoundSamples>>,
+    curves: HashMap<usize, Arc<SoundCurves>>,
 }
 
 impl Kept {
@@ -152,10 +159,11 @@ impl Kept {
     fn sweep(&mut self) {
         self.frames.retain(|frame| Arc::strong_count(frame) > 1);
         self.samples.retain(|_, samples| Arc::strong_count(samples) > 1);
+        self.curves.retain(|_, curves| Arc::strong_count(curves) > 1);
     }
 
     fn is_empty(&self) -> bool {
-        self.frames.is_empty() && self.samples.is_empty()
+        self.frames.is_empty() && self.samples.is_empty() && self.curves.is_empty()
     }
 }
 
@@ -182,6 +190,9 @@ impl SoundKeeper {
         self.0.sweep();
         for sound in &frame.sounds {
             self.0.samples.entry(Arc::as_ptr(&sound.samples) as usize).or_insert_with(|| sound.samples.clone());
+            if let Some(curves) = &sound.curves {
+                self.0.curves.entry(Arc::as_ptr(curves) as usize).or_insert_with(|| curves.clone());
+            }
         }
         let frame = Arc::new(frame);
         self.0.frames.push(frame.clone());

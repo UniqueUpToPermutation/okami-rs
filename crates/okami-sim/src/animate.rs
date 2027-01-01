@@ -115,6 +115,7 @@ impl Block for Animate {
                     bus: cue.bus.clone(),
                     volume_db: cue.volume_db,
                     pan: cue.pan,
+                    curves: sound.curves.clone(),
                     speed: cue.speed,
                 });
             });

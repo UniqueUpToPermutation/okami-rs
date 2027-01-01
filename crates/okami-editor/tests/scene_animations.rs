@@ -2,7 +2,7 @@
 //! Machines view and Properties ask, and undone.
 
 use okami_animation::{
-    Interpolation, Part, Value as KeyValue,
+    Interpolation, Key, Part, Value as KeyValue,
     SoundCue,
     edit::{AnimationEdit as A, KeyEdit, MachineEdit as M, SoundEdit as S, TrackEdit, TrackEditKind as T},
 };
@@ -303,6 +303,10 @@ fn sounds_are_added_changed_and_deleted() {
     let louder = SoundCue { volume_db: 3.0, lane: 1, ..sound.clone() };
     let set = done(&two, Change::Sound(S::Set { index: 0, clip: clip.clone(), sound: louder })).unwrap();
     assert_eq!((&set.parts["sound"][0]["volume_db"], &set.parts["sound"][0]["lane"]), (&Value::from(3), &Value::from(1)));
+    let key = |time, value| Key::new(time, okami_animation::Value::number(value), Default::default());
+    let keyed = SoundCue { volume_keys: vec![key(0.0, -60.0), key(0.1, -2.3)], ..sound.clone() };
+    let set = done(&two, Change::Sound(S::Set { index: 0, clip: clip.clone(), sound: keyed })).unwrap();
+    assert_eq!(set.parts["sound"][0]["volume_keys"], table("k = [{ time = 0, value = -60 }, { time = 0.1, value = -2.3 }]")["k"]);
     // Another is there now: not this one's to change.
     assert!(done(&two, Change::Sound(S::Delete { index: 1, clip: clip.clone() })).is_err());
     assert!(done(&two, Change::Sound(S::Add { sound: SoundCue { pan: 7.0, ..sound } })).is_err());

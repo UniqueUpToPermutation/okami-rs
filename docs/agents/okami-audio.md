@@ -63,7 +63,8 @@ the renderer is blocks now, render-blocks.md).
   (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. `PlaySounds` also plays what has no entity: `OneOff`s
   (an animation's sounds, sent with a step's changes) and the editor's `Preview`. A `PlayingSound` is told apart by its
   `SoundId` (an entity's, a one-off's, a preview's: never the same), so a voice goes on from frame to frame, and has a
-  `pan`, a `start` and an `end`. Something new to hear by (a wall, a reverb
+  `pan`, a `start` and an `end`. Its `curves` (volume and pan with keys, timeline.md §9) the voice samples itself, once a buffer,
+  by how far it is; the `SoundKeeper` holds them like samples. Something new to hear by (a wall, a reverb
   zone): a component in `AudioSet`, read by a block here.
 - A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).

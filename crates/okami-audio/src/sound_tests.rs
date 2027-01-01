@@ -230,3 +230,39 @@ fn mistakes_in_buses_are_told() {
     assert!(toml::from_str::<Buses>("[a]\nfilters = [{ kind = \"low_pass\", cut = 5.0 }]").is_err());
     assert!(toml::from_str::<Buses>("[a]\nfilters = [{ kind = \"fuzz\" }]").is_err());
 }
+
+#[test]
+fn volume_and_pan_follow_their_keys() {
+    use okami_animation::{Interpolation, Key, SoundCue, Value};
+    let key = |time, value| Key::new(time, Value::number(value), Interpolation::Linear);
+    let keyed = |volume_keys, pan_keys| {
+        let cue = SoundCue { volume_keys, pan_keys, ..SoundCue::new("main", 0.0, "a.wav") };
+        cue.curves().map(Arc::new)
+    };
+    let mut rig = Rig::new("");
+    rig.settled();
+    // Silent until it fades in, from left to right; the numbers it has don't count.
+    let curves = keyed(vec![key(0.1, -60.0), key(0.15, 0.0)], vec![key(0.2, -1.0), key(0.35, 1.0)]);
+    let sound = PlayingSound { volume_db: -20.0, pan: 0.3, curves, ..on("master", &steady()) };
+    rig.play(std::slice::from_ref(&sound));
+    assert!(silent(rig.settled()));
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.5) && silent([right, 0.0]), "{left} {right}");
+    let [left, right] = rig.settled();
+    // (The gains are a few milliseconds behind.)
+    assert!((left - 0.333).abs() < 0.06 && near(right, 0.5), "{left} {right}");
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.0) && near(right, 0.5), "{left} {right}");
+
+    // Changed as it plays, it plays on with the new ones; those it has none for are its numbers.
+    rig.play(&[PlayingSound { volume_db: 0.0, curves: keyed(Vec::new(), vec![key(0.0, -1.0)]), ..sound.clone() }]);
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.5) && silent([right, 0.0]), "{left} {right}");
+
+    // Twice as fast, from a second in, it has been heard for half a one.
+    let curves = keyed(vec![key(0.49, -60.0), key(0.5, 0.0)], Vec::new());
+    let long = samples(vec![vec![0.5; 3 * RATE as usize]]);
+    rig.play(&[PlayingSound { id: SoundId::OneOff(1), speed: 2.0, start: 0.9, curves: curves.clone(), ..on("master", &long) }]);
+    assert!(silent([rig.render(960)[1919], 0.0]));
+    assert!(near(rig.settled()[0], 0.5));
+}
