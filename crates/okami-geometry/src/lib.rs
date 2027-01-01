@@ -39,7 +39,8 @@
 //!   [`FaceTopology`] (which go round each face, holes too), each with its
 //!   channels, made together as a [`MeshData`] and read together as a
 //!   [`MeshRef`]. Trees over it, to find points and faces by: [`PointBvh`],
-//!   [`FaceBvh`].
+//!   [`FaceBvh`]. Tools that cut, join and extrude it, on a [`MeshSelection`]
+//!   ([`MeshData::subdivided`] and those beside it).
 //!
 //! Plain data, no blocks: the blocks keeping a tree (the renderer's
 //! `BoundsTree`) live in the workstream that owns it. Nothing here panics on
@@ -59,6 +60,7 @@ mod gjk;
 mod height_field;
 mod mesh;
 mod mesh_data;
+mod mesh_edit;
 mod ray;
 mod tree;
 mod world;
@@ -75,6 +77,7 @@ pub use frustum::{Containment, Frustum};
 pub use height_field::HeightField;
 pub use mesh::{MeshError, TriangleMesh};
 pub use mesh_data::{EdgeTopology, FaceTopology, MeshData, MeshDataProblem, MeshRef, Points};
+pub use mesh_edit::{MeshEdit, MeshEditProblem, MeshSelection};
 pub use ray::{Ray, SurfaceHit};
 pub use tree::{DynamicTree, ProxyId, QueryStack};
 pub use world::{

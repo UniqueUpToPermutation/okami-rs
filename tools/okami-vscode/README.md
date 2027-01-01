@@ -305,6 +305,21 @@ scales it, following the mouse with no button held.
 - A click, Enter or Space keeps it; a right click or Escape puts it all
   back.
 
+In brush mode, on a CSG object's vertices, edges and faces or on a mesh's
+own, the toolbar has tools for what's selected:
+
+- **Subdivide** (D): cuts the selected edges in their middles, and the
+  face between two of them; or a selected face into four.
+- **Loop cut** (L): cuts an edge and those across from it, all the way
+  round.
+- **Connect** (J): cuts a face from one selected point to another.
+- **Inset** (I): makes a smaller face inside the selected one.
+- **Merge** (M): makes the selected points one.
+- **Dissolve** (Shift+D): takes away edges between faces in one plane.
+
+Move one half of a cut face, or an inset one, and it's extruded: the rest
+stays, with walls between them.
+
 W, E and T choose which gizmo is shown (move, rotate, scale). In brush
 mode, 1, 2 and 3 are a mesh's points, edges and faces.
 

@@ -645,6 +645,35 @@ is never written.
   `reshaped`. Faces are pushed by dragging them (step 4); **rotating a
   face to tilt it** is still to come. A whole primitive selected moves as
   an entity, as now.
+- **Mesh tools** (owner, 2027-01-01; built): what cuts and joins the
+  elements selected, one implementation for a CSG object's pieces and
+  meshes of their own (okami-geometry `mesh_edit.rs`, on `MeshData`; a
+  piece must be a solid after, else the edit is refused). `mesh_tool {
+  tool }`, done by `elements`; toolbar buttons (`#element-tools`) and keys,
+  each in the modes that select what it needs; what it made is selected;
+  one that can't says why (`tool_refused`, a note in the viewport).
+
+  | Tool | Key | On | Does |
+  |---|---|---|---|
+  | Subdivide | D | edges, a face | A point in the middle of each edge; a face with two of them is cut between them, one with all four (or more) from its middle. A face: as if all its sides were selected |
+  | Loop cut | L | an edge | It and every edge across a four-sided face from it cut, all the way round or until a face has other than four sides |
+  | Connect | J | points | The faces between them cut, from one to the other |
+  | Inset | I | a face | A smaller one inside it, as far in all round |
+  | Merge | M | points, edges | One point, in their middle |
+  | Dissolve | Shift+D | edges, points | Edges between faces in one plane gone, the faces one; points left on a straight side gone |
+
+  Two vertices selected count as the edge between them. New faces take the
+  channels (the brush) of the face they came from and are named `f<n>`; new
+  points have none.
+- **Extrusion** (owner, 2027-01-01; built): a face with another beside it
+  in its plane, as a cut's two halves or an inset's inside, moved off that
+  plane **stays joined to it by walls** (`MeshData::extrudes`, `extruded`),
+  by a push, the gizmo or G alike; the other stays. Moved within its
+  plane, turned or scaled, its corners move, as they did. Where it's beside a face
+  in another plane that one grows with it and stays flat. Beside a face
+  extruded before, the walls between them are shared; level with it isn't
+  a mesh (a wall of no height), so a drag holds just before it and goes on
+  past it. To join two level faces again: dissolve, before they're moved.
 - **Face brushes:** in face mode select a face, then click a tile in the Brush
   Palette, or press the number the user gave it (hovering a tile and
   pressing 1–9, as for grids' brushes; owner, 2026-12-24): the face gets
@@ -708,7 +737,7 @@ faces.top = 1
 - **Coplanar faces aren't merged** (owner, 2026-12-24): faces that end
   up in one plane stay separate faces (the pieces the BSP cuts one face
   into are merged: §3, "One polygon per face"; different faces never). A line eraser tool, removing the
-  edge between two faces, can come later.
+  edge between two faces, can come later (built, 2027-01-01: Dissolve).
 
 ### Steps
 
@@ -735,5 +764,6 @@ faces.top = 1
 
 ### Later
 
-- A line eraser: removing the edge between two coplanar faces, merging
-  them.
+- Extruding a face to the height of the one beside it (the wall between
+  them gone).
+- Mesh tools on several faces at once (face mode selects one); a bevel.

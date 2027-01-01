@@ -163,6 +163,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
+- `mesh_tool`s (csg.md §9, "Mesh tools") are `elements`' too: one a step
+  (`ElementsState::tools`), on the mesh's own components, not the object's
+  composite (a step behind), said by `reshaped`, selected by `ElementPick`.
 - `elements` (`Elements`, csg.md §9 step 3): reads mesh data, not shapes
   (`edited_mesh`: the CSG object, else the active entity if it has
   `Points`, said as `paint_sets { base: mesh }`); a mesh with
