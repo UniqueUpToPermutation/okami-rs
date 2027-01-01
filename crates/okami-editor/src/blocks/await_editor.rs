@@ -15,7 +15,7 @@ use okami_protocol::scene::{Pointer, PointerButton, PointerKind, SceneCommand, S
 use okami_sim::play::{PLAYED, PlayFrame};
 
 use super::{
-    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, FRAME_TABS, PANES, PaneRouter, Panes, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
+    BEGIN_EVENTS, COMMANDS, DRAWN_FRAME, DUMP_PLAY, FRAME_DUE, FRAME_TABS, MADE_AGAIN, MadeAgain, PANES, PaneRouter, Panes, PLAY_PHASE, PLAYED_CAMERA, PLAYED_FRAMES, Play, PlayPhase,
     STEP_PLAY, tab_of_target,
 };
 use crate::Image;
@@ -116,11 +116,17 @@ pub struct AwaitEditor {
     /// The play's steps.
     #[inbox(provides = PLAYED)]
     pub played: Inbox<PlayFrame>,
+    /// What generators made again from the scenes being edited.
+    #[inbox]
+    pub generated: Inbox<MadeAgain>,
     /// By hand ([`Pace::ByHand`]): ask for a frame this step.
     #[input(take)]
     pub ask_frame: In<bool>,
     #[output(provides = COMMANDS)]
     pub received: Out<Vec<TabCommand>>,
+    /// (Kept for once the play's over, while the world is its.)
+    #[output(provides = MADE_AGAIN)]
+    pub made_again: Out<Vec<MadeAgain>>,
     #[output(provides = FRAME_DUE)]
     pub frame_due: Out<bool>,
     #[output(provides = FRAME_TABS)]
@@ -174,6 +180,8 @@ pub struct AwaitEditor {
     stop_back: bool,
     /// Commands for the Parallel phase that came while it was skipped.
     held: Vec<TabCommand>,
+    /// What generators made while it was.
+    held_made: Vec<MadeAgain>,
 }
 
 /// A tab's pacing.
@@ -240,8 +248,10 @@ impl AwaitEditor {
             frames: Inbox::default(),
             unsent: Inbox::default(),
             played: Inbox::default(),
+            generated: Inbox::default(),
             ask_frame: In::default(),
             received: Out::default(),
+            made_again: Out::default(),
             frame_due: Out::default(),
             frame_tabs: Out::default(),
             panes_out: Out::default(),
@@ -266,6 +276,7 @@ impl AwaitEditor {
             stepping: false,
             stop_back: false,
             held: Vec::new(),
+            held_made: Vec::new(),
         }
     }
 
@@ -291,7 +302,7 @@ impl AwaitEditor {
         };
         // (A hidden tab draws no frame that would bring its stroke back.)
         let timeout = if self.waiting.is_empty() { timeout } else { Some(timeout.map_or(STROKE_POLL, |t| t.min(STROKE_POLL))) };
-        io.wait_any(&[self.commands.into(), self.frames.into(), self.unsent.into(), self.played.into()], timeout)
+        io.wait_any(&[self.commands.into(), self.frames.into(), self.unsent.into(), self.played.into(), self.generated.into()], timeout)
     }
 }
 
@@ -319,6 +330,7 @@ impl Block for AwaitEditor {
         *io.write(self.dump_play) = false;
         io.write(self.received).clear(); // read by many, taken by none
         io.write(self.drawn).clear();
+        io.write(self.made_again).clear();
         if self.pace == Pace::Live && self.wait(io) == Waited::Interrupted {
             return; // shutting down
         }
@@ -582,6 +594,13 @@ impl Block for AwaitEditor {
                 }
             }
             self.crossing = !crossed.is_empty();
+        }
+        for made in io.receive(self.generated) {
+            self.held_made.push(made);
+            self.tabs.values_mut().for_each(|pace| pace.busy_until = now + SETTLE);
+        }
+        if !self.play.away() {
+            io.write(self.made_again).append(&mut self.held_made);
         }
         *io.write(self.played_camera) = played.iter().rev().find_map(|frame| frame.scene_camera);
         io.write(self.played_frames).extend(played);

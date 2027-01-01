@@ -145,9 +145,11 @@ pub fn kind_of_op(op: &str) -> &'static str {
     match op {
         "material" => "material",
         "particles" => "particles",
-        "cube" | "quad" | "sphere" | "tube" | "tuft" => "mesh",
+        "cube" | "quad" | "sphere" | "tube" | "tuft" | "pipe" | "ribbon" => "mesh",
         "brush_set" | "tileset" => "brushes",
-        "entity" | "prefab" | "combine" | "attach" | "place" | "repeat" | "scatter" => "scene",
+        "entity" | "prefab" | "scene" | "combine" | "attach" | "place" | "repeat" | "scatter" | "on_points" | "on_lines" => "scene",
+        // (Not saved themselves: the build says so.)
+        "lines" | "numbered" | "curve" | "resample" => "scene",
         _ => "texture",
     }
 }

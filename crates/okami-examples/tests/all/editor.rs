@@ -1321,6 +1321,18 @@ fn points_edges_and_faces_are_edited(session: &mut Session) {
     assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge]);
     mode(session, CsgMode::Point);
     assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "an edge, in point mode");
+    // Drawn on from a point, one with no line yet too.
+    for (scene, edges) in [(format!("{points}{edges}"), 5), (points.clone(), 1)] {
+        open(session, &scene);
+        mode(session, CsgMode::Point);
+        assert_eq!(click(session, corners[1]), [ElementPart::Vertex(1)]);
+        let said = session.mesh_tool(okami_protocol::scene::MeshTool::Extend);
+        let Some(SceneEvent::Reshaped { components, .. }) = said.iter().find(|e| matches!(e, SceneEvent::Reshaped { .. })) else { panic!("{said:?}") };
+        let (drawn, lines): (okami_geometry::Points, okami_geometry::EdgeTopology) =
+            (toml::from_str(&components[0].text).unwrap(), toml::from_str(&components[1].text).unwrap());
+        assert_eq!((names(components), drawn.positions.len(), lines.len()), (vec!["Points".into(), "EdgeTopology".into()], corners.len() + 1, edges));
+    }
+    open(session, &format!("{points}{edges}"));
     mode(session, CsgMode::Edge);
     assert_eq!(click(session, corners[0] + Vec3::X * 0.05).len(), 1, "at a corner, an edge in edge mode");
     // (Its gizmo is where the next click goes: cleared first.)

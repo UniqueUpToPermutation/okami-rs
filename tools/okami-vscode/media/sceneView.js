@@ -718,6 +718,7 @@ const elementTools = /** @type {HTMLElement} */ (document.getElementById("elemen
 const TOOLS = {
   subdivide: { key: "d", modes: ["vertex", "edge", "face"] },
   loop_cut: { key: "l", modes: ["vertex", "edge"] },
+  extend: { key: "p", modes: ["point"] },
   connect: { key: "j", modes: ["vertex", "point"] },
   inset: { key: "i", modes: ["face"] },
   merge: { key: "m", modes: ["vertex", "point", "edge"] },

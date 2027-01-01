@@ -32,6 +32,8 @@ pub enum Type {
     /// Entities, as a scene has them: what the prefab ops (`entity`,
     /// `combine`, ...) make. Not in [`ALL`](Self::ALL).
     Prefab,
+    /// Points and lines, drawn in a scene: what `lines` reads. Not in [`ALL`](Self::ALL).
+    Lines,
 }
 
 impl Type {
@@ -55,6 +57,7 @@ impl Type {
             Self::Tileset => "tileset",
             Self::Brushes => "brush set",
             Self::Prefab => "prefab",
+            Self::Lines => "lines",
         }
     }
 

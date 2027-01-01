@@ -185,6 +185,11 @@ depend on this crate and find each other by its tags.
     loads as a scene. What's written on a node beside its inputs is
     `Node::settings` (`Op::settings`: an entity's `components`, a
     tileset's `tiles`), strings in it naming outputs made full by `split`.
+  - `lines.rs` (scene-generators.md §2.2): **lines**, what's drawn in a
+    scene (`scene` → `lines`): `curve`, `resample`, `numbered`; copies
+    on them (`on_points`, `on_lines`, prefab ops) and meshes along them
+    (`pipe`, `ribbon`). `LinePoint::way` is the way a line went, kept when
+    `numbered` leaves a point alone.
   - `bake.rs` (asset-graphs.md): **a texture graph (a generator's texture
     output, split out) baked a texture at a time.** `plan_bake(graph, functions, values, pictures)` → `BakePlan`
     (checked as a material, then planned from the output: per node a
@@ -273,6 +278,9 @@ depend on this crate and find each other by its tags.
   (key and generation), `take_released` (for content). One mutex over
   path entries and, per kind (`TypeId` → `Kind<T>`), the live map
   (id → generation + `Weak`) and the release queue.
+- **`Registry::replace`**: another asset live at a path that has one, under a
+  new generation; whoever holds the old one keeps it till they let go, and
+  whoever names the path must load it again (the scene editor's `generate`).
 - `message.rs`: `LoadRequest<T>` (`Load(weak)` / `Insert(weak, data)`),
   `Loaded<T> { key, path, result }` (sent for failures too; `result` is
   `Contents { front: Arc<T>, data: Arc<T::Data> }` or the error;

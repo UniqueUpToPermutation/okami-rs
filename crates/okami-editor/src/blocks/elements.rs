@@ -498,6 +498,7 @@ fn use_tool(
         let needs = match tool {
             MeshTool::Inset => MeshEditProblem::NoFace,
             MeshTool::Subdivide if mode == CsgMode::Face => MeshEditProblem::NoFace,
+            MeshTool::Extend => MeshEditProblem::NoPoint,
             MeshTool::Connect | MeshTool::Merge => MeshEditProblem::NoPoints,
             MeshTool::Subdivide | MeshTool::LoopCut | MeshTool::Dissolve => MeshEditProblem::NoEdge,
         };
@@ -508,6 +509,7 @@ fn use_tool(
         let edit = match tool {
             MeshTool::Subdivide => mesh.subdivided(&selection, solid),
             MeshTool::LoopCut => mesh.loop_cut(&selection, solid),
+            MeshTool::Extend => mesh.extended(&selection, solid),
             MeshTool::Connect => mesh.connected(&selection, solid),
             MeshTool::Inset => mesh.inset(&selection, solid),
             MeshTool::Merge => mesh.merged(&selection, solid),

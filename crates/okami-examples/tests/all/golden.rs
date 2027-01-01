@@ -139,6 +139,11 @@ fn post() {
 }
 
 #[test]
+fn garden() {
+    assert_golden("garden", okami_examples::garden::game);
+}
+
+#[test]
 fn lights() {
     assert_golden("lights", okami_examples::lights::game);
 }

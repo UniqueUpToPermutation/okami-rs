@@ -58,6 +58,8 @@ pub enum MeshEditProblem {
     NoEdge,
     /// It needs a face.
     NoFace,
+    /// It needs a point.
+    NoPoint,
     /// It needs two points.
     NoPoints,
     /// No face has two of the points with a straight way between them inside it.
@@ -83,8 +85,9 @@ impl std::fmt::Display for MeshEditProblem {
         f.write_str(match self {
             Self::NoEdge => "select an edge first",
             Self::NoFace => "select a face first",
+            Self::NoPoint => "select a point first",
             Self::NoPoints => "select two points or more first",
-            Self::NoCut => "no face can be cut straight between the selected points",
+            Self::NoCut => "no face can be cut straight between the selected points (two of them alone can be joined by a line)",
             Self::NoRing => "the edge is beside no four-sided face",
             Self::NoInset => "this face's shape can't be inset",
             Self::NotFlat => "select an edge between two faces in one plane",
@@ -557,8 +560,36 @@ impl MeshData {
         editing.done(solid, made, Vec::new(), Vec::new())
     }
 
+    /// A new point past each selected one, joined to it by an edge of no face:
+    /// as far again the way its edges came (nothing came: 1 along x). How
+    /// lines are drawn, point by point.
+    pub fn extended(&self, selection: &MeshSelection, solid: bool) -> Edited {
+        if solid {
+            return Err(MeshEditProblem::NotSolid(MeshProblem::Open));
+        }
+        let mut editing = Editing::new(self)?;
+        let points = editing.selected_points(selection);
+        if points.is_empty() {
+            return Err(MeshEditProblem::NoPoint);
+        }
+        let mut made = Vec::new();
+        for point in points {
+            let at = editing.at(point);
+            // (By number, not in the map's order: sums are rounded.)
+            let beside: BTreeSet<u32> = editing.edges.keys().filter(|ends| ends.contains(&point)).flatten().copied().filter(|&p| p != point).collect();
+            let ways: Vec<DVec3> = beside.iter().map(|&p| at - editing.at(p)).collect();
+            let far = ways.iter().map(|way| way.length()).reduce(f64::max).filter(|&far| far > 0.0).unwrap_or(1.0);
+            let way = ways.iter().sum::<DVec3>().try_normalize().unwrap_or(DVec3::X);
+            let new = editing.add(at + way * far);
+            editing.wires.push([point, new]);
+            made.push(new);
+        }
+        editing.done(solid, Vec::new(), made, Vec::new())
+    }
+
     /// Each face with two or more of the selected points (an edge's ends
-    /// too), not already joined, cut from one to the next.
+    /// too), not already joined, cut from one to the next. Two points that no
+    /// face has are joined by an edge of none, if it needn't be a solid.
     pub fn connected(&self, selection: &MeshSelection, solid: bool) -> Edited {
         let mut editing = Editing::new(self)?;
         let points: HashSet<u32> = editing.selected_points(selection).into_iter().collect();
@@ -568,6 +599,13 @@ impl MeshData {
         let mut made = Vec::new();
         for face in 0..editing.faces.len() {
             made.extend(editing.cut(face, &points, false));
+        }
+        if let (true, false, &[a, b]) = (made.is_empty(), solid, &points.iter().copied().collect::<Vec<_>>()[..])
+            && !editing.edges.contains_key(&pair(a, b))
+            && !editing.faces.iter().any(|face| [a, b].iter().all(|p| face.loops.iter().flatten().any(|q| p == q)))
+        {
+            editing.wires.push(pair(a, b));
+            made.push(pair(a, b));
         }
         if made.is_empty() {
             return Err(MeshEditProblem::NoCut);
@@ -1238,5 +1276,21 @@ mod tests {
         }
         println!("made {made:?}, refused {refused:?}");
         assert!(made.iter().all(|&n| n > 5), "{made:?} made, {refused:?} refused");
+    }
+
+    #[test]
+    fn lines_are_drawn_point_by_point_and_closed() {
+        let line = MeshData { edges: EdgeTopology::from_pairs(&[[0, 1]]), points: crate::Points::new(vec![Vec3::ZERO, Vec3::X]), ..Default::default() };
+        let more = line.extended(&points(&[1]), false).unwrap();
+        assert_eq!((&more.points[..], more.mesh.points.positions[2]), (&[2][..], Vec3::X * 2.0), "as far again");
+        let bent = more.mesh.moved([(2, Vec3::new(1.0, 0.0, 1.0))]).unwrap();
+        let closed = bent.connected(&points(&[0, 2]), false).unwrap().mesh;
+        assert_eq!((closed.edges.len(), closed.faces.len()), (3, 0));
+        assert_eq!(closed.connected(&points(&[0, 2]), false), Err(MeshEditProblem::NoCut), "joined already");
+        let alone = MeshData { points: crate::Points::new(vec![Vec3::Y]), ..Default::default() };
+        let line = alone.extended(&points(&[0]), false).unwrap().mesh;
+        assert_eq!((line.points.positions[1], line.edges.len()), (Vec3::new(1.0, 1.0, 0.0), 1));
+        assert_eq!(alone.extended(&points(&[]), false), Err(MeshEditProblem::NoPoint));
+        assert!(cube(1.0).extended(&points(&[0]), true).is_err(), "no solid");
     }
 }

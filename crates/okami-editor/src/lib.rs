@@ -613,7 +613,7 @@ pub struct Session {
     /// The content brush sets it said, with their tiles' icons
     /// (`brush_sets`), in order.
     pub brush_sets: Vec<(Vec<okami_protocol::scene::VoxelSet>, Vec<okami_protocol::scene::VoxelIcon>)>,
-    /// Content's thread and the play's.
+    /// Content's thread, the generators' and the play's.
     pub threads: Threads,
     stopped: bool,
 }
@@ -650,6 +650,7 @@ impl Session {
             engine.connect_mail(ports.views, editor.frames).map_err(err)?;
             engine.connect_mail(editor.targets, ports.targets).map_err(err)?;
             let frames = engine.listen(editor.drawn, delivery).map_err(err)?;
+            threads.start(&mut engine, "okami-editor", editor.generate, true);
             for label in [okami_content::runtime::WORKSTREAM, okami_sim::play::WORKSTREAM] {
                 let id = engine.workstreams().find(|(_, l)| *l == label).map(|(id, _)| id);
                 if let Some(id) = id {

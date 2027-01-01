@@ -1161,7 +1161,9 @@ pub enum MeshTool {
     Subdivide,
     /// An edge, and all those across four-sided faces from it, cut.
     LoopCut,
-    /// Faces cut from one selected point to another.
+    /// A new point past each selected one, joined to it: a line drawn on.
+    Extend,
+    /// Faces cut from one selected point to another; points of no face, joined.
     Connect,
     /// A smaller face inside each.
     Inset,
@@ -1177,6 +1179,7 @@ impl MeshTool {
         match self {
             MeshTool::Subdivide => "Subdivide",
             MeshTool::LoopCut => "Loop cut",
+            MeshTool::Extend => "Extend",
             MeshTool::Connect => "Connect",
             MeshTool::Inset => "Inset",
             MeshTool::Merge => "Merge",

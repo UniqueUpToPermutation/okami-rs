@@ -696,7 +696,7 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
             let geometry = match viewing.map(|node| plan.build_node(node)) {
                 Some(Ok(Made::Mesh(mesh))) => Arc::unwrap_or_clone(mesh),
                 Some(Ok(Made::Failed(message))) | Some(Err(message)) => return Err(message),
-                Some(Ok(Made::Value(_) | Made::Prefab(_))) | None => plan.build()?,
+                Some(Ok(Made::Value(_) | Made::Prefab(_) | Made::Lines(_))) | None => plan.build()?,
             };
             let skinned = matches!(geometry, MeshGeometry::Skinned(_));
             let model = Model::new(assets, "model", geometry);
