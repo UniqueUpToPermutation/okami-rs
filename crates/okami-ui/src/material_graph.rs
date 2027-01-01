@@ -3688,4 +3688,34 @@ mod tests {
         }
         assert!(words.contains("a long note"), "{words}");
     }
+
+    /// A fitted graph is fitted again when its room changes (VS Code opens a
+    /// view small), until the person looks elsewhere.
+    #[test]
+    fn a_graph_stays_fitted_until_its_moved() {
+        let mut view = MaterialGraphView::new();
+        view.set_graph("m", &graph(), &GraphContext::default());
+        let ctx = egui::Context::default();
+        let shown = |view: &mut MaterialGraphView, size: Vec2| {
+            for _ in 0..6 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| view.show(ui, &mut NoTextures));
+                output.textures_delta.clear();
+            }
+            size.x / view.canvas.view_rect().width()
+        };
+        let small = shown(&mut view, vec2(300.0, 200.0));
+        let large = shown(&mut view, vec2(1200.0, 800.0));
+        assert!(large > 1.5 * small, "{small} → {large}");
+        let again = shown(&mut view, vec2(300.0, 200.0));
+        // (Text is a little wider or narrower, drawn at another size.)
+        assert!((again / small - 1.0).abs() < 0.1, "{small} → {large} → {again}");
+
+        // Looking at a part of it: that stays what's seen.
+        view.fitted_in = None;
+        let part = Rect::from_min_size(Pos2::ZERO, vec2(150.0, 100.0));
+        view.canvas.set_view_rect(part);
+        shown(&mut view, vec2(1200.0, 800.0));
+        assert!((view.canvas.view_rect().center() - part.center()).length() < 1.0, "{:?}", view.canvas.view_rect());
+    }
 }

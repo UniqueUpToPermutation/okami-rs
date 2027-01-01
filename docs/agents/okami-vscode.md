@@ -1093,11 +1093,11 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   `type-hierarchy-sub`, `extensions`, `symbol-parameter` (a function's
   Inputs and outputs: `arrow-swap`), `code`, `pass` or `error` and the
   count); the header's *Open file* (`go-to-file`)
-  and *Refresh* (`refresh`) and the graph bar's *Reset layout*
+  and *Refresh* (`refresh`) and, beside the tabs, the graph's *Reset layout*
   (`discard`), *Fit* (`screen-full`) and a function crumb's *Inspect*
   (`inspect`) are frameless icon buttons (`icon_button`, the glyph by
-  name: `okami_ui::icons::by_name`). *Authored* or a *Compiled: <stage>*
-  is picked in one dropdown. The graph is okami-ui's `MaterialGraphView`
+  name: `okami_ui::icons::by_name`). *As written* or a *Compiled · <stage>*
+  is picked in one dropdown (if it's compiled; [settings-look](../design/settings-look.md)). The graph is okami-ui's `MaterialGraphView`
   (`okami-ui/src/material_graph.rs`; owner, 2026-12-04: "very close to the
   workstream viewer"; since 2026-12-05 drawn on the same canvas,
   `okami_ui::canvas::GraphCanvas`, in its material configuration):
