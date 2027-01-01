@@ -1,244 +1,115 @@
 // @ts-check
 // The Scene panel (docs/design/scene-editor.md): the entities of the scene
-// editor last active, as a tree (by `parent`), as the helper told them
-// (sceneCopy.js), by their ids. Selecting one puts the gizmo on it. Its
+// editor last active, as a tree (sceneRows.js), as the helper told them
+// (sceneCopy.js), by their ids. A page of its own (media/sceneTree.js):
+// VS Code's tree views never say what the pointer is over, and the entity
+// under it here is outlined in the viewport (`editor.hover`). Selecting one
+// puts the gizmo on it; what's selected is the editor's, shown here. Its
 // commands (add, add child, rename, delete) and dragging one onto another
 // (reparent; onto the empty space below: to the top) are asked of the
 // helper, one Ctrl+Z each in the scene editor (sceneSession.js).
 // Under a voxel grid, what its brushes made (the helper's `made`), a group
-// per cell or chunk, greyed: not the file's, but selecting one selects it
+// per cell or chunk (on a terrain, one for all that's placed), greyed: not the file's, but selecting one selects it
 // (`select { made }`), and its first edit writes an override.
 "use strict";
 
 const vscode = require("vscode");
+const crypto = require("crypto");
 const sceneEditor = require("./sceneEditor");
-const { entityIcon } = require("./sceneModel");
 const sceneEdits = require("./sceneEdits");
-const { hierarchy, subtree, uniqueName } = require("./entityTree");
+const { subtree, uniqueName } = require("./entityTree");
+const { sceneRows, entityId, madeId } = require("./sceneRows");
 
 const VIEW = "okami.scene";
-const DRAG = "application/vnd.code.tree.okami.scene";
 
-/** The components whose brushes make entities. */
-const GRIDS = ["VoxelGrid", "PixelGrid", "PointBrushes"];
-
-/**
- * A tree element: an entity, by its id (`index`); a cell's or chunk's
- * group of what a brush made, under its grid; or one of those.
- * @typedef {import("./sceneModel").MadeRef} MadeRef
- * @typedef {{ index: number }} FileElement
- * @typedef {{ group: string, grid: number, ref: MadeRef }} GroupElement
- * @typedef {{ made: MadeRef, key: string, group: string, parent?: string }} MadeElement
- * @typedef {FileElement | GroupElement | MadeElement} Element
- */
-
-/** Which cell's or chunk's a made entity is, in its grid; what's placed on a terrain is one group. @param {MadeRef} ref */
-const groupKey = (ref) => (ref.point !== undefined ? `${ref.grid}/placed` : ref.cell ? `${ref.grid}/cell ${ref.cell.join(",")}` : `${ref.grid}/chunk ${(ref.chunk || []).join(",")} ${ref.generator || ""}`);
-/** @param {MadeRef} ref */
-const madeKey = (ref, name = ref.name) => `${groupKey(ref)}/${ref.point !== undefined ? `${ref.point}/` : ""}${name}`;
-/** @param {Element | undefined} e @returns {e is FileElement} */
-const isFile = (e) => !!e && "index" in e;
+/** The commands the page asks for, by its keys and the rows' buttons. @type {Record<string, string>} */
+const COMMANDS = {
+  addChild: "okami.sceneAddChild",
+  rename: "okami.sceneRename",
+  delete: "okami.sceneDelete",
+  copy: "okami.sceneCopy",
+  cut: "okami.sceneCut",
+  paste: "okami.scenePaste",
+  duplicate: "okami.sceneDuplicate",
+};
 
 /**
- * Run by a click on an entity's row (its `command`; selecting is the
- * tree's own): a second click on the same row within {@link DOUBLE_CLICK}
- * ms opens the Properties view. Not in the palette.
+ * What a command is given: a row's menu (its `data-vscode-context`) or
+ * button, the entity it's on, or what's placed on a terrain (`made`); else
+ * (the title bar, a key) nothing of ours.
+ * @typedef {{ entity?: unknown, made?: import("./sceneModel").MadeRef } | undefined} Given
  */
-const CLICKED = "okami.sceneEntityClicked";
-/** Two clicks on a row this close (ms) are a double-click. */
-const DOUBLE_CLICK = 500;
+/** @param {Given} given @returns {number | null} */
+const givenEntity = (given) => (given && typeof given.entity === "number" ? given.entity : null);
 
 /**
  * Register the Scene panel and its commands (at activation).
  * @param {vscode.ExtensionContext} context @param {vscode.OutputChannel} log
  */
 function register(context, log) {
-  const emitter = new vscode.EventEmitter();
-  /** The current editor's entities, read once per change. */
+  const media = vscode.Uri.joinPath(context.extensionUri, "media");
+  /** @type {vscode.WebviewView | undefined} */
+  let shown;
+  let ready = false;
+  /** The current editor's entities and rows, read once per change. */
   /** @type {import("./entityTree").ListedEntity[]} */
   let list = [];
+  /** @type {import("./sceneRows").Row[]} */
+  let rows = [];
   const byId = (/** @type {number} */ id) => list.find((e) => e.index === id);
-  let tree = hierarchy(list);
-  /** @type {Map<number, Element>} one element per index, so selection and reveal match */
-  let elements = new Map();
-  const element = (/** @type {number} */ index) => {
-    let e = elements.get(index);
-    if (!e) elements.set(index, (e = { index }));
-    return e;
+  /** What the page shows, as last sent, by message type: the same again isn't (the editor says changes many times a second). @type {Record<string, string>} */
+  let sent = {};
+  const post = (/** @type {{ type: string }} */ message) => {
+    const text = JSON.stringify(message);
+    if (!shown || !ready || sent[message.type] === text) return;
+    sent[message.type] = text;
+    shown.webview.postMessage(message);
   };
-  /** What brushes made, by grid: its groups in order, each group's entities. */
-  /** @type {Map<number, GroupElement[]>} */
-  let groups = new Map();
-  /** @type {Map<string, MadeElement[]>} */
-  let members = new Map();
-  /** @type {Map<string, MadeElement>} */
-  let mades = new Map();
-  const read = () => {
+  /** The editor the pointer is over an entity of (the page's hovered row). @type {import("./sceneEditor").SceneEditor | undefined} */
+  let hovering;
+  /** The pointer over row `id`, or none. @param {string | null} id */
+  const hover = (id) => {
+    const editor = sceneEditor.currentEditor();
+    const row = rows.find((r) => r.id === id);
+    if (hovering && (hovering !== editor || !row)) hovering.hover(null);
+    hovering = editor && row ? editor : undefined;
+    if (row?.entity !== undefined) hovering?.hover({ entity: row.entity });
+    else if (row?.made) hovering?.hover({ made: row.made, group: !!row.group });
+  };
+  /** What the editor has selected, by row. */
+  const selection = () => {
+    const editor = sceneEditor.currentEditor();
+    if (editor?.made) return { ids: [madeId(editor.made.ref)], active: madeId(editor.made.ref) };
+    return { ids: (editor?.selection ?? []).map(entityId), active: editor && editor.selected !== null ? entityId(editor.selected) : null };
+  };
+  /** @param {boolean} [reveal] scroll to the active one */
+  const sendSelection = (reveal = false) => {
+    if (reveal) delete sent.selected;
+    const message = { type: "selected", ...selection() };
+    if (!reveal) post(message);
+    else if (shown && ready) {
+      shown.webview.postMessage({ ...message, reveal });
+      sent.selected = JSON.stringify(message);
+    }
+  };
+  const refresh = () => {
     const editor = sceneEditor.currentEditor();
     list = editor?.document.session.copy?.list() ?? [];
-    tree = hierarchy(list);
-    elements = new Map();
-    groups = new Map();
-    members = new Map();
-    mades = new Map();
-    for (const { made, parent } of editor ? editor.madeList : []) {
-      if (!byId(made.grid)?.components.some((c) => GRIDS.includes(c))) continue;
-      const group = groupKey(made);
-      if (!members.has(group)) {
-        members.set(group, []);
-        const all = groups.get(made.grid) || [];
-        all.push({ group, grid: made.grid, ref: made });
-        groups.set(made.grid, all);
-      }
-      const element = { made, key: madeKey(made), group, parent };
-      members.get(group)?.push(element);
-      mades.set(element.key, element);
-    }
-  };
-  /** A made entity's parent in its group (by name), if it's listed. @param {MadeElement} e */
-  const madeParent = (e) => (e.parent === undefined ? undefined : mades.get(madeKey(e.made, e.parent)));
-
-  /** @type {vscode.TreeDataProvider<Element>} */
-  const provider = {
-    onDidChangeTreeData: emitter.event,
-    getChildren(parent) {
-      if (!parent || isFile(parent)) {
-        const indices = parent ? tree.children.get(parent.index) || [] : tree.roots;
-        /** @type {Element[]} */
-        const files = indices.map(element);
-        return parent ? [...files, ...(groups.get(parent.index) || [])] : files;
-      }
-      if ("made" in parent) return (members.get(parent.group) || []).filter((m) => madeParent(m) === parent);
-      return (members.get(parent.group) || []).filter((m) => !madeParent(m));
-    },
-    getParent(child) {
-      if ("made" in child) return madeParent(child) || (groups.get(child.made.grid) || []).find((g) => g.group === child.group);
-      if (!isFile(child)) return element(child.grid);
-      const parent = list.find((e) => e.name !== null && e.name === byId(child.index)?.parent);
-      return parent && parent.index !== child.index ? element(parent.index) : undefined;
-    },
-    getTreeItem(e) {
-      if (!isFile(e)) return madeItem(e);
-      const { index } = e;
-      const entity = byId(index);
-      const label = entity?.name ?? `entity ${index + 1}`;
-      const children = [...(tree.children.get(index) || []), ...(groups.get(index) || [])];
-      const item = new vscode.TreeItem(
-        label,
-        children.length ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None,
-      );
-      // By name too: a rename makes a new item.
-      item.id = `${index}:${label}`;
-      item.tooltip = entity?.name === null ? `entity ${index + 1} (no name)` : label;
-      item.iconPath = new vscode.ThemeIcon(entityIcon(entity?.components ?? [], children.length > 0));
-      item.contextValue = "sceneEntity";
-      // Who shares it (okami-ecs `marks.rs`): what's under it goes by it too.
-      const marks = [["Server", "server"], ["Client", "client"], ["Disabled", "disabled"]];
-      const said = marks.filter(([component]) => entity?.components.includes(component)).map(([, word]) => word);
-      if (said.length) item.description = said.join(", ");
-      item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
-      return item;
-    },
-  };
-
-  /** A group's or made entity's item: greyed, not the file's. @param {GroupElement | MadeElement} e */
-  function madeItem(e) {
-    const grey = new vscode.ThemeColor("disabledForeground");
-    if ("made" in e) {
-      const children = (members.get(e.group) || []).some((m) => madeParent(m) === e);
-      const item = new vscode.TreeItem(e.made.point !== undefined ? `${e.made.name} ${e.made.point}` : e.made.name, children ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
-      item.id = `made:${e.key}`;
-      item.description = "made";
-      item.tooltip = `${e.made.name}: made by the brush (not in the file). An edit writes an override.`;
-      item.iconPath = new vscode.ThemeIcon("symbol-misc", grey);
-      item.contextValue = e.made.point !== undefined ? "scenePlaced" : "sceneMade";
-      item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
-      return item;
-    }
-    const { ref } = e;
-    const placed = ref.point !== undefined;
-    const label = placed ? "placed" : ref.cell ? `cell ${ref.cell.join(", ")}` : `chunk ${(ref.chunk || []).join(", ")}`;
-    const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
-    item.id = `group:${e.group}`;
-    item.description = placed ? `${(members.get(e.group) || []).length}` : ref.cell ? "made" : `made by ${ref.generator}`;
-    item.tooltip = placed ? "What's placed on it: its points (Points), each made by its brush (PointBrushes)" : ref.cell ? `What the brush of cell ${ref.cell.join(", ")} made` : `What ${ref.generator} made for chunk ${(ref.chunk || []).join(", ")}`;
-    item.iconPath = new vscode.ThemeIcon(placed ? "location" : ref.cell ? "symbol-array" : "layers", grey);
-    item.contextValue = "sceneMadeGroup";
-    return item;
-  }
-
-  /** @type {vscode.TreeDragAndDropController<Element>} */
-  const dragAndDrop = {
-    dragMimeTypes: [DRAG],
-    dropMimeTypes: [DRAG],
-    handleDrag(source, data) {
-      data.set(DRAG, new vscode.DataTransferItem(source.filter(isFile).map((e) => e.index)));
-    },
-    async handleDrop(target, data) {
-      const item = data.get(DRAG);
-      const editor = sceneEditor.currentEditor();
-      if (!item || !editor) return;
-      if (target && !isFile(target)) return; // not into what a brush made
-      const parent = target ? target.index : null;
-      const moved = /** @type {number[]} */ (item.value);
-      if (parent !== null && moved.some((id) => subtree(list, id).has(parent))) {
-        vscode.window.showInformationMessage("An entity can't go under itself or one of its children.");
-        return;
-      }
-      await editor.run((session) => session.edit(() => moved.map((entity) => ({ change: "reparent", entity, parent }))));
-    },
-  };
-
-  const view = vscode.window.createTreeView(VIEW, {
-    treeDataProvider: provider,
-    dragAndDropController: dragAndDrop,
-    showCollapseAll: true,
-    canSelectMany: true,
-  });
-  /**
-   * The entity this panel last showed selected itself (a click in the
-   * viewport, a new entity): the tree selects only that one then, which
-   * isn't the editor choosing it alone (a Ctrl/Cmd-click kept the others).
-   * @type {number | null}
-   */
-  let revealing = null;
-  /** Show entity `index` selected (only it, in the tree). @param {number} index @param {boolean} focus */
-  const show = (index, focus) => {
-    revealing = index;
-    // Revealing what's selected already changes nothing: don't wait on it.
-    setTimeout(() => {
-      if (revealing === index) revealing = null;
-    }, 500);
-    return view.reveal(element(index), { select: true, focus, expand: true });
-  };
-  read();
-  const refresh = () => {
-    read();
-    emitter.fire(undefined);
-    const editor = sceneEditor.currentEditor();
-    view.description = editor ? editor.document.uri.path.split("/").pop() : undefined;
+    rows = sceneRows(list, editor ? editor.madeList : []);
+    if (hovering && hovering !== editor) hover(null);
+    if (shown) shown.description = editor ? editor.document.uri.path.split("/").pop() : undefined;
+    post(/** @type {any} */ ({ type: "tree", open: !!editor, scene: editor ? editor.document.uri.toString() : "", rows }));
+    sendSelection();
   };
   refresh();
 
-  /** The entity a command is for: the one it was given (a menu), else the selection. */
-  const target = (/** @type {Element | undefined} */ given) => {
-    const chosen = given || view.selection[0];
-    return isFile(chosen) ? chosen : undefined;
-  };
-  /** The made entity this panel last showed selected itself (a pick in the viewport). @type {string | null} */
-  let revealingMade = null;
-  /** Show what a brush made selected (`ref`), if it's listed. @param {MadeRef} ref */
-  const showMade = (ref) => {
-    const made = mades.get(madeKey(ref));
-    if (!made) return Promise.resolve();
-    revealingMade = made.key;
-    setTimeout(() => {
-      if (revealingMade === made.key) revealingMade = null;
-    }, 500);
-    return view.reveal(made, { select: true, focus: false, expand: true });
+  /** The entity a command is for: the one it was given (a menu), else the active one. @param {Given} given */
+  const target = (given) => {
+    const id = givenEntity(given) ?? sceneEditor.currentEditor()?.selected ?? null;
+    return id !== null && byId(id) ? id : null;
   };
   /** Select entity `select` (with `also`, those too), just added or changed, or nothing. */
-  const choose = async (/** @type {number | null} */ select, /** @type {number[]} */ also = []) => {
+  const choose = (/** @type {number | null} */ select, /** @type {number[]} */ also = []) => {
     const editor = sceneEditor.currentEditor();
     if (!editor) return;
     refresh();
@@ -247,11 +118,9 @@ function register(context, log) {
       return;
     }
     editor.selectMany([...also, select], select);
-    try {
-      await show(select, true);
-    } catch (err) {
-      log.appendLine(`scene panel: ${String(err)}`);
-    }
+    sendSelection(true);
+    // The keyboard here, for the next key (F2, say).
+    if (shown?.visible) shown.show(false);
   };
   /** Add an entity under `parent`, and select it. */
   const add = async (/** @type {number | null} */ parent) => {
@@ -262,7 +131,7 @@ function register(context, log) {
         return [{ change: "spawn", id, name: uniqueName(copy.list(), "entity"), parent }];
       }),
     );
-    if (done) await choose(id);
+    if (done) choose(id);
   };
   /** Delete `ids` and everything under them. */
   const remove = async (/** @type {number[]} */ ids) => {
@@ -270,104 +139,109 @@ function register(context, log) {
       // (What's placed on a terrain: its point, or it would be made again.)
       session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => sceneEdits.placedPoint(copy, entity) ?? { change: "despawn", entity })),
     );
-    if (done) await choose(null);
+    if (done) choose(null);
   };
 
+  /** What's done in the page. @param {any} message */
+  const received = async (message) => {
+    const editor = sceneEditor.currentEditor();
+    switch (message && message.type) {
+      case "ready":
+        ready = true;
+        sent = {}; // the page (re)loaded: empty
+        refresh();
+        return;
+      case "hover":
+        hover(typeof message.id === "string" ? message.id : null);
+        return;
+      case "select": {
+        if (!editor || !Array.isArray(message.ids)) return;
+        const chosen = rows.filter((r) => message.ids.includes(r.id));
+        const active = chosen.find((r) => r.id === message.active);
+        // The page shows it already: told only if the editor makes it something else.
+        sent.selected = JSON.stringify({ type: "selected", ids: message.ids, active: message.active });
+        // What a brush made: selected alone.
+        if (active?.made) editor.selectMade(active.made);
+        else editor.selectMany(chosen.flatMap((r) => r.entity ?? []), active?.entity ?? null);
+        sendSelection();
+        return;
+      }
+      case "open":
+        editor?.showProperties();
+        return;
+      case "command":
+        if (Object.hasOwn(COMMANDS, message.command)) await vscode.commands.executeCommand(COMMANDS[message.command], { entity: message.entity, ...(message.made ? { made: message.made } : {}) });
+        return;
+      case "drop":
+        if (Array.isArray(message.entities)) await reparent(message.entities, typeof message.parent === "number" ? message.parent : null);
+        return;
+    }
+  };
+  /** `moved` under `parent`, or to the top. @param {number[]} moved @param {number | null} parent */
+  async function reparent(moved, parent) {
+    if (parent !== null && moved.some((id) => subtree(list, id).has(parent))) {
+      vscode.window.showInformationMessage("An entity can't go under itself or one of its children.");
+      return;
+    }
+    await sceneEditor.currentEditor()?.run((session) => session.edit(() => moved.map((entity) => ({ change: "reparent", entity, parent }))));
+  }
+
   context.subscriptions.push(
-    view,
-    sceneEditor.onDidChange(refresh),
-    // A click in the viewport picked an entity: shown selected here too.
-    sceneEditor.onDidPick(({ editor, index, made }) => {
-      if (editor !== sceneEditor.currentEditor() || !view.visible) return;
-      if (index === null && made) {
-        showMade(made).then(undefined, (err) => {
-          log.appendLine(`scene panel: ${String(err)}`);
+    vscode.window.registerWebviewViewProvider(VIEW, {
+      resolveWebviewView(view) {
+        shown = view;
+        ready = false;
+        view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+        view.webview.onDidReceiveMessage((message) => {
+          received(message).catch((err) => log.appendLine(`scene panel: ${String(err)}`));
         });
-        return;
-      }
-      if (index === null) return;
-      show(index, false).then(undefined, (err) => {
-        log.appendLine(`scene panel: ${String(err)}`);
-      });
+        view.onDidChangeVisibility(() => {
+          if (!view.visible) hover(null);
+        });
+        view.onDidDispose(() => {
+          if (shown !== view) return;
+          shown = undefined;
+          ready = false;
+          hover(null);
+        });
+        view.webview.html = html(view.webview, media);
+        refresh();
+      },
     }),
-    view.onDidChangeSelection((event) => {
-      const editor = sceneEditor.currentEditor();
-      if (!editor) return;
-      const shown = revealing;
-      revealing = null;
-      const shownMade = revealingMade;
-      revealingMade = null;
-      // What a brush made: selected alone (the last chosen), unless this
-      // panel showed it for the editor's selection.
-      const made = /** @type {MadeElement[]} */ (event.selection.filter((e) => "made" in e));
-      if (made.length) {
-        const last = made[made.length - 1];
-        if (shownMade === last.key && editor.made && madeKey(editor.made.ref) === last.key) return;
-        editor.selectMade(last.made);
-        return;
-      }
-      const files = event.selection.filter(isFile);
-      if (event.selection.length && !files.length) return; // a group: nothing to select
-      if (files.length) {
-        const indices = files.map((e) => e.index);
-        // Shown by this panel, not chosen: the editor's selection stands.
-        if (indices.length === 1 && indices[0] === shown && editor.selection.includes(shown)) return;
-        // The active one: the one just added, else the one that was.
-        const added = indices.find((i) => !editor.selection.includes(i));
-        const active = added !== undefined ? added : editor.selected !== null && indices.includes(editor.selected) ? editor.selected : indices[indices.length - 1];
-        editor.selectMany(indices, active);
-        return;
-      }
-      // Nothing selected: the selected item went away, as when its entity
-      // is renamed (item ids include the name: from the Properties tab, the
-      // text). While the entity is still there, it stays selected (its new
-      // item selected again, not focused); deleting it deselects (`apply`).
-      const kept = editor.selected;
-      if (kept !== null && byId(kept)) {
-        if (view.visible) {
-          show(kept, false).then(undefined, (err) => {
-            log.appendLine(`scene panel: ${String(err)}`);
-          });
-        }
-        return;
-      }
-      editor.select(null);
+    sceneEditor.onDidChange(refresh),
+    sceneEditor.onDidSelect((editor) => {
+      if (editor === sceneEditor.currentEditor()) sendSelection();
     }),
-    (() => {
-      /** The last row clicked, and when. */
-      let last = { id: "", at: 0 };
-      return vscode.commands.registerCommand(CLICKED, (/** @type {string} */ id) => {
-        const now = Date.now();
-        const double = id === last.id && now - last.at < DOUBLE_CLICK;
-        last = double ? { id: "", at: 0 } : { id, at: now };
-        if (double) sceneEditor.currentEditor()?.showProperties();
-      });
-    })(),
+    // A click in the viewport picked an entity: in view here too.
+    sceneEditor.onDidPick(({ editor, index, made }) => {
+      if (editor === sceneEditor.currentEditor() && (index !== null || made)) sendSelection(true);
+    }),
+    vscode.commands.registerCommand("okami.sceneCollapseAll", () => shown?.webview.postMessage({ type: "collapse" })),
     vscode.commands.registerCommand("okami.sceneAddEntity", () => add(null)),
-    vscode.commands.registerCommand("okami.sceneAddChild", (/** @type {Element | undefined} */ given) => add(target(given)?.index ?? null)),
-    vscode.commands.registerCommand("okami.sceneRename", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.sceneAddChild", (/** @type {Given} */ given) => add(target(given))),
+    vscode.commands.registerCommand("okami.sceneRename", async (/** @type {Given} */ given) => {
       const entity = target(given);
-      if (!entity) return;
-      const old = byId(entity.index)?.name ?? "";
+      if (entity === null) return;
+      const old = byId(entity)?.name ?? "";
       const name = await vscode.window.showInputBox({
         title: "Rename entity",
         value: old,
         validateInput: (value) =>
           !value.trim() ? "A name can't be empty."
-          : list.some((e) => e.index !== entity.index && e.name === value.trim()) ? "Another entity has this name."
+          : list.some((e) => e.index !== entity && e.name === value.trim()) ? "Another entity has this name."
           : undefined,
       });
       if (name === undefined || name.trim() === old) return;
-      const change = { change: "rename", entity: entity.index, name: name.trim() };
-      if (await sceneEditor.currentEditor()?.run((session) => session.edit(() => [change]))) await choose(entity.index);
+      const change = { change: "rename", entity, name: name.trim() };
+      if (await sceneEditor.currentEditor()?.run((session) => session.edit(() => [change]))) choose(entity);
     }),
-    vscode.commands.registerCommand("okami.sceneDelete", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.sceneDelete", async (/** @type {Given} */ given) => {
       // Something placed on a terrain: its point of it.
       const editor = sceneEditor.currentEditor();
-      const made = given && "made" in given ? given.made : given ? undefined : editor?.made?.ref;
+      const made = given?.made ?? (givenEntity(given) === null ? editor?.made?.ref : undefined);
       if (editor && made && made.point !== undefined) {
         const change = { change: "remove_point", entity: made.grid, point: made.point };
-        if (await editor.run((session) => session.edit(() => [change]))) await choose(null);
+        if (await editor.run((session) => session.edit(() => [change]))) choose(null);
         return;
       }
       const indices = chosenAll(given);
@@ -391,21 +265,21 @@ function register(context, log) {
     // Copy, cut, paste, duplicate: the entity and everything under it, as
     // as a scene's text on the clipboard; from the menu,
     // the panel's keys or the viewport's (sceneEditor.js).
-    vscode.commands.registerCommand("okami.sceneCopy", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.sceneCopy", async (/** @type {Given} */ given) => {
       const text = await copy(chosenAll(given));
       if (text !== null) await vscode.env.clipboard.writeText(text);
     }),
-    vscode.commands.registerCommand("okami.sceneCut", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.sceneCut", async (/** @type {Given} */ given) => {
       const ids = chosenAll(given);
       const text = await copy(ids);
       if (text === null) return;
       await vscode.env.clipboard.writeText(text);
       await remove(ids);
     }),
-    vscode.commands.registerCommand("okami.scenePaste", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.scenePaste", async (/** @type {Given} */ given) => {
       await paste(await vscode.env.clipboard.readText(), chosen(given));
     }),
-    vscode.commands.registerCommand("okami.sceneDuplicate", async (/** @type {Element | undefined} */ given) => {
+    vscode.commands.registerCommand("okami.sceneDuplicate", async (/** @type {Given} */ given) => {
       const ids = chosenAll(given);
       const text = await copy(ids);
       // Beside the original, the clipboard untouched.
@@ -414,20 +288,20 @@ function register(context, log) {
   );
 
   /** The entity a paste goes beside: the one given (a menu), else the editor's active one. */
-  function chosen(/** @type {Element | undefined} */ given) {
+  function chosen(/** @type {Given} */ given) {
     const editor = sceneEditor.currentEditor();
-    return isFile(given) ? given.index : editor ? editor.selected : null;
+    return givenEntity(given) ?? (editor ? editor.selected : null);
   }
   /**
    * The entities a command is for: the editor's selection, or the one
    * given (a menu on an entity outside the selection: it alone).
-   * @param {Element | undefined} given @returns {number[]}
+   * @param {Given} given @returns {number[]}
    */
   function chosenAll(given) {
     const editor = sceneEditor.currentEditor();
     const selection = editor ? editor.selection : [];
-    if (given && !isFile(given)) return [];
-    if (given && !selection.includes(given.index)) return [given.index];
+    const entity = givenEntity(given);
+    if (entity !== null && !selection.includes(entity)) return [entity];
     return [...selection];
   }
   /** `ids` and everything under them, as a scene's text; null: nothing. @param {number[]} ids @returns {Promise<string | null>} */
@@ -446,8 +320,52 @@ function register(context, log) {
       return session.paste(clip, parent ?? null);
     });
     // Every top one pasted selected, the first the active one.
-    if (tops && tops.length) await choose(tops[0], tops);
+    if (tops && tops.length) choose(tops[0], tops);
   }
+}
+
+/** The page. @param {vscode.Webview} webview @param {vscode.Uri} media */
+function html(webview, media) {
+  const nonce = crypto.randomBytes(16).toString("base64");
+  const script = webview.asWebviewUri(vscode.Uri.joinPath(media, "sceneTree.js"));
+  const csp = ["default-src 'none'", `script-src 'nonce-${nonce}' ${webview.cspSource}`, "style-src 'unsafe-inline'"].join("; ");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; font-family: var(--vscode-font-family);
+               font-size: var(--vscode-font-size); color: var(--vscode-foreground); }
+  #rows { height: 100%; overflow: hidden auto; outline: none; user-select: none; }
+  .row { display: flex; align-items: center; height: 22px; padding-right: 8px; cursor: pointer; white-space: nowrap;
+         box-sizing: border-box; border: 1px solid transparent; }
+  .row:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground, inherit); }
+  .row.selected { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground, inherit); }
+  #rows:focus .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+  #rows:focus .row.cursor { border-color: var(--vscode-list-focusOutline, var(--vscode-focusBorder)); }
+  .row.target { background: var(--vscode-list-dropBackground); }
+  .arrow, .icon { flex: none; width: 16px; height: 16px; }
+  .arrow.open { transform: rotate(90deg); }
+  .icon { margin: 0 6px 0 2px; }
+  .made .icon { color: var(--vscode-disabledForeground); }
+  svg { display: block; width: 16px; height: 16px; }
+  .label { overflow: hidden; text-overflow: ellipsis; }
+  .description { flex: 1 1 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; font-size: 0.9em; opacity: 0.7; }
+  .actions { display: none; flex: none; margin-left: auto; }
+  .row:hover .actions { display: flex; }
+  .actions button { padding: 2px; border: none; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+  .actions button:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #empty { position: absolute; top: 0; padding: 8px 20px; line-height: 1.4; }
+</style>
+</head>
+<body data-vscode-context='{"preventDefaultContextMenuItems": true}'>
+<div id="rows" role="tree" aria-label="Scene" aria-multiselectable="true" tabindex="0"></div>
+<div id="empty">Open a scene file (<code>.scene.toml</code> or <code>.prefab.toml</code>) to see its entities here.</div>
+<script type="module" nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`;
 }
 
 module.exports = { register };

@@ -1648,44 +1648,42 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   page (`setPaletteKeys` → `palette-keys`), where 1–9 pick a brush (not
   while playing). Tests: test/palette.test.js, test/sceneView.test.js.
 - **The Scene panel** (`sceneTree.js`, view `okami.scene` in the okami
-  sidebar): the entities of the scene editor last active (`sceneEditor`'s
-  hub: `currentEditor()`, `onDidChange` on a switch or a text change,
-  `onDidPick` when a click in the viewport picked an entity: the helper's
-  `picked` event, which `editor.select`s it like a click here; the panel
-  reveals it, selected, unfocused; a click on nothing deselects in the
-  editor and Properties, while the panel's highlight stays: a tree view
-  can't be told to select nothing); under a voxel grid, what its brushes
-  made (the helper's `made`, kept as `editor.madeList`): a group per cell
-  or chunk, collapsed, their entities greyed (`contextValue`
-  `sceneMade`/`sceneMadeGroup`: none of the file's commands), chosen by
-  `editor.selectMade` (`select { made }`), revealed when the viewport
-  picks one (`onDidPick`'s `made`); test/sceneTree.test.js fakes
-  `vscode` and the editor to check it,
-  **as the helper told them** (`session.copy.list()`), so empty until one is
-  up. Items show names only, not their
-  components (owner, 2026-12-05: those are in the Properties tab). Elements are ids; item ids are
-  `id:label`. Selecting one is `editor.select(id)`: the helper's
-  `select` (sent again when it's ready). A rename from elsewhere (the
-  Properties tab, the text) replaces the selected item, and VS Code then
-  reports an empty selection: while the entity is still there it stays
-  selected (its new item revealed with `select`, no focus), so the
-  Properties tab keeps showing it; only a delete deselects. **Several
-  at once** (`canSelectMany`; the editor's `selection` and `selected`,
-  the active one: the gizmo's, Properties shows it; `selectMany` sends
-  `select { entity, entities }`): the tree's Shift/Ctrl/Cmd-clicks, or
-  Ctrl/Cmd-clicks in the viewport (`picked { entity, entities }`). The
-  active one is the one just added, else the one that was. The tree
-  can't be told to select several: an entity the panel reveals itself
-  (`show`, after a viewport click or a paste) is selected there alone,
-  and that one selection change is ignored (`revealing`, cleared after
-  500 ms) so the editor keeps the rest. Delete, Copy, Cut and Duplicate
-  take the whole selection (an entity's menu outside it: that one);
-  a paste selects every top entity pasted. A new helper is always told
+  sidebar; its page `media/sceneTree.js`): the entities of the scene editor
+  last active (`sceneEditor`'s hub: `currentEditor()`, `onDidChange` on a
+  switch or a text change), **as the helper told them**
+  (`session.copy.list()`), so empty until one is up. **A webview, not a tree
+  view**: VS Code never tells an extension what the pointer is over in a tree
+  view. (`resolveTreeItem` is called on a hover, but after the tooltip's
+  delay, once per item, and nothing says the pointer left.) So the page does
+  what a tree view would: folding (kept per scene in the page's state),
+  Shift/Ctrl/Cmd-clicks, arrows, Home/End, typing a name's start, dragging,
+  VS Code's menu (`webview/context` in package.json, a row's
+  `data-vscode-context` naming its entity), *Collapse All* in the title bar.
+  `sceneRows.js` makes the rows (no `vscode`), each with its depth: entities
+  under their parents and, under a voxel grid, what its brushes made (the
+  helper's `made`, kept as `editor.madeList`): a group per cell or chunk,
+  folded at first, their entities greyed and without the file's commands.
+  Rows show names only, not their components (owner, 2026-12-05: those are in
+  the Properties tab). Icons are Codicons as SVG (`media/menuIcons.js`): one
+  more kind of icon is one more there.
+  **Hovering** a row outlines what it is in the viewport: `hover { id }` from
+  the page, `editor.hover`, the helper's `hover { entity }`, or `{ made,
+  group }` for what a brush made (`group`: all its cell or chunk has). Left,
+  the panel hidden or another scene shown: `hover` with nothing.
+  **What's selected is the editor's** (`selection`, and `selected`, the active
+  one: the gizmo's, Properties shows it; or `made`), and the page shows it:
+  `onDidSelect` fires whenever it changes, from anywhere, and `onDidPick`
+  (a click in the viewport) also brings the row into view. The page says
+  `select { ids, active }`: `editor.selectMany`, or `editor.selectMade` for a
+  brush's, alone. test/sceneTree.test.js fakes `vscode`, the page and the
+  editor. A new helper is always told
   the Timeline's animation (`time`, even `main` at 0): told nothing it
   would draw every animation's tracks, while a gizmo move is keyed only
   into the Timeline's (else written as the entity's own value, which
   another animation's track then puts back: the lights example's lamps,
-  each bobbing, wouldn't move). Commands: Add Entity (title
+  each bobbing, wouldn't move). Delete, Copy, Cut and Duplicate
+  take the whole selection (an entity's menu outside it: that one);
+  a paste selects every top entity pasted. Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go
@@ -1693,7 +1691,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   as `clipboard { action: "delete" }`; the panel takes Delete and
   Cmd/Ctrl+Backspace on every platform); Copy, Cut, Paste, Duplicate (menu; Ctrl/Cmd+C, X, V, D with
   the panel focused, or in the viewport: VS Code runs C/X/V there as the
-  page's copy/cut/paste events, `sceneView.js` posts `clipboard`, once
+  page's copy/cut/paste events, `sceneView.js` posts `clipboard` (the panel's page the same way, as `command`), once
   within 150 ms as one can come twice; D is its keydown; the extension
   runs the same commands and gives the tab the keyboard back): the
   entity and everything under it as a scene's text on VS Code's clipboard
@@ -1789,9 +1787,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Selecting makes the tab follow this scene editor (`properties.follow`)
   but doesn't open it (owner 2026-12-22: only a double-click should): a
   double-click in the viewport (`dblclick` → `show_properties`; not
-  painting, not playing) or on a Scene panel row (each row's `command`,
-  `okami.sceneEntityClicked`: the same row twice within 500 ms; the tree
-  has no double-click event) calls `editor.showProperties()`, which
+  painting, not playing) or on a Scene panel row (`open`) calls `editor.showProperties()`, which
   reveals it without focus. Picking in the Scene
   panel doesn't make the editor's tab active, so Properties kept showing
   what it followed before (a content browser's selection).

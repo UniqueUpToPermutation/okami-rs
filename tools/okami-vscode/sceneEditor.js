@@ -50,6 +50,11 @@ const VIEW_TYPE = "okami.sceneEditor";
 const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolbar) to edit it.";
 
 /**
+ * What the pointer is over in the Scene panel: an entity of the file's, one a
+ * brush made, or (`group`) all its cell or chunk has.
+ * @typedef {{ entity: number } | { made: import("./sceneModel").MadeRef, group: boolean }} Hovered
+ */
+/**
  * An open scene editor, as the Scene panel (sceneTree.js) sees it.
  * @typedef {{
  *   document: sceneDocument.SceneDocument,
@@ -75,6 +80,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneModel").MadeRef) => void,
+ *   hover: (over: Hovered | null) => void,
  *   showProperties: () => void,
  *   selectMany: (indices: number[], active: number | null, face?: string | null, elements?: CsgElement[]) => void,
  *   face: string | null,
@@ -126,6 +132,8 @@ const changed = new vscode.EventEmitter();
 /** Fired when an editor's selection changes from its viewport (a click
  * picked an entity, or nothing): `{ editor, index }`, for the Scene panel. */
 const picked = new vscode.EventEmitter();
+/** Fired with an editor when what's selected in it changes, from anywhere. */
+const selected = new vscode.EventEmitter();
 
 /** The scene editor the Scene panel shows, if any. */
 function currentEditor() {
@@ -409,7 +417,13 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.elements = [];
       editor.made = { ref, components: [] };
       if (helper && ready) helper.send({ type: "select", entity: null, entities: [], made: ref });
+      selected.fire(editor);
       showEntity();
+    },
+    // The Scene panel's row under the pointer: the helper outlines it in
+    // the viewport, the selection as it is.
+    hover(over) {
+      if (helper && ready) helper.send({ type: "hover", ...over });
     },
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
@@ -427,6 +441,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.face = kept;
       editor.elements = elements;
       if (helper && ready) helper.send(selectCommand());
+      selected.fire(editor);
       // The palette tells how many faces it would finish.
       if (!sameElements && current === editor) changed.fire(undefined);
       showEntity();
@@ -836,6 +851,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
               showEntity();
               properties.follow(source);
+              selected.fire(editor);
               picked.fire({ editor, index: null, made: event.made });
               break;
             }
@@ -1466,4 +1482,4 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
 </html>`;
 }
 
-module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, partsOf, setPaletteKeys };
+module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, onDidSelect: selected.event, partsOf, setPaletteKeys };

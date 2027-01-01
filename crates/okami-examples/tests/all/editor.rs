@@ -817,7 +817,38 @@ fn selection_outlined(session: &mut Session) {
     };
     assert_eq!(boxed(&plain), 0, "nothing selected: no box");
     assert!(boxed(&outlined) > 10, "a box round the cube (much of it under the gizmo, the frame small): {} pixels", boxed(&outlined));
+
+    // Hovered in the Scene panel: a box in its own colour (a bright blue),
+    // selected or not, the selection as it was; gone once it's left.
+    let hovered = |image: &Image| {
+        (0..image.height)
+            .flat_map(|y| (0..image.width).map(move |x| Vec2::new(x as f32, y as f32)))
+            .filter(|&at| {
+                let [r, g, b] = pixel(image, at);
+                r < 130 && (180..240).contains(&g) && b > 220
+            })
+            .count()
+    };
+    assert_eq!((hovered(&plain), hovered(&outlined)), (0, 0), "nothing hovered");
+    session.hover(Some(1));
+    let both = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_HOVER") {
+        image::save_buffer(path, &both.pixels, both.width, both.height, image::ColorType::Rgba8).unwrap();
+    }
+    assert!(hovered(&both) > 10 && boxed(&both) == 0, "selected and hovered: {} pixels", hovered(&both));
     session.select(None);
+    let alone = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_HOVER") {
+        image::save_buffer(path, &alone.pixels, alone.width, alone.height, image::ColorType::Rgba8).unwrap();
+    }
+    assert!(hovered(&alone) > 10, "only hovered: {} pixels", hovered(&alone));
+    assert_eq!((session.selected(), session.gizmo_drawn().is_some()), (None, false), "not selected");
+    // No such entity: nothing.
+    session.hover(Some(99));
+    assert_eq!(hovered(&session.render().unwrap()), 0);
+    session.hover(Some(1));
+    session.hover(None);
+    assert_eq!(hovered(&session.render().unwrap()), 0, "left");
 }
 
 /// Several selected: the gizmo on the active one, a drag moves them all
@@ -2317,6 +2348,20 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     let [(selected, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("said back once") };
     assert_eq!(*selected, made);
     assert!(components.iter().any(|c| c.name == "MeshDraw"), "{components:?}");
+
+    // Hovered there, by name or by its cell's row: marked. Another cell's isn't.
+    let hovered = |session: &mut Session, made: MadeRef, group| {
+        session.command(SceneCommand::Hover { entity: None, made: Some(made), group });
+        session.step(false);
+        let world = session.world();
+        let marked = world.entities().filter(|&e| world.get::<okami_editor::blocks::Hovered>(e).is_some());
+        marked.filter_map(|e| Some(world.get::<okami_sim::brush::BrushMade>(e)?.name.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(hovered(session, made.clone(), false), ["box"]);
+    assert_eq!(hovered(session, MadeRef { name: String::new(), ..made.clone() }, false), [""; 0]);
+    assert_eq!(hovered(session, MadeRef { name: String::new(), ..made.clone() }, true), ["box"]);
+    assert_eq!(hovered(session, MadeRef { cell: Some(vec![5, 0, 0]), ..made.clone() }, true), [""; 0]);
+    session.hover(None);
 
     // Selecting the file's entity: the made one isn't any more.
     session.select(Some(0));

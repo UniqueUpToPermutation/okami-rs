@@ -5546,3 +5546,12 @@ entity it's about, its state its own fields instead of a component beside it.
 - **No keeper of sections**: each point asks whether the ground under it changed, a few reads. Looking up which are in a changed
   section can come when it's measured to matter.
 - **The spacing between two kinds is the lesser one's**: bushes stand between trees.
+
+## 2027-01-01: Hovering in the Scene panel outlines in the viewport
+
+- **Owner:** "when I hover over an item in the scene panel, it highlights the object in the scene view".
+- **The panel is a webview now**: VS Code's tree views have no hover event. `resolveTreeItem` was the only other way: called once an item,
+  after the tooltip's delay, and never told when the pointer leaves. The page does by hand what the tree view gave (folding, keys,
+  dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
+- **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
+  among several selected. Hovering never selects nor moves the view.
