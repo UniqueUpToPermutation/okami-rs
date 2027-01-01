@@ -239,4 +239,37 @@ mod tests {
             assert!(at(&with, x, y) < at(&without, x, y) * 0.6, "{what}: {} of {}", at(&with, x, y), at(&without, x, y));
         }
     }
+
+    /// The hills from above, in a wireframe view.
+    struct Wire;
+
+    impl Example for Wire {
+        const TITLE: &'static str = "wire";
+
+        fn init(setup: &mut Setup<'_>) -> Self {
+            TerrainExample::init(setup);
+            let camera = setup.sim.spawn();
+            setup.sim.set(camera, Camera { far: 4000.0, ..Camera::default() });
+            setup.sim.set(camera, Transform::looking_at(Vec3::new(0.0, 200.0, 60.0), Vec3::ZERO));
+            setup.sim.set(camera, okami_visual::View { wireframe: true, ..Default::default() });
+            Self
+        }
+
+        fn simulate(&mut self, _time: f64, _sim: &mut Sim<'_>) {}
+    }
+
+    /// Its triangles' edges, the background between them.
+    #[test]
+    fn a_wireframe_view_shows_its_triangles() {
+        let drawn = Headless::<Wire>::new();
+        assert!(drawn.terrain_patches() > 0);
+        let image = drawn.image();
+        if let Ok(folder) = std::env::var("OKAMI_KEEP") {
+            image.save(format!("{folder}/terrain_wire.png")).unwrap();
+        }
+        // Close by, in the lower half: cells of some pixels.
+        let near = image.rows().skip(240).flatten();
+        let (lit, all) = near.fold((0, 0), |(lit, all), p| (lit + u32::from(p[2] > 60), all + 1));
+        assert!((all / 20..all * 3 / 4).contains(&lit), "{lit} of {all} pixels are edges");
+    }
 }

@@ -218,10 +218,16 @@ impl Pipelines {
         self.shader.kind.fullscreen()
     }
 
-    /// A wireframe view draws it as edges: a mesh's. Everything else (quads:
-    /// sprites, text, particles) is drawn there as anywhere.
+    /// A wireframe view draws it as edges: a mesh's, the ground's (its
+    /// patches). Quads (sprites, text, particles) and what covers the picture
+    /// (the sky, effects) are drawn there as anywhere.
     pub(crate) fn wired(&self) -> bool {
-        matches!(self.shader.kind, okami_asset::ShaderKind::Mesh | okami_asset::ShaderKind::Skinned)
+        // Every kind named: a new one is decided here.
+        use okami_asset::ShaderKind as Kind;
+        match self.shader.kind {
+            Kind::Mesh | Kind::Skinned | Kind::Terrain => true,
+            Kind::Sprite | Kind::Text | Kind::Sky | Kind::Post => false,
+        }
     }
 
     /// The pipeline drawing as `variant`, if the shader has it
