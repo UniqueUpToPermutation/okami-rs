@@ -68,17 +68,6 @@ const CSG_SHAPES = {
   } },
 };
 
-/** The engine's first person character (okami's docs/design/first-person.md). */
-const FIRST_PERSON = "engine:prefabs/first_person.prefab.toml";
-
-/** The first player's number nobody in the scene has. @param {SceneCopy} copy */
-function nextPlayer(copy) {
-  const numbers = [...copy.entities.values()].flatMap((entity) =>
-    entity.components.filter((c) => c.name === "PlayedBy").map((c) => Number(/player\s*=\s*(\d+)/.exec(c.text)?.[1] ?? 0)),
-  );
-  return Math.max(0, ...numbers) + 1;
-}
-
 /** @param {object} table @param {string} key */
 const has = (table, key) => Object.prototype.hasOwnProperty.call(table, key);
 
@@ -177,8 +166,7 @@ function addCsgShape(copy, what, point, entity) {
 /**
  * An entity added from the viewport's menu (sceneMenu.js) at `point` (what's
  * under the click, else the ground): a directional or point light, a camera, a trigger box, a
- * voxel or pixel grid (the component with its defaults), the engine's first
- * person character (for the next player), a CSG object (with
+ * voxel or pixel grid (the component with its defaults), a CSG object (with
  * a box) or a CSG box or wedge (under the CSG object `entity`, the entity
  * clicked, is or is part of: {@link addCsgShape}), or a prefab placed, or an
  * emitter of a particle effect (`what` "prefab", "particles", `path` its path
@@ -196,15 +184,6 @@ function addAt(copy, { what, path, point, file, entity = null }) {
   if (what === "prefab" || what === "particles") {
     if (typeof path !== "string") return { error: what === "prefab" ? "No prefab named." : "No effect named." };
     return dropAsset(copy, { kind: what === "prefab" ? "scene" : what, path, point, entity: null, file });
-  }
-  if (what === "first_person") {
-    // Its settings beside it, to change in Properties.
-    const player = nextPlayer(copy);
-    return placed(copy, `player ${player}`, point, [
-      { name: "PrefabInstance", text: `prefab = ${JSON.stringify(FIRST_PERSON)}` },
-      { name: "PlayedBy", text: `player = ${player}` },
-      { name: "FirstPerson", text: "" },
-    ]);
   }
   if (!has(ADDED, what)) return { error: `Nothing called ${what} can be added.` };
   const made = ADDED[/** @type {keyof typeof ADDED} */ (what)];

@@ -976,7 +976,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "context_menu": {
         // A right click that didn't drag: the menu, with this content's prefabs.
         if (editor.playing) return;
-        const shown = sceneMenu.menu(contentRoot, file, components);
+        const shown = sceneMenu.menu(contentRoot, file);
         panel.webview.postMessage({ type: "context-menu", clientX: message.clientX, clientY: message.clientY, x: message.x, y: message.y, ...shown });
         return;
       }

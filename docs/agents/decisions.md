@@ -5345,3 +5345,8 @@ entity it's about, its state its own fields instead of a component beside it.
 - **`on_collision` is heard once, as they meet**, by both. Every step they touch would run a cutscene's start again and again.
 - **Hits on meshes named the wrong entity**: a triangle's index was read as one, so the example's floor "was" the player. Fixed for rays and contacts too.
 - **`FirstPerson.frozen`** rather than speed 0: a scene would have to know the speed to give back.
+
+## 2027-01-01: No first person character in Add Entity
+
+- **Owner:** "I don't think it should be" an option there. The menu has what any scene may need, and the project's own prefabs; the
+  character is one kind of game's. It's placed by its prefab, as in the examples.

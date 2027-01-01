@@ -20,8 +20,8 @@ okami_sim::register_with_game(&mut registry, |game| { okami_character::game(game
 okami_character::controllers(&mut registry);
 ```
 
-A scene places the prefab (the scene editor: right click ▸ Add Entity ▸ First Person
-Character). What the placing entity has itself replaces the prefab's, whole, so
+A scene places the prefab, in its file (not in the scene editor's Add Entity menu:
+it's one kind of game's; owner, 2027-01-01). What the placing entity has itself replaces the prefab's, whole, so
 its settings are there to edit in Properties:
 
 ```toml
