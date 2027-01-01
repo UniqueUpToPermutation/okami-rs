@@ -110,6 +110,32 @@ test("what a brush made gets an override under its grid, with what's edited", ()
   const maze = asked({ kind: "add_component", component: "Light" }, { grid: 3, chunk: [0, 0, 1], generator: "maze", name: "wall.3" });
   assert.deepEqual(maze[0].components, [{ name: "BrushOverride", text: 'chunk = [0, 0, 1]\ngenerator = "maze"\nname = "wall.3"' }]);
   assert.equal(asked({ kind: "add_component", component: "Light" }, { ...made, grid: 7 }), null, "no grid");
+  const tree = asked({ kind: "add_component", component: "Light" }, { grid: 3, point: 12, name: "oak" });
+  assert.deepEqual([tree[0].name, tree[0].components], ["oak 12", [{ name: "BrushOverride", text: 'point = 12\nname = "oak"' }]]);
+});
+
+test("a prefab is added to what's placed on a terrain once, and one placed is its point", () => {
+  const entity = (id, components, parent) => ({ id, name: `e${id}`, parent, components: Object.entries(components).map(([name, text]) => ({ name, text })) });
+  const copy = new SceneCopy({ entities: [
+    entity(0, { Terrain: "" }),
+    entity(1, { PointBrushes: 'palette = { 2 = { type = "prefab", prefab = "oak.prefab.toml" } }', Points: "positions = [[0, 0, 0]]\nbrush = [4]" }),
+    entity(2, { BrushOverride: 'point = 7\nname = "oak"' }, 1),
+  ] });
+  const bare = edits.addPlaced(copy, 0, "rock.prefab.toml");
+  assert.deepEqual([bare.number, bare.changes[0].change, bare.changes[0].component], [1, "set", "PointBrushes"]);
+  assert.match(bare.changes[0].value, /^palette\.1 = \{ type = "prefab", prefab = "rock\.prefab\.toml", spacing = 3\.0/);
+  const more = edits.addPlaced(copy, 1, "rock.prefab.toml");
+  assert.deepEqual([more.number, more.changes[0].path], [5, ["palette", "5"]], "not one its points say");
+  assert.deepEqual(edits.addPlaced(copy, 1, "oak.prefab.toml"), { number: 2, changes: [] });
+  const sceneModel = require("../sceneModel");
+  const { components } = sceneModel.withPlaced(sceneModel.entityModel(copy, 1, "", {}));
+  const rows = components.find((c) => c.name === "PointBrushes").fields;
+  assert.deepEqual(rows.map((f) => [f.key, f.label, f.value]).slice(0, 2), [["palette.2.prefab", "oak", "oak.prefab.toml"], ["palette.2.spacing", "oak: spacing", 3]]);
+  const set = (key, value) => edits.propertyChange(copy, 1, { kind: "set", component: "PointBrushes", key, value }, CONTEXT);
+  assert.deepEqual(set("palette.2.spacing", 4), [field(1, "PointBrushes", ["palette", "2", "spacing"], "4.0")]);
+  assert.deepEqual(set("palette.2.lean", true), [field(1, "PointBrushes", ["palette", "2", "lean"], "true")]);
+  assert.deepEqual(set("palette.2.size", [1, 1.5])[0].value, "[1.0, 1.5]");
+  assert.deepEqual([edits.placedPoint(copy, 2), edits.placedPoint(copy, 1)], [{ change: "remove_point", entity: 1, point: 7 }, null]);
 });
 
 test("dropping assets: a scene or mesh placed as a new entity, a material onto one", () => {

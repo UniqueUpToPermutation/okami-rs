@@ -480,7 +480,7 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   const sent = (type) => page.sent.splice(0).map((m) => m.command).filter((c) => c && c.type === type);
   page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: [] } } });
   assert.ok(brushButton.classList.contains("none"), "a game without brushes, nothing selected");
-  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "" }], "the helper knows the tip from the start");
+  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", brush: 0 }], "the helper knows the tip from the start");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain" } });
   assert.ok(!brushButton.classList.contains("none"));
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"));
@@ -524,6 +524,17 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.plant]), [["plant", ""], ["plant", "reeds"], ["plant", "ferns"]]);
   key("Control", { ctrlKey: true });
   assert.match(page.byId("paint-mode").textContent, /^Less ferns/);
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  sent("sculpt");
+  page.fire("sculpt-place", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Nothing to place/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", placed: [{ number: 2, name: "oak" }, { number: 5, name: "rock" }] } });
+  assert.match(page.byId("paint-mode").textContent, /^Place oak/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "place:5" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "place:+" } });
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Take away rock/);
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.brush]), [["place", 0], ["place", 2], ["place", 5]]);
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"), "not while playing");
 });

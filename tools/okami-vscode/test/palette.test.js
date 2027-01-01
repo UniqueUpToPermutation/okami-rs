@@ -189,16 +189,18 @@ test("a terrain's palette: its material's layers, the one painted with marked, a
   const editor = {
     groundLayers: [{ name: "grass", image: "@textures/1" }, { name: "rock", image: "t/rock.png" }],
     groundPlants: [{ name: "rock", image: "t/pebble.mesh.toml" }],
+    groundPlaced: [{ number: 3, name: "oak", image: "trees/oak.prefab.toml" }],
     groundKind: "layer:rock",
     iconFile: (/** @type {string} */ image) => (image === "t/rock.png" ? "/rock.png" : null),
   };
-  const [group, plants, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
+  const [group, plants, placed, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
   assert.deepStrictEqual(rest, []);
   assert.deepStrictEqual(group.items.map((i) => [i.kind, i.label, i.src, i.key, i.current]), [["layer:grass", "grass", null, null, false], ["layer:rock", "rock", "src:/rock.png", "2", true]]);
   assert.deepStrictEqual([plants.set, plants.items.map((i) => [i.kind, i.label, i.current])], ["plants", [["plant:rock", "rock", false]]]);
-  assert.deepStrictEqual(["plant:a", "layer:a", "brush:1"].map(palette.isGroundKind), [true, true, false]);
+  assert.deepStrictEqual([placed.set, placed.items.map((i) => [i.kind, i.label])], ["placed", [["place:3", "oak"], ["place:+", "add prefab…"]]]);
+  assert.deepStrictEqual(["plant:a", "layer:a", "place:3", "brush:1"].map(palette.isGroundKind), [true, true, true, false]);
   assert.deepStrictEqual([palette.layerOf("layer:a:b"), palette.layerOf("wall")], ["a:b", null]);
-  assert.deepStrictEqual(palette.layerGroups({ iconFile: () => null }, {}, String), []);
+  assert.deepStrictEqual(palette.layerGroups({ iconFile: () => null }, {}, String).map((g) => g.set), ["placed"], "a prefab can be added to any");
 });
 
 test("a CSG object's palette: its material brushes, always there, then its brush sets'", () => {

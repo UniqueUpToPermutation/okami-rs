@@ -491,7 +491,7 @@
         },
         {
           "command": "okami.sceneDelete",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "view == okami.scene && (viewItem == sceneEntity || viewItem == scenePlaced)",
           "group": "inline@2"
         },
         {
@@ -506,7 +506,7 @@
         },
         {
           "command": "okami.sceneDelete",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "view == okami.scene && (viewItem == sceneEntity || viewItem == scenePlaced)",
           "group": "1_edit@3"
         },
         {

@@ -437,14 +437,19 @@ pub fn made_ref(edited: &Edited, indices: &Query<(PrefabIndex,)>, made: &BrushMa
     if at.instance != root || grid >= edited.entities {
         return None;
     }
+    let mut point = None;
     let (cell, chunk, generator) = match &made.key {
+        MadeKey::PointId { id } => {
+            point = Some(*id);
+            (None, None, None)
+        }
         MadeKey::Cell(cell) => (Some(cell.to_array().to_vec()), None, None),
         MadeKey::Pixel(cell) => (Some(cell.to_array().to_vec()), None, None),
         MadeKey::Chunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
         MadeKey::PixelChunk { generator, chunk } => (None, Some(chunk.to_array().to_vec()), Some(generator.to_string())),
         MadeKey::Face { .. } | MadeKey::AllFaces { .. } | MadeKey::Point { .. } | MadeKey::Edge { .. } => return None,
     };
-    Some(MadeRef { grid, cell, chunk, generator, name: made.name.clone() })
+    Some(MadeRef { grid, cell, chunk, generator, point, name: made.name.clone() })
 }
 
 /// The entity a brush made that `made` names, in the world now (made

@@ -65,6 +65,9 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   paintBase: string | null,
  *   groundLayers: { name: string, image: string }[],
  *   groundPlants: { name: string, image: string }[],
+ *   groundPlaced: { number: number, name: string, image: string }[],
+ *   placeNext: number | null,
+ *   addPlaced: () => Promise<void>,
  *   groundKind: string | null,
  *   paintModes: string[],
  *   paintKind: string | null,
@@ -347,6 +350,9 @@ function attach(context, panel, document, dir, rel, file, log) {
     // A terrain's material's layers, and the one it's painted with now (null: it's sculpted).
     groundLayers: [],
     groundPlants: [],
+    groundPlaced: [],
+    // A prefab just added to place: placed once the helper says it's there.
+    placeNext: null,
     groundKind: null,
     // The modes the selected mesh can be edited in (`modes`).
     paintModes: [],
@@ -355,6 +361,33 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Chosen in the palette: the page paints with it (and turns to painting).
     pickKind(kind) {
       panel.webview.postMessage({ type: "pick-kind", kind });
+    },
+    // Another prefab to place on the terrain selected, asked for: one of the
+    // project's, which brush mode then places.
+    async addPlaced() {
+      const terrain = editor.selected;
+      if (terrain === null || editor.paintBase !== "terrain") return;
+      const found = sceneMenu.menu(contentRoot, file).prefabs;
+      if (!found.length) {
+        vscode.window.showInformationMessage("The content folder has no prefabs (.prefab.toml files) to place.");
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        found.map((p) => ({ label: p.label, description: p.folder, path: p.path })),
+        { placeHolder: "A prefab to place on the terrain" },
+      );
+      if (!picked) return;
+      let number = 0;
+      const done = await editor.run((session) =>
+        session.edit((copy) => {
+          const added = sceneEdits.addPlaced(copy, terrain, picked.path);
+          number = added.number;
+          return added.changes;
+        }),
+      );
+      if (!done) return;
+      if (editor.groundPlaced.some((p) => p.number === number)) editor.pickKind(`place:${number}`);
+      else editor.placeNext = number;
     },
     // The picture an icon's image is shown from: the content file itself (a
     // picture), else the asset's thumbnail; null if neither exists yet.
@@ -618,7 +651,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks))), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withPlaced(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)))), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -769,7 +802,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name), modes: editor.paintModes });
+            panel.webview.postMessage(paintAllowed(editor));
             if (current === editor) changed.fire(undefined);
             break;
           }
@@ -779,7 +812,12 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.paintModes = Array.isArray(event.modes) ? event.modes.filter((m) => typeof m === "string") : [];
             editor.groundLayers = named(event.layers);
             editor.groundPlants = named(event.plants);
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name), modes: editor.paintModes });
+            editor.groundPlaced = placeable(event.placed);
+            panel.webview.postMessage(paintAllowed(editor));
+            if (editor.groundPlaced.some((p) => p.number === editor.placeNext)) {
+              editor.pickKind(`place:${editor.placeNext}`);
+              editor.placeNext = null;
+            }
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -985,7 +1023,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name), modes: editor.paintModes });
+        panel.webview.postMessage(paintAllowed(editor));
         start();
         return;
       case "restart":
@@ -1098,7 +1136,7 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (command.type === "brush") brush = command;
         if (command.type === "sculpt") {
           sculpt = command;
-          const kind = command.kind === "paint" ? `layer:${command.layer}` : command.kind === "plant" ? `plant:${command.plant}` : null;
+          const kind = command.kind === "paint" ? `layer:${command.layer}` : command.kind === "plant" ? `plant:${command.plant}` : command.kind === "place" ? `place:${command.brush}` : null;
           if (kind !== editor.groundKind) {
             editor.groundKind = kind;
             if (current === editor) changed.fire(undefined);
@@ -1197,6 +1235,18 @@ const MESH_EDGE_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
 /** A terrain's layers or plants, as the helper says them. @param {any} list @returns {{ name: string, image: string }[]} */
 const named = (list) => (Array.isArray(list) ? list : []).filter((l) => l && typeof l.name === "string" && typeof l.image === "string");
+/** What can be placed on it, likewise. @param {any} list @returns {{ number: number, name: string, image: string }[]} */
+const placeable = (list) => /** @type {any[]} */ (named(list)).filter((p) => Number.isInteger(p.number));
+/** What the page is told of what's painted. @param {any} editor */
+const paintAllowed = (editor) => ({
+  type: "paint-allowed",
+  kinds: palette.allowedKinds(editor),
+  base: editor.paintBase,
+  layers: editor.groundLayers.map((/** @type {any} */ l) => l.name),
+  plants: editor.groundPlants.map((/** @type {any} */ p) => p.name),
+  placed: editor.groundPlaced.map((/** @type {any} */ p) => ({ number: p.number, name: p.name })),
+  modes: editor.paintModes,
+});
 /** A terrain's sculpting tools: the `sculpt` command's `kind`, what the button says, its icon. */
 const SCULPT = /** @type {[string, string, string, string][]} */ ([
   ["raise", "Raise", "Raise the ground where you drag (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
@@ -1205,6 +1255,7 @@ const SCULPT = /** @type {[string, string, string, string][]} */ ([
   ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
   ["paint", "Paint", "Paint the ground with the layer chosen in the Brush Palette (Ctrl/Cmd: the first layer again)", "M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"],
   ["plant", "Plant", "Plant what's chosen in the Brush Palette: more of it grows where you drag (Ctrl/Cmd: less)", "M1.5 14h13M8 14V3M8 9C7 6 5 5 2.5 5M8 11c1-3 3-4.5 5.5-4.5M8 6c0-2 .5-3.5 2-4.5"],
+  ["place", "Place", "Place the prefab chosen in the Brush Palette where you drag: trees, boulders (Ctrl/Cmd: take them away)", "M1.5 14h13M8 14v-3.5M8 1.5L4.8 6h1.5L3.5 10.5h9L9.7 6h1.5z"],
 ]);
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;

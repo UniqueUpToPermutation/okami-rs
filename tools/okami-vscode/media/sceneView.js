@@ -716,13 +716,15 @@ window.addEventListener("keydown", (e) => {
 // smooths or roughens it. The tip: the toolbar's, [ and ] its size.
 
 const sculptTools = /** @type {HTMLElement} */ (document.getElementById("sculpt-tools"));
-const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint", "plant"];
+const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint", "plant", "place"];
 /** What the terrain can be painted with (`paint-allowed`'s `layers`). @type {string[]} */
 let groundLayers = [];
 /** What grows on it (its `plants`). @type {string[]} */
 let groundPlants = [];
+/** What can be placed on it (its `placed`). @type {{ number: number, name: string }[]} */
+let groundPlaced = [];
 /** The tool and its tip: kept across the page's reloads. */
-let sculpt = { kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", ...((vscode.getState() || {}).sculpt || {}) };
+let sculpt = { kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", brush: 0, ...((vscode.getState() || {}).sculpt || {}) };
 if (!SCULPT_KINDS.includes(sculpt.kind)) sculpt.kind = "raise";
 const sculptInput = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (document.getElementById(`sculpt-${id}`));
 /** @param {Partial<typeof sculpt>} change */
@@ -731,6 +733,7 @@ function setSculpt(change) {
   // Painting begins with the layer after the ground's own, if none of its is chosen.
   if (sculpt.kind === "paint" && groundLayers.length && !groundLayers.includes(sculpt.layer)) sculpt.layer = groundLayers[1] ?? groundLayers[0];
   if (sculpt.kind === "plant" && groundPlants.length && !groundPlants.includes(sculpt.plant)) sculpt.plant = groundPlants[0];
+  if (sculpt.kind === "place" && groundPlaced.length && !groundPlaced.some((p) => p.number === sculpt.brush)) sculpt.brush = groundPlaced[0].number;
   vscode.setState({ ...(vscode.getState() || {}), sculpt });
   for (const kind of SCULPT_KINDS) document.getElementById(`sculpt-${kind}`)?.classList.toggle("on", kind === sculpt.kind);
   sculptInput("size").value = String(sculpt.radius);
@@ -787,6 +790,12 @@ function showPaintMode(held = erasing) {
     if (sculpt.kind === "plant") {
       paintMode.className = `on ${held ? "erase" : "add"}`;
       paintMode.textContent = groundPlants.length ? `${held ? "Less" : "More"} ${sculpt.plant}  ·  ${ctrl} for ${held ? "more" : "less"}  ·  [ ] size` : "Nothing grows on this terrain (Ground Cover, in Properties)";
+      return;
+    }
+    if (sculpt.kind === "place") {
+      const name = groundPlaced.find((p) => p.number === sculpt.brush)?.name;
+      paintMode.className = `on ${held ? "erase" : "add"}`;
+      paintMode.textContent = name ? `${held ? "Take away" : "Place"} ${name}  ·  ${ctrl} to ${held ? "place" : "take away"}  ·  [ ] size` : "Nothing to place yet: add a prefab in the Brush Palette";
       return;
     }
     const lower = held && sculpt.kind === "raise";
@@ -1003,6 +1012,13 @@ function pickKind(kind) {
     if (!brush) setBrush(true);
     return;
   }
+  if (kind.startsWith("place:")) {
+    const number = Number(kind.slice(6));
+    if (!groundPlaced.some((p) => p.number === number)) return;
+    setSculpt({ kind: "place", brush: number });
+    if (!brush) setBrush(true);
+    return;
+  }
   if (!kinds.includes(kind)) return;
   painting = { ...painting, kind };
   if (!brush) setBrush(true);
@@ -1018,8 +1034,9 @@ window.addEventListener("message", (e) => {
     const strings = (/** @type {unknown} */ list) => (Array.isArray(list) ? list.filter((l) => typeof l === "string") : []);
     groundLayers = strings(m.layers);
     groundPlants = strings(m.plants);
+    groundPlaced = Array.isArray(m.placed) ? m.placed.filter((/** @type {any} */ p) => p && Number.isInteger(p.number) && typeof p.name === "string") : [];
     const gone = (/** @type {string} */ kind, /** @type {string[]} */ names, /** @type {string} */ name) => sculpt.kind === kind && names.length > 0 && !names.includes(name);
-    if (gone("paint", groundLayers, sculpt.layer) || gone("plant", groundPlants, sculpt.plant)) setSculpt({});
+    if (gone("paint", groundLayers, sculpt.layer) || gone("plant", groundPlants, sculpt.plant) || (sculpt.kind === "place" && groundPlaced.length && !groundPlaced.some((p) => p.number === sculpt.brush))) setSculpt({});
     if (brushBase === "mesh") meshModes = Array.isArray(m.modes) ? m.modes : ["object"];
     showEdit();
     showBrushTools();
@@ -1029,7 +1046,7 @@ window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement || play.classList.contains("on") || csgNow()) return;
   const kind = paletteKeys[e.key];
-  if (kind && (brushBase === "terrain" ? /^(layer|plant):/.test(kind) : kinds.includes(kind) && allowed(kind))) {
+  if (kind && (brushBase === "terrain" ? /^(layer|plant|place):/.test(kind) : kinds.includes(kind) && allowed(kind))) {
     e.preventDefault();
     pickKind(kind);
   }

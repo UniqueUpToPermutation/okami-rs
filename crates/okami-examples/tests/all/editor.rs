@@ -2278,7 +2278,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
     session.render().unwrap();
     assert!(session.picks.is_empty(), "not the file's grid: {:?}", session.picks);
-    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, name: "box".into() };
+    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, point: None, name: "box".into() };
     let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
     assert_eq!(*picked, made);
     {
@@ -2462,7 +2462,7 @@ fn the_view_flies(session: &mut Session) {
     switch(session, CameraController::Orbit);
 
     // Over ground: what's in the middle of the picture, on it.
-    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
+    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
                 [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 60, 0]\nrotation_degrees = [-60, 0, 0]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(land), Ok(2));
     session.home();

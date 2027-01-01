@@ -563,7 +563,10 @@ impl GizmoState {
     /// How `entity` is named to the editor: its place in the file, or (one
     /// a brush made) its grid's and which.
     fn named(scene: &Scene, entity: Entity) -> Option<(usize, Option<MadeRef>)> {
-        if let Some((_, Some(index), _)) = scene.selected.view().get(entity) {
+        // (Of a prefab a brush placed: its own instance's, not the file's.)
+        if let Some((_, Some(index), _)) = scene.selected.view().get(entity)
+            && Some(index.instance) == scene.edited.root
+        {
             return Some((index.index as usize, None));
         }
         let made = super::made_ref(&scene.edited, scene.indices, scene.mades.view().get(entity)?.0)?;

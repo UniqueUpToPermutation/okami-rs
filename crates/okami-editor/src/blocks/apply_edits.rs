@@ -16,15 +16,16 @@ use okami_ecs::{
     Prefab, PrefabBackend, PrefabImporter, PrefabIndex, PrefabInstance, Query, Spawn, Store,
 };
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
-use okami_sim::brush::BrushMade;
+use okami_geometry::Points;
+use okami_sim::brush::{BrushMade, Ground, ID, PointBrushes, PrefabBrush};
 use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
-use okami_visual::{RenderSceneGlobals, TimeFrom, Transform};
+use okami_visual::{RenderSceneGlobals, TimeFrom, Transform, terrain::Terrain};
 
 use super::{
     COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
     SculptState, StrokeDone, ToolEditsState, commands_for, component_texts, made_entity, SHOWN, TEXTURES_SET,
 };
-use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, tools, unique_name, wire};
+use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, points, tools, unique_name, wire};
 
 /// The entity playing the scene's animations, which is none of the file's:
 /// its place, past every [`SceneId`].
@@ -278,6 +279,24 @@ impl ApplyEdits {
                     continue;
                 }
                 rest.extend(tools::gone(&state.scene, event));
+                // What a point made: the point is moved.
+                if let SceneEvent::Moved { entity, made, .. } = event {
+                    let (id, now, point) = match made {
+                        Some(made) => (SceneId(made.grid as u32), made_entity(&state.edited, &indices, &mades, made), made.point),
+                        None => {
+                            let of = points::overridden(&state.scene, SceneId(*entity as u32));
+                            let own = state.scene.get(SceneId(*entity as u32)).is_ok_and(|e| e.component("Transform").is_some());
+                            let (on, point) = of.filter(|_| !own).unzip();
+                            (on.unwrap_or(SceneId(0)), state.edited.entity(&indices, *entity), point)
+                        }
+                    };
+                    if let Some(point) = point {
+                        let mades = mades.view();
+                        let world = now.zip(mades.world());
+                        rest.extend(world.and_then(|(now, world)| point_moved(world, &state.scene, id, point, now)));
+                        continue;
+                    }
+                }
                 if let SceneEvent::Moved { made: Some(made), .. } = event {
                     let entity = made_entity(&state.edited, &indices, &mades, made);
                     let mades = mades.view();
@@ -532,18 +551,35 @@ impl ApplyEdits {
     }
 }
 
+/// `entity` was made at the point `point` of the scene's `id`, and moved:
+/// the point, moved with it.
+fn point_moved(world: &okami_ecs::World, scene: &SceneModel, id: SceneId, point: u32, entity: Entity) -> Option<Change> {
+    let on = world.get::<BrushMade>(entity)?.grid;
+    let ground = world.get::<Terrain>(on).zip(world.get::<TextureCollection>(on)).and_then(|(terrain, textures)| Ground::new(terrain, textures));
+    let number = || {
+        let channels = &world.get::<Points>(on)?.channels;
+        let at = channels.get::<u32>(ID)?.iter().position(|&id| id == point)?;
+        channels.get::<u32>(okami_geometry::BRUSH)?.get(at).copied().filter(|&number| number != 0)
+    };
+    let brushes = world.get::<PointBrushes>(on);
+    let brush = brushes.and_then(|set| PrefabBrush::of(set.palette.get(number().unwrap_or(set.brush))?));
+    points::moved(scene, id, point, world.get::<Transform>(entity)?, ground.as_ref(), brush.is_some_and(|brush| brush.lean))
+}
+
 /// An override of `made` under its grid, with `transform` (its component's lines).
 fn override_of(scene: &SceneModel, made: &okami_protocol::scene::MadeRef, transform: Option<&str>) -> Result<Vec<Change>, String> {
     let numbers = |v: &[i32]| toml::Value::Array(v.iter().map(|&n| toml::Value::Integer(n.into())).collect());
     let place = made.cell.as_deref().or(made.chunk.as_deref()).unwrap_or_default();
     let place = place.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
-    let name = match made.cell {
-        Some(_) => format!("{} ({place})", made.name),
-        None => format!("{} (chunk {place})", made.name),
+    let name = match (&made.cell, made.point) {
+        (_, Some(point)) => format!("{} {point}", made.name),
+        (Some(_), _) => format!("{} ({place})", made.name),
+        _ => format!("{} (chunk {place})", made.name),
     };
     let mut names = toml::Table::from_iter([("name".to_owned(), toml::Value::String(made.name.clone()))]);
     names.extend(made.cell.as_deref().map(|cell| ("cell".to_owned(), numbers(cell))));
     names.extend(made.chunk.as_deref().map(|chunk| ("chunk".to_owned(), numbers(chunk))));
+    names.extend(made.point.map(|point| ("point".to_owned(), toml::Value::Integer(point.into()))));
     names.extend(made.generator.clone().map(|generator| ("generator".to_owned(), toml::Value::String(generator))));
     let mut components = vec![("BrushOverride".to_owned(), names)];
     if let Some(text) = transform {

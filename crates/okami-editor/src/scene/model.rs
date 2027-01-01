@@ -60,6 +60,9 @@ pub enum Change {
     SetField { entity: SceneId, component: String, path: Vec<String>, value: Option<Value> },
     /// With the tracks animating it.
     Remove { entity: SceneId, component: String },
+    /// Of `entity`'s `Points`, the one whose lasting number is `point`, with
+    /// the overrides of what it made.
+    RemovePoint { entity: SceneId, point: u32 },
     Spawn(NewEntity),
     /// The entity and everything under it, with their tracks.
     Despawn(SceneId),
@@ -305,6 +308,10 @@ impl SceneModel {
                     name.is_some() && text_of(track, "entity") == name.as_deref() && field.split('.').next() == Some(&component)
                 })?);
                 Ok(undo)
+            }
+            Change::RemovePoint { entity, point } => {
+                let changes = super::points::remove(self, *entity, *point)?;
+                self.apply(&changes)
             }
             Change::Spawn(new) => self.spawn(new),
             Change::Despawn(id) => self.despawn(*id),

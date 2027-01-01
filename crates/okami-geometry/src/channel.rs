@@ -101,6 +101,14 @@ macro_rules! channels {
                 }
             }
 
+            /// Whether `item`'s value is `other`'s of `theirs` (past the end of both: yes).
+            fn same_value(&self, item: u32, other: &Self, theirs: u32) -> bool {
+                match (self, other) {
+                    $((Self::$variant(a), Self::$variant(b)) => a.get(item as usize) == b.get(theirs as usize),)*
+                    _ => false,
+                }
+            }
+
             /// Whether it's the very same array (then it's equal).
             pub fn same(&self, other: &Self) -> bool {
                 match (self, other) {
@@ -209,6 +217,14 @@ impl Channels {
         self.by_name.remove(name).is_some()
     }
 
+    /// Whether `item` has the values `theirs` has in `other`, and no other
+    /// channels, `but` not looked at.
+    pub fn same_values(&self, item: u32, other: &Self, theirs: u32, but: &str) -> bool {
+        let of = |channels: &Self| channels.by_name.len() - usize::from(channels.by_name.contains_key(but));
+        let mut ours = self.by_name.iter().filter(|(name, _)| &***name != but);
+        of(self) == of(other) && ours.all(|(name, channel)| other.by_name.get(name).is_some_and(|o| channel.same_value(item, o, theirs)))
+    }
+
     /// Each, by name, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &Channel)> {
         self.by_name.iter()
@@ -228,6 +244,10 @@ mod tests {
         assert_eq!(channels.get::<Vec3>("normal"), Some(&[Vec3::X, Vec3::Y][..]));
         assert_eq!(channels.get::<f32>("normal"), None, "another type");
         assert_eq!(channels.iter().map(|(name, c)| (&**name, c.kind())).collect::<Vec<_>>(), [("brush", ChannelKind::U32), ("normal", ChannelKind::Vec3)]);
+        assert!(!channels.same_values(0, &channels, 1, "brush") && channels.same_values(0, &channels, 0, ""));
+        let mut normals = Channels::new(1);
+        normals.set("normal", vec![Vec3::Y]);
+        assert!(normals.same_values(0, &channels, 1, "brush") && !normals.same_values(0, &channels, 1, ""), "one more channel");
         // A clone shares its arrays; one set again doesn't.
         let mut other = channels.clone();
         assert!(other.channel("brush").unwrap().same(channels.channel("brush").unwrap()));

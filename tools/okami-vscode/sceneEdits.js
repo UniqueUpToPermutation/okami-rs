@@ -466,6 +466,15 @@ function entityChange(copy, entity, change, context) {
         const value = `{ file = ${JSON.stringify(change.value)}, use = ${JSON.stringify(use)} }`;
         return [...changes, setField(id, component, ["textures", texture[1]], value)];
       }
+      // One of a prefab's placed on a terrain.
+      const placed = component === sceneModel.POINT_BRUSHES && /^palette\.(\d+)\.(\w+)$/.exec(change.key);
+      if (placed) {
+        const [, number, setting] = placed;
+        const now = sceneModel.pointPalette(own)[number]?.[setting] ?? sceneModel.PLACED_DEFAULTS[/** @type {"lean"} */ (setting)];
+        // (Its numbers are all floats.)
+        const value = change.value === null ? null : formatValue(change.value, Array.isArray(now) ? "[0.0]" : typeof now === "number" ? "0.0" : JSON.stringify(now ?? ""));
+        return change.value !== null && value === null ? null : [...changes, setField(id, component, ["palette", number, setting], value)];
+      }
       // Taken out (a mask back to the collision matrix's).
       if (change.value === null) return [...changes, setField(id, component, [change.key], null)];
       const animated = sceneModel.trackFields(copy, entity.name, context.animation).has(`${component}.${change.key}`);
@@ -510,10 +519,10 @@ function entityChange(copy, entity, change, context) {
 function madeChange(copy, made, components, change, context) {
   if (!copy.entities.has(made.grid)) return null;
   if (change.kind === "remove_component") return { error: `${made.name} is the brush's: its components come from the brush.` };
-  const where = made.cell ? made.cell.join(", ") : `chunk ${(made.chunk || []).join(", ")}`;
-  const name = uniqueName(copy.list(), `${made.name} (${where})`);
-  const which = made.cell ? [`cell = [${made.cell.join(", ")}]`] : [`chunk = [${(made.chunk || []).join(", ")}]`];
-  if (!made.cell && made.generator) which.push(`generator = ${JSON.stringify(made.generator)}`);
+  const where = made.point !== undefined ? `${made.point}` : made.cell ? made.cell.join(", ") : `chunk ${(made.chunk || []).join(", ")}`;
+  const name = uniqueName(copy.list(), made.point !== undefined ? `${made.name} ${where}` : `${made.name} (${where})`);
+  const which = made.point !== undefined ? [`point = ${made.point}`] : made.cell ? [`cell = [${made.cell.join(", ")}]`] : [`chunk = [${(made.chunk || []).join(", ")}]`];
+  if (made.chunk && made.generator) which.push(`generator = ${JSON.stringify(made.generator)}`);
   const carried = change.kind === "set" || change.kind === "key" ? components.filter((c) => c.name === change.component && c.name !== "BrushOverride") : [];
   const entity = {
     id: copy.top + 1,
@@ -531,4 +540,35 @@ function madeChange(copy, made, components, change, context) {
   return Array.isArray(changes) ? [added, ...changes] : changes;
 }
 
-module.exports = { addAt, dropAsset, setFaceBrushes, setFaceField, propertyChange, madeChange };
+/** A terrain's `PointBrushes`' new brush of `prefab`: okami-sim's `PrefabBrush`, as it is by itself, to see and change. */
+const placedBrush = (/** @type {string} */ prefab) => `{ type = "prefab", prefab = ${JSON.stringify(prefab)}, spacing = 3.0, size = [0.8, 1.2], lean = false, steepest = 45.0 }`;
+
+/**
+ * The prefab at `path` among what brush mode places on the terrain `id`: its
+ * brush's number, and the changes (none: it's there already).
+ * @param {SceneCopy} copy @param {number} id @param {string} path @returns {{ number: number, changes: EditChange[] }}
+ */
+function addPlaced(copy, id, path) {
+  const brushes = componentOf(copy.entities.get(id), "PointBrushes");
+  const palette = sceneModel.pointPalette(brushes);
+  const same = Object.keys(palette).find((n) => palette[n] && palette[n].type === "prefab" && palette[n].prefab === path);
+  if (same !== undefined) return { number: Number(same), changes: [] };
+  // (Not one that points say, whose brush was taken out.)
+  const said = sceneModel.valueOf(componentOf(copy.entities.get(id), "Points"), "brush");
+  const numbers = [...Object.keys(palette).map(Number), ...(Array.isArray(said) ? said : [])].filter((n) => Number.isInteger(n));
+  const number = numbers.reduce((a, b) => Math.max(a, b), 0) + 1;
+  const value = placedBrush(path);
+  return {
+    number,
+    changes: [brushes ? setField(id, "PointBrushes", ["palette", String(number)], value) : { change: "set", entity: id, component: "PointBrushes", value: `palette.${number} = ${value}` }],
+  };
+}
+
+/** The point of a terrain's that entity `id` overrides what it made (a tree changed), as `remove_point`. @param {SceneCopy} copy @param {number} id @returns {EditChange | null} */
+function placedPoint(copy, id) {
+  const entity = copy.entities.get(id);
+  const point = sceneModel.valueOf(componentOf(entity, "BrushOverride"), "point");
+  return entity && entity.parent !== undefined && Number.isInteger(point) ? { change: "remove_point", entity: entity.parent, point } : null;
+}
+
+module.exports = { addPlaced, placedPoint, addAt, dropAsset, setFaceBrushes, setFaceField, propertyChange, madeChange };

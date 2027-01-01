@@ -198,15 +198,19 @@ function faceBrushOf(kind, file) {
 const layerKind = (name) => `layer:${name}`;
 /** A terrain's palette's tile for the plant `name`. @param {string} name */
 const plantKind = (name) => `plant:${name}`;
+/** A terrain's palette's tile for what brush `number` of its `PointBrushes` places. @param {number} number */
+const placeKind = (number) => `place:${number}`;
+/** The tile that asks for another prefab to place. */
+const PLACE_MORE = "place:+";
 /** Whether a tile's kind is a terrain's. @param {string} kind */
-const isGroundKind = (kind) => /^(layer|plant):/.test(kind);
+const isGroundKind = (kind) => /^(layer|plant|place):/.test(kind);
 /** The layer a tile's `kind` is, or null. @param {string} kind */
 const layerOf = (kind) => (kind.startsWith("layer:") ? kind.slice(6) : null);
 
 /**
  * A terrain's palette: its material's layers (the helper's `paint_sets`' `layers`), in order, then
- * what grows on it (its `plants`).
- * @param {{ groundLayers?: { name: string, image: string }[], groundPlants?: { name: string, image: string }[], groundKind?: string | null, iconFile: (image: string) => string | null }} editor
+ * what grows on it (its `plants`), then the prefabs placed on it (its `placed`), and a tile to add one.
+ * @param {{ groundLayers?: { name: string, image: string }[], groundPlants?: { name: string, image: string }[], groundPlaced?: { number: number, name: string, image: string }[], groundKind?: string | null, iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys @param {(file: string) => string} toSrc
  */
 function layerGroups(editor, keys, toSrc) {
@@ -215,9 +219,11 @@ function layerGroups(editor, keys, toSrc) {
     const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
     return { kind, label: name, image, src: file ? toSrc(file) : null, part: null, key, current: editor.groundKind === kind };
   };
+  const more = { kind: PLACE_MORE, label: "add prefab…", image: null, src: null, part: null, key: null, current: false, add: true };
   return [
     { set: /** @type {string | null} */ ("layers"), builtIn: false, items: (editor.groundLayers || []).map((l) => tile(layerKind(l.name), l)) },
     { set: /** @type {string | null} */ ("plants"), builtIn: false, items: (editor.groundPlants || []).map((p) => tile(plantKind(p.name), p)) },
+    { set: /** @type {string | null} */ ("placed"), builtIn: false, items: [...(editor.groundPlaced || []).map((p) => tile(placeKind(p.number), p)), more] },
   ].filter((g) => g.items.length);
 }
 
@@ -349,7 +355,7 @@ function brushTile(text, generator, kind) {
   return match ? Number(match[1]) : null;
 }
 
-module.exports = {
+module.exports = { PLACE_MORE,
   DIGITS,
   paletteItems,
   paletteGroups,

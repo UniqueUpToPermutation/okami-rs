@@ -294,6 +294,42 @@ function withTextures(model) {
   return { ...model, components };
 }
 
+/** What can be placed on a terrain: its component, and its brushes of prefabs by number (okami-sim's `PrefabBrush`). */
+const POINT_BRUSHES = "PointBrushes";
+const PLACED_DEFAULTS = { spacing: 3.0, size: [0.8, 1.2], lean: false, steepest: 45.0 };
+
+/** A {@link POINT_BRUSHES}' palette, by number. @param {ComponentText | undefined} component @returns {Record<string, any>} */
+function pointPalette(component) {
+  const palette = valueOf(component, "palette");
+  return palette && typeof palette === "object" && !Array.isArray(palette) ? palette : {};
+}
+
+/**
+ * `model` with the prefabs of a {@link POINT_BRUSHES}' palette a few fields
+ * each: its file and its settings (`palette.<number>.<setting>`).
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @returns {M}
+ */
+function withPlaced(model) {
+  const components = model.components.map((component) => {
+    const row = component.name === POINT_BRUSHES ? component.fields.find((f) => f.key === "palette") : undefined;
+    const palette = row ? pointPalette({ name: POINT_BRUSHES, text: `palette = ${row.text}` }) : {};
+    const prefabs = Object.entries(palette).filter(([, brush]) => brush && brush.type === "prefab" && typeof brush.prefab === "string");
+    if (!prefabs.length) return component;
+    const fields = prefabs.flatMap(([number, brush]) => {
+      const name = String(brush.prefab.split("/").pop()).split(".")[0];
+      const settings = Object.entries(PLACED_DEFAULTS).map(([key, usual]) => {
+        const value = brush[key] ?? usual;
+        return { key: `palette.${number}.${key}`, label: `${name}: ${key}`, value, text: JSON.stringify(value), ...(key in brush ? {} : { default: true }) };
+      });
+      return [{ key: `palette.${number}.prefab`, label: name, value: brush.prefab, text: JSON.stringify(brush.prefab) }, ...settings];
+    });
+    const others = prefabs.length < Object.keys(palette).length;
+    return { ...component, fields: [...fields, ...component.fields.filter((f) => f !== row || others)] };
+  });
+  return { ...model, components };
+}
+
 /**
  * What fields' numbers mean, by component and field, as the helper's
  * `ready` gives them (`field_marks`).
@@ -401,7 +437,7 @@ function withEffects(model, effects, file) {
 // ---- what a brush made ---------------------------------------------------------------
 
 /**
- * @typedef {{ grid: number, cell?: number[], chunk?: number[], generator?: string, name: string }} MadeRef
+ * @typedef {{ grid: number, cell?: number[], chunk?: number[], generator?: string, point?: number, name: string }} MadeRef
  * An entity a brush made (not the scene's own): its grid's entity, and what an
  * override of it names (design/brushes.md §7).
  */
@@ -683,6 +719,10 @@ module.exports = {
   MAKE_UNIQUE,
   componentOf,
   valueOf,
+  POINT_BRUSHES,
+  PLACED_DEFAULTS,
+  pointPalette,
+  withPlaced,
   trackFields,
   isAnimated,
   entityModel,

@@ -12,8 +12,11 @@ let hovered = null;
 /** A brush type with no picture (no icon, or not built yet): a plain paintbrush, in the theme's colour. */
 const BRUSH = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 3.5 11 13"/><path d="M14.5 3.5c1.5-.8 4.6 2.6 3.9 3.9L12.6 14l-2.6-2.6z" fill="currentColor" fill-opacity=".25"/><path d="M9.6 12.6c-2.4-.2-4.1 1.4-4.3 3.6-.2 1.7-.9 2.6-2.3 3.3 3.3 1.3 7.4.6 8.6-2.1.6-1.5.3-3.1-.6-3.9z" fill="currentColor" fill-opacity=".55"/></svg>`;
 
+/** Adds something to the palette. */
+const PLUS = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+
 /**
- * @typedef {{ kind: string, label?: string, image: string | null, src: string | null, key: string | null, current: boolean, style: { size: string, position: string } }} Tile
+ * @typedef {{ kind: string, label?: string, image: string | null, src: string | null, key: string | null, current: boolean, add?: boolean, style: { size: string, position: string } }} Tile
  * @param {{ set: string | null, builtIn?: boolean, items: Tile[] }[]} groups @param {string | null} message
  */
 function show(groups, message) {
@@ -60,9 +63,10 @@ function tile(item) {
   const how = face
     ? "Click: the selected face gets it; Ctrl/Cmd-click: its brush taken away\nHover and press 1–9 to bind a key (face mode); Backspace unbinds\nDouble-click to open its definition"
     : "Hover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition";
-  const ground = /^(layer|plant):/.test(item.kind);
-  const does = item.kind.startsWith("plant:") ? "plants it on the terrain (Ctrl/Cmd: thins it out)" : "paints the terrain with it";
+  const ground = /^(layer|plant|place):/.test(item.kind);
+  const does = item.kind.startsWith("plant:") ? "plants it on the terrain (Ctrl/Cmd: thins it out)" : item.kind.startsWith("place:") ? "places it on the terrain (Ctrl/Cmd: takes it away)" : "paints the terrain with it";
   button.title = ground ? `${item.label}\nClick: brush mode ${does}\nHover and press 1–9 to bind a key; Backspace unbinds` : `${item.label ?? item.kind}${item.image && !item.src ? " (picture not built)" : ""}\n${how}`;
+  if (item.add) button.title = "Add a prefab to place on the terrain (trees, boulders)";
   const picture = document.createElement("div");
   picture.className = "picture";
   if (item.src) {
@@ -70,7 +74,7 @@ function tile(item) {
     picture.style.backgroundSize = item.style.size;
     picture.style.backgroundPosition = item.style.position;
   } else {
-    picture.innerHTML = BRUSH;
+    picture.innerHTML = item.add ? PLUS : BRUSH;
     picture.classList.add("plain");
   }
   button.append(picture);
@@ -88,7 +92,7 @@ function tile(item) {
   }
   button.addEventListener("click", (e) => vscode.postMessage({ type: "pick", kind: item.kind, remove: e.ctrlKey || e.metaKey }));
   button.addEventListener("dblclick", () => vscode.postMessage({ type: "open", kind: item.kind, set: item.set }));
-  const enter = () => (hovered = item.kind);
+  const enter = () => (hovered = item.add ? null : item.kind);
   const leave = () => {
     if (hovered === item.kind) hovered = null;
   };

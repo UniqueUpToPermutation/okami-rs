@@ -1,13 +1,14 @@
 //! [`HideMade`]: brush mode on a CSG object hides what its face brushes made.
 
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Entity, Hidden, Parent, PrefabIndex, Query, Store};
+use okami_ecs::{Entity, Hidden, Parent, PrefabIndex, Query, Store, Without};
 use okami_geometry::{EdgeTopology, FaceTopology, Points};
 use okami_protocol::scene::{CsgMode, SceneCommand, TabCommand};
 use okami_sim::{
     Csg, HIDE_BRUSH_MADE,
     brush::{BrushMade, MadeKey},
 };
+use okami_visual::terrain::Terrain;
 
 use super::{COMMANDS, EDITED, EditorTab, Edited, PLAY_PHASE, PerTab, Play, Selected, SelectionState, commands_for};
 
@@ -35,14 +36,15 @@ pub(super) fn csg_object(entity: Entity, parents: &Query<(Parent,)>, csgs: &Quer
     okami_sim::csg::object_of(entity, |e| parents.get(e).map(|(p,)| p.get()), |e| csgs.get(e).is_some())
 }
 
-/// Entities with mesh data: points at least.
-pub type Pointed = Query<(Points, Option<EdgeTopology>, Option<FaceTopology>)>;
+/// Entities with mesh data: points at least. (Not a terrain: its points are
+/// what's placed on it, [`Sculpt`](super::Sculpt)'s.)
+pub type Pointed = Query<(Points, Option<EdgeTopology>, Option<FaceTopology>, Without<Terrain>)>;
 
 /// The modes the mesh of `entity`, its own, can be edited in: the entity
 /// whole, its points, and its edges and faces if it has any.
 pub(super) fn mesh_modes(entity: Entity, pointed: &Pointed) -> Vec<CsgMode> {
     let view = pointed.view();
-    let Some((_, edges, faces)) = view.get(entity) else { return Vec::new() };
+    let Some((_, edges, faces, ())) = view.get(entity) else { return Vec::new() };
     let mut modes = vec![CsgMode::Object, CsgMode::Point];
     modes.extend(edges.filter(|e| !e.is_empty()).map(|_| CsgMode::Edge));
     modes.extend(faces.filter(|f| !f.is_empty()).map(|_| CsgMode::Face));

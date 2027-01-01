@@ -41,6 +41,9 @@ pub enum EditChange {
         value: Option<String>,
     },
     Remove { entity: u32, component: String },
+    /// What's placed on a terrain (a tree): the point of its `Points` whose
+    /// lasting number is `point`, and the overrides of what it made.
+    RemovePoint { entity: u32, point: u32 },
     /// A new entity, before the scene's `before` (none: last). `id`: its
     /// number, for the edit's other changes to name it: one no entity ever
     /// had (none: the next).
@@ -558,6 +561,10 @@ pub enum SculptKind {
     Paint,
     /// What grows on it: more of the tip's `plant` (Ctrl/Cmd held at the press: less).
     Plant,
+    /// Things on it: trees, boulders, each a prefab at a point of its
+    /// `Points`, made by the brush `brush` of its `PointBrushes` (Ctrl/Cmd
+    /// held at the press: that brush's are taken away).
+    Place,
 }
 
 /// The sculpting tool and its tip.
@@ -575,11 +582,13 @@ pub struct SculptTip {
     pub layer: String,
     /// What `plant` plants: one of the kinds of the terrain's `GroundCover`, by name.
     pub plant: String,
+    /// What `place` places: the number of one of the brushes of its `PointBrushes`.
+    pub brush: u32,
 }
 
 impl Default for SculptTip {
     fn default() -> Self {
-        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new(), plant: String::new() }
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new(), plant: String::new(), brush: 0 }
     }
 }
 
@@ -595,6 +604,7 @@ impl SculptTip {
             softness: within(self.softness, usual.softness, 0.0, 1.0),
             layer: self.layer,
             plant: self.plant,
+            brush: self.brush,
         }
     }
 }
@@ -936,6 +946,9 @@ pub enum SceneEvent {
         /// And what grows on it (its `GroundCover`'s kinds), each with its mesh's content path.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         plants: Vec<GroundLayer>,
+        /// And what can be placed on it: its `PointBrushes`' prefabs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        placed: Vec<PlacedBrush>,
         /// A mesh of its own (`base` [`BrushBase::Mesh`]): the modes it can
         /// be edited in: object and point, edge and face if it has any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -987,6 +1000,15 @@ pub struct VoxelIcon {
 /// colours' content path (a picture, or a generator's output).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroundLayer {
+    pub name: String,
+    pub image: String,
+}
+
+/// A brush that places a prefab on a terrain ([`SceneEvent::PaintSets`]):
+/// its number, and its prefab's name and content path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedBrush {
+    pub number: u32,
     pub name: String,
     pub image: String,
 }
@@ -1142,7 +1164,7 @@ impl CsgMode {
 
 /// What a brush made (brushes.md §7): the file's entity of its grid (`grid`), and what an override of it
 /// names: its cell (a brush's) or its chunk and generator (a chunk
-/// generator's), and the name its maker gave it.
+/// generator's), or its point's lasting number, and the name its maker gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeRef {
     pub grid: usize,
@@ -1154,6 +1176,9 @@ pub struct MadeRef {
     pub chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<String>,
+    /// The lasting number of the point it was made at (`grid`'s `Points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<u32>,
     pub name: String,
 }
 

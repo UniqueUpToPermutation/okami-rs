@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use okami_editor::{Session, pictures::Picture};
-use okami_geometry::Heights;
-use okami_protocol::scene::{BrushBase, EditChange, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip};
-use okami_visual::{DensityTexture, TextureCollection, WeightTexture, glam::{UVec2, Vec2}};
+use okami_geometry::{Heights, Points};
+use okami_sim::brush::{BrushMade, Ground, ID, MadeKey};
+use okami_protocol::scene::{BrushBase, EditChange, MadeRef, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip};
+use okami_visual::{DensityTexture, TextureCollection, Transform, WeightTexture, glam::{UVec2, Vec2, Vec3, Vec3Swizzles}};
 
 pub const SCENE: &str = r#"[[entity]]
 name = "land"
@@ -452,4 +453,161 @@ fn a_terrain_is_planted_undone_and_saved() {
     assert!(plants(&s).unwrap().density() == Some(&now));
     frames(&mut s, |s, _| s.ground_plants.len() == 2);
     assert!(seen(&mut s) > 100);
+}
+
+const PLACED: &str = r#"[entity.PointBrushes]
+palette.1 = { type = "prefab", prefab = "terrain/post.prefab.toml", spacing = 0.3, size = [0.5, 1.5] }
+"#;
+/// Something tall and pink.
+const POST: &str = r#"[[entity]]
+name = "post"
+[entity.MeshDraw]
+mesh = "terrain/post.gen.toml#post.ball"
+material = "terrain/ground.material.toml#stone.material"
+"#;
+const POST_MESH: &str = "[generators.post.outputs]\nball = { op = \"sphere\", radius = 0.12 }\n";
+
+/// What's placed on the terrain: each thing's number, its entity and where it is.
+fn posts(s: &Session) -> Vec<(u32, okami_ecs::Entity, Transform)> {
+    let world = s.world();
+    let made = world.entities().filter_map(|e| {
+        let MadeKey::PointId { id } = world.get::<BrushMade>(e)?.key else { return None };
+        Some((id, e, *world.get::<Transform>(e)?))
+    });
+    let mut made: Vec<_> = made.collect();
+    made.sort_by_key(|(id, ..)| *id);
+    made
+}
+
+fn points(s: &Session) -> Points {
+    s.world().get::<Points>(s.entity(0).unwrap()).cloned().unwrap_or_default()
+}
+
+/// By its X arrow.
+fn drag_gizmo(s: &mut Session) {
+    let (from, tip) = s.gizmo().unwrap().line(0).unwrap();
+    let to = tip + (tip - from).normalize() * 40.0;
+    for (kind, at) in [(PointerKind::Down, tip), (PointerKind::Move, tip.lerp(to, 0.5)), (PointerKind::Move, to), (PointerKind::Up, to)] {
+        s.command(pointer(kind, at, false));
+    }
+}
+
+/// Things placed on a terrain are points of it: placed, moved by the gizmo and by sculpting, taken
+/// away, undone, saved.
+#[test]
+fn prefabs_are_placed_on_a_terrain_moved_and_saved() {
+    let _alone = crate::alone();
+    let mut registry = okami_engine::Registry::new();
+    okami_content::register(&mut registry);
+    okami_visual::register(&mut registry);
+    okami_sim::register_with_game(&mut registry, |_| Ok(()));
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let project = tmp.join("projects/place_on_ground");
+    _ = std::fs::remove_dir_all(&project);
+    crate::copy(&okami_examples::project_dir("terrain"), &project);
+    std::fs::write(project.join("content/terrain/post.prefab.toml"), POST).unwrap();
+    std::fs::write(project.join("content/terrain/post.gen.toml"), POST_MESH).unwrap();
+    let stone = project.join("content/terrain/ground.material.toml");
+    let materials = std::fs::read_to_string(&stone).unwrap();
+    let plain = "\n[generators.stone.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = [1.0, 0.0, 1.0]\n";
+    std::fs::write(&stone, materials + plain).unwrap();
+    let file = project.join("content/scenes/small.scene.toml");
+    std::fs::write(&file, SCENE.replace("[entity.Collider]", &format!("{PLACED}[entity.Collider]"))).unwrap();
+    let out = tmp.join("content").join("place_on_ground");
+    _ = std::fs::remove_dir_all(&out);
+    let start = || {
+        let mut s = Session::start(&project, &registry, Some(&out), Some("scenes/small.scene.toml")).unwrap();
+        s.resize(SIZE.x as u32, SIZE.y as u32);
+        s.load_file(&file, Some("scenes/small.scene.toml"));
+        ready(&mut s);
+        s
+    };
+    let seen = |s: &mut Session| {
+        s.render().unwrap();
+        s.render().unwrap().pixels.as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] < 60 && p[2] > 200).count()
+    };
+    // A few steps: the edit taken, its brushes run, what they made placed.
+    let settle = |s: &mut Session| (0..4).for_each(|_| _ = s.step(false));
+    let tip = |s: &mut Session, brush: u32| _ = s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Place, radius: 0.8, strength: 1.0, softness: 0.3, brush, ..SculptTip::default() }));
+    let mut s = start();
+    frames(&mut s, |s, _| s.ground_placed.len() == 1);
+    assert_eq!((s.ground_placed[0].number, s.ground_placed[0].name.as_str()), (1, "post"));
+    tip(&mut s, 5);
+    let said = s.command(pointer(PointerKind::Down, SIZE / 2.0, false));
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::Refused { message } if message.contains("Brush Palette"))), "{said:?}");
+    s.command(pointer(PointerKind::Up, SIZE / 2.0, false));
+
+    // Placed: no nearer than they should be, on the ground, of the sizes asked for.
+    tip(&mut s, 1);
+    pull(&mut s, false);
+    settle(&mut s);
+    let placed = posts(&s);
+    assert!(placed.len() > 5 && placed.len() == points(&s).positions.len(), "{}", placed.len());
+    let size = Vec3::new(4.0, 0.5, 4.0);
+    for (id, _, at) in &placed {
+        let ground = Ground::of(heights(&s, 0), size).unwrap();
+        let over = at.translation.xz();
+        assert!((at.translation.y - ground.height(over)).abs() < 1e-3 && (0.5..=1.5).contains(&at.scale.x), "{at:?}");
+        assert!(placed.iter().all(|(other, _, there)| other == id || there.translation.xz().distance(over) >= 0.299));
+    }
+    frames(&mut s, |s, _| s.world().get::<okami_visual::static_mesh::MeshDraw>(placed[0].1).is_some());
+    let all = seen(&mut s);
+    assert!(all > 100, "{all}");
+    // One step, undone and done again.
+    s.command(SceneCommand::Undo);
+    settle(&mut s);
+    assert!(posts(&s).is_empty() && s.edited_scene().get(okami_editor::scene::SceneId(0)).unwrap().component("Points").is_none());
+    s.command(SceneCommand::Redo);
+    settle(&mut s);
+    let placed = posts(&s);
+    assert_eq!(placed.len(), points(&s).positions.len());
+
+    assert_eq!(s.made.as_ref().map(|made| made.iter().filter(|m| m.made.point.is_some()).count()), Some(placed.len()), "listed");
+
+    // One moved by the gizmo (as it says it): its point is there, and it's the same entity still.
+    let (id, post, was) = placed[1];
+    let made = MadeRef { grid: 0, cell: None, chunk: None, generator: None, point: Some(id), name: "post".into() };
+    s.set_brush(false);
+    s.command(SceneCommand::Select { entity: None, entities: Vec::new(), made: Some(made), face: None, elements: Vec::new() });
+    settle(&mut s);
+    frames(&mut s, |s, _| s.gizmo_drawn().is_some());
+    drag_gizmo(&mut s);
+    settle(&mut s);
+    let moved = posts(&s).into_iter().find(|(other, ..)| *other == id).unwrap();
+    assert!(moved.1 == post && moved.2.translation.distance(was.translation) > 0.05, "{was:?} {moved:?}");
+    let ids = points(&s).channels.get::<u32>(ID).unwrap().to_vec();
+    let at = points(&s).positions[ids.iter().position(|i| *i == id).unwrap()];
+    assert!((at.xz() - moved.2.translation.xz()).length() < 2e-3);
+    assert_eq!(s.edited_scene().entities.len(), 1, "no override");
+
+    // The ground raised under them: they go up with it.
+    s.select(Some(0));
+    s.set_brush(true);
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 1.5, strength: 1.0, ..SculptTip::default() }));
+    stroke(&mut s, false);
+    settle(&mut s);
+    let raised = posts(&s);
+    assert!(raised.iter().zip(&placed).all(|(now, was)| now.1 == was.1), "the same entities");
+    let higher = raised.iter().zip(&placed).filter(|(now, was)| now.2.translation.y > was.2.translation.y + 0.01).count();
+    assert!(higher > 3, "{higher}");
+
+    // One taken away by name, then a stroke of Ctrl.
+    s.command(SceneCommand::Edit { step: 77, changes: vec![EditChange::RemovePoint { entity: 0, point: id }] });
+    settle(&mut s);
+    assert!(posts(&s).len() == raised.len() - 1 && posts(&s).iter().all(|(other, ..)| *other != id));
+    assert!(saved(&s.command(SceneCommand::Save { file: None })));
+    let kept: Vec<_> = posts(&s).into_iter().map(|(id, _, at)| (id, at)).collect();
+    tip(&mut s, 1);
+    pull(&mut s, true);
+    settle(&mut s);
+    assert!(posts(&s).len() < kept.len());
+    drop(s);
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("[entity.Points]") && !text.contains("BrushOverride"), "{text}");
+    let mut s = start();
+    settle(&mut s);
+    let again: Vec<_> = posts(&s).into_iter().map(|(id, _, at)| (id, at)).collect();
+    assert_eq!(again.len(), kept.len());
+    assert!(again.iter().zip(&kept).all(|(a, b)| a.0 == b.0 && a.1.translation.distance(b.1.translation) < 2e-3), "{again:?} {kept:?}");
 }

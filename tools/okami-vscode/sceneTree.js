@@ -13,13 +13,14 @@
 const vscode = require("vscode");
 const sceneEditor = require("./sceneEditor");
 const { entityIcon } = require("./sceneModel");
+const sceneEdits = require("./sceneEdits");
 const { hierarchy, subtree, uniqueName } = require("./entityTree");
 
 const VIEW = "okami.scene";
 const DRAG = "application/vnd.code.tree.okami.scene";
 
 /** The components whose brushes make entities. */
-const GRIDS = ["VoxelGrid", "PixelGrid"];
+const GRIDS = ["VoxelGrid", "PixelGrid", "PointBrushes"];
 
 /**
  * A tree element: an entity, by its id (`index`); a cell's or chunk's
@@ -31,10 +32,10 @@ const GRIDS = ["VoxelGrid", "PixelGrid"];
  * @typedef {FileElement | GroupElement | MadeElement} Element
  */
 
-/** Which cell's or chunk's a made entity is, in its grid. @param {MadeRef} ref */
-const groupKey = (ref) => (ref.cell ? `${ref.grid}/cell ${ref.cell.join(",")}` : `${ref.grid}/chunk ${(ref.chunk || []).join(",")} ${ref.generator || ""}`);
+/** Which cell's or chunk's a made entity is, in its grid; what's placed on a terrain is one group. @param {MadeRef} ref */
+const groupKey = (ref) => (ref.point !== undefined ? `${ref.grid}/placed` : ref.cell ? `${ref.grid}/cell ${ref.cell.join(",")}` : `${ref.grid}/chunk ${(ref.chunk || []).join(",")} ${ref.generator || ""}`);
 /** @param {MadeRef} ref */
-const madeKey = (ref) => `${groupKey(ref)}/${ref.name}`;
+const madeKey = (ref, name = ref.name) => `${groupKey(ref)}/${ref.point !== undefined ? `${ref.point}/` : ""}${name}`;
 /** @param {Element | undefined} e @returns {e is FileElement} */
 const isFile = (e) => !!e && "index" in e;
 
@@ -95,7 +96,7 @@ function register(context, log) {
     }
   };
   /** A made entity's parent in its group (by name), if it's listed. @param {MadeElement} e */
-  const madeParent = (e) => (e.parent === undefined ? undefined : mades.get(`${e.group}/${e.parent}`));
+  const madeParent = (e) => (e.parent === undefined ? undefined : mades.get(madeKey(e.made, e.parent)));
 
   /** @type {vscode.TreeDataProvider<Element>} */
   const provider = {
@@ -145,22 +146,23 @@ function register(context, log) {
     const grey = new vscode.ThemeColor("disabledForeground");
     if ("made" in e) {
       const children = (members.get(e.group) || []).some((m) => madeParent(m) === e);
-      const item = new vscode.TreeItem(e.made.name, children ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
+      const item = new vscode.TreeItem(e.made.point !== undefined ? `${e.made.name} ${e.made.point}` : e.made.name, children ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
       item.id = `made:${e.key}`;
       item.description = "made";
       item.tooltip = `${e.made.name}: made by the brush (not in the file). An edit writes an override.`;
       item.iconPath = new vscode.ThemeIcon("symbol-misc", grey);
-      item.contextValue = "sceneMade";
+      item.contextValue = e.made.point !== undefined ? "scenePlaced" : "sceneMade";
       item.command = { command: CLICKED, title: "Select", arguments: [item.id] };
       return item;
     }
     const { ref } = e;
-    const label = ref.cell ? `cell ${ref.cell.join(", ")}` : `chunk ${(ref.chunk || []).join(", ")}`;
+    const placed = ref.point !== undefined;
+    const label = placed ? "placed" : ref.cell ? `cell ${ref.cell.join(", ")}` : `chunk ${(ref.chunk || []).join(", ")}`;
     const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
     item.id = `group:${e.group}`;
-    item.description = ref.cell ? "made" : `made by ${ref.generator}`;
-    item.tooltip = ref.cell ? `What the brush of cell ${ref.cell.join(", ")} made` : `What ${ref.generator} made for chunk ${(ref.chunk || []).join(", ")}`;
-    item.iconPath = new vscode.ThemeIcon(ref.cell ? "symbol-array" : "layers", grey);
+    item.description = placed ? `${(members.get(e.group) || []).length}` : ref.cell ? "made" : `made by ${ref.generator}`;
+    item.tooltip = placed ? "What's placed on it: its points (Points), each made by its brush (PointBrushes)" : ref.cell ? `What the brush of cell ${ref.cell.join(", ")} made` : `What ${ref.generator} made for chunk ${(ref.chunk || []).join(", ")}`;
+    item.iconPath = new vscode.ThemeIcon(placed ? "location" : ref.cell ? "symbol-array" : "layers", grey);
     item.contextValue = "sceneMadeGroup";
     return item;
   }
@@ -265,7 +267,8 @@ function register(context, log) {
   /** Delete `ids` and everything under them. */
   const remove = async (/** @type {number[]} */ ids) => {
     const done = await sceneEditor.currentEditor()?.run((session) =>
-      session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => ({ change: "despawn", entity }))),
+      // (What's placed on a terrain: its point, or it would be made again.)
+      session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => sceneEdits.placedPoint(copy, entity) ?? { change: "despawn", entity })),
     );
     if (done) await choose(null);
   };
@@ -359,6 +362,14 @@ function register(context, log) {
       if (await sceneEditor.currentEditor()?.run((session) => session.edit(() => [change]))) await choose(entity.index);
     }),
     vscode.commands.registerCommand("okami.sceneDelete", async (/** @type {Element | undefined} */ given) => {
+      // Something placed on a terrain: its point of it.
+      const editor = sceneEditor.currentEditor();
+      const made = given && "made" in given ? given.made : given ? undefined : editor?.made?.ref;
+      if (editor && made && made.point !== undefined) {
+        const change = { change: "remove_point", entity: made.grid, point: made.point };
+        if (await editor.run((session) => session.edit(() => [change]))) await choose(null);
+        return;
+      }
       const indices = chosenAll(given);
       if (!indices.length) return;
       /** @type {Set<number>} */

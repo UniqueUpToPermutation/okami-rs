@@ -595,6 +595,8 @@ pub struct Session {
     pub ground_layers: Vec<String>,
     /// What grows on it, likewise.
     pub ground_plants: Vec<String>,
+    /// What can be placed on it, likewise.
+    pub ground_placed: Vec<okami_protocol::scene::PlacedBrush>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
     /// The modes the mesh it last named can be edited in (`paint_sets`' `modes`).
@@ -669,6 +671,7 @@ impl Session {
                 paint_sets: Vec::new(),
                 ground_layers: Vec::new(),
                 ground_plants: Vec::new(),
+                ground_placed: Vec::new(),
                 paint_bases: Vec::new(),
                 paint_modes: Vec::new(),
                 brush_sets: Vec::new(),
@@ -733,7 +736,8 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base, layers, plants, modes } => {
+                SceneEvent::PaintSets { sets, base, layers, plants, placed, modes } => {
+                    self.ground_placed.clone_from(placed);
                     self.ground_plants = plants.iter().map(|plant| plant.name.clone()).collect();
                     self.ground_layers = layers.iter().map(|layer| layer.name.clone()).collect();
                     self.paint_modes.clone_from(modes);
