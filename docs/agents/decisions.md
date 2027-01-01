@@ -5348,3 +5348,10 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Owner:** yes to a switch that turns a bus off, for profiles to override, rather than a profile removing one of the project's buses:
   its sounds would go to `master`, without the filters that place them.
 - **The same volume node, at silence**: sounds aren't started again, and it fades rather than clicks. What feeds into the bus is silent with it.
+
+## 2027-01-02: Settings pages: less text, two columns
+
+- **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
+  the audio page first.
+- **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.

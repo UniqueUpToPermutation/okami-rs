@@ -25,8 +25,9 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::{
     assets::file_field,
-    audio_settings::AudioPage,
+    audio_settings::{self, AudioPage},
     entity::AssetsAt,
+    settings_ui,
     render_layers::{self, MAX_RENDER_LAYERS, RenderLayerChange, RenderLayers},
 };
 
@@ -195,18 +196,26 @@ impl SettingsView {
             ("", _) => "Project Settings",
             (page, _) => page,
         };
-        let SettingsPage { title, file, .. } = &self.page;
-        match &self.page.profile {
-            Some(of) => {
-                ui.label(RichText::new(&of.name).heading());
-                ui.weak(format!("A profile of {title}'s {page}: {file}"));
-            }
-            None => {
-                ui.label(RichText::new(title).heading());
-                ui.weak(format!("{page}: {file}"));
-            }
-        }
-        ui.separator();
+        let SettingsPage { title, file, profile, .. } = &self.page;
+        let audio = self.page.settings_file() == AUDIO_CONFIG;
+        let icon = match self.page.settings_file() {
+            ENGINE_CONFIG => "settings-gear",
+            RENDER_CONFIG => "device-camera",
+            AUDIO_CONFIG => "unmute",
+            _ => "settings",
+        };
+        let about = match profile {
+            Some(_) => format!("{title} · profile of {page} · {file}"),
+            None => format!("{title} · {file}"),
+        };
+        settings_ui::header(ui, &settings_ui::Header {
+            icon: icons::by_name(icon),
+            title: profile.as_ref().map_or(page, |of| &of.name),
+            about,
+            info: (audio && profile.is_some()).then_some(audio_settings::PROFILE_INFO),
+            when: audio.then_some(audio_settings::WHEN),
+        });
+        ui.add_space(4.0);
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
             return;

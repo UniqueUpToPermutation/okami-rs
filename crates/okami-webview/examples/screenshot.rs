@@ -7,7 +7,7 @@
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png
 //! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
-//! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
+//! cargo run -p okami-webview --example screenshot -- properties message.json shot.png [height=<pixels>] [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
@@ -206,7 +206,8 @@ fn main() {
         }
     };
     let size = match kind.as_str() {
-        "properties" => [420.0, 520.0],
+        // `height=<pixels>`: a taller one.
+        "properties" => [420.0, rest.iter().find_map(|a| a.strip_prefix("height=")?.parse().ok()).unwrap_or(520.0)],
         "timeline" => [1100.0, 260.0],
         "machines" | "behaviours" => [1100.0, 360.0],
         _ => [1400.0, 800.0],
