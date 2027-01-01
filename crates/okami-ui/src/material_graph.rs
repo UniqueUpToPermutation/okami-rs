@@ -42,8 +42,8 @@ use okami_protocol::material::{
 use crate::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, HEADER_HEIGHT, NODE_INSET, NodeFrame, NodeHeader,
-        NodeState, PIN_LABEL_SIZE, PinLook, PinShape, SelectMode, ROW_HEIGHT, SUBTITLE_SIZE, SUBTITLE_TOP, TITLE_SIZE,
-        TITLE_TOP, node_stroke, square,
+        NodeState, PIN_LABEL_SIZE, PinLook, PinShape, SelectMode, ROW_HEIGHT, SUBTITLE_SIZE, TITLE_SIZE,
+        node_stroke, square,
     },
     icons,
 };
@@ -1208,7 +1208,7 @@ fn estimated_size(node: &ViewNode) -> Vec2 {
         return vec2(header.x.max(24.0) + 2.0 * COMPACT_INSET, header.y + rows * (ROW_HEIGHT + 3.0) + 8.0);
     }
     let header =
-        (text_width(&node.title, TITLE_SIZE) + TITLE_SIZE * 1.5).max(text_width(&node.subtitle, SUBTITLE_SIZE));
+        text_width(&node.title, TITLE_SIZE) + TITLE_SIZE * 1.5 + text_width(&node.subtitle, SUBTITLE_SIZE);
     let buttons = if matches!(node.kind, Kind::Op { .. }) { 40.0 } else { 0.0 };
     let rows = node.inputs.len().max(node.outputs.len()).max(1);
     let pin = |p: Option<&PinView>| {
@@ -2413,16 +2413,12 @@ impl CanvasViewer for Viewer<'_> {
             return;
         }
         let header = NodeHeader { icon: view.icon, title: &view.title, subtitle: &view.subtitle };
-        let mut size = header.size(ui.painter());
-        if view.subtitle.is_empty() {
-            // No line under the title: the pins start after it.
-            size.y -= SUBTITLE_TOP - TITLE_TOP;
-        }
+        let size = header.size(ui.painter());
         let mut toggle = false;
         let mut open = None;
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            header.draw(words, rect.min, ui.visuals());
+            header.draw(ui, words, rect);
             let tip = with_errors(&view.tip, &view.errors);
             if !tip.is_empty() {
                 response.on_hover_text(tip);

@@ -35,12 +35,12 @@ use okami_protocol::{BlockNode, EngineGraph, FieldSchema, InterfaceNode, TypeSch
 
 use crate::canvas::{
     CanvasNode, CanvasText, CanvasViewer, CanvasWire, End as WireEnd, GraphCanvas, HEADER_HEIGHT, NodeFrame, NodeHeader, NodeState,
-    PAD, PIN_LABEL_SIZE, PinLook, PinShape, ROW_HEIGHT, TITLE_TOP, line, node_stroke, type_color,
+    PAD, PIN_LABEL_SIZE, PinLook, PinShape, ROW_HEIGHT, line, node_stroke, type_color,
 };
 
 // Layout metrics, in scene units (pixels at zoom 1).
 /// Only a title: no line under it, as other graphs' nodes have.
-const HEADER: f32 = HEADER_HEIGHT - 13.0;
+const HEADER: f32 = HEADER_HEIGHT;
 const ROW: f32 = ROW_HEIGHT;
 const CHAR: f32 = 7.2;
 const MIN_WIDTH: f32 = 150.0;
@@ -930,12 +930,11 @@ impl CanvasViewer for BlockViewer<'_> {
             icon = crate::icons::CHEVRON_RIGHT;
         }
         let header = NodeHeader { icon, title: &title, subtitle: "" };
-        let size = vec2(header.size(ui.painter()).x, HEADER - TITLE_TOP - 4.0);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
         if contains > 0 && chevron(ui, Rect::from_min_size(rect.min, vec2(CHEVRON, CHEVRON)), &block.id, "Show the blocks in it") {
             self.opened = Some((block.id.clone(), true));
         }
-        header.draw(words, rect.min, ui.visuals());
+        header.draw(ui, words, rect);
     }
 
     fn input(&mut self, node: usize, input: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {

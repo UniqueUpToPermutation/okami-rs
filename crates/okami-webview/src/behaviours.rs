@@ -50,8 +50,8 @@ use okami_behaviour::{
 };
 use okami_ui::{
     canvas::{
-        CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SUBTITLE_TOP, SelectMode, heading_fill, node_stroke,
+        CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, HEADER_HEIGHT, NodeFrame, NodeHeader, NodeState, PinLook,
+        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SelectMode, heading_fill, node_stroke,
     },
     icons,
 };
@@ -81,7 +81,7 @@ const INLINE_WIDTH: f32 = 200.0;
 const INLINE_ROW: f32 = 115.0;
 /// How far below its owner's top an inline node starts: under the exec wire
 /// coming into the owner (its first row), so the wire never runs across it.
-const INLINE_DROP: f32 = 68.0;
+const INLINE_DROP: f32 = HEADER_HEIGHT + ROW_HEIGHT + 9.0;
 
 /// What the extension posts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1537,10 +1537,7 @@ impl CanvasViewer for Viewer<'_> {
         let (title, subtitle, _) = n.title();
         let header = NodeHeader { icon: icon(n), title: &title, subtitle: &subtitle };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
-        // Nothing under the title: it's in the middle of the heading, which is as tall
-        // either way, so a row of nodes' wires are level.
-        let down = if subtitle.is_empty() { SUBTITLE_TOP / 2.0 - 1.0 } else { 0.0 };
-        header.draw(words, rect.min + vec2(0.0, down), ui.visuals());
+        header.draw(ui, words, rect);
     }
 
     fn input(&mut self, node: usize, input: usize, wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {

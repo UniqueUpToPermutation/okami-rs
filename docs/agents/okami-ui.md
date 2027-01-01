@@ -104,8 +104,9 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
     into a slot reserved under the nodes, once the pins are placed.
   - **The shared look:** sizes (`TITLE_SIZE`, `SUBTITLE_SIZE`,
     `PIN_LABEL_SIZE`, `PIN_RADIUS`, `NODE_ROUNDING`, `PAD`; `NODE_INSET`,
-    pin centre to label and title indent; `TITLE_TOP`, `SUBTITLE_TOP`,
-    `HEADER_HEIGHT`, `ROW_HEIGHT`), `NodeHeader { icon, title, subtitle }`,
+    pin centre to label and title indent; `TITLE_TOP`, `TITLE_HEIGHT`,
+    `HEADER_HEIGHT`, `ROW_HEIGHT`), `NodeHeader { icon, title, subtitle }` (one
+    line, the subtitle after the title, in the middle of a heading a little taller than a row),
     `node_stroke`, `CanvasText` (sharp text on the zoomed scene; `label`
     allocates the zoom-1 size and draws it sharp; `wrapped`, `selectable`:
     never an egui text widget in a node, it blurs zoomed in), `draw_curve`, `line`,

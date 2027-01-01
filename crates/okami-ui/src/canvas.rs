@@ -26,7 +26,7 @@ use egui::{
 
 /// A node's title.
 pub const TITLE_SIZE: f32 = 14.0;
-/// The line under a node's title (its type, its op).
+/// What's said beside a node's title (what it does, its stage), smaller.
 pub const SUBTITLE_SIZE: f32 = 11.0;
 /// A pin's name.
 pub const PIN_LABEL_SIZE: f32 = 12.0;
@@ -40,52 +40,65 @@ pub const PAD: f32 = 8.0;
 /// From a pin's centre (on the node's edge) to its label; also how far a
 /// node's title is indented, so the title and the pin labels line up.
 pub const NODE_INSET: f32 = 10.0;
-/// From a node's top to its title's.
-pub const TITLE_TOP: f32 = 8.0;
-/// From the title's top to the subtitle's.
-pub const SUBTITLE_TOP: f32 = 17.0;
-/// From a node's top to its first pin row.
-pub const HEADER_HEIGHT: f32 = 41.0;
+/// From a node's top to its title's line, and from that line to the
+/// heading's bottom: the title is in the heading's middle.
+pub const TITLE_TOP: f32 = 4.0;
+/// The line a node's title is in.
+pub const TITLE_HEIGHT: f32 = 18.0;
+/// From the heading's bottom to the first pin row.
+const HEADING_GAP: f32 = 4.0;
+/// From a node's top to its first pin row: its heading is a little taller
+/// than a row, whatever it says.
+pub const HEADER_HEIGHT: f32 = 2.0 * TITLE_TOP + TITLE_HEIGHT + HEADING_GAP;
 /// A pin row's height.
 pub const ROW_HEIGHT: f32 = 18.0;
 
 
-/// A node's header: its icon and title, and under it a smaller, dimmer
-/// subtitle (the material graph: `mul` over `base · per pixel`), or none
-/// (the workstream viewer).
+/// A node's header, all on one line: its icon and title, and after it,
+/// smaller and dimmer, a subtitle (`spin` *play*; the material graph:
+/// `mul` *per pixel*), or none.
 pub struct NodeHeader<'a> {
     pub icon: char,
     pub title: &'a str,
     pub subtitle: &'a str,
 }
 
+/// Between an icon and the title, and the title and its subtitle.
+const ICON_GAP: f32 = 5.0;
+const SUBTITLE_GAP: f32 = 7.0;
+
 impl NodeHeader<'_> {
-    fn title_text(&self) -> String {
-        format!("{} {}", self.icon, self.title)
+    /// How wide the title is, with its icon.
+    fn title_width(&self, painter: &egui::Painter) -> f32 {
+        TITLE_SIZE + ICON_GAP + text_width(painter, self.title, TITLE_SIZE)
     }
 
-    /// Its size at zoom 1, from the title's top to the first pin row.
+    /// Its size at zoom 1: one line.
     pub fn size(&self, painter: &egui::Painter) -> Vec2 {
-        let width =
-            |text: String, size: f32| painter.layout_no_wrap(text, FontId::proportional(size), Color32::WHITE).size().x;
-        let w = width(self.title_text(), TITLE_SIZE).max(width(self.subtitle.to_owned(), SUBTITLE_SIZE));
-        vec2(w, HEADER_HEIGHT - TITLE_TOP - 4.0)
+        let subtitle = if self.subtitle.is_empty() { 0.0 } else { SUBTITLE_GAP + text_width(painter, self.subtitle, SUBTITLE_SIZE) };
+        vec2(self.title_width(painter) + subtitle, TITLE_HEIGHT)
     }
 
-    /// Draw it, the title's top left at `at` (a node's top left +
-    /// (`NODE_INSET`, `TITLE_TOP`)): the title bright, what's under it dimmer.
-    pub fn draw(&self, words: &CanvasText, at: Pos2, visuals: &egui::Visuals) {
-        words.text(at, Align2::LEFT_TOP, self.title_text(), FontId::proportional(TITLE_SIZE), visuals.strong_text_color());
+    /// Draw it in `rect` (of its [`size`](Self::size)).
+    pub fn draw(&self, ui: &Ui, words: &CanvasText, rect: Rect) {
+        let strong = ui.visuals().strong_text_color();
+        // Down by half a point: what's seen of the letters is then in the
+        // middle (their line has more room under them than over them).
+        let at = rect.left_center() + vec2(0.0, 0.5);
+        // The icon in a square of its own, so titles start alike whatever it
+        // is; its edge, not the room around it, above the pins' labels.
+        words.text(at + vec2(TITLE_SIZE / 2.0 - 1.0, 0.0), Align2::CENTER_CENTER, self.icon, FontId::proportional(TITLE_SIZE), strong);
+        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, self.title, FontId::proportional(TITLE_SIZE), strong);
         if !self.subtitle.is_empty() {
-            words.text(
-                at + vec2(0.0, SUBTITLE_TOP),
-                Align2::LEFT_TOP,
-                self.subtitle,
-                FontId::proportional(SUBTITLE_SIZE),
-                visuals.strong_text_color().gamma_multiply(0.6),
-            );
+            // Down a little, so both stand on the same line.
+            let at = at + vec2(self.title_width(ui.painter()) + SUBTITLE_GAP, (TITLE_SIZE - SUBTITLE_SIZE) * 0.345);
+            words.text(at, Align2::LEFT_CENTER, self.subtitle, FontId::proportional(SUBTITLE_SIZE), strong.gamma_multiply(0.65));
         }
     }
+}
+
+fn text_width(painter: &egui::Painter, text: &str, size: f32) -> f32 {
+    painter.layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE).size().x
 }
 
 /// How opaque a greyed-out wire is (it touches no selected node).
@@ -430,7 +443,8 @@ pub struct NodeFrame {
     /// circle smaller than its rows has them).
     pub top: f32,
     pub bottom: f32,
-    /// Between the header (when it has anything) and the first row.
+    /// Between the header (when it has anything) and the first row
+    /// (the heading's bottom, [`Self::top`] below the header, is in it).
     pub header_gap: f32,
 }
 
@@ -447,7 +461,7 @@ impl NodeFrame {
             side: NODE_INSET,
             top: TITLE_TOP,
             bottom: 6.0,
-            header_gap: 4.0,
+            header_gap: TITLE_TOP + HEADING_GAP,
         }
     }
 }
@@ -814,8 +828,9 @@ impl GraphCanvas {
                 content = content.max(taken.width());
                 let mut heading = None;
                 if taken.height() > 0.0 {
+                    // As much room under the title as over it.
+                    heading = frame.heading.map(|fill| (fill, y + taken.height() + frame.top));
                     y += taken.height() + frame.header_gap;
-                    heading = frame.heading.map(|fill| (fill, y));
                 }
                 let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
                 let mut looks = Vec::new();

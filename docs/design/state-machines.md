@@ -154,7 +154,7 @@ sends what to show each frame, as the Timeline sends its playhead:
   (`MachinePlayer::take`), live only from the state the preview is in;
   the bar's trigger buttons are gone.
 - **The graph** (`GraphCanvas`): a node per state (its name, a tab *Start* on
-  the initial one, its animations as the subtitle), one input pin (entered), an
+  the initial one, its animations under its rows), one input pin (entered), an
   output row per transition leaving it (its trigger, or *on finish*, and
   its duration) wired to its target's input. A node `* any state` holds
   the `from = "*"` transitions, if there are any. Nodes move by dragging

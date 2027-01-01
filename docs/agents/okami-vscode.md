@@ -1108,9 +1108,9 @@ argument `{ project: { path }, content, file }`; hidden from the palette
     and lights have square pins. Hover: the type and what it is.
   - **Nodes look like the workstream viewer's** (owner: the same
     design; shared code in `okami_ui::canvas`): one box with no shadow, an
-    icon and the **op on top** (`mul`, `glow`), the stage it runs in under
-    it (`per pixel`; stages as written; none inside a function, whose
-    stages are its caller's; no empty line without one), pins on the box's
+    icon and the **op on top** (`mul`, `glow`), the stage it runs in after
+    it, smaller (`per pixel`; stages as written; none inside a function, whose
+    stages are its caller's), pins on the box's
     edge, each label as far from its pin as in the workstream viewer and
     the type icon inward of it. Icons: `symbol-method` built-in op,
     `symbol-namespace` function call or `for_each`, `symbol-constant`,
@@ -1973,7 +1973,7 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   It follows `sceneEditor.currentEditor()` like the Timeline: `scene
   { file, text, time, animation }` or `clear`.
 - **The graph is `GraphCanvas`**, its viewer `Viewer`: a node per state
-  (a tab *Start* over the initial one, its animations the subtitle; green while the preview is in it), one input pin (entered), an
+  (a tab *Start* over the initial one, its animations under its rows; green while the preview is in it), one input pin (entered), an
   output row per transition leaving it (a selectable label: ⚡ trigger or
   *on finish*, the blend, ▸ its animation), wired to the target's input; an
   *any state* node for `from = "*"`, when there are any. Places are the

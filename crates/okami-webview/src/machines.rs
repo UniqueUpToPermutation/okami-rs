@@ -35,7 +35,7 @@ use okami_protocol::scene::ShownLayer;
 use okami_ui::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        NODE_INSET, PinShape, ROW_HEIGHT, SUBTITLE_SIZE, heading_fill, node_stroke,
+        NODE_INSET, PIN_LABEL_SIZE, PinShape, ROW_HEIGHT, SUBTITLE_SIZE, heading_fill, node_stroke,
     },
     icons,
 };
@@ -624,7 +624,7 @@ impl MachinesApp {
         };
         let mut viewer = Viewer {
             states: &states,
-            subtitles: states.iter().map(|s| animations_of(s)).collect(),
+            animations: states.iter().map(|s| animations_of(s)).collect(),
             transitions: &transitions,
             leaving: &leaving,
             initial: initial.as_deref(),
@@ -750,7 +750,8 @@ const TAKE_WIDTH: f32 = 22.0;
 /// The canvas's view of a machine: states, their transitions' rows.
 struct Viewer<'a> {
     states: &'a [String],
-    subtitles: Vec<String>,
+    /// The animations each state plays.
+    animations: Vec<String>,
     transitions: &'a [TransitionTable],
     /// Each node's transitions (indices into `transitions`).
     leaving: &'a [Vec<usize>],
@@ -823,14 +824,17 @@ impl CanvasViewer for Viewer<'_> {
             true if self.current == Some(name) => (icons::PLAY, name),
             true => (icons::by_name("circle-large").unwrap_or(icons::CIRCLE_FILLED), name),
         };
-        let subtitle = match self.subtitles.get(node) {
-            Some(s) if !s.is_empty() => s.clone(),
-            Some(_) => "no animations".to_owned(),
-            None => "transitions from every state".to_owned(),
-        };
-        let header = NodeHeader { icon, title, subtitle: &subtitle };
+        let header = NodeHeader { icon, title, subtitle: "" };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
-        header.draw(words, rect.min, ui.visuals());
+        header.draw(ui, words, rect);
+    }
+
+    /// What plays in it, under its transitions.
+    fn body(&mut self, node: usize, ui: &mut Ui, words: &CanvasText) {
+        if let Some(animations) = self.animations.get(node).filter(|a| !a.is_empty()) {
+            let color = ui.visuals().text_color();
+            words.label(ui, &format!("Plays {animations}"), egui::FontId::proportional(PIN_LABEL_SIZE), color);
+        }
     }
 
     /// Where the machine starts: a tab on top of that state.
