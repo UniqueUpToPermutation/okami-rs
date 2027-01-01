@@ -77,7 +77,8 @@ it hasn't got is the same, and the log says so once. A scene's profile goes over
 ## 4. In VS Code
 
 - Each module's settings in the **Projects** view hold a **Profiles** folder: right-click it, *Add New...*; click a profile for its page in
-  Properties; right-click it to delete it (to the trash). What a page doesn't change is shown as the project's.
+  Properties; right-click it to delete it (to the trash). Each value has
+  a pencil: off, it's shown as the project's, greyed; on, the profile sets it (at first to what it was). A bus's filters have one for all of them.
 - `RenderProfile`'s and `AudioProfile`'s `name` are drop-downs of the project's. The renderer's show at once in the open scenes; audio's are heard
   the next time the game starts.
 - **A module says what's in its file** where it's registered, and gets a page with a control for each:

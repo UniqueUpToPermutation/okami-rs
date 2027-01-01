@@ -28,7 +28,7 @@ pub mod winit;
 
 pub use graph_view::{GraphView, short_type};
 pub use material_graph::{GraphContext, GraphEvent, MaterialGraphView, ParamInfo, Previewed, Textures, type_icon};
-pub use property_inspector::{Property, PropertyChange, PropertyInspector, humanize, modify, spaced};
+pub use property_inspector::{Property, PropertyChange, PropertyInspector, humanize, modify, modify_toggle, spaced};
 
 /// Make okami-ui's engine modules available to `config/engine.toml`:
 /// `winit`. A project's app calls this next to

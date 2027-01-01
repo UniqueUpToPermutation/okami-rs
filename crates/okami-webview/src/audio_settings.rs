@@ -4,7 +4,7 @@
 //! (`config/profiles/audio/<name>.toml`): the same, with what it changes over them.
 
 use egui::{ComboBox, DragValue, RichText, Ui};
-use okami_ui::icons;
+use okami_ui::{icons, modify_toggle};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
@@ -91,15 +91,22 @@ struct Filter {
     given: Vec<(String, f64)>,
 }
 
+/// What a profile can set of the project's: each has a pencil.
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    Device,
+    /// Of this bus: `filters` (all of them), `volume_db` or `output`.
+    Bus(String, &'static str),
+}
+
 /// What the page changed.
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
     Device(String),
     AddBus(String),
     RemoveBus(String),
-    /// In a profile: a bus as it is in the project's settings; and the device.
-    ResetBus(String),
-    ResetDevice,
+    /// In a profile: this is set there (to what it is now), or as in the project's settings.
+    Modify(Part, bool),
     Volume(String, f64),
     /// `master`: into it, as when it's left out.
     Output(String, String),
@@ -174,13 +181,33 @@ fn bus_item<'a>(doc: &'a DocumentMut, name: &str, key: &str) -> Option<&'a Item>
     doc.get("buses")?.get(name)?.get(key)
 }
 
+/// Whether bus `name` is the project's, not one a profile over `base` adds.
+/// (The master always is, named there or not.)
+fn inherited(base: &DocumentMut, name: &str) -> bool {
+    name == MASTER || base.get("buses").and_then(|buses| buses.get(name)).is_some()
+}
+
 /// `change` written into a profile's file, which goes over `base`.
 fn edit_profile(doc: &mut DocumentMut, base: &DocumentMut, change: &Change) {
     match change {
-        Change::ResetDevice => _ = doc.remove("device"),
-        Change::ResetBus(name) => _ = remove(doc.as_table_mut(), &["buses".into()], name),
+        Change::Modify(Part::Device, true) => {
+            let device = base.get("device").cloned().unwrap_or_else(|| Item::Value(DEFAULT_DEVICE.into()));
+            doc.insert("device", device);
+        }
+        Change::Modify(Part::Device, false) => _ = doc.remove("device"),
+        Change::Modify(Part::Bus(bus, key), true) => {
+            let now = bus_item(base, bus, key).cloned().unwrap_or_else(|| {
+                Item::Value(match *key {
+                    "filters" => Array::new().into(),
+                    "output" => MASTER.into(),
+                    _ => 0.0.into(),
+                })
+            });
+            table_at(doc, &["buses", bus]).insert(key, now);
+        }
+        Change::Modify(Part::Bus(bus, key), false) => _ = remove(doc.as_table_mut(), &["buses".into(), bus.clone()], key),
         // Left out, it would be the project's.
-        Change::Output(bus, output) if output == MASTER && bus_item(base, bus, "output").is_some() => {
+        Change::Output(bus, output) if output == MASTER && inherited(base, bus) => {
             table_at(doc, &["buses", bus]).insert("output", Item::Value(MASTER.into()));
         }
         Change::AddFilter(bus, _) | Change::RemoveFilter(bus, _) | Change::FilterUp(bus, _) | Change::Set(bus, ..) => {
@@ -192,7 +219,7 @@ fn edit_profile(doc: &mut DocumentMut, base: &DocumentMut, change: &Change) {
                 table_at(doc, &["buses", bus]).insert("filters", filters.clone());
             }
             edit(doc, change);
-            if projects.is_some() && bus_item(doc, bus, "filters").is_none() {
+            if inherited(base, bus) && bus_item(doc, bus, "filters").is_none() {
                 table_at(doc, &["buses", bus]).insert("filters", Item::Value(Array::new().into()));
             }
         }
@@ -229,7 +256,7 @@ fn edit(doc: &mut DocumentMut, change: &Change) {
             }
         }
         // (Nothing it goes back to.)
-        Change::ResetBus(_) | Change::ResetDevice => {}
+        Change::Modify(..) => {}
         Change::Volume(bus, db) => set(doc, &["buses", bus], "volume_db", (*db).into()),
         Change::Output(bus, output) if output == MASTER => _ = table_at(doc, &["buses", bus]).remove("output"),
         Change::Output(bus, output) => set(doc, &["buses", bus], "output", output.as_str().into()),
@@ -313,15 +340,32 @@ struct Over<'a> {
     own: &'a DocumentMut,
 }
 
-impl Over<'_> {
-    fn has(&self, doc: &DocumentMut, bus: &str) -> bool {
-        doc.get("buses").and_then(|buses| buses.get(bus)).is_some()
-    }
+/// The button that adds a filter to `bus`, with what there is.
+fn add_filter(ui: &mut Ui, bus: &str, change: &mut Option<Change>) {
+    ui.menu_button(format!("{} Filter", icons::ADD), |ui| {
+        for kind in KINDS {
+            if ui.button(kind.title).on_hover_text(kind.doc).clicked() {
+                *change = Some(Change::AddFilter(bus.to_owned(), kind.name));
+                ui.close();
+            }
+        }
+    });
 }
 
-/// A button that takes back what a profile changes.
-fn reset(ui: &mut Ui) -> bool {
-    ui.small_button(icons::DISCARD.to_string()).on_hover_text("As in the project's settings again").clicked()
+/// The pencil of `part`, for what a profile (`over`) inherits; whether it can
+/// be edited: always, where there's nothing to inherit.
+fn pencil(ui: &mut Ui, over: Option<Over<'_>>, part: Part, change: &mut Option<Change>) -> bool {
+    let Some(over) = over else { return true };
+    let on = match &part {
+        Part::Device => over.own.contains_key("device"),
+        Part::Bus(bus, _) if !inherited(over.base, bus) => return true,
+        Part::Bus(bus, key) => bus_item(over.own, bus, key).is_some(),
+    };
+    let hover = if on { "Stop modifying: as in the project's settings (removes it from this profile)" } else { "Modify: set it in this profile" };
+    if modify_toggle(ui, on, hover) {
+        *change = Some(Change::Modify(part, !on));
+    }
+    on
 }
 
 /// The page's fields being typed in or dragged.
@@ -347,15 +391,17 @@ impl AudioPage {
         let mut change = None;
         if over.is_some() {
             ui.weak("The project's settings with what this profile changes, for the scenes that ask for it: with an `AudioProfile` component, on any entity.");
+            ui.weak(format!("Click {} to modify a value.", icons::EDIT));
         }
         ui.weak("Heard the next time the game starts. For ▶ in the scene editor, close and reopen the project's scenes.");
         ui.add_space(4.0);
         egui::CollapsingHeader::new(RichText::new("Output").strong()).id_salt("audio output").default_open(true).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let tip = "Where sound plays: `default`, the system's; `none`, silent; or part of a device's name (`Headphones`).";
+                let on = pencil(ui, over, Part::Device, &mut change);
                 ui.label("Device").on_hover_text(tip);
                 let mut typed = self.device.clone().unwrap_or_else(|| audio.device.clone());
-                let field = ui.add(egui::TextEdit::singleline(&mut typed).desired_width(180.0)).on_hover_text(tip);
+                let field = ui.add_enabled(on, egui::TextEdit::singleline(&mut typed).desired_width(180.0)).on_hover_text(tip);
                 if field.changed() {
                     self.device = Some(typed);
                 }
@@ -367,9 +413,6 @@ impl AudioPage {
                     if device != audio.device {
                         change = Some(Change::Device(device.into()));
                     }
-                }
-                if over.is_some() && doc.contains_key("device") && reset(ui) {
-                    change = Some(Change::ResetDevice);
                 }
             });
             if over.is_some() {
@@ -408,6 +451,7 @@ impl AudioPage {
 
     fn bus_ui(&mut self, ui: &mut Ui, audio: &Audio, bus: &Bus, over: Option<Over<'_>>, change: &mut Option<Change>) {
         let name = &bus.name;
+        let inherits = over.map_or(name == MASTER, |over| inherited(over.base, name));
         ui.horizontal(|ui| {
             // A mixer's faders; the speakers for what they play.
             let icon = if name == MASTER { "unmute" } else { "settings" };
@@ -418,24 +462,34 @@ impl AudioPage {
             if name == MASTER {
                 ui.weak("what the speakers play");
             }
-            // (The master is the project's, named there or not.)
-            if let Some(over) = over.filter(|over| name == MASTER || over.has(over.base, name)) {
-                if !over.has(over.own, name) {
-                    ui.weak("as in the project's settings");
-                } else if reset(ui) {
-                    *change = Some(Change::ResetBus(name.clone()));
-                }
-            } else if name != MASTER {
+            // (One of the project's isn't a profile's to remove.)
+            if !inherits {
                 let remove = ui.small_button(icons::CLOSE.to_string());
                 if remove.on_hover_text(format!("Remove bus `{name}` (what plays on it, or goes into it, goes to `{MASTER}`)")).clicked() {
                     *change = Some(Change::RemoveBus(name.clone()));
                 }
             }
         });
+        // Its filters are one list: modified all together.
+        let modifies = over.is_some() && inherits;
+        let filters_on = if modifies {
+            let row = ui.horizontal(|ui| {
+                let on = pencil(ui, over, Part::Bus(name.clone(), "filters"), change);
+                ui.add_enabled(on, egui::Label::new(if bus.filters.is_empty() { "No filters" } else { "Filters" }));
+                ui.add_enabled_ui(on, |ui| add_filter(ui, name, change));
+                on
+            });
+            row.inner
+        } else {
+            true
+        };
         let listener = bus.filters.first().is_some_and(|f| is_listener(&f.kind));
         for (i, filter) in bus.filters.iter().enumerate() {
             let kind = KINDS.iter().find(|k| k.name == filter.kind);
             ui.horizontal_wrapped(|ui| {
+                if !filters_on {
+                    ui.disable();
+                }
                 let up = i > usize::from(listener);
                 let button = ui.add_enabled(up, egui::Button::new(icons::ARROW_UP.to_string()).small());
                 if button.on_hover_text("Before the one above").clicked() {
@@ -457,31 +511,29 @@ impl AudioPage {
                 }
             });
         }
-        ui.horizontal(|ui| {
-            ui.menu_button(format!("{} Filter", icons::ADD), |ui| {
-                for kind in KINDS {
-                    if ui.button(kind.title).on_hover_text(kind.doc).clicked() {
-                        *change = Some(Change::AddFilter(name.clone(), kind.name));
-                        ui.close();
-                    }
-                }
-            });
+        ui.horizontal_wrapped(|ui| {
+            if !modifies {
+                add_filter(ui, name, change);
+            }
+            let on = pencil(ui, over, Part::Bus(name.clone(), "volume_db"), change);
             ui.label("Volume").on_hover_text("0: as it is; -6: about half as loud; -60: silent (`volume_db`)");
             let volume = Param { name: "volume_db", range: VOLUME, default: 0.0, unit: " dB" };
-            if let Some(db) = self.number_ui(ui, format!("{name}/volume"), bus.volume_db, &volume) {
+            let db = ui.add_enabled_ui(on, |ui| self.number_ui(ui, format!("{name}/volume"), bus.volume_db, &volume));
+            if let Some(db) = db.inner {
                 *change = Some(Change::Volume(name.clone(), db));
             }
             if name != MASTER {
+                let on = pencil(ui, over, Part::Bus(name.clone(), "output"), change);
                 ui.label("into");
                 let output = bus.output.as_deref().unwrap_or(MASTER);
-                ComboBox::from_id_salt(("bus output", name)).selected_text(output).width(80.0).show_ui(ui, |ui| {
+                ui.add_enabled_ui(on, |ui| ComboBox::from_id_salt(("bus output", name)).selected_text(output).width(80.0).show_ui(ui, |ui| {
                     // Not one it's in itself: sound would go round.
                     for to in audio.buses.iter().filter(|to| !audio.reaches(&to.name, name)) {
                         if ui.selectable_label(to.name == output, &to.name).clicked() && to.name != output {
                             *change = Some(Change::Output(name.clone(), to.name.clone()));
                         }
                     }
-                });
+                }));
             }
         });
     }
@@ -598,8 +650,21 @@ output = "world"
         let (own, whole) = change("", Change::Output("steps".into(), MASTER.into()));
         assert_eq!((own.as_str(), whole.buses[1].output.as_deref()), ("[buses.steps]\noutput = \"master\"\n", Some(MASTER)));
         // As the project has it again.
-        assert_eq!(change(&own, Change::ResetBus("steps".into())).0, "");
-        assert_eq!(change("device = \"none\"\n", Change::ResetDevice).0, "");
+        let modify = |bus: &str, key, on| Change::Modify(Part::Bus(bus.into(), key), on);
+        assert_eq!(change(&own, modify("steps", "output", false)).0, "");
+        assert_eq!(change("device = \"none\"\n", Change::Modify(Part::Device, false)).0, "");
+        // The pencil sets what it is already, until it's edited.
+        let as_it_was = Audio::read(&base);
+        let parts = [Part::Device, Part::Bus(bus(), "filters"), Part::Bus(bus(), "volume_db"), Part::Bus("steps".into(), "output"), Part::Bus(MASTER.into(), "filters")];
+        for part in parts {
+            let (own, whole) = change("", Change::Modify(part.clone(), true));
+            assert!(!own.is_empty(), "{part:?}");
+            assert_eq!(whole.buses, as_it_was.buses, "{own}");
+            assert_eq!(change(&own, Change::Modify(part, false)).0, "");
+        }
+        // Still modified at what it would be anyway.
+        let (own, _) = change("", modify("world", "output", true));
+        assert_eq!(change(&own, Change::Output(bus(), MASTER.into())).0, "[buses.world]\noutput = \"master\"\n");
         // A bus of its own.
         let (own, whole) = change("", Change::AddBus("cave".into()));
         assert!(whole.buses.iter().any(|b| b.name == "cave"));
@@ -666,6 +731,9 @@ output = "world"
         let mut page = AudioPage::default();
         for _ in 0..3 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| assert_eq!(page.ui(ui, &doc, None), None));
+            out.textures_delta.clear();
+            let profile: DocumentMut = "[buses.world]\nvolume_db = -6\n[buses.cave]\n".parse().unwrap();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| assert_eq!(page.ui(ui, &profile, Some(&doc)), None));
             out.textures_delta.clear();
         }
     }
