@@ -5555,3 +5555,12 @@ entity it's about, its state its own fields instead of a component beside it.
   dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
 - **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
   among several selected. Hovering never selects nor moves the view.
+
+## 2027-01-01: The renderer takes what's asked of it in the step it's asked for
+
+- **Found by CI**: the editor's frames stopped for two seconds while flying, on a busy machine. What to draw
+  (`TargetMail::Draw`) is mailed just before the delta that wakes the renderer, whose step began long before, so `Target`
+  found it a step later: always one behind. A step that began late took two at once, the next found none, drew nothing and
+  answered nobody, and the editor waited out its `RENDER_TIMEOUT`.
+- **`Target` takes all its mail that has come**, as `AwaitDebugDraw` does (a wait of zero), until there's none: a wait
+  raises what a step may take only once it has taken what was there when it began.

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
+use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag, Waited};
 use okami_engine::window::NativeWindow;
 
 use crate::{Gpu, RenderContext, RenderError};
@@ -286,15 +286,25 @@ impl Block for Target {
         if let Some(context) = self.pending.take() {
             *io.write(self.context) = Some(context);
         }
-        for mail in io.receive(self.targets) {
-            match mail {
-                TargetMail::Add { name, texture, on_demand } => self.add(name, texture, on_demand),
-                TargetMail::Remove { name } => self.named.retain(|named| named.name != name),
-                TargetMail::Draw { names } => {
-                    for named in self.named.iter_mut().filter(|named| named.wanted == Wanted::No && names.contains(&named.name)) {
-                        named.wanted = Wanted::Asked;
+        // What to draw is mailed just before the delta that woke this step,
+        // so usually after the step began: all that's here by now is taken.
+        // (Left for the next step, a target asked for might be drawn by
+        // none, and whoever asked wait for its picture in vain.) Not
+        // waiting: a zero timeout only lets mail that came since be taken.
+        loop {
+            for mail in io.receive(self.targets) {
+                match mail {
+                    TargetMail::Add { name, texture, on_demand } => self.add(name, texture, on_demand),
+                    TargetMail::Remove { name } => self.named.retain(|named| named.name != name),
+                    TargetMail::Draw { names } => {
+                        for named in self.named.iter_mut().filter(|named| named.wanted == Wanted::No && names.contains(&named.name)) {
+                            named.wanted = Wanted::Asked;
+                        }
                     }
                 }
+            }
+            if io.wait(self.targets, Some(Duration::ZERO)) != Waited::Ready {
+                break;
             }
         }
         let offscreen = |texture: &Arc<OffscreenTarget>, wanted: Wanted| {
