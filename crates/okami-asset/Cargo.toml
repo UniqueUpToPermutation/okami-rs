@@ -40,6 +40,8 @@ thiserror.workspace = true
 naga.workspace = true
 # `#[material_functions]`: the engine's functions in Rust, and in WGSL from them.
 okami-material-derive.workspace = true
+# A project's own functions in Rust, read while its content is built.
+okami-material-rust.workspace = true
 # Sound files (wav, ogg, mp3, flac), decoded.
 symphonia.workspace = true
 toml.workspace = true

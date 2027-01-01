@@ -723,6 +723,7 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 described.layout = graph_.layout.clone();
                 described.comments = graph_.comments.iter().map(comment).collect();
                 function.graph = Some(described);
+                function.file = (!path.starts_with(graph::ENGINE)).then(|| format!("{path}{}", graph_.kind().extension()));
                 if let Some(code) = &graph_.wgsl {
                     function.code = Some(code.source.clone());
                     function.variables = code.variables().into_iter().map(variable).collect();

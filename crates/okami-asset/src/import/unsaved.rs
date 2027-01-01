@@ -82,10 +82,10 @@ pub struct UnsavedFolder {
 
 impl FunctionSource for UnsavedFolder {
     fn read(&self, path: &str) -> Result<FunctionText, String> {
-        let (file, wgsl) = function_files(path, |file| self.content.join(file).is_file())?;
+        let (file, kind) = function_files(path, |file| self.content.join(file).is_file())?;
         let bytes = self.unsaved.read(&self.content, &file).map_err(|err| err.to_string())?;
         let text = String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))?;
-        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
+        Ok(FunctionText { kind, text })
     }
 }
 

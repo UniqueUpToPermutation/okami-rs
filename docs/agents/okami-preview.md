@@ -92,7 +92,7 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   From 16 to 2048 a side; 512 until told.
 - **Unsaved files** (`unsaved { files }`: path → text, every one there is):
   what an editor has is shown before Ctrl+S, whatever it's in: the generator
-  file, a function (`.wgsl`, `.function.toml`), another generator it reads.
+  file, a function (`.wgsl`, `.rs`, `.function.toml`), another generator it reads.
   The extension sends every dirty one of the content folder
   (`materialPanel.js`, `tellUnsaved`), at most every 100 ms while changes go
   on. okami-asset's `Unsaved` holds the texts: `CompileContext`, `load_file`

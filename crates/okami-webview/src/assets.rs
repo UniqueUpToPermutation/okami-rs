@@ -320,7 +320,7 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
         return Some(part_glyph(kind));
     }
     let name = file_name(path).to_ascii_lowercase();
-    if name.ends_with(".function.toml") || name.ends_with(".wgsl") {
+    if [".function.toml", ".wgsl", ".rs"].iter().any(|end| name.ends_with(end)) {
         // VS Code's function/method symbol, in its purple (symbolIcon.functionForeground).
         return Some((icons::by_name("symbol-method")?, Color32::from_rgb(0xB1, 0x80, 0xD7)));
     }
@@ -589,7 +589,7 @@ pub fn kind_of(path: &str) -> String {
         "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" => "texture",
         "ttf" | "otf" => "font",
         "wav" | "ogg" | "mp3" | "flac" => "sound",
-        "wgsl" => "shader",
+        "wgsl" | "rs" => "shader",
         "toml" => match suffix.strip_suffix(".toml").and_then(|s| s.rsplit('.').next()) {
             Some(kind) if !kind.is_empty() => return kind.to_owned(),
             _ => "settings",

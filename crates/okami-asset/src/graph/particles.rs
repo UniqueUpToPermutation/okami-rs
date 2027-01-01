@@ -43,7 +43,7 @@ use okami_animation::{Interpolation, Key, MAIN, Track, Value};
 
 use super::{
     NOT_REACHED, Variable,
-    Constant, ENGINE, FunctionSource, FunctionText, GraphError, InputDefault, ParamDefault, Parameter, Type, compile::fnv1a,
+    Constant, ENGINE, FunctionSource, FunctionKind, GraphError, InputDefault, ParamDefault, Parameter, Type, compile::fnv1a,
     wgsl_function::{self, ParticleInput},
 };
 
@@ -538,10 +538,13 @@ fn read(path: &str, source: &dyn FunctionSource) -> Result<String, String> {
     if path.contains(':') || path.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
         return Err("not a path in the content folder".into());
     }
-    match source.read(path)? {
-        FunctionText::Wgsl(text) => Ok(text),
-        FunctionText::Graph(_) => Err("a graph: particles are moved by functions in WGSL (a `.wgsl` file)".into()),
-    }
+    let text = source.read(path)?;
+    let what = match text.kind {
+        FunctionKind::Wgsl => return Ok(text.text),
+        FunctionKind::Graph => "a graph",
+        FunctionKind::Rust => "in Rust",
+    };
+    Err(format!("{what}: particles are moved by functions in WGSL (a `.wgsl` file)"))
 }
 
 fn list(errors: &[GraphError]) -> String {

@@ -17,6 +17,7 @@ license = "MIT OR Apache-2.0"
 okami-core = { path = "crates/okami-core" }
 okami-asset = { path = "crates/okami-asset" }
 okami-material-derive = { path = "crates/okami-material-derive" }
+okami-material-rust = { path = "crates/okami-material-rust" }
 okami-audio = { path = "crates/okami-audio" }
 okami-block = { path = "crates/okami-block" }
 okami-block-derive = { path = "crates/okami-block-derive" }

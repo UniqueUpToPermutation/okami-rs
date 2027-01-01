@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use syn::{BinOp, Block, Error, Expr, Lit, Member, Pat, RangeLimits, Result, Stmt, UnOp};
+use syn::{BinOp, Block, Error, Expr, Lit, Member, Pat, RangeLimits, Result, Stmt, UnOp, spanned::Spanned};
 
 /// What the module declares.
 #[derive(Default)]
@@ -32,6 +32,11 @@ fn known(name: &str) -> Option<f32> {
     })
 }
 
+/// The line `tokens` start on.
+pub fn line(tokens: &impl Spanned) -> usize {
+    tokens.span().start().line
+}
+
 pub fn ty(ty: &syn::Type, names: &Names) -> Result<String> {
     let name = super::ident(ty).unwrap_or_default();
     Ok(match name.as_str() {
@@ -51,11 +56,14 @@ pub struct Code<'n> {
     scopes: Vec<HashSet<String>>,
     /// The module's own items it uses.
     pub uses: Vec<String>,
+    /// Lines of the body written (from 0), and the line each statement
+    /// there is on in the Rust (from 1).
+    pub lines: Vec<(usize, usize)>,
 }
 
 impl<'n> Code<'n> {
     pub fn new(names: &'n Names) -> Self {
-        Self { names, scopes: vec![HashSet::new()], uses: Vec::new() }
+        Self { names, scopes: vec![HashSet::new()], uses: Vec::new(), lines: Vec::new() }
     }
 
     /// A variable: WGSL has no second `let x` in one block.
@@ -68,6 +76,11 @@ impl<'n> Code<'n> {
             return Err(Error::new_spanned(name, format!("WGSL can't declare `{name}` again in the same block: give it another name")));
         }
         Ok(())
+    }
+
+    /// What's written next is `stmt`'s.
+    fn at(&mut self, stmt: &Stmt, out: &str) {
+        self.lines.push((super::newlines(out), line(stmt)));
     }
 
     fn is_variable(&self, name: &str) -> bool {
@@ -83,6 +96,7 @@ impl<'n> Code<'n> {
         for stmt in before {
             self.stmt(stmt, 1, &mut out)?;
         }
+        self.at(last, &out);
         match last {
             Stmt::Expr(e, None) if !matches!(e, Expr::Return(_)) => out += &format!("    return {};\n", self.expr(e)?),
             _ => self.stmt(last, 1, &mut out)?,
@@ -101,6 +115,7 @@ impl<'n> Code<'n> {
 
     fn stmt(&mut self, stmt: &Stmt, depth: usize, out: &mut String) -> Result<()> {
         let pad = "    ".repeat(depth);
+        self.at(stmt, out);
         match stmt {
             Stmt::Local(local) => {
                 let Some(init) = local.init.as_ref().filter(|i| i.diverge.is_none()) else {

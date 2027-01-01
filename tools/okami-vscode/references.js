@@ -1,7 +1,7 @@
 // @ts-check
 // Content files name one another by path, from the content folder: a scene's
 // `mesh = "blocks.gen.toml#block.mesh"`, a graph's
-// `op = "functions/ridged"` (a function: without its `.function.toml` or `.wgsl`), the
+// `op = "functions/ridged"` (a function: without its `.function.toml`, `.wgsl` or `.rs`), the
 // project's `config/engine.toml`'s `scene`. Moving or renaming a file changes
 // those that name it (`plan`), whole strings only: prose, comments and
 // entities' names that happen to mention a path are left. Rust code isn't
@@ -12,8 +12,8 @@
 const fs = require("fs");
 const path = require("path");
 
-/** What a function's file ends in: a graph, or WGSL. */
-const FUNCTIONS = [".function.toml", ".wgsl"];
+/** What a function's file ends in: a graph, WGSL or Rust. */
+const FUNCTIONS = [".function.toml", ".wgsl", ".rs"];
 /** Keys whose strings are words, not paths. */
 const WORDS = new Set(["name", "text", "comment", "doc"]);
 

@@ -5477,3 +5477,18 @@ entity it's about, its state its own fields instead of a component beside it.
   requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
+
+## 2027-01-01: A project's functions in Rust, a file each
+
+Owner: "make it possible for generators to call single function rust files in the content folder". ([materials](../design/materials.md)
+§2.7.) The engine's were in Rust already, a project's own had to be a graph to be baked into a texture.
+
+- **Interpreted, not compiled.** Content is built by programs compiled before the file is written (the builder, the editor's helper
+  with its live preview, a page in the browser). Running rustc and loading a library would take seconds an edit, need `unsafe`, and not
+  work in a browser. Slower per texel: fine for what's baked once.
+- **The same small part of Rust as `#[material_functions]`**, by the same code, now a crate of its own (okami-material-rust: a macro's
+  crate can export only macros). So a file works in shaders as well, and can move into the engine unchanged.
+- **What runs is the WGSL made of it, as naga typed it**, not the Rust's own tree: naga has worked out every type, and a texture and a
+  shader can't come to differ over what the code means. The price: naga checks the types, so its errors speak of WGSL, and
+  a few things rustc would refuse pass.
+- **Checked against rustc**: every function of the engine's, read from its text and interpreted, gives what the compiled one does.
