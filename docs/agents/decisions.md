@@ -5677,3 +5677,11 @@ Owner: "make it possible for generators to call single function rust files in th
 - **Normals weigh as much as the surface** (1, not the 0.5 tried first): a third more triangles, and no blotches on tight bends.
 - **A skinned mesh's joints weigh in its levels**, as 8 signed sums of their weights: simplified by its rest pose alone, a straight tentacle lost the
   rings it bends at. Found by the `tentacles` golden image, which wasn't accepted.
+
+## 2027-01-01: Visible ranges
+
+- **Measured from the parent**: two children that swap at 60 m agree where 60 m is, wherever in the tree each is.
+- **In metres, through a 60° lens**, not by size on the screen: easier to picture. The lens, scale and `detail` are counted in, so a
+  sniper's scope sees leaves, not cards.
+- **No end is `to = 0`**, not infinity: Properties then shows a number that can be typed over.
+- **A plain switch, no fade**: first to be looked at (lod.md O4).

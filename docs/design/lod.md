@@ -1,6 +1,6 @@
 # Levels of detail
 
-Status: **steps 1 and 2 built** (2027-01-01): every mesh's levels, and choosing between them. The rest is a draft; §9 has what's open.
+Status: **steps 1 to 3 built** (2027-01-01): every mesh's levels, choosing between them, and `VisibleRange`. The rest is a draft; §9 has what's open.
 
 The owner: "I also want to start work on an LOD system. Help me design it?"
 
@@ -26,7 +26,7 @@ Terrain has levels of its own ([terrain](terrain.md) §2) and ground cover thins
 | | For | Who makes it | Step |
 |---|---|---|---|
 | **A mesh's levels** | any mesh: the same shape with fewer triangles | the content build, by itself | 1, 2 |
-| **Visible ranges** (not built) | swapping *things*: a tree's leaves for a card, a house's furniture for nothing | the scene's author | 3 |
+| **Visible ranges** | swapping *things*: a tree's leaves for a card, a house's furniture for nothing | the scene's author | 3 |
 | **Impostors** (not built) | a whole tree as one picture | a bake | 5 |
 
 The first needs nothing of anyone and can't be seen, so it's first. It can't do everything: a tree's leaves are thousands of separate cards, and a
@@ -128,13 +128,18 @@ name = "card"
 parent = "oak"
 [entity.VisibleRange]
 from = 60.0
-to = 600.0                        # nothing at all from there on
+to = 600.0                        # nothing at all from there on; 0 (or left out): no end
 [entity.SpriteDraw]
 ```
 
 - **It covers what's under it**, as `Hidden` and `Layer` do, and like `Hidden` it's only for the eye: what's out of range is still simulated, heard and solid.
 - **Measured from the parent**, so the two sides of a change agree where it is, and times its scale, the lens (against a 60° one) and the project's `detail`.
-- **Every kind of drawing** (meshes, sprites, text) gets it for nothing: `Visibility` takes the frustum's bit away.
+  `detail = 0` is everything at its finest, so as if all were right here. An orthographic camera is as far away as a 60° one that shows as much. Without a parent: from itself.
+- **Under several, all have to hold**: a house's furniture from 20 m, a cup on its table from 5.
+- **Every kind of drawing** (meshes, sprites, text, particles, terrain) gets it for nothing: `Visibility` takes the frustum's bit away.
+- **A card casts no shadow**, as no sprite does: a tree's goes with its swap. So swap past the shadows' `distance`, or give the far side a simple mesh.
+- **Seeing it**: a selected entity's range is drawn in the scene editor as rings round what it's measured from. The editor's own view goes by ranges too.
+- **Its cost**: each entity looks up through its parents for ranges, each frame, only in a scene that has any.
 - **These changes can be seen**, unlike a level's. A fade through a pattern of pixels (*dithering*) is what Unity and Bevy do; it looks grainy without TAA, which okami hasn't got. So: first
   a plain switch, then a short fade if it bothers (O4).
 
@@ -152,7 +157,7 @@ Ground cover itself can use its mesh's levels: two indirect draws a kind, near a
    it takes at most a few seconds more.
 2. **Choosing** (built): §4 and §5, `[meshes]` in Renderer Settings, the visualizer, an example (`lod`: a field of one model). *Done when:* with levels and without, the example's picture is the same within
    a small limit, its shadows have no specks, and it draws under a tenth of the triangles. Other examples' golden images are looked at again.
-3. **`VisibleRange`**, and okami-demos' trees using it. *Done when:* a tree changes at the same place for its picture and its shadow.
+3. **`VisibleRange`** (built; the example `visible_range`. okami-demos' trees don't use it yet). *Done when:* a tree changes at the same place for its picture and its shadow.
 4. **Woods, measured** (§7), and ground cover's levels.
 5. **Impostors**: a tree drawn from many sides into one texture, by the renderer itself (as thumbnails are), and a material that picks the nearest view.
 
@@ -166,7 +171,7 @@ The `chess` example through its camera, 1600 × 900: 1.3% of the pixels differ b
 - **O1. Levels per mesh, or clusters?** Decided (owner, 2027-01-01): levels per mesh, made automatically (§2).
 - **O2. meshoptimizer, or our own simplifier?** meshoptimizer, in its Rust port (the owner asked for one, 2027-01-01). Our own is a good thing to learn from, as the BVH and GJK were, but what's hard
   is the rest: seams in the UVs, hard edges, borders, slivers. It could come behind the same function.
-- **O3. Ranges in metres, or by size on the screen** (Unity's way: "from 10% of the height down")? Proposed: metres, as ground cover's `distance`: easier to picture, and the lens and scale are counted in.
-- **O4. Fading at a range's ends**: once step 3 can be looked at.
+- **O3 (built so, the owner may still say otherwise). Ranges in metres, or by size on the screen** (Unity's way: "from 10% of the height down")? Proposed: metres, as ground cover's `distance`: easier to picture, and the lens and scale are counted in.
+- **O4. Fading at a range's ends**: now step 3 can be looked at.
 - **O5. Levels made by hand** (a modeller's own `_LOD1`): `VisibleRange` does it. Reading them from a glTF's names, or its `MSFT_lod`, when someone has such a file.
 - **O6. CSG objects**: few triangles, and changed while editing. One level, unless it's measured to matter.

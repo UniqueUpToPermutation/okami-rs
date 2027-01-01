@@ -3,9 +3,10 @@
 
 use glam::{Mat4, Vec3};
 use okami_asset::mesh::{MAX_LEVELS, MeshLevel};
+use okami_ecs::{Entity, World};
 use okami_geometry::Aabb;
 
-use crate::{MAX_FRUSTUMS, MeshBackend, frame::FrameInfo};
+use crate::{MAX_FRUSTUMS, MeshBackend, VisibleRange, frame::FrameInfo};
 
 /// How every mesh is drawn: `[meshes]` in the project's
 /// `config/render.toml`, or a profile's.
@@ -14,7 +15,7 @@ use crate::{MAX_FRUSTUMS, MeshBackend, frame::FrameInfo};
 pub struct MeshSettings {
     /// How fine far meshes are: at 1, a simpler version is drawn once it's
     /// about a pixel off; at 2, half a pixel; at 0.5, two. 0 or less: always
-    /// the mesh as it is.
+    /// the mesh as it is. Things' [`VisibleRange`]s go by it too.
     pub detail: f32,
     /// What's smaller than this on the screen, in pixels, isn't drawn, nor
     /// its shadow. 0: everything is.
@@ -39,7 +40,14 @@ pub(crate) struct Lens {
     /// How many pixels long something 1 long looks, 1 away (from an
     /// orthographic camera: however far).
     pixels: f32,
+    /// How many times as big as through a lens of 60° things look.
+    zoom: f32,
     flat: bool,
+}
+
+/// How many times as long as in its own space something placed by `world` is, at most.
+pub(crate) fn scale_of(world: Mat4) -> f32 {
+    [world.x_axis, world.y_axis, world.z_axis].map(|a| a.truncate().length()).into_iter().fold(0.0, f32::max)
 }
 
 impl Lens {
@@ -47,6 +55,8 @@ impl Lens {
         Self {
             eye: to_view.inverse().w_axis.truncate(),
             pixels: projection.y_axis.y.abs() * height as f32 / 2.0,
+            // (A projection's is the cotangent of half its angle; 60°'s is √3.)
+            zoom: projection.y_axis.y.abs() / 3f32.sqrt(),
             // (A perspective's last row is 0 0 -1 0.)
             flat: projection.w_axis.w != 0.0,
         }
@@ -56,6 +66,11 @@ impl Lens {
     /// `near`. Infinitely many if the eye is in it.
     pub(crate) fn pixels_at(&self, near: &Aabb) -> f32 {
         if self.flat { self.pixels } else { self.pixels / self.eye.distance(self.eye.clamp(near.min, near.max)) }
+    }
+
+    /// From how far away a lens of 60° sees things at `point` as big as this one does.
+    pub(crate) fn distance_to(&self, point: Vec3) -> f32 {
+        (if self.flat { 1.0 } else { self.eye.distance(point) }) / self.zoom
     }
 }
 
@@ -96,7 +111,7 @@ impl<'a> Lenses<'a> {
             return each(0, seen);
         }
         let near = crate::mesh_bounds(mesh.bounds, world, mesh.skinned);
-        let scale = [world.x_axis, world.y_axis, world.z_axis].map(|a| a.truncate().length()).into_iter().fold(0.0, f32::max);
+        let scale = scale_of(world);
         let mut by_level = [0u64; MAX_LEVELS];
         for f in bits(seen) {
             let camera = self.camera(f, seen);
@@ -105,6 +120,21 @@ impl<'a> Lenses<'a> {
             by_level[level.min(MAX_LEVELS - 1)] |= 1 << f;
         }
         by_level.into_iter().enumerate().filter(|&(_, frustums)| frustums != 0).for_each(|(level, frustums)| each(level as u8, frustums));
+    }
+
+    /// Those of `seen` in which `entity` is as far away as it's to be seen
+    /// from: its [`VisibleRange`], and those above it.
+    pub(crate) fn in_range(&self, world: &World, entity: Entity, seen: u64) -> u64 {
+        world.all_marked_by::<VisibleRange>(entity).fold(seen, |left, ranged| {
+            let Some(range) = world.get::<VisibleRange>(ranged) else { return left };
+            let (at, scale) = VisibleRange::measured_from(world, ranged);
+            let holds = |f: &usize| {
+                let detail = self.frame.views[self.frame.frustums[*f].view].meshes.detail;
+                let away = self.of[self.camera(*f, seen)].distance_to(at) / (scale * detail);
+                range.holds(if detail <= 0.0 { 0.0 } else { away })
+            };
+            bits(left).filter(holds).fold(0, |mask, f| mask | 1 << f)
+        })
     }
 
     /// Those of `seen` in which something in `bounds` is big enough to be drawn.
@@ -168,6 +198,19 @@ mod tests {
         assert_eq!(flat(50.0).pixels_at(&cube(-3.0)), flat(50.0).pixels_at(&cube(-300.0)));
         // 20 pixels to 1: an error of 0.04 is 0.8 of one.
         assert_eq!(level(&levels(), flat(50.0).pixels_at(&cube(-3.0)), 1.0), 2);
+    }
+
+    /// A range is in metres through a lens of 60°: twice the zoom is half as far.
+    #[test]
+    fn distances_go_by_the_lens() {
+        let lens = |fov: f32| Lens::new(Mat4::IDENTITY, camera::rh::proj::directx::perspective(fov, 1.0, 0.1, 1000.0), 1000);
+        let away = |lens: Lens| lens.distance_to(Vec3::new(0.0, 3.0, -4.0));
+        assert!((away(lens(60f32.to_radians())) - 5.0).abs() < 1e-4);
+        let narrow = 2.0 * (30f32.to_radians().tan() / 2.0).atan();
+        assert!((away(lens(narrow)) - 2.5).abs() < 1e-4);
+        // 10 high: as a lens of 60° sees from 5 / tan(30°).
+        let flat = Lens::new(Mat4::IDENTITY, camera::rh::proj::directx::orthographic(-5.0, 5.0, -5.0, 5.0, 0.1, 1000.0), 1000);
+        assert!((away(flat) - 5.0 * 3f32.sqrt()).abs() < 1e-4);
     }
 
     #[test]

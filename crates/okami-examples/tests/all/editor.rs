@@ -851,6 +851,26 @@ fn selection_outlined(session: &mut Session) {
     session.hover(Some(1));
     session.hover(None);
     assert_eq!(hovered(&session.render().unwrap()), 0, "left");
+
+    // A range: a ring (a light blue) as far off as it ends, drawn while
+    // it's selected; seen from further away, the cube isn't there.
+    let ranged = |to: f32| format!("{SCENE}\n[entity.VisibleRange]\nto = {to:?}\n");
+    assert_eq!(session.scene(&ranged(1.0)), Ok(2));
+    session.select(None);
+    let gone = session.render().unwrap();
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    assert!(pixel(&gone, centre).iter().all(|&c| c <= 40), "out of range: {:?}", pixel(&gone, centre));
+    session.select(Some(1));
+    let ringed = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_RANGE") {
+        image::save_buffer(path, &ringed.pixels, ringed.width, ringed.height, image::ColorType::Rgba8).unwrap();
+    }
+    let rings = ringed.pixels.chunks(4).filter(|p| (150..210).contains(&p[0]) && p[1] > 220 && p[2] > 240).count();
+    assert!(rings > 50, "its ring: {rings} pixels");
+    assert_eq!(session.scene(&ranged(1000.0)), Ok(2));
+    session.select(None);
+    render_until_drawn(session);
+    assert_eq!(session.scene(SCENE), Ok(2));
 }
 
 /// Several selected: the gizmo on the active one, a drag moves them all

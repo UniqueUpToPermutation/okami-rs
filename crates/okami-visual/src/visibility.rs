@@ -519,6 +519,19 @@ impl Visible {
         }
     }
 
+    /// Leave out what's nearer or further than it's to be seen from
+    /// ([`VisibleRange`](crate::VisibleRange)).
+    fn leave_out_of_range(&mut self, world: &okami_ecs::World, lenses: &Lenses) {
+        if world.storage::<crate::VisibleRange>().is_none_or(|ranges| ranges.is_empty()) {
+            return;
+        }
+        for entity in world.entities() {
+            if let Some(mask) = self.masks.get_mut(entity.index() as usize).filter(|mask| **mask != 0) {
+                *mask = lenses.in_range(world, entity, *mask);
+            }
+        }
+    }
+
     /// Whether frustum `f` sees `entity`.
     pub fn sees(&self, f: usize, entity: Entity) -> bool {
         f < MAX_FRUSTUMS && self.mask(entity) & (1 << f) != 0
@@ -674,6 +687,9 @@ impl Block for Visibility {
             .flat_map(|world| drawn_entities(world).map(|(entity, root)| (entity, root, frame.layers.of(world, entity))));
         let bounds = io.read(self.bounds);
         visible.compute(&bounds, &frustums, frame.visibility.cull, entities, &mut self.scratch);
+        if let Some(world) = parents.world() {
+            visible.leave_out_of_range(world, &Lenses::new(frame));
+        }
         if frame.visibility.cull && frame.views.iter().any(|v| v.meshes.smallest > 0.0) {
             visible.leave_out_small(&bounds, &Lenses::new(frame));
         }

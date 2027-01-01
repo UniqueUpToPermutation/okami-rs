@@ -141,6 +141,11 @@ test = true
 name = "lod"
 test = true
 
+# Trees swapped for cards far away (lod.md §6).
+[[example]]
+name = "visible_range"
+test = true
+
 # Grass, flowers and pebbles growing on a terrain (terrain-brushes.md §6).
 [[example]]
 name = "ground_cover"

@@ -162,6 +162,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<SortOffset>("SortOffset")?;
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
+    registry.add_with_defaults::<crate::VisibleRange>("VisibleRange")?;
     registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
     registry.add_with_defaults::<crate::RenderProfile>("RenderProfile")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
@@ -186,6 +187,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("Layer", "layers"),
         ("LayerCamera", "device-camera"),
         ("SortOffset", "sort-precedence"),
+        ("VisibleRange", "telescope"),
         ("PostProcess", "wand"),
         ("RenderProfile", "settings"),
     ])?;
@@ -456,6 +458,7 @@ pub type RenderSet = (
     SortOffset,
     Layer,
     LayerCamera,
+    crate::VisibleRange,
     crate::PostProcess,
     Terrain,
     TextureCollection,

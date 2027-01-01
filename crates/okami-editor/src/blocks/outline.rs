@@ -7,7 +7,7 @@ use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_geometry::{CsgOp, EdgeTopology, Points};
 use okami_sim::{Collider, Collider2D, Csg, CsgComposite, effective_collider, flattened, visualizers::draw_collider};
 use okami_visual::{
-    CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString, TextureCollection,
+    CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString, TextureCollection, VisibleRange,
     glam::{Mat4, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
@@ -22,6 +22,10 @@ use super::{EDITED, Edited, Hovered, ICONS, PerTab, Selected};
 /// The boxes round what's selected: the active entity's, the others'.
 const SELECTED_ACTIVE: Vec4 = Vec4::new(1.0, 0.8, 0.25, 1.0);
 const SELECTED: Vec4 = Vec4::new(1.0, 0.5, 0.1, 0.8);
+/// How far a selected entity is seen from, and until where it isn't yet.
+const RANGE: Vec4 = Vec4::new(0.45, 0.85, 1.0, 1.0);
+/// Its rings' sides.
+const RING: u32 = 96;
 /// What the pointer is over in the Scene panel, selected or not.
 const HOVERED: Vec4 = Vec4::new(0.05, 0.55, 1.0, 1.0);
 /// The box round a selected entity that draws nothing (world units).
@@ -63,7 +67,8 @@ type Drawn = Query<(
 /// round what's hovered in the Scene panel (in its own colour):
 /// one mesh's, sprite's, text's or terrain's own (turned with it), the box holding all it draws (a group,
 /// a nested scene); for a trigger, or a collider on what draws nothing, the collider's shape; or a small one where it is (nothing drawn), as big as
-/// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
+/// its icon if it has one (a light, a camera, an `EditorIcon`). And rings on the ground as far off as a
+/// selected entity's own `VisibleRange` begins and ends. Drawn
 /// where things were as the step began (a step behind a drag), in the
 /// view of the tab whose scene it's in, through the camera of its layer.
 #[derive(Ports, Default)]
@@ -202,6 +207,18 @@ impl Block for Outline {
                 (false, true) => SELECTED_ACTIVE,
                 (false, false) => SELECTED,
             };
+            if let (Some(world), Some(range)) = (world_of.filter(|_| selected.is_some()), world_of.and_then(|w| w.get::<VisibleRange>(entity))) {
+                let (from, scale) = VisibleRange::measured_from(world, entity);
+                for away in [range.from, range.to].into_iter().filter(|away| *away > 0.0 && away.is_finite()) {
+                    let at = |i: u32| {
+                        let (sin, cos) = (i as f32 / RING as f32 * std::f32::consts::TAU).sin_cos();
+                        from + Vec3::new(cos, 0.0, sin) * away * scale
+                    };
+                    for i in 0..RING {
+                        layer.line_width(at(i), at(i + 1), OUTLINE_WIDTH, RANGE);
+                    }
+                }
+            }
             let composed = objects.get(entity).is_some_and(|(_, _, composite, _)| composite.is_some());
             // Mesh data (a CSG primitive's): its edges. An object's are what
             // it makes: that has a box, as other meshes drawn do.

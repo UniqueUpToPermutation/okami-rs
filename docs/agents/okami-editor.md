@@ -337,7 +337,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (sparks) and the scene's cameras (their
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
-- `outline` (`Outline`, on top, 3 px): a box round each selected entity,
+- `outline` (`Outline`, on top, 3 px; rings where a selected entity's `VisibleRange` begins and ends): a box round each selected entity,
   the active one brighter, and round what's `Hovered` (blue, selected or not): one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
   glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
