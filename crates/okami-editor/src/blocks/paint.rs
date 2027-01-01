@@ -380,6 +380,8 @@ pub struct Paint {
     #[input]
     pub terrains: In<super::sculpt::Terrains>,
     #[input]
+    pub covers: In<super::sculpt::Covers>,
+    #[input]
     pub brushes: In<Query<(BrushSets,)>>,
     /// CSG objects: brush mode's other base (no painting; `paint_sets` says it).
     #[input]
@@ -412,11 +414,14 @@ pub struct Paint {
     pub events: Out<Vec<TabEvent>>,
 }
 
+/// What was last said of what's painted: the base, its sets, a terrain's layers and plants.
+type SaidSets = (Option<BrushBase>, Vec<String>, [Vec<GroundLayer>; 2]);
+
 /// Each tab's painting tool, on the tab ([`EditorTab`]'s entity).
 #[derive(Clone, Default)]
 pub struct PaintState {
     /// What brush mode works on, and its sets, as last said.
-    said_sets: Option<(Option<BrushBase>, Vec<String>, Vec<GroundLayer>)>,
+    said_sets: Option<SaidSets>,
     /// Brush mode is on (B): the tool paints whenever a grid is selected.
     brush: bool,
     kind: Option<String>,
@@ -800,7 +805,7 @@ impl Paint {
             let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
             let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents), selection);
             let brushes_of = |e: Entity| io.read(self.brushes).view().get(e).map(|(b,)| b.clone()).unwrap_or_default();
-            let mut layers = Vec::new();
+            let mut ground = [Vec::new(), Vec::new()];
             let (base, brushes) = match target {
                 Some((e, _)) if grids.view().get(e).is_some() => (Some(BrushBase::Voxels), brushes_of(e)),
                 Some((e, _)) => (Some(BrushBase::Pixels), brushes_of(e)),
@@ -813,7 +818,8 @@ impl Paint {
                         None => {
                             let terrain = || super::sculpt::sculpted_terrain(edited.root, &selected, &parents, &io.read(self.terrains));
                             let base = mesh().map(|_| BrushBase::Mesh).or_else(|| {
-                                layers = super::sculpt::ground_layers(&io.read(self.terrains), terrain()?);
+                                let terrain = terrain()?;
+                                ground = [super::sculpt::ground_layers(&io.read(self.terrains), terrain), super::sculpt::ground_plants(&io.read(self.covers), terrain)];
                                 Some(BrushBase::Terrain)
                             });
                             (base, BrushSets::default())
@@ -829,9 +835,10 @@ impl Paint {
                 self.say_content_sets(&brushes, events);
             }
             let sets = brushes.sets;
-            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone(), layers.clone())) {
-                state.said_sets = Some((base, sets.clone(), layers.clone()));
-                events.push(SceneEvent::PaintSets { sets, base, layers });
+            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone(), ground.clone())) {
+                state.said_sets = Some((base, sets.clone(), ground.clone()));
+                let [layers, plants] = ground;
+                events.push(SceneEvent::PaintSets { sets, base, layers, plants });
             }
         }
         let pointers = io.read(self.pointer);

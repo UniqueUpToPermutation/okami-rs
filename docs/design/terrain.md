@@ -119,7 +119,7 @@ VS Code's *Colliders* visualizer draws it as at most 64 lines each way.
 1. **Heightmaps, patches, culling, an example.** Built. Examples: `cargo run -p okami-visual --example terrain`, `cargo run -p okami-examples -- terrain`.
 2. **Shadows and picking** (§5). Built.
 3. **Collision** (§6). Built. okami-demos' `terrain` scene walks over it.
-4. **Editing in VS Code.** Sculpting, painting materials, foliage: [terrain-brushes](terrain-brushes.md) (its step 1 built: the ground changes while it's drawn, by sections).
+4. **Editing in VS Code.** Sculpting, painting materials, foliage: [terrain-brushes](terrain-brushes.md) (sculpting, painting and ground cover built; trees next).
 
 ## Open
 

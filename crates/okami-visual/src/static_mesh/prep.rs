@@ -26,6 +26,9 @@ struct InstanceRaw {
     entity: u32,
 }
 
+/// An instance's bytes (`Plant` in `terrain/cover.wgsl` is one too).
+pub(crate) const INSTANCE_SIZE: u64 = size_of::<InstanceRaw>() as u64;
+
 impl InstanceData for InstanceRaw {
     fn set_param_slot(&mut self, slot: u32) {
         self.param_slot = slot;

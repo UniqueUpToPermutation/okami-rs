@@ -5383,3 +5383,13 @@ entity it's about, its state its own fields instead of a component beside it.
 - **KTX2, not PNG** (owner): four channels are kept as they are, and the numbers have a place of their own. No old paint was to be kept, so PNGs of paint aren't read.
 - **Compressed by zlib**, which the format allows: mostly one layer, it packs well. `flate2` was compiled already (for PNGs), and is pure Rust, unlike zstd. Built textures stay uncompressed, to load fast.
 - **Heightmaps stay 16-bit PNGs**: other programs make and edit those, and they're compiled to our own format anyway.
+
+## 2027-01-01: Ground cover: what grows is the scene's, placed by a compute shader every frame
+
+- **Nothing per plant is kept**: a hash of each cell of a grid says where a plant stands, so it's the same one every frame, sculpted ground moves it, and only painted density is stored.
+- **`GroundCover` beside `Terrain`**, not `grows` in the material's layers, as first drawn: two scenes with one ground can grow different things.
+- **It grows by layer, and painting changes that**, rather than painting saying how much: grass follows a path painted later.
+- **One indirect draw a kind and camera**, recorded in the render bundles like the other draws: the CPU never learns how many there are. Room for every cell in reach is set aside, so nothing checks for too many.
+- **A grid cell each, no clumps or blue noise**: even enough, and a cell needs to know nothing of its neighbours.
+- **No shadows, no picking**: it would be drawn again for every cascade, and a click on grass is meant for the ground.
+- **An op `tuft`** rather than a mesh file: content made here is made by generators, and grass wanted one.

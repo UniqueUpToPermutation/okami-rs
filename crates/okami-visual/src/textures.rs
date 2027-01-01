@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use glam::UVec2;
-use okami_asset::{Heightmap, Resource, Weights};
+use okami_asset::{Density, Heightmap, Resource, Weights};
 use okami_ecs::Component;
 use okami_geometry::Heights;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ pub enum CollectionTexture {
     Height(HeightTexture),
     /// How much of which of its material's layers the ground is.
     Weights(WeightTexture),
+    /// How much of what grows on it.
+    Density(DensityTexture),
 }
 
 /// A terrain's heights.
@@ -75,6 +77,26 @@ pub struct WeightTexture {
     /// What it is since.
     #[serde(skip)]
     changed: Option<Weights>,
+}
+
+/// A terrain's plants, as painted:
+///
+/// ```toml
+/// textures.density = { file = "terrain/hills.density.ktx2", use = "density", kinds = ["grass", "flowers"] }
+/// ```
+///
+/// It has a sample for each of the heights'. One of another size is as if there were none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DensityTexture {
+    /// What it is until it's changed.
+    pub file: Resource<Density>,
+    /// What each of its planes is for, by name: kinds of the
+    /// [`GroundCover`](crate::GroundCover) beside it.
+    pub kinds: Vec<String>,
+    /// What it is since.
+    #[serde(skip)]
+    changed: Option<Density>,
 }
 
 impl Component for TextureCollection {}
@@ -121,6 +143,27 @@ impl WeightTexture {
     }
 }
 
+impl DensityTexture {
+    pub fn new(file: Resource<Density>, kinds: Vec<String>) -> Self {
+        Self { file, kinds, changed: None }
+    }
+
+    /// As it is now (`None`: its file hasn't loaded).
+    pub fn density(&self) -> Option<&Density> {
+        self.changed.as_ref().or_else(|| self.file.get())
+    }
+
+    /// As it is now, if that isn't what's in its file.
+    pub fn changed(&self) -> Option<&Density> {
+        self.changed.as_ref()
+    }
+
+    /// Makes it `density` (`None`: its file's again).
+    pub fn set_changed(&mut self, density: Option<Density>) {
+        self.changed = density;
+    }
+}
+
 impl TextureCollection {
     /// Just the heights in `file`, named `height`.
     pub fn of_heights(file: Resource<Heightmap>) -> Self {
@@ -131,6 +174,22 @@ impl TextureCollection {
     pub fn with_weights(mut self, weights: WeightTexture) -> Self {
         self.textures.insert("weights".into(), CollectionTexture::Weights(weights));
         self
+    }
+
+    /// And the plants `density`, named `density`.
+    pub fn with_density(mut self, density: DensityTexture) -> Self {
+        self.textures.insert("density".into(), CollectionTexture::Density(density));
+        self
+    }
+
+    /// The plants: the first by name, if there are several.
+    pub fn density(&self) -> Option<&DensityTexture> {
+        self.textures.values().find_map(|t| if let CollectionTexture::Density(t) = t { Some(t) } else { None })
+    }
+
+    /// The same, to change.
+    pub fn density_mut(&mut self) -> Option<&mut DensityTexture> {
+        self.textures.values_mut().find_map(|t| if let CollectionTexture::Density(t) = t { Some(t) } else { None })
     }
 
     /// The texture of heights: the first by name, if there are several.

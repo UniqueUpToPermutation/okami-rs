@@ -223,7 +223,7 @@ depend on this crate and find each other by its tags.
     likewise a graph of one output (domain `geometry`, not in
     `Domain::ALL`: no file names it), its value typed `mesh` (`Type::Mesh`,
     not in `Type::ALL`: nothing is declared one) by the op table's mesh
-    ops (`cube`, `quad`, `sphere`, `tube`: `Rule::Mesh`, inputs `f32`, some
+    ops (`cube`, `quad`, `sphere`, `tube`, `tuft`: `Rule::Mesh`, inputs `f32`, some
     with defaults: `Op::defaults`, `default_of`; the checker lets those be
     left out, the inspector shows `default 16.0`). Added checks: only texture outputs are read
     in graphs; a node read by a material and by a texture or mesh output is
@@ -450,7 +450,7 @@ depend on this crate and find each other by its tags.
   a tileset (`FreeWant`).
   - `mesh.rs`: `MeshImporter` (no source extensions: a mesh is a
   generator's output; loads `mesh` files, `@meshes/<key>`): `MeshSource`
-  is a primitive (`cube | quad | sphere | tube`, `PRIMITIVES` the op
+  is a primitive (`cube | quad | sphere | tube | tuft`, `PRIMITIVES` the op
   table's `MESH_PRIMITIVES`; `from_sizes` from a primitive node's numbers,
   unknown fields refused; `geometry()`), written with `write_mesh`: `OKAMIMSH`, format 1, kind
   (0 static, 1 skinned), vertex and index counts (`u32`, native
@@ -500,6 +500,9 @@ depend on this crate and find each other by its tags.
   mips (`Rg16Float`, each level from the one above as stored, so a part made again
   is the same), and the `HeightPyramid`, which makes both again where sections changed
   (`update`), with the `HeightTree` (lowest and highest per patch).
+  - `density.rs`: `DensityImporter` (`density.ktx2`; design/terrain-brushes.md §6): what's planted on a terrain,
+  `Density` (`src/density.rs`: a `u16` a sample and plant, `UNPAINTED` the middle; `paint`, `painted`, `changed`),
+  written by `write_density`. The plants' names aren't in it (`DensityTexture::kinds`).
   - `weights.rs`: `WeightsImporter` (`weights.ktx2`, config `weights.toml`, nothing to
   set; design/terrain-brushes.md §5): a terrain's paint, `Weights` (`src/weights.rs`:
   sections of 9 × 9 samples, four layers' numbers each; `paint`, `changed`,

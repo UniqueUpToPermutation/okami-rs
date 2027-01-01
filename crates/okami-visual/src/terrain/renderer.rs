@@ -3,7 +3,7 @@
 
 use okami_block::{Block, Child, LinkError, Linker, Ports};
 
-use super::{TerrainBrush, TerrainPrep};
+use super::{CoverColorPass, CoverPrep, TerrainBrush, TerrainPrep};
 use crate::kind_pass::{color_pass, id_pass, shadow_pass};
 
 color_pass!(TerrainColorPass, TERRAIN_COLOR, "terrain", "the ground");
@@ -15,7 +15,8 @@ shadow_pass!(TerrainShadow, TERRAIN_SHADOW, "terrain", "the ground");
 /// [`TerrainBrush`] keeps its textures as the scene's are; [`TerrainPrep`] gets it ready (output `list`); each pass's sub-block
 /// draws that list: [`TerrainColorPass`] (the picture), [`TerrainIdPass`]
 /// (which entity is where, on a click) and [`TerrainShadow`] (into the
-/// shadow map).
+/// shadow map). What grows on it ([`GroundCover`](super::GroundCover)) is got ready by [`CoverPrep`] and drawn by
+/// [`CoverColorPass`].
 #[derive(Ports, Default)]
 pub struct TerrainRenderer {
     #[child(name = "terrain brush", init = TerrainBrush::default())]
@@ -24,6 +25,10 @@ pub struct TerrainRenderer {
     pub prep: Child<TerrainPrep>,
     #[child(name = "terrain color pass", init = TerrainColorPass::default())]
     pub color: Child<TerrainColorPass>,
+    #[child(name = "ground cover prep", init = CoverPrep::default())]
+    pub cover: Child<CoverPrep>,
+    #[child(name = "ground cover color pass", init = CoverColorPass::default())]
+    pub cover_color: Child<CoverColorPass>,
     #[child(name = "terrain id pass", init = TerrainIdPass::default())]
     pub id: Child<TerrainIdPass>,
     #[child(name = "terrain shadow pass", init = TerrainShadow::default())]
@@ -34,6 +39,8 @@ pub struct TerrainRenderer {
 impl Block for TerrainRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
         l.connect(l[self.brush].grounds, l[self.prep].grounds)?;
+        l.connect(l[self.brush].grounds, l[self.cover].grounds)?;
+        l.connect(l[self.cover].list, l[self.cover_color].list)?;
         l.connect(l[self.prep].list, l[self.color].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
         l.connect(l[self.prep].list, l[self.shadow].list)

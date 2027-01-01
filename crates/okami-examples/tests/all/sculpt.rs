@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use okami_editor::{Session, pictures::Picture};
 use okami_geometry::Heights;
 use okami_protocol::scene::{BrushBase, EditChange, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip};
-use okami_visual::{TextureCollection, WeightTexture, glam::{UVec2, Vec2}};
+use okami_visual::{DensityTexture, TextureCollection, WeightTexture, glam::{UVec2, Vec2}};
 
 pub const SCENE: &str = r#"[[entity]]
 name = "land"
@@ -74,7 +74,7 @@ fn ready(s: &mut Session) {
     frames(s, |s, _| s.entity(0).is_some_and(|land| s.world().get::<TextureCollection>(land).is_some_and(|t| t.heights().is_some())));
     s.select(Some(0));
     s.set_brush(true);
-    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 0.4, strength: 1.0, softness: 0.7, layer: String::new() }));
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 0.4, strength: 1.0, softness: 0.7, layer: String::new(), ..SculptTip::default() }));
     s.step(false);
 }
 
@@ -232,7 +232,7 @@ fn paint(s: &Session) -> Option<WeightTexture> {
 }
 
 fn tip(s: &mut Session, layer: &str) {
-    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Paint, radius: 0.5, strength: 1.0, softness: 0.3, layer: layer.into() }));
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Paint, radius: 0.5, strength: 1.0, softness: 0.3, layer: layer.into(), ..SculptTip::default() }));
 }
 
 /// How much of `layer` there is in the middle.
@@ -351,4 +351,105 @@ fn a_terrain_is_painted_undone_and_saved() {
     s.step(false);
     assert!(much(&s, "snow") < 0.1);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
+const GROWN: &str = r#"[entity.GroundCover]
+kinds = [
+    { name = "pebbles", mesh = "terrain/field.gen.toml#field.ball", material = "terrain/ground.material.toml#stone.material", grows_on = ["ground"], spacing = 0.2 },
+    { name = "tufts", mesh = "terrain/field.gen.toml#field.tuft", material = "terrain/ground.material.toml#stone.material", spacing = 0.1, distance = 20.0 },
+]
+"#;
+const MESHES: &str = r#"
+[generators.field.outputs]
+ball = { op = "sphere", radius = 0.05 }
+tuft = { op = "tuft", height = 0.2, width = 0.02 }
+"#;
+
+fn plants(s: &Session) -> Option<DensityTexture> {
+    s.world().get::<TextureCollection>(s.entity(0)?)?.density().cloned()
+}
+
+/// How much of `kind` there is in the middle: 0 as it grows by itself, 1 as thick as can be, -1 none.
+fn planted(s: &Session, kind: &str) -> f32 {
+    let Some(plants) = plants(s) else { return 0.0 };
+    let Some(plane) = plants.kinds.iter().position(|k| k == kind) else { return 0.0 };
+    let density = plants.density().unwrap();
+    density.painted(plane, density.samples() / 2)
+}
+
+/// What grows on a terrain is planted, more or less of it; undone, saved into a file of its own.
+#[test]
+fn a_terrain_is_planted_undone_and_saved() {
+    let _alone = crate::alone();
+    let mut registry = okami_engine::Registry::new();
+    okami_content::register(&mut registry);
+    okami_visual::register(&mut registry);
+    okami_sim::register_with_game(&mut registry, |_| Ok(()));
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let project = tmp.join("projects/plant_ground");
+    _ = std::fs::remove_dir_all(&project);
+    crate::copy(&okami_examples::project_dir("terrain"), &project);
+    let scene = SCENE.replace("[entity.Collider]", &format!("{GROWN}[entity.Collider]"));
+    std::fs::write(project.join("content/terrain/field.gen.toml"), MESHES).unwrap();
+    let stone = project.join("content/terrain/ground.material.toml");
+    let materials = std::fs::read_to_string(&stone).unwrap();
+    let plain = "\n[generators.stone.outputs.material]\nop = \"material\"\ndomain = \"mesh\"\ncolor = [1.0, 0.0, 1.0]\n";
+    std::fs::write(&stone, materials + plain).unwrap();
+    let (file, made) = (project.join("content/scenes/small.scene.toml"), project.join("content/terrain/hills.density.ktx2"));
+    std::fs::write(&file, &scene).unwrap();
+    let out = tmp.join("content").join("plant_ground");
+    _ = std::fs::remove_dir_all(&out);
+    let start = || {
+        let mut s = Session::start(&project, &registry, Some(&out), Some("scenes/small.scene.toml")).unwrap();
+        s.resize(SIZE.x as u32, SIZE.y as u32);
+        s.load_file(&file, Some("scenes/small.scene.toml"));
+        ready(&mut s);
+        s
+    };
+    let seen = |s: &mut Session| {
+        s.render().unwrap();
+        s.render().unwrap().pixels.as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] < 60 && p[2] > 200).count()
+    };
+    let mut s = start();
+    frames(&mut s, |s, _| s.ground_plants == ["pebbles", "tufts"]);
+    assert_eq!(seen(&mut s), 0, "nothing by itself: it has no such layer");
+
+    let plant = |s: &mut Session, kind: &str, less: bool| {
+        s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Plant, radius: 0.5, strength: 1.0, softness: 0.3, plant: kind.into(), ..SculptTip::default() }));
+        pull(s, less);
+        s.step(false);
+    };
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Plant, ..SculptTip::default() }));
+    let said = s.command(pointer(PointerKind::Down, SIZE / 2.0, false));
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::Refused { message } if message.contains("Brush Palette"))), "{said:?}");
+    s.command(pointer(PointerKind::Up, SIZE / 2.0, false));
+    plant(&mut s, "tufts", false);
+    assert!(planted(&s, "tufts") > 0.9, "{}", planted(&s, "tufts"));
+    assert_eq!(plants(&s).unwrap().kinds, ["tufts"]);
+    assert!(seen(&mut s) > 100, "{}", seen(&mut s));
+    plant(&mut s, "pebbles", true);
+    assert!(planted(&s, "pebbles") < -0.9 && planted(&s, "tufts") > 0.9);
+    assert_eq!(plants(&s).unwrap().kinds, ["tufts", "pebbles"]);
+
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(planted(&s, "pebbles") == 0.0 && plants(&s).unwrap().kinds == ["tufts"]);
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(plants(&s).is_none());
+    assert_eq!(seen(&mut s), 0);
+    s.command(SceneCommand::Redo);
+    s.step(false);
+    assert!(!made.exists());
+    assert!(saved(&s.command(SceneCommand::Save { file: None })));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("hills.density.ktx2") && text.contains(r#""tufts""#) && !text.contains("hills.weights"), "{text}");
+    let now = plants(&s).unwrap().density().unwrap().clone();
+    drop(s);
+
+    let mut s = start();
+    frames(&mut s, |s, _| plants(s).is_some_and(|p| p.density().is_some()));
+    assert!(plants(&s).unwrap().density() == Some(&now));
+    frames(&mut s, |s, _| s.ground_plants.len() == 2);
+    assert!(seen(&mut s) > 100);
 }

@@ -73,7 +73,7 @@ function paletteEmpty(editor, groups) {
   if (editor.paintBase === "terrain") {
     return groups.some((g) => (g.items || []).length)
       ? null
-      : "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar. Its material has no layers to paint ([[layers]], in its generator).";
+      : "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar. Its material has no layers to paint ([[layers]], in its generator), and nothing grows on it (Ground Cover, in Properties).";
   }
   if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
@@ -196,22 +196,29 @@ function faceBrushOf(kind, file) {
 
 /** A terrain's palette's tile for the layer `name`. @param {string} name */
 const layerKind = (name) => `layer:${name}`;
+/** A terrain's palette's tile for the plant `name`. @param {string} name */
+const plantKind = (name) => `plant:${name}`;
+/** Whether a tile's kind is a terrain's. @param {string} kind */
+const isGroundKind = (kind) => /^(layer|plant):/.test(kind);
 /** The layer a tile's `kind` is, or null. @param {string} kind */
 const layerOf = (kind) => (kind.startsWith("layer:") ? kind.slice(6) : null);
 
 /**
- * A terrain's palette: its material's layers (the helper's `paint_sets`' `layers`), in order.
- * @param {{ groundLayers?: { name: string, image: string }[], groundLayer?: string | null, iconFile: (image: string) => string | null }} editor
+ * A terrain's palette: its material's layers (the helper's `paint_sets`' `layers`), in order, then
+ * what grows on it (its `plants`).
+ * @param {{ groundLayers?: { name: string, image: string }[], groundPlants?: { name: string, image: string }[], groundKind?: string | null, iconFile: (image: string) => string | null }} editor
  * @param {Record<string, string>} keys @param {(file: string) => string} toSrc
  */
 function layerGroups(editor, keys, toSrc) {
-  const items = (editor.groundLayers || []).map(({ name, image }) => {
+  const tile = (/** @type {string} */ kind, /** @type {{ name: string, image: string }} */ { name, image }) => {
     const file = editor.iconFile(image);
-    const kind = layerKind(name);
     const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
-    return { kind, label: name, image, src: file ? toSrc(file) : null, part: null, key, current: editor.groundLayer === name };
-  });
-  return items.length ? [{ set: /** @type {string | null} */ ("layers"), builtIn: false, items }] : [];
+    return { kind, label: name, image, src: file ? toSrc(file) : null, part: null, key, current: editor.groundKind === kind };
+  };
+  return [
+    { set: /** @type {string | null} */ ("layers"), builtIn: false, items: (editor.groundLayers || []).map((l) => tile(layerKind(l.name), l)) },
+    { set: /** @type {string | null} */ ("plants"), builtIn: false, items: (editor.groundPlants || []).map((p) => tile(plantKind(p.name), p)) },
+  ].filter((g) => g.items.length);
 }
 
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
@@ -351,6 +358,7 @@ module.exports = {
   csgGroups,
   layerGroups,
   layerOf,
+  isGroundKind,
   faceBrushOf,
   isFaceKind,
   assignKey,

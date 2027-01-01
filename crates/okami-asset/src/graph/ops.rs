@@ -275,6 +275,12 @@ pub static OPS: &[Op] = &[
         &[("around", 12.0), ("along", 16.0)],
         "mesh: a skinned tube along +y, length long, bent by joints bones (a chain), around (12) and along (16) vertices",
     ),
+    mesh(
+        "tuft",
+        &["height", "width", "spread", "blades", "seed"],
+        &[("width", 0.03), ("spread", 0.25), ("blades", 9.0), ("seed", 0.0)],
+        "mesh: a tuft of grass standing on the origin: blades (9) up to height long and width (0.03) across, their tips as far as spread (0.25) out, lit as the ground is (normals up); uv.y 1 at the root, 0 at the tip; for a double-sided material",
+    ),
     // naming a value (a function's inputs and outputs, once inlined)
     op("value", X, Rule::Identity, "x, as it is"),
     // the stage
@@ -322,7 +328,7 @@ pub(crate) fn no_picture(op: &str) -> String {
 }
 
 /// The ops making a mesh (a mesh output's primitives).
-pub const MESH_PRIMITIVES: [&str; 4] = ["cube", "quad", "sphere", "tube"];
+pub const MESH_PRIMITIVES: [&str; 5] = ["cube", "quad", "sphere", "tube", "tuft"];
 
 /// The ops making a prefab.
 pub const PREFAB_OPS: [&str; 7] = ["entity", "prefab", "combine", "attach", "place", "repeat", "scatter"];

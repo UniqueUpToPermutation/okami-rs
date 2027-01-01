@@ -185,15 +185,18 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
 });
 
-test("a terrain's palette: its material's layers, the one painted with marked", () => {
+test("a terrain's palette: its material's layers, the one painted with marked, and its plants", () => {
   const editor = {
     groundLayers: [{ name: "grass", image: "@textures/1" }, { name: "rock", image: "t/rock.png" }],
-    groundLayer: "rock",
+    groundPlants: [{ name: "rock", image: "t/pebble.mesh.toml" }],
+    groundKind: "layer:rock",
     iconFile: (/** @type {string} */ image) => (image === "t/rock.png" ? "/rock.png" : null),
   };
-  const [group, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
+  const [group, plants, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
   assert.deepStrictEqual(rest, []);
   assert.deepStrictEqual(group.items.map((i) => [i.kind, i.label, i.src, i.key, i.current]), [["layer:grass", "grass", null, null, false], ["layer:rock", "rock", "src:/rock.png", "2", true]]);
+  assert.deepStrictEqual([plants.set, plants.items.map((i) => [i.kind, i.label, i.current])], ["plants", [["plant:rock", "rock", false]]]);
+  assert.deepStrictEqual(["plant:a", "layer:a", "brush:1"].map(palette.isGroundKind), [true, true, false]);
   assert.deepStrictEqual([palette.layerOf("layer:a:b"), palette.layerOf("wall")], ["a:b", null]);
   assert.deepStrictEqual(palette.layerGroups({ iconFile: () => null }, {}, String), []);
 });

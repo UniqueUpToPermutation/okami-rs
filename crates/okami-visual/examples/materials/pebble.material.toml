@@ -1,0 +1,10 @@
+[generators.pebble]
+# Plain stone in the draw's colour, lit by the scene's lights.
+
+[generators.pebble.nodes]
+lit = { op = "engine:functions/cook_torrance", base_color = "vertex_color.rgb", roughness = 0.8 }
+
+[generators.pebble.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit"

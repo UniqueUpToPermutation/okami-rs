@@ -35,6 +35,7 @@
 //! | [`Mesh`]: counts, bounds | [`MeshGeometry`] | a generator's mesh output (`.gen.toml`, [`import::GeneratorImporter`]) → binary `@meshes/<key>.mesh` ([`import::MeshImporter`]), or code ([`Mesh::insert`]) |
 //! | [`Heightmap`]: its heights | [`HeightmapData`]: levels of detail, slopes, a quadtree | `.heightmap.png` ([`import::HeightmapImporter`]), or code ([`Heightmap::insert`]) |
 //! | [`Weights`]: how much of which layer is where on a terrain | `()` | `.weights.ktx2` ([`import::WeightsImporter`]), or code ([`Weights::insert`]) |
+//! | [`Density`]: how much of each kind of plant grows where on a terrain | `()` | `.density.ktx2` ([`import::DensityImporter`]), or code ([`Density::insert`]) |
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
@@ -55,6 +56,7 @@
 extern crate self as okami_asset;
 
 mod collision_mesh;
+mod density;
 pub mod env_brdf;
 mod font;
 pub mod functions;
@@ -76,6 +78,7 @@ mod transform;
 mod weights;
 
 pub use collision_mesh::CollisionMesh;
+pub use density::{Density, MAX_PLANTS, UNPAINTED};
 pub use font::{Font, FontData};
 pub use heightmap::{HeightPyramid, HeightTree, Heightmap, HeightmapData};
 pub use key::AssetKey;

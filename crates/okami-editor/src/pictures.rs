@@ -1,5 +1,5 @@
-//! Heightmaps (PNGs) and paint (KTX2) as the scene editor changes them
-//! (docs/design/terrain-brushes.md §4, §5): read from their files in the
+//! Heightmaps (PNGs), paint and plants (KTX2) as the scene editor changes them
+//! (docs/design/terrain-brushes.md §4 to §6): read from their files in the
 //! content folder, and written back there; kept beside a scene's backup.
 
 use std::{
@@ -13,21 +13,23 @@ use okami_geometry::Heights;
 use okami_visual::{
     CollectionTexture, TextureCollection,
     okami_asset::{
-        ContentPort, Resource, Weights,
-        import::{read_weights, write_weights},
+        ContentPort, Density, Resource, Weights,
+        import::{read_density, read_weights, write_density, write_weights},
         registry,
     },
 };
 
-/// What a picture is of, by its name (`hills.heightmap.png`, `hills.weights.ktx2`).
+/// What a picture is of, by its name (`hills.heightmap.png`, `hills.weights.ktx2`, `hills.density.ktx2`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Picture {
     Heights(Heights),
     Weights(Weights),
+    Density(Density),
 }
 
-/// What paint's pictures' names end in.
-const WEIGHTS: &str = ".weights.ktx2";
+/// What paint's pictures' names end in, and plants'.
+pub const WEIGHTS: &str = ".weights.ktx2";
+pub const DENSITY: &str = ".density.ktx2";
 
 impl Picture {
     /// The same, sharing every section.
@@ -35,6 +37,7 @@ impl Picture {
         match (self, other) {
             (Self::Heights(a), Self::Heights(b)) => a.changed(b).is_some_and(|sections| sections.is_empty()),
             (Self::Weights(a), Self::Weights(b)) => a.changed(b).is_some_and(|sections| sections.is_empty()),
+            (Self::Density(a), Self::Density(b)) => a.changed(b).is_some_and(|sections| sections.is_empty()),
             _ => false,
         }
     }
@@ -45,10 +48,7 @@ impl Picture {
 pub fn shown<'a>(collection: &TextureCollection, picture: impl Fn(&str) -> Option<&'a Picture>) -> Option<TextureCollection> {
     let mut made = None;
     for (name, texture) in &collection.textures {
-        let (file, now) = match texture {
-            CollectionTexture::Height(t) => (t.file.path(), t.changed().cloned().map(Picture::Heights)),
-            CollectionTexture::Weights(t) => (t.file.path(), t.changed().cloned().map(Picture::Weights)),
-        };
+        let (file, now) = now(texture);
         let to = picture(file);
         if now.as_ref().zip(to).is_some_and(|(now, to)| now.is(to)) || (now.is_none() && to.is_none()) {
             continue;
@@ -56,18 +56,42 @@ pub fn shown<'a>(collection: &TextureCollection, picture: impl Fn(&str) -> Optio
         match (made.get_or_insert_with(|| collection.clone()).textures.get_mut(name), to) {
             (Some(CollectionTexture::Height(t)), Some(Picture::Heights(heights))) => t.set_changed(Some(heights.clone())),
             (Some(CollectionTexture::Weights(t)), Some(Picture::Weights(weights))) => t.set_changed(Some(weights.clone())),
+            (Some(CollectionTexture::Density(t)), Some(Picture::Density(density))) => t.set_changed(Some(density.clone())),
             (Some(CollectionTexture::Height(t)), _) => t.set_changed(None),
             (Some(CollectionTexture::Weights(t)), _) => t.set_changed(None),
+            (Some(CollectionTexture::Density(t)), _) => t.set_changed(None),
             (None, _) => {}
         }
     }
     made
 }
 
-/// The paint a scene names before it's first saved, so that what loads the scene finds
-/// it: unpainted, as long as it's held.
-pub fn unsaved(file: &str, weights: Weights) -> Resource<Weights> {
-    weights.insert(registry(), &ContentPort::made_in_code(|_| {}), file)
+/// `texture`'s file, and what it is now if that isn't what the file has.
+pub fn now(texture: &CollectionTexture) -> (&str, Option<Picture>) {
+    match texture {
+        CollectionTexture::Height(t) => (t.file.path(), t.changed().cloned().map(Picture::Heights)),
+        CollectionTexture::Weights(t) => (t.file.path(), t.changed().cloned().map(Picture::Weights)),
+        CollectionTexture::Density(t) => (t.file.path(), t.changed().cloned().map(Picture::Density)),
+    }
+}
+
+/// The paint or plants a scene names before it's first saved, so that what loads the scene finds
+/// it: with nothing painted, as long as it's held.
+#[derive(Debug, Clone)]
+pub enum Unsaved {
+    Weights(Resource<Weights>),
+    Density(Resource<Density>),
+}
+
+impl Unsaved {
+    /// `None`: a heightmap, which there always is.
+    pub fn new(file: &str, blank: &Picture) -> Option<Self> {
+        match blank {
+            Picture::Heights(_) => None,
+            Picture::Weights(weights) => Some(Self::Weights(weights.clone().insert(registry(), &ContentPort::made_in_code(|_| {}), file))),
+            Picture::Density(density) => Some(Self::Density(density.clone().insert(registry(), &ContentPort::made_in_code(|_| {}), file))),
+        }
+    }
 }
 
 /// Pictures by their paths in the content folder, as a scene has them.
@@ -86,13 +110,16 @@ fn decode(file: &str, bytes: &[u8]) -> Result<Picture, String> {
     if file.ends_with(WEIGHTS) {
         return read_weights(bytes).map(Picture::Weights).map_err(|err| format!("{file}: {err}"));
     }
+    if file.ends_with(DENSITY) {
+        return read_density(bytes).map(Picture::Density).map_err(|err| format!("{file}: {err}"));
+    }
     let image = image::load_from_memory(bytes).map_err(|err| format!("{file}: {err}"))?;
     let size = (image.width(), image.height());
     let heights = Heights::new(size.0, size.1, image.into_luma16().as_raw());
     heights.map(Picture::Heights).ok_or_else(|| format!("{file}: a picture with nothing in it"))
 }
 
-/// Heights as a grey picture, 16 bits a pixel; paint as [`write_weights`].
+/// Heights as a grey picture, 16 bits a pixel; paint as [`write_weights`], plants as [`write_density`].
 fn encode(picture: &Picture) -> Result<Vec<u8>, String> {
     match picture {
         Picture::Heights(heights) => {
@@ -103,6 +130,7 @@ fn encode(picture: &Picture) -> Result<Vec<u8>, String> {
             Ok(bytes.into_inner())
         }
         Picture::Weights(weights) => write_weights(weights).map_err(|err| err.to_string()),
+        Picture::Density(density) => write_density(density).map_err(|err| err.to_string()),
     }
 }
 
@@ -110,9 +138,15 @@ fn encode(picture: &Picture) -> Result<Vec<u8>, String> {
 /// like `like`, never saved: nothing painted).
 fn there(content: &Path, file: &str, like: &Picture) -> Result<(Option<Vec<u8>>, Picture), String> {
     let path = content.join(file);
-    if let Picture::Weights(weights) = like && !path.exists() {
-        let blank = Weights::new(weights.samples()).ok_or_else(|| format!("{file}: paint of no ground"))?;
-        return Ok((None, Picture::Weights(blank)));
+    if !path.exists() {
+        let blank = match like {
+            Picture::Heights(_) => None,
+            Picture::Weights(weights) => Some(Weights::new(weights.samples()).map(Picture::Weights)),
+            Picture::Density(density) => Some(Density::new(density.samples()).map(Picture::Density)),
+        };
+        if let Some(blank) = blank {
+            return Ok((None, blank.ok_or_else(|| format!("{file}: paint of no ground"))?));
+        }
     }
     let bytes = read(&path)?;
     let picture = decode(file, &bytes)?;
@@ -238,12 +272,17 @@ mod tests {
         let mut painted = blank.clone();
         painted.paint(&okami_visual::okami_asset::Tip { middle: (9.0, 9.0).into(), radius: (5.0, 5.0).into(), softness: 0.5 }, 2, 1.0);
         let (blank, painted) = (Picture::Weights(blank), Picture::Weights(painted));
+        let bare = Density::new((40, 40).into()).unwrap();
+        let mut sown = bare.clone();
+        sown.paint(1, &okami_visual::okami_asset::Tip { middle: (9.0, 9.0).into(), radius: (5.0, 5.0).into(), softness: 0.5 }, 0.5);
+        let (bare, sown) = (Picture::Density(bare), Picture::Density(sown));
         std::fs::write(dir.join("a.heightmap.png"), encode(&old).unwrap()).unwrap();
         let backup = dir.join("backup").to_string_lossy().into_owned();
-        back_up(&backup, &Pictures::from([("a.heightmap.png".into(), new.clone()), ("new/a.weights.ktx2".into(), painted.clone())])).unwrap();
+        back_up(&backup, &Pictures::from([("a.heightmap.png".into(), new.clone()), ("new/a.density.ktx2".into(), sown.clone()), ("new/a.weights.ktx2".into(), painted.clone())])).unwrap();
         let (there, changed) = restore(&dir, &backup).unwrap();
         assert_eq!((&there["a.heightmap.png"], &changed["a.heightmap.png"]), (&old, &new));
         assert_eq!((&there["new/a.weights.ktx2"], &changed["new/a.weights.ktx2"]), (&blank, &painted));
+        assert_eq!((&there["new/a.density.ktx2"], &changed["new/a.density.ktx2"]), (&bare, &sown));
         // Saved: the file is made once there's something in it, and what's undone is written over it.
         let mut saved = SavedPictures::new(dir.clone());
         let file = dir.join("new/a.weights.ktx2");

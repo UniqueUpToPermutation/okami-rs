@@ -55,8 +55,14 @@ pub struct Tip {
 }
 
 impl Tip {
+    /// The samples it touches: from, up to (not with). Past the last ones too.
+    pub(crate) fn reach(&self) -> [UVec2; 2] {
+        let (low, high) = ((self.middle - self.radius).ceil(), (self.middle + self.radius).floor() + 1.0);
+        [low.max(Vec2::ZERO).as_uvec2(), high.max(Vec2::ZERO).as_uvec2()]
+    }
+
     /// How much of it is at `at`: 1 in the middle, 0 at the edge.
-    fn at(&self, at: UVec2) -> f32 {
+    pub(crate) fn at(&self, at: UVec2) -> f32 {
         let out = ((at.as_vec2() - self.middle) / self.radius).length();
         if out.is_nan() || out >= 1.0 {
             return 0.0;

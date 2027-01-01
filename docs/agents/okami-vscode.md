@@ -1427,6 +1427,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `palette.layerGroups`; 1–9 as for brushes), sent as `sculpt { kind:
   "paint", layer }`. A layer's picture is its texture's thumbnail, found
   by the built file it was drawn from (`content.thumbnailDrawnFrom`).
+  **Planting** is the sixth, likewise: `paint_sets`' `plants` (the kinds of
+  its `GroundCover`), tiles `plant:<name>`, `sculpt { kind: "plant", plant }`.
 
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged

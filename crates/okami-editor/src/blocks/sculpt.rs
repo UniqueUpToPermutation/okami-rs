@@ -1,4 +1,4 @@
-//! [`Sculpt`]: brush mode on a terrain (docs/design/terrain-brushes.md §4, §5).
+//! [`Sculpt`]: brush mode on a terrain (docs/design/terrain-brushes.md §4 to §6).
 
 use std::{
     collections::HashMap,
@@ -15,14 +15,17 @@ use okami_ecs::{Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
 use okami_geometry::{Collider as _, HeightField, Heights, Placement, QueryContext, Ray};
 use okami_protocol::scene::{GroundLayer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip, TabCommand, TabEvent};
 use okami_visual::{
-    CameraQuery, CollectionTexture, DebugDraw, TextureCollection, WeightTexture,
+    CameraQuery, CollectionTexture, DebugDraw, DensityTexture, GroundCover, TextureCollection, WeightTexture,
     glam::{Mat4, Vec2, Vec3, Vec4},
-    okami_asset::{Resource, Tip, Weights},
+    okami_asset::{Density, MAX_PLANTS, Tip, Weights},
     terrain::{Dab, SCULPTED, SculptTool, Sculpted, Stroke, Terrain},
 };
 
 use super::{COMMANDS, EDITED, EditedRoot, EditorTab, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SAVED_PICTURES, SCENE_SAID, SIZE, SceneSaid, Selected, TEXTURES_SET, commands_for, paint::local_ray};
-use crate::{pictures::Picture, scene::SceneId};
+use crate::{
+    pictures::{self, DENSITY, Picture, Unsaved, WEIGHTS},
+    scene::SceneId,
+};
 
 /// Dabs are this far apart, in the tip's radius.
 const SPACING: f32 = 0.2;
@@ -36,6 +39,9 @@ const CIRCLE: u32 = 64;
 
 /// Terrains: their heights, where they are.
 pub(super) type Terrains = Query<(Terrain, TextureCollection, Option<WorldTransform>)>;
+
+/// What grows on them.
+pub(super) type Covers = Query<(GroundCover,)>;
 
 /// The terrain brush mode sculpts in the scene rooted at `root`: the
 /// selected one. (The view and the gizmo ask it too, of the same world.)
@@ -52,10 +58,17 @@ pub(super) fn ground_layers(terrains: &Terrains, terrain: Entity) -> Vec<GroundL
     layers.into_iter().flatten().collect()
 }
 
+/// What grows on `terrain`, for the palette.
+pub(super) fn ground_plants(covers: &Covers, terrain: Entity) -> Vec<GroundLayer> {
+    let covers = covers.view();
+    let kinds = covers.get(terrain).map(|(cover,)| &cover.kinds[..]).unwrap_or_default();
+    kinds.iter().map(|kind| GroundLayer { name: kind.name.clone(), image: kind.mesh.path().to_owned() }).collect()
+}
+
 /// A stroke that's over and changed something: an edit for `apply edits`.
 #[derive(Debug, Clone)]
 pub struct StrokeDone {
-    /// The heights' or the paint's file, by its path in the content folder.
+    /// The heights', the paint's or the plants' file, by its path in the content folder.
     pub file: String,
     pub before: Picture,
     pub after: Picture,
@@ -111,17 +124,23 @@ struct Drag {
     let_go: Option<Instant>,
 }
 
+/// What a stroke changes: how much of a layer there is, or of something growing.
+#[derive(Debug, Clone)]
+enum Ink {
+    Layer { texture: WeightTexture, number: u8 },
+    Plant { texture: DensityTexture, plane: usize, less: bool },
+}
+
 /// A stroke of paint. It's worked out here, and the renderer sent the sections it changes.
 #[derive(Debug, Clone)]
 struct Painting {
     terrain: Entity,
     /// Its name in the collection (and whether the file has it), and what it's now.
     name: String,
-    texture: WeightTexture,
-    before: Weights,
-    /// The layers listed before.
+    ink: Ink,
+    before: Picture,
+    /// The layers, or plants, listed before.
     listed: Option<usize>,
-    number: u8,
     tip: SculptTip,
     last: Vec2,
     /// Some of it couldn't be painted: four layers there already.
@@ -162,7 +181,7 @@ impl Ground {
             SculptKind::Noise => strength * radius * 0.03 * metre,
             SculptKind::Flatten => strength * 0.5,
             SculptKind::Smooth => strength,
-            SculptKind::Paint => 0.0,
+            SculptKind::Paint | SculptKind::Plant => 0.0,
         };
         Dab { middle: self.sample(at), radius: self.per_metre() * radius, softness, amount, level: drag.level / self.size.y.max(1e-3) * 65535.0 }
     }
@@ -190,34 +209,79 @@ fn along(last: &mut Vec2, to: Vec2, radius: f32) -> impl Iterator<Item = Vec2> +
     (1..=steps).map(move |i| from + step * i as f32)
 }
 
+impl Ink {
+    /// What it is now.
+    fn now(&self) -> Option<Picture> {
+        match self {
+            Self::Layer { texture, .. } => texture.weights().cloned().map(Picture::Weights),
+            Self::Plant { texture, .. } => texture.density().cloned().map(Picture::Density),
+        }
+    }
+
+    fn file(&self) -> &str {
+        match self {
+            Self::Layer { texture, .. } => texture.file.path(),
+            Self::Plant { texture, .. } => texture.file.path(),
+        }
+    }
+
+    /// What its file is used for (`use`), what it calls its list of names, and that.
+    fn list(&self) -> (&'static str, &'static str, &[String]) {
+        match self {
+            Self::Layer { texture, .. } => ("weights", "layers", &texture.layers),
+            Self::Plant { texture, .. } => ("density", "kinds", &texture.kinds),
+        }
+    }
+
+    fn texture(self) -> CollectionTexture {
+        match self {
+            Self::Layer { texture, .. } => CollectionTexture::Weights(texture),
+            Self::Plant { texture, .. } => CollectionTexture::Density(texture),
+        }
+    }
+}
+
 impl Painting {
     fn pull(&mut self, ground: &Ground, at: impl Iterator<Item = Vec2>) {
-        let Some(mut weights) = self.texture.weights().cloned() else { return };
-        for at in at {
-            let tip = Tip { middle: ground.sample(at), radius: ground.per_metre() * self.tip.radius, softness: self.tip.softness };
-            self.full |= !weights.paint(&tip, self.number, self.tip.strength * 0.5);
+        let (radius, softness, strength) = (ground.per_metre() * self.tip.radius, self.tip.softness, self.tip.strength);
+        let tips = at.map(|at| Tip { middle: ground.sample(at), radius, softness });
+        match &mut self.ink {
+            Ink::Layer { texture, number } => {
+                let Some(mut weights) = texture.weights().cloned() else { return };
+                for tip in tips {
+                    self.full |= !weights.paint(&tip, *number, strength * 0.5);
+                }
+                texture.set_changed(Some(weights));
+            }
+            Ink::Plant { texture, plane, less } => {
+                let Some(mut density) = texture.density().cloned() else { return };
+                for tip in tips {
+                    density.paint(*plane, &tip, strength * if *less { -0.25 } else { 0.25 });
+                }
+                texture.set_changed(Some(density));
+            }
         }
-        self.texture.set_changed(Some(weights));
     }
 
     /// The edit it is, if it changed anything.
     fn done(self) -> Option<StrokeDone> {
-        let after = self.texture.weights()?.clone();
-        if after.changed(&self.before).is_some_and(|sections| sections.is_empty()) {
+        let after = self.ink.now()?;
+        if after.is(&self.before) {
             return None;
         }
-        let file = self.texture.file.path().to_owned();
-        let layers = || toml::Value::Array(self.texture.layers.iter().cloned().map(toml::Value::String).collect());
+        let file = self.ink.file().to_owned();
+        let (usage, list, names) = self.ink.list();
+        let listed = || toml::Value::Array(names.iter().cloned().map(toml::Value::String).collect());
         let textures = match self.listed {
-            Some(listed) if listed == self.texture.layers.len() => None,
-            Some(_) => Some((vec!["textures".into(), self.name.clone(), "layers".into()], layers())),
+            Some(before) if before == names.len() => None,
+            Some(_) => Some((vec!["textures".into(), self.name.clone(), list.into()], listed())),
             None => {
                 let text = |text: &str| toml::Value::String(text.into());
-                let table = toml::Table::from_iter([("file".into(), text(&file)), ("use".into(), text("weights")), ("layers".into(), layers())]);
+                let table = toml::Table::from_iter([("file".into(), text(&file)), ("use".into(), text(usage)), (list.into(), listed())]);
                 Some((vec!["textures".into(), self.name.clone()], toml::Value::Table(table)))
             }
         };
-        Some(StrokeDone { file, before: Picture::Weights(self.before), after: Picture::Weights(after), entity: self.terrain, textures })
+        Some(StrokeDone { file, before: self.before, after, entity: self.terrain, textures })
     }
 }
 
@@ -248,7 +312,8 @@ impl Drag {
 ///
 /// Its tool `paint` changes the ground's layers instead (Ctrl/Cmd: back to the material's
 /// first): worked out here, as its weights are small and every section's four have to agree
-/// with its neighbours'. A terrain never painted gets a file for it, beside its heights'.
+/// with its neighbours'. `plant` changes how much grows there (Ctrl/Cmd: less of it).
+/// A terrain never painted gets a file for it, beside its heights'.
 ///
 /// Every step each terrain is given its heights and paint as its scene has them
 /// ([`SceneModel::pictures`](crate::scene::SceneModel)), the play's copy too: or as another
@@ -259,7 +324,7 @@ pub struct Sculpt {
     /// The project's content folder: only its pictures can be changed.
     content: PathBuf,
     /// Paint named by scenes, whose files are made when they're saved.
-    unsaved: Vec<Resource<Weights>>,
+    unsaved: Vec<Unsaved>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
@@ -289,6 +354,8 @@ pub struct Sculpt {
     pub parents: In<Query<(Parent,)>>,
     #[input]
     pub terrains: In<Terrains>,
+    #[input]
+    pub covers: In<Covers>,
     #[input]
     pub collections: In<Query<(TextureCollection,)>>,
     #[input]
@@ -324,6 +391,7 @@ impl Sculpt {
             selected: In::default(),
             parents: In::default(),
             terrains: In::default(),
+            covers: In::default(),
             collections: In::default(),
             cameras: In::default(),
             sculpted: Inbox::default(),
@@ -343,74 +411,102 @@ impl Sculpt {
         }
         let pulled = |other: Entity| {
             tabs.view().get(other).and_then(|(_, s)| s).is_some_and(|s| {
-                s.drag.as_ref().is_some_and(|d| d.file == file) || s.painting.as_ref().is_some_and(|p| p.texture.file.path() == file)
+                s.drag.as_ref().is_some_and(|d| d.file == file) || s.painting.as_ref().is_some_and(|p| p.ink.file() == file)
             })
         };
         let taken = scenes.iter().any(|(&other, said)| other != tab && (said.scene.pictures.contains_key(file) || pulled(other)));
         taken.then(|| format!("{file} is being changed in another open scene: save and close that one first"))
     }
 
-    /// A stroke of paint on `terrain`, beginning: `Err`, why it can't be.
+    /// A stroke of paint on `terrain`, beginning: `Err`, why it can't be. `fade`: Ctrl/Cmd is held.
     fn begin(&mut self, io: &Io, tab: Entity, root: Option<Entity>, terrain: Entity, tip: &SculptTip, fade: bool) -> Result<Painting, String> {
         let terrains = io.read(self.terrains);
         let terrains = terrains.view();
         let (ground, textures, _) = terrains.get(terrain).ok_or("the terrain is gone")?;
-        let material = ground.material.get().ok_or("The terrain's material hasn't loaded")?;
-        let Some(first) = material.layers.first() else {
-            return Err("This terrain's material has no layers to paint with: its generator's [[layers]] are".into());
-        };
-        let layer = if fade { &first.name } else { &tip.layer };
-        if !material.layers.iter().any(|l| l.name == *layer) {
-            return Err("Choose what to paint: one of the terrain's layers in the Brush Palette".into());
-        }
         let samples = textures.heights().ok_or("The terrain's heights haven't loaded")?.size();
-        let scenes = io.read(self.scenes);
-
-        let there = textures.textures.iter().find_map(|(name, t)| if let CollectionTexture::Weights(t) = t { Some((name.clone(), t.clone())) } else { None });
-        let (name, mut texture, listed) = match there {
-            Some((name, texture)) => {
-                let listed = texture.layers.len();
-                (name, texture, Some(listed))
+        let (name, ink, listed) = if tip.kind == SculptKind::Plant {
+            let covers = io.read(self.covers);
+            let covers = covers.view();
+            let kinds = covers.get(terrain).map(|(cover,)| &cover.kinds[..]).unwrap_or_default();
+            if kinds.is_empty() {
+                return Err("Nothing grows on this terrain: give it a GroundCover, with what can".into());
             }
-            None => {
-                let heights = textures.height().map(|t| t.file.path()).unwrap_or_default();
-                let stem = heights.strip_suffix(".heightmap.png").filter(|_| !heights.contains(['#', ':'])).ok_or("The terrain's heights aren't in a .heightmap.png")?;
-                // One nobody has: not on disk, nor about to be.
-                let elsewhere = |file: &str| scenes.iter().any(|(&other, said)| other != tab && said.scene.pictures.contains_key(file));
-                let names = std::iter::once(format!("{stem}.weights.ktx2")).chain((2..).map(|n| format!("{stem}_{n}.weights.ktx2")));
-                let file = names.into_iter().find(|file| !self.content.join(file).exists() && !elsewhere(file)).unwrap_or_default();
-                let blank = Weights::new(samples).ok_or("The terrain is too big to paint")?;
-                let resource = crate::pictures::unsaved(&file, blank);
-                self.unsaved.push(resource.clone());
-                let mut name = "weights".to_owned();
-                while textures.textures.contains_key(&name) {
-                    name.push('_');
+            if !kinds.iter().any(|kind| kind.name == tip.plant) {
+                return Err("Choose what to plant: what grows on the terrain is in the Brush Palette".into());
+            }
+            let there = textures.textures.iter().find_map(|(name, t)| if let CollectionTexture::Density(t) = t { Some((name.clone(), t.clone())) } else { None });
+            let (name, mut texture, listed) = match there {
+                Some((name, texture)) => (name, texture.clone(), Some(texture.kinds.len())),
+                None => {
+                    let blank = Picture::Density(Density::new(samples).ok_or("The terrain is too big to plant")?);
+                    let Some(Unsaved::Density(file)) = self.make(io, tab, textures, DENSITY, &blank)? else { return Err("no file for it".into()) };
+                    (spare(textures, "density"), DensityTexture::new(file, Vec::new()), None)
                 }
-                (name, WeightTexture::new(resource, vec![first.name.clone()]), None)
+            };
+            let plane = place(&mut texture.kinds, &tip.plant);
+            if plane >= MAX_PLANTS {
+                return Err(format!("This ground has been planted with {MAX_PLANTS} kinds: there's no room for another"));
             }
+            (name, Ink::Plant { texture, plane, less: fade }, listed)
+        } else {
+            let material = ground.material.get().ok_or("The terrain's material hasn't loaded")?;
+            let Some(first) = material.layers.first() else {
+                return Err("This terrain's material has no layers to paint with: its generator's [[layers]] are".into());
+            };
+            let layer = if fade { &first.name } else { &tip.layer };
+            if !material.layers.iter().any(|l| l.name == *layer) {
+                return Err("Choose what to paint: one of the terrain's layers in the Brush Palette".into());
+            }
+            let there = textures.textures.iter().find_map(|(name, t)| if let CollectionTexture::Weights(t) = t { Some((name.clone(), t.clone())) } else { None });
+            let (name, mut texture, listed) = match there {
+                Some((name, texture)) => (name, texture.clone(), Some(texture.layers.len())),
+                None => {
+                    let blank = Picture::Weights(Weights::new(samples).ok_or("The terrain is too big to paint")?);
+                    let Some(Unsaved::Weights(file)) = self.make(io, tab, textures, WEIGHTS, &blank)? else { return Err("no file for it".into()) };
+                    (spare(textures, "weights"), WeightTexture::new(file, vec![first.name.clone()]), None)
+                }
+            };
+            let number = u8::try_from(place(&mut texture.layers, layer) + 1);
+            let number = number.map_err(|_| "This ground has been painted with 255 layers: there's no number for another")?;
+            (name, Ink::Layer { texture, number }, listed)
         };
-        let file = texture.file.path().to_owned();
+        let file = ink.file().to_owned();
         if let Some(refusal) = listed.and_then(|_| self.refusal(io, tab, &file)) {
             return Err(refusal);
         }
-        let before = texture.weights().ok_or_else(|| format!("{file} hasn't loaded"))?.clone();
-        if before.samples() != samples {
-            return Err(format!("{file} is paint for ground of {} samples, and this has {samples}", before.samples()));
+        let before = ink.now().ok_or_else(|| format!("{file} hasn't loaded"))?;
+        let of = match &before {
+            Picture::Weights(weights) => weights.samples(),
+            Picture::Density(density) => density.samples(),
+            Picture::Heights(heights) => heights.size(),
+        };
+        if of != samples {
+            return Err(format!("{file} is paint for ground of {of} samples, and this has {samples}"));
         }
-        let place = texture.layers.iter().position(|l| l == layer).unwrap_or_else(|| {
-            texture.layers.push(layer.clone());
-            texture.layers.len() - 1
-        });
-        let number = u8::try_from(place + 1).map_err(|_| "This ground has been painted with 255 layers: there's no number for another")?;
-        if listed != Some(texture.layers.len()) {
+        if listed != Some(ink.list().2.len()) {
             // Something its `TextureCollection` is to say: the scene's file has to have it.
             let index = io.read(self.indices).view().get(terrain).filter(|(at,)| Some(at.instance) == root).map(|(at,)| SceneId(at.index));
+            let scenes = io.read(self.scenes);
             let scene = scenes.get(&tab).zip(index).and_then(|(said, id)| said.scene.get(id).ok());
             if scene.is_none_or(|e| e.component("TextureCollection").is_none()) {
                 return Err("This terrain is a prefab's: open that to paint it".into());
             }
         }
-        Ok(Painting { terrain, name, texture, before, listed, number, tip: tip.clone(), last: Vec2::ZERO, full: false })
+        Ok(Painting { terrain, name, ink, before, listed, tip: tip.clone(), last: Vec2::ZERO, full: false })
+    }
+
+    /// A file for `blank`, beside the terrain's heights', whose name ends in `ending`: one nobody has, on disk
+    /// or about to. It's written once the scene is saved.
+    fn make(&mut self, io: &Io, tab: Entity, textures: &TextureCollection, ending: &str, blank: &Picture) -> Result<Option<Unsaved>, String> {
+        let heights = textures.height().map(|t| t.file.path()).unwrap_or_default();
+        let stem = heights.strip_suffix(".heightmap.png").filter(|_| !heights.contains(['#', ':'])).ok_or("The terrain's heights aren't in a .heightmap.png")?;
+        let scenes = io.read(self.scenes);
+        let elsewhere = |file: &str| scenes.iter().any(|(&other, said)| other != tab && said.scene.pictures.contains_key(file));
+        let names = std::iter::once(format!("{stem}{ending}")).chain((2..).map(|n| format!("{stem}_{n}{ending}")));
+        let file = names.into_iter().find(|file| !self.content.join(file).exists() && !elsewhere(file)).unwrap_or_default();
+        let made = Unsaved::new(&file, blank);
+        self.unsaved.extend(made.clone());
+        Ok(made)
     }
 
     /// The tab's strokes in this step. One that's over: its terrain, as it
@@ -482,7 +578,7 @@ impl Sculpt {
                 // (One still on its way back: let it arrive.)
                 PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space && active.is_some() && !state.is_busy() => {
                     let Some(hit) = ground.hit(&view, viewport, at) else { continue };
-                    if state.tip.kind == SculptKind::Paint {
+                    if matches!(state.tip.kind, SculptKind::Paint | SculptKind::Plant) {
                         match self.begin(io, tab, edited.root, *entity, &state.tip, pointer.ctrl) {
                             Ok(mut painting) => {
                                 painting.last = Vec2::new(hit.x, hit.z);
@@ -499,7 +595,7 @@ impl Sculpt {
                     }
                     static STROKES: AtomicU64 = AtomicU64::new(1);
                     let tool = match state.tip.kind {
-                        SculptKind::Raise | SculptKind::Paint => SculptTool::Raise,
+                        SculptKind::Raise | SculptKind::Paint | SculptKind::Plant => SculptTool::Raise,
                         SculptKind::Flatten => SculptTool::Flatten,
                         SculptKind::Smooth => SculptTool::Smooth,
                         SculptKind::Noise => SculptTool::Noise,
@@ -548,7 +644,7 @@ impl Sculpt {
                 let message = "Some of this ground has four layers already, as many as a section can: paint over one of them first".into();
                 events.push(SceneEvent::Refused { message });
             }
-            let (terrain, name, texture) = (painting.terrain, painting.name.clone(), painting.texture.clone());
+            let (terrain, name, texture) = (painting.terrain, painting.name.clone(), painting.ink.clone().texture());
             if let Some(done) = painting.done() {
                 state.count += 1;
                 state.ended = true;
@@ -561,7 +657,7 @@ impl Sculpt {
         if let (Some((at, ctrl)), Some((_, _, ground)), Some(root), Some(_)) = (state.hover, &ground, edited.root, active)
             && let Some(hit) = ground.hit(&view, viewport, at)
         {
-            let lower = state.drag.as_ref().map_or(ctrl, |d| d.lower) && matches!(state.tip.kind, SculptKind::Raise | SculptKind::Paint);
+            let lower = state.drag.as_ref().map_or(ctrl, |d| d.lower) && matches!(state.tip.kind, SculptKind::Raise | SculptKind::Paint | SculptKind::Plant);
             let color = if lower { Vec4::new(1.0, 0.35, 0.2, 1.0) } else { Vec4::new(0.3, 0.8, 1.0, 1.0) };
             ground.draw(&mut io.write(self.draw), root, Vec2::new(hit.x, hit.z), state.tip.radius, color);
         }
@@ -574,10 +670,27 @@ fn is_picture(content: &Path, file: &str) -> bool {
     !file.contains(['#', ':']) && content.join(file).is_file()
 }
 
+/// Where `name` is in `names`: at the end, if it wasn't there.
+fn place(names: &mut Vec<String>, name: &str) -> usize {
+    names.iter().position(|n| n == name).unwrap_or_else(|| {
+        names.push(name.to_owned());
+        names.len() - 1
+    })
+}
+
+/// A name for another texture in `textures`: `name`, if it can be.
+fn spare(textures: &TextureCollection, name: &str) -> String {
+    let mut name = name.to_owned();
+    while textures.textures.contains_key(&name) {
+        name.push('_');
+    }
+    name
+}
+
 /// What a stroke that's over left.
 enum Over {
     Heights(Heights),
-    Paint(String, WeightTexture),
+    Paint(String, CollectionTexture),
 }
 
 #[okami_block::block]
@@ -597,7 +710,7 @@ impl Block for Sculpt {
                 strokes.insert(drag.terrain, (Some(drag.stroke.clone()), Over::Heights(drag.now.clone())));
             }
             if let Some(painting) = &state.painting {
-                strokes.insert(painting.terrain, (None, Over::Paint(painting.name.clone(), painting.texture.clone())));
+                strokes.insert(painting.terrain, (None, Over::Paint(painting.name.clone(), painting.ink.clone().texture())));
             }
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
             io.write(self.states).set(tab, state);
@@ -614,7 +727,7 @@ impl Block for Sculpt {
                 Some((stroke, over)) => {
                     match over {
                         Over::Heights(heights) => now.height_mut().into_iter().for_each(|t| t.set_changed(Some(heights.clone()))),
-                        Over::Paint(name, texture) => _ = now.textures.insert(name, CollectionTexture::Weights(texture)),
+                        Over::Paint(name, texture) => _ = now.textures.insert(name, texture),
                     }
                     stroke
                 }
@@ -639,15 +752,13 @@ fn same(a: &TextureCollection, b: &TextureCollection) -> bool {
                 (Some(a), Some(b)) => a.is(b),
                 _ => false,
             };
-            a_name == b_name
-                && match (a, b) {
-                    (CollectionTexture::Height(a), CollectionTexture::Height(b)) => {
-                        a.stroke == b.stroke && alike(a.changed().cloned().map(Picture::Heights), b.changed().cloned().map(Picture::Heights))
-                    }
-                    (CollectionTexture::Weights(a), CollectionTexture::Weights(b)) => {
-                        a.file == b.file && a.layers == b.layers && alike(a.changed().cloned().map(Picture::Weights), b.changed().cloned().map(Picture::Weights))
-                    }
-                    _ => false,
-                }
+            let ((a_file, a_now), (b_file, b_now)) = (pictures::now(a), pictures::now(b));
+            let listed = match (a, b) {
+                (CollectionTexture::Height(a), CollectionTexture::Height(b)) => a.stroke == b.stroke,
+                (CollectionTexture::Weights(a), CollectionTexture::Weights(b)) => a.layers == b.layers,
+                (CollectionTexture::Density(a), CollectionTexture::Density(b)) => a.kinds == b.kinds,
+                _ => false,
+            };
+            a_name == b_name && a_file == b_file && listed && alike(a_now, b_now)
         })
 }

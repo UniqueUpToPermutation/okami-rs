@@ -60,8 +60,9 @@ function tile(item) {
   const how = face
     ? "Click: the selected face gets it; Ctrl/Cmd-click: its brush taken away\nHover and press 1–9 to bind a key (face mode); Backspace unbinds\nDouble-click to open its definition"
     : "Hover and press 1–9 to bind a key; Backspace unbinds\nDouble-click to open its definition";
-  const layer = item.kind.startsWith("layer:");
-  button.title = layer ? `${item.label}\nClick: brush mode paints the terrain with it\nHover and press 1–9 to bind a key; Backspace unbinds` : `${item.label ?? item.kind}${item.image && !item.src ? " (picture not built)" : ""}\n${how}`;
+  const ground = /^(layer|plant):/.test(item.kind);
+  const does = item.kind.startsWith("plant:") ? "plants it on the terrain (Ctrl/Cmd: thins it out)" : "paints the terrain with it";
+  button.title = ground ? `${item.label}\nClick: brush mode ${does}\nHover and press 1–9 to bind a key; Backspace unbinds` : `${item.label ?? item.kind}${item.image && !item.src ? " (picture not built)" : ""}\n${how}`;
   const picture = document.createElement("div");
   picture.className = "picture";
   if (item.src) {

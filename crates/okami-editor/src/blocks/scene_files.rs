@@ -2,7 +2,6 @@
 //! (docs/design/scene-session.md §7). Apart, so what's saved has the edits
 //! that came with the `save`.
 
-use okami_visual::okami_asset::{Resource, Weights};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -46,7 +45,7 @@ fn read(file: &str) -> Result<String, String> {
 pub struct SceneFiles {
     content: PathBuf,
     /// Paint a backup has and the content folder doesn't yet.
-    unsaved: Vec<Resource<Weights>>,
+    unsaved: Vec<pictures::Unsaved>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input]
@@ -70,8 +69,8 @@ impl SceneFiles {
         let mut unsaved = file::read(&read(backup)?)?;
         (scene.pictures, unsaved.pictures) = pictures::restore(&self.content, backup)?;
         for (file, picture) in &scene.pictures {
-            if let Picture::Weights(weights) = picture && !self.content.join(file).exists() {
-                self.unsaved.push(pictures::unsaved(file, weights.clone()));
+            if !self.content.join(file).exists() {
+                self.unsaved.extend(pictures::Unsaved::new(file, picture));
             }
         }
         Ok((scene, Some(unsaved)))

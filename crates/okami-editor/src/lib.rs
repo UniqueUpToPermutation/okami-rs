@@ -596,6 +596,8 @@ pub struct Session {
     pub paint_sets: Vec<Vec<String>>,
     /// The layers the terrain is painted with, as last said.
     pub ground_layers: Vec<String>,
+    /// What grows on it, likewise.
+    pub ground_plants: Vec<String>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
     /// The content brush sets it said, with their tiles' icons
@@ -667,6 +669,7 @@ impl Session {
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
                 ground_layers: Vec::new(),
+                ground_plants: Vec::new(),
                 paint_bases: Vec::new(),
                 brush_sets: Vec::new(),
                 threads,
@@ -730,7 +733,8 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base, layers } => {
+                SceneEvent::PaintSets { sets, base, layers, plants } => {
+                    self.ground_plants = plants.iter().map(|plant| plant.name.clone()).collect();
                     self.ground_layers = layers.iter().map(|layer| layer.name.clone()).collect();
                     self.paint_sets.push(sets.clone());
                     self.paint_bases.push(*base);

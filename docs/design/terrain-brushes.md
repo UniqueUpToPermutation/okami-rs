@@ -1,6 +1,6 @@
 # Terrain brushes: sculpting, painting, foliage
 
-Draft, 2027-01-01; steps 1–3 built (§8): heights, sculpting, painting. Step 4 of [terrain](terrain.md), on the brush model of
+Draft, 2027-01-01; steps 1–4 built (§8): heights, sculpting, painting, ground cover. Step 4 of [terrain](terrain.md), on the brush model of
 [data-and-brushes](data-and-brushes.md). What's still the owner's to decide: §9.
 
 ## Owner's brief (2027-01-01)
@@ -178,12 +178,33 @@ other entities are, and keep their changes):
 
 ### Ground cover
 
-Where each plant stands, how it's turned and how big it is is worked out from the density, always the same way: a plant a cell of a fine grid, moved about by a hash of its place,
-there if the hash is under the density, standing on the heightmap. Nothing is stored per plant, and sculpted ground takes its plants along. Like particles, it's only a picture, which the
-game can't read.
+Built (step 4). Where each plant stands, how it's turned and how big it is is worked out from the density, always the same way: a plant a cell of a fine grid, moved about by a hash of its place,
+there if the hash is under the density, standing on the triangle the ground is drawn with there. Nothing is stored per plant, and sculpted ground takes its plants along. Like particles, it's only a picture, which the
+game can't read: nothing collides with it, a click goes through it, and it casts no shadows.
 
-`density` is painted like weights: four kinds a section, how much of each a sample, but they needn't add up to one. **A layer can also grow something by itself**
-(`layers.grass.grows = "meadow"`), and the painted density adds to it or takes away: most grass is then never painted.
+**What can grow** is a component beside `Terrain`, each kind a mesh and a material (`GroundCover`, `CoverKind`):
+
+```toml
+[entity.GroundCover]
+kinds = [
+    { name = "grass", mesh = "#plants.tuft", material = "#plants.grass", grows_on = ["grass", "moss"], spacing = 0.35, distance = 50.0 },
+    { name = "poppies", mesh = "#plants.poppy", material = "#plants.petals" },   # only where they're painted
+]
+```
+
+Also `size` (smallest and largest), `steepest` (degrees), `lean` (0 upright, 1 with the slope), `color`. The op `tuft` makes a tuft of grass; a material's `offset` makes it sway.
+
+**How much** there is where: it grows by itself as the ground is painted with the layers it `grows_on`, and painting adds to that or takes away: `density` (`use = "density"`, `kinds = [...]`), a number a sample and kind.
+Painted `p` from −1 to 1, and `g` by itself: `g + (1 − g) p` above 0, `g (1 + p)` below. So painted up it's everywhere, painted down it's nowhere, and not painted it follows the layers, those painted later too.
+
+**Drawn** (`cover.wgsl`, `CoverPrep`): each frame, for each kind and camera, a compute shader goes through the cells round the eye, leaves out those out of sight, and writes the rest as mesh instances,
+drawn by one indirect call. They thin out from half of `distance` on, each shrinking away at a place of its own; `distance` is at most 256 spacings, as every cell costs a little.
+
+Otherwise than first drawn here:
+
+- **The kinds are the scene's, not the material's** (`layers.grass.grows`): the same ground can grow other things elsewhere, and a material needn't know of meshes.
+- **Any number of kinds a section** (32 a terrain), not four: a plane of the texture each, read only by its own kind's shader. Kinds don't compete as layers do, so there's no seam to mind.
+- **Painted on the CPU**, as layers are: little is written. Its file is `.density.ktx2`.
 
 ### Trees and boulders: painted points
 
@@ -210,7 +231,7 @@ it's measured.
 
 ## 7. In VS Code
 
-B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (steps 4–5). The tip is drawn on the ground. *Add
+B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (trees: step 5); *Plant* makes more of one grow, or less with Ctrl/Cmd. The tip is drawn on the ground. *Add
 Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a running helper doesn't see a file new in the content folder.
 
 ## 8. Steps
@@ -219,14 +240,15 @@ Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a ru
    unchanged, and a crater made by a test is drawn and stood on, with only its sections sent.
 2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. Built, but for *Add Entity ▸ Terrain*. *Done when:* a stroke undone gives the file back byte for byte.
 3. **Layers and painting.** Texture arrays, the function `layers`, numbers and weights. Built. *Done when:* sections with different fours side by side show no seam.
-4. **Ground cover**, from `grows` and painted density.
+4. **Ground cover**, from the layers and painted density. Built. *Done when:* only painted sections are sent, and plants painted while running are those painted from the start.
 5. **Trees**: the keeper of sections (§3), lasting ids for points, `Move`, points on the ground, the tool.
 
 ## 9. Open
 
 - **O1. A fifth layer**: replaces the weakest (built), or isn't painted there?
 - **O2. Layers as texture sets** (above), or whole graphs each? Graphs can do more, but a pixel then runs up to four of them, and their textures count against one shader's limit.
-- **O3. Does a layer grow its grass by itself**, or is all of it painted?
+- **O3. Does a layer grow its grass by itself**, or is all of it painted? Both (built): a kind says which layers it grows on, and can be painted more or less of.
 - **O4. Weights finer than the heights** (two samples a cell), for paths narrower than a metre or two.
 - **O5. Far away**, one colour texture for the whole terrain, baked from the layers, would be cheaper and hide repeats.
+- **O7. Ground cover's shadows**: it casts none, so grass looks a little flat; and where nothing should grow for another reason than slope or layer (height, water), it's painted away.
 - **O6. Changes while playing, with others**: sending changed sections to who's joined ([multiplayer](multiplayer.md) §8).

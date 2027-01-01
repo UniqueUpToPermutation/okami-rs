@@ -323,7 +323,7 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   const sent = (type) => page.sent.splice(0).map((m) => m.command).filter((c) => c && c.type === type);
   page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: [] } } });
   assert.ok(brushButton.classList.contains("none"), "a game without brushes, nothing selected");
-  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "" }], "the helper knows the tip from the start");
+  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "" }], "the helper knows the tip from the start");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain" } });
   assert.ok(!brushButton.classList.contains("none"));
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"));
@@ -357,6 +357,16 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   assert.match(page.byId("paint-mode").textContent, /^Paint grass/);
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["mud"] } });
   assert.deepStrictEqual(sent("sculpt").map((c) => c.layer), ["mud"], "another terrain's");
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  page.fire("sculpt-plant", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Nothing grows/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", plants: ["reeds", "ferns"] } });
+  assert.match(page.byId("paint-mode").textContent, /^More reeds/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "plant:ferns" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "plant:lava" } });
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.plant]), [["plant", ""], ["plant", "reeds"], ["plant", "ferns"]]);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Less ferns/);
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"), "not while playing");
 });

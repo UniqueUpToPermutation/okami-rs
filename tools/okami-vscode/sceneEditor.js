@@ -64,7 +64,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   paintSets: string[],
  *   paintBase: string | null,
  *   groundLayers: { name: string, image: string }[],
- *   groundLayer: string | null,
+ *   groundPlants: { name: string, image: string }[],
+ *   groundKind: string | null,
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
@@ -335,7 +336,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     paintBase: null,
     // A terrain's material's layers, and the one it's painted with now (null: it's sculpted).
     groundLayers: [],
-    groundLayer: null,
+    groundPlants: [],
+    groundKind: null,
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
     // Chosen in the palette: the page paints with it (and turns to painting).
@@ -726,17 +728,16 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name) });
             if (current === editor) changed.fire(undefined);
             break;
           }
           case "paint_sets":
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
             editor.paintBase = typeof event.base === "string" ? event.base : null;
-            editor.groundLayers = Array.isArray(event.layers)
-              ? event.layers.filter((/** @type {any} */ l) => l && typeof l.name === "string" && typeof l.image === "string")
-              : [];
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
+            editor.groundLayers = named(event.layers);
+            editor.groundPlants = named(event.plants);
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name) });
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -920,7 +921,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
+        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name), plants: editor.groundPlants.map((l) => l.name) });
         start();
         return;
       case "restart":
@@ -1030,9 +1031,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (command.type === "brush") brush = command;
         if (command.type === "sculpt") {
           sculpt = command;
-          const layer = command.kind === "paint" && typeof command.layer === "string" ? command.layer : null;
-          if (layer !== editor.groundLayer) {
-            editor.groundLayer = layer;
+          const kind = command.kind === "paint" ? `layer:${command.layer}` : command.kind === "plant" ? `plant:${command.plant}` : null;
+          if (kind !== editor.groundKind) {
+            editor.groundKind = kind;
             if (current === editor) changed.fire(undefined);
           }
         }
@@ -1124,6 +1125,8 @@ const CSG_XRAY_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 8s2.5-4.5 6.5-4.5S
 const CSG_GEOMETRY_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" stroke-dasharray="1.5 1.2"/><circle cx="2.5" cy="5.5" r="1.3"/><circle cx="12.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></svg>`;
 /** The painting tool's replace toggle's icon: two arrows round a square. */
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
+/** A terrain's layers or plants, as the helper says them. @param {any} list @returns {{ name: string, image: string }[]} */
+const named = (list) => (Array.isArray(list) ? list : []).filter((l) => l && typeof l.name === "string" && typeof l.image === "string");
 /** A terrain's sculpting tools: the `sculpt` command's `kind`, what the button says, its icon. */
 const SCULPT = /** @type {[string, string, string, string][]} */ ([
   ["raise", "Raise", "Raise the ground where you drag (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
@@ -1131,6 +1134,7 @@ const SCULPT = /** @type {[string, string, string, string][]} */ ([
   ["smooth", "Smooth", "Smooth the ground", "M1.5 9.5c2.2-4 4.3-4 6.5 0s4.3 4 6.5 0"],
   ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
   ["paint", "Paint", "Paint the ground with the layer chosen in the Brush Palette (Ctrl/Cmd: the first layer again)", "M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"],
+  ["plant", "Plant", "Plant what's chosen in the Brush Palette: more of it grows where you drag (Ctrl/Cmd: less)", "M1.5 14h13M8 14V3M8 9C7 6 5 5 2.5 5M8 11c1-3 3-4.5 5.5-4.5M8 6c0-2 .5-3.5 2-4.5"],
 ]);
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;

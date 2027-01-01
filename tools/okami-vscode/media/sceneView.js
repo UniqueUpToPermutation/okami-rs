@@ -479,11 +479,13 @@ window.addEventListener("keydown", (e) => {
 // smooths or roughens it. The tip: the toolbar's, [ and ] its size.
 
 const sculptTools = /** @type {HTMLElement} */ (document.getElementById("sculpt-tools"));
-const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint"];
+const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint", "plant"];
 /** What the terrain can be painted with (`paint-allowed`'s `layers`). @type {string[]} */
 let groundLayers = [];
+/** What grows on it (its `plants`). @type {string[]} */
+let groundPlants = [];
 /** The tool and its tip: kept across the page's reloads. */
-let sculpt = { kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", ...((vscode.getState() || {}).sculpt || {}) };
+let sculpt = { kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", ...((vscode.getState() || {}).sculpt || {}) };
 if (!SCULPT_KINDS.includes(sculpt.kind)) sculpt.kind = "raise";
 const sculptInput = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (document.getElementById(`sculpt-${id}`));
 /** @param {Partial<typeof sculpt>} change */
@@ -491,6 +493,7 @@ function setSculpt(change) {
   sculpt = { ...sculpt, ...change };
   // Painting begins with the layer after the ground's own, if none of its is chosen.
   if (sculpt.kind === "paint" && groundLayers.length && !groundLayers.includes(sculpt.layer)) sculpt.layer = groundLayers[1] ?? groundLayers[0];
+  if (sculpt.kind === "plant" && groundPlants.length && !groundPlants.includes(sculpt.plant)) sculpt.plant = groundPlants[0];
   vscode.setState({ ...(vscode.getState() || {}), sculpt });
   for (const kind of SCULPT_KINDS) document.getElementById(`sculpt-${kind}`)?.classList.toggle("on", kind === sculpt.kind);
   sculptInput("size").value = String(sculpt.radius);
@@ -542,6 +545,11 @@ function showPaintMode(held = erasing) {
       const layer = held ? groundLayers[0] : sculpt.layer;
       paintMode.className = `on ${held ? "erase" : "add"}`;
       paintMode.textContent = groundLayers.length ? `Paint ${layer}  ·  ${ctrl} for ${groundLayers[0]}  ·  [ ] size` : "This terrain's material has no layers to paint";
+      return;
+    }
+    if (sculpt.kind === "plant") {
+      paintMode.className = `on ${held ? "erase" : "add"}`;
+      paintMode.textContent = groundPlants.length ? `${held ? "Less" : "More"} ${sculpt.plant}  ·  ${ctrl} for ${held ? "more" : "less"}  ·  [ ] size` : "Nothing grows on this terrain (Ground Cover, in Properties)";
       return;
     }
     const lower = held && sculpt.kind === "raise";
@@ -644,6 +652,12 @@ function pickKind(kind) {
     if (!brush) setBrush(true);
     return;
   }
+  if (kind.startsWith("plant:")) {
+    if (!groundPlants.includes(kind.slice(6))) return;
+    setSculpt({ kind: "plant", plant: kind.slice(6) });
+    if (!brush) setBrush(true);
+    return;
+  }
   if (!kinds.includes(kind)) return;
   painting = { ...painting, kind };
   if (!brush) setBrush(true);
@@ -656,8 +670,11 @@ window.addEventListener("message", (e) => {
   if (m && m.type === "paint-allowed") {
     allowedKinds = Array.isArray(m.kinds) ? m.kinds.filter((k) => typeof k === "string") : null;
     brushBase = typeof m.base === "string" ? m.base : null;
-    groundLayers = Array.isArray(m.layers) ? m.layers.filter((/** @type {unknown} */ l) => typeof l === "string") : [];
-    if (sculpt.kind === "paint" && groundLayers.length && !groundLayers.includes(sculpt.layer)) setSculpt({});
+    const strings = (/** @type {unknown} */ list) => (Array.isArray(list) ? list.filter((l) => typeof l === "string") : []);
+    groundLayers = strings(m.layers);
+    groundPlants = strings(m.plants);
+    const gone = (/** @type {string} */ kind, /** @type {string[]} */ names, /** @type {string} */ name) => sculpt.kind === kind && names.length > 0 && !names.includes(name);
+    if (gone("paint", groundLayers, sculpt.layer) || gone("plant", groundPlants, sculpt.plant)) setSculpt({});
     showBrushTools();
   }
 });
@@ -665,7 +682,7 @@ window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement || play.classList.contains("on") || csgNow()) return;
   const kind = paletteKeys[e.key];
-  if (kind && (brushBase === "terrain" ? kind.startsWith("layer:") : kinds.includes(kind) && allowed(kind))) {
+  if (kind && (brushBase === "terrain" ? /^(layer|plant):/.test(kind) : kinds.includes(kind) && allowed(kind))) {
     e.preventDefault();
     pickKind(kind);
   }

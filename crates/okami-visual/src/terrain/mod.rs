@@ -9,6 +9,7 @@
 //! [`PRELUDE`] (`prelude.wgsl`).
 
 mod brush;
+mod cover;
 mod layers;
 mod patches;
 mod prep;
@@ -20,6 +21,7 @@ use okami_asset::{Material, Resource};
 use okami_ecs::Component;
 
 pub use brush::{Grounds, TerrainBrush};
+pub use cover::{COVER_COLOR, CoverColorPass, CoverKind, CoverPrep, GroundCover};
 pub use sculpt::{Dab, SCULPTED, SculptTool, Sculpted, Stroke};
 pub(crate) use brush::GroundTextures;
 pub(crate) use layers::{LayerArrays, Paint};

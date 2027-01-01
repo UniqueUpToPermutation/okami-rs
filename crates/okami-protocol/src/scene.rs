@@ -447,6 +447,8 @@ pub enum SculptKind {
     /// Not its heights: the ground is the tip's `layer` (Ctrl/Cmd held at the press: the
     /// material's first layer again).
     Paint,
+    /// What grows on it: more of the tip's `plant` (Ctrl/Cmd held at the press: less).
+    Plant,
 }
 
 /// The sculpting tool and its tip.
@@ -462,11 +464,13 @@ pub struct SculptTip {
     pub softness: f32,
     /// What `paint` paints: one of the terrain's material's layers, by name.
     pub layer: String,
+    /// What `plant` plants: one of the kinds of the terrain's `GroundCover`, by name.
+    pub plant: String,
 }
 
 impl Default for SculptTip {
     fn default() -> Self {
-        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new() }
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new(), plant: String::new() }
     }
 }
 
@@ -481,6 +485,7 @@ impl SculptTip {
             strength: within(self.strength, usual.strength, 0.0, 1.0),
             softness: within(self.softness, usual.softness, 0.0, 1.0),
             layer: self.layer,
+            plant: self.plant,
         }
     }
 }
@@ -789,6 +794,9 @@ pub enum SceneEvent {
         /// A terrain's: its material's layers, in order, which it's painted with.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         layers: Vec<GroundLayer>,
+        /// And what grows on it (its `GroundCover`'s kinds), each with its mesh's content path.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        plants: Vec<GroundLayer>,
     },
     /// Content brush sets the painted grid names (a generator's `brushes`
     /// output, docs/design/content-brushes.md), loaded: each its brushes'

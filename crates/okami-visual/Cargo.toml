@@ -136,6 +136,11 @@ test = true
 name = "terrain_paint"
 test = true
 
+# Grass, flowers and pebbles growing on a terrain (terrain-brushes.md §6).
+[[example]]
+name = "ground_cover"
+test = true
+
 # Post-processing: fog and a vignette from a `PostProcess` under the camera.
 [[example]]
 name = "post"

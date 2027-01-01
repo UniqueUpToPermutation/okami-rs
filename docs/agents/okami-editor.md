@@ -628,7 +628,7 @@ What `apply edits` works on ([scene-session](../design/scene-session.md)):
 
 - `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
   (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
-- `SceneModel::pictures`: the heightmaps sculpted and the weights painted (`Picture`), by file; no part of the scene's text, nor of `SceneDiff`.
+- `SceneModel::pictures`: the heightmaps sculpted, the weights painted and the plants planted (`Picture`), by file; no part of the scene's text, nor of `SceneDiff`.
 - `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
 - `EditHistory`: those by step; edits with the last one's `step` join it.
 - `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the

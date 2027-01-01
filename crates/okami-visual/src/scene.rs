@@ -30,7 +30,7 @@ use crate::{
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
-    terrain::Terrain,
+    terrain::{GroundCover, Terrain},
     textures::TextureCollection,
     text::TextDraw,
 };
@@ -139,7 +139,7 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`, `GroundCover`,
 /// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `RenderProfile`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
@@ -150,6 +150,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
     registry.add::<Terrain>("Terrain")?;
     registry.add::<TextureCollection>("TextureCollection")?;
+    registry.add::<GroundCover>("GroundCover")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -171,6 +172,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("ParticleEmitter", "sparkle"),
         ("Terrain", "globe"),
         ("TextureCollection", "library"),
+        ("GroundCover", "flame"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
@@ -454,6 +456,7 @@ pub type RenderSet = (
     crate::PostProcess,
     Terrain,
     TextureCollection,
+    GroundCover,
     crate::RenderProfile,
 );
 
@@ -498,6 +501,8 @@ pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<World
 pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// The ground.
 pub type TerrainQuery = Query<EvenDisabled<(Terrain, TextureCollection, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// What grows on it.
+pub type CoverQuery = Query<EvenDisabled<(GroundCover, Terrain, TextureCollection, Option<Shown<WorldTransform>>)>>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 

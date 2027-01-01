@@ -178,6 +178,7 @@ test("a texture collection's textures are fields naming their files", () => {
   const height = ["textures.height", "height", "a.heightmap.png", undefined];
   assert.deepEqual(rows('textures = { height = { file = "a.heightmap.png", use = "height" } }'), [height]);
   assert.deepEqual(rows(""), [["textures.height", "height", "", "heightmap"]]);
+  assert.deepEqual(rows('textures = { plants = { file = "", use = "density" } }'), [["textures.plants", "plants", "", "density"]]);
 });
 
 test("an entity has the same icon in Properties as in the scene tree", () => {
