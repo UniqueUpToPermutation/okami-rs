@@ -605,6 +605,9 @@ impl CollisionLayersInfo {
     }
 }
 
+/// By component, then field, then word: the word's icon, a Codicon's name.
+pub type ChoiceIcons = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
+
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -618,6 +621,10 @@ pub enum SceneEvent {
         components: Vec<String>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        /// The icons of those words that have one (the project's buses, by
+        /// component and field): Codicon names.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
         /// Properties shows for a field the file doesn't write. An empty
@@ -686,8 +693,12 @@ pub enum SceneEvent {
     /// Properties offers now.
     CollisionLayers { collision_layers: CollisionLayersInfo },
     /// `ready`'s `choices` changed with the project's config (its render
-    /// profiles): all of them, as they are now.
-    Choices { choices: BTreeMap<String, BTreeMap<String, Vec<String>>> },
+    /// profiles, its audio buses): all of them, as they are now.
+    Choices {
+        choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
+    },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its

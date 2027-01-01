@@ -81,6 +81,8 @@ struct Bus {
     name: String,
     volume_db: f64,
     muted: bool,
+    /// Its own, if it's given one.
+    icon: Option<String>,
     /// `None`: `master`.
     output: Option<String>,
     filters: Vec<Filter>,
@@ -111,6 +113,8 @@ enum Change {
     Modify(Part, bool),
     Volume(String, f64),
     Mute(String, bool),
+    /// `None`: as one without its own.
+    Icon(String, Option<&'static str>),
     /// `master`: into it, as when it's left out.
     Output(String, String),
     AddFilter(String, &'static str),
@@ -145,6 +149,7 @@ impl Audio {
                 name: name.to_owned(),
                 volume_db: item.get("volume_db").and_then(number).unwrap_or(0.0),
                 muted: item.get("muted").and_then(Item::as_bool).unwrap_or(false),
+                icon: item.get("icon").and_then(Item::as_str).map(str::to_owned),
                 output: item.get("output").and_then(Item::as_str).map(str::to_owned),
                 filters,
             });
@@ -273,6 +278,8 @@ fn edit(doc: &mut DocumentMut, change: &Change) {
         Change::Volume(bus, db) => set(doc, &["buses", bus], "volume_db", (*db).into()),
         Change::Mute(bus, true) => set(doc, &["buses", bus], "muted", true.into()),
         Change::Mute(bus, false) => _ = table_at(doc, &["buses", bus]).remove("muted"),
+        Change::Icon(bus, Some(icon)) => set(doc, &["buses", bus], "icon", (*icon).into()),
+        Change::Icon(bus, None) => _ = table_at(doc, &["buses", bus]).remove("icon"),
         Change::Output(bus, output) if output == MASTER => _ = table_at(doc, &["buses", bus]).remove("output"),
         Change::Output(bus, output) => set(doc, &["buses", bus], "output", output.as_str().into()),
         Change::AddFilter(bus, kind) => {
@@ -470,6 +477,12 @@ impl AudioPage {
         let remove = || Some(Change::RemoveBus(name.clone()));
         ui.horizontal(|ui| {
             settings_ui::chevron(ui, open.is_open());
+            // (A profile changes how it sounds, not how one of the project's looks.)
+            if over.is_some() && inherits {
+                ui.add(Label::new(bus_glyph(bus.icon.as_deref()).to_string()).selectable(false));
+            } else if let Some(icon) = pick_icon(ui, bus) {
+                *change = Some(Change::Icon(name.clone(), icon));
+            }
             let text = RichText::new(name).strong();
             ui.add(Label::new(if bus.muted { text.weak() } else { text }).selectable(false));
             if name == MASTER {
@@ -620,10 +633,12 @@ fn output_ui(ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Chang
     let chosen = part_row(ui, shown, part, ("Output", "The bus this one's sound goes into (`output`)", None), change, |ui| {
         let mut chosen = None;
         let width = ui.available_width();
-        ComboBox::from_id_salt(("bus output", name)).selected_text(output).width(width).show_ui(ui, |ui| {
+        let icon = |name: &str| shown.audio.buses.iter().find(|b| b.name == name).and_then(|b| b.icon.as_deref());
+        let label = |name: &str| bus_label(name, icon(name));
+        ComboBox::from_id_salt(("bus output", name)).selected_text(label(output)).width(width).show_ui(ui, |ui| {
             // Not one it's in itself: sound would go round.
             for to in shown.audio.buses.iter().filter(|to| !shown.audio.reaches(&to.name, name)) {
-                if ui.selectable_label(to.name == output, &to.name).clicked() && to.name != output {
+                if ui.selectable_label(to.name == output, label(&to.name)).clicked() && to.name != output {
                     chosen = Some(to.name.clone());
                 }
             }
@@ -633,6 +648,50 @@ fn output_ui(ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Chang
     if let Some(to) = chosen {
         *change = Some(Change::Output(name.clone(), to));
     }
+}
+
+/// The icon of a bus that isn't given one: a mixer's sliders.
+const BUS_ICON: &str = "settings";
+
+/// Those to give one, a row at a time.
+const BUS_ICONS: &[&str] = &[
+    BUS_ICON, "music", "mic", "megaphone", "broadcast", "bell", "radio-tower", "pulse",
+    "globe", "home", "map", "compass", "cloud", "flame", "sparkle-filled", "beaker",
+    "person", "organization", "comment-discussion", "robot", "squirrel", "smiley", "bug", "eye",
+    "game", "target", "shield", "key", "rocket", "gift", "star-full", "heart-filled",
+    "window", "layout", "inbox", "layers", "combine", "record", "play", "tools",
+];
+
+/// A bus's icon: its own (`icon`), if the font has it.
+fn bus_glyph(icon: Option<&str>) -> char {
+    icon.or(Some(BUS_ICON)).and_then(icons::by_name).or_else(|| icons::by_name(BUS_ICON)).unwrap_or(icons::SYMBOL_ARRAY)
+}
+
+/// A bus where one's chosen: its icon, and its name as it's written.
+pub(crate) fn bus_label(name: &str, icon: Option<&str>) -> String {
+    format!("{}  {name}", bus_glyph(icon))
+}
+
+/// A bus's icon, clicked to give it another; the one picked.
+fn pick_icon(ui: &mut Ui, bus: &Bus) -> Option<Option<&'static str>> {
+    let button = settings_ui::icon_button(ui, bus_glyph(bus.icon.as_deref()), None).on_hover_text("Choose its icon (`icon`)");
+    let mut picked = None;
+    egui::Popup::menu(&button).show(|ui| {
+        egui::Grid::new("bus icons").spacing([2.0, 2.0]).min_col_width(0.0).show(ui, |ui| {
+            for row in BUS_ICONS.chunks(8) {
+                for &name in row {
+                    let now = bus.icon.as_deref().unwrap_or(BUS_ICON) == name;
+                    let icon = RichText::new(bus_glyph(Some(name))).size(16.0);
+                    let tip = if name == BUS_ICON { "The usual one" } else { name };
+                    if ui.add(egui::Button::selectable(now, icon).min_size(egui::Vec2::splat(26.0))).on_hover_text(tip).clicked() && !now {
+                        picked = Some((name != BUS_ICON).then_some(name));
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    });
+    picked
 }
 
 /// A bus's speaker, crossed out while it's muted: click to mute it or not.
@@ -805,7 +864,18 @@ output = "world"
 
     #[test]
     fn the_buses_icons_are_in_the_font() {
-        assert!(["unmute", "settings"].iter().all(|name| icons::by_name(name).is_some()));
+        assert!(["unmute", "mute"].iter().chain(BUS_ICONS).all(|name| icons::by_name(name).is_some()));
+        // One it hasn't (written by hand) is the usual one.
+        assert_eq!((bus_glyph(Some("trombone")), bus_glyph(None)), (bus_glyph(Some(BUS_ICON)), bus_glyph(Some(BUS_ICON))));
+    }
+
+    #[test]
+    fn a_bus_is_given_an_icon() {
+        let text = change("[buses.world]\n", Change::Icon("world".into(), Some("globe")));
+        assert_eq!(text, "[buses.world]\nicon = \"globe\"\n");
+        assert_eq!(read(&text).buses[0].icon.as_deref(), Some("globe"));
+        toml::from_str::<std::collections::BTreeMap<String, okami_audio::Buses>>(&text).unwrap(); // the engine reads it
+        assert_eq!(change(&text, Change::Icon("world".into(), None)), "[buses.world]\n");
     }
 
     /// This table of filters is the audio engine's.

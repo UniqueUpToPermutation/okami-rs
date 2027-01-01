@@ -35,6 +35,7 @@ use okami_ui::{humanize, icons, spaced};
 
 use crate::{
     assets::{self, AssetRef, Listing},
+    audio_settings,
     inside::PartKind,
     preview::Previews,
     settings_ui::{self, Form, Hovered},
@@ -169,6 +170,9 @@ pub struct Field {
     /// The words it may take (an enum's, from the helper): a drop-down.
     #[serde(default)]
     pub choices: Vec<String>,
+    /// The icons of those that have one (the project's audio buses).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choice_icons: BTreeMap<String, String>,
     /// A track animates it (its edits are keyed at the playhead).
     #[serde(default)]
     pub animated: bool,
@@ -748,7 +752,7 @@ impl EntityView {
             assets.open = assets.open.take().or(shown.open);
             shown.chosen.map(Value::String)
         } else {
-            editor(ui, field)
+            editor(ui, &component.name, field)
         };
         if let Some(value) = changed {
             let (component, key) = (component.name.clone(), field.key.clone());
@@ -803,6 +807,7 @@ impl EntityView {
                             text: own.filter(|v| !v.is_number()).map_or_else(|| variable.text.clone(), |v| v.to_string()),
                             color: false,
                             choices: Vec::new(),
+                            choice_icons: BTreeMap::new(),
                             animated: false,
                             default: own.is_none(),
                             inherited: true,
@@ -816,7 +821,7 @@ impl EntityView {
                         let tips = NameTips { reset: &reset, default: "The behaviour's starting value. Editing it gives this entity its own." };
                         let mut clicked = false;
                         let name = |ui: &mut Ui| clicked = field_name(ui, &field, FieldType::of(&field, false), false, &tips);
-                        let value = form.row(ui, 0.0, name, |ui| ui.push_id(&variable.key, |ui| editor(ui, &field)).inner);
+                        let value = form.row(ui, 0.0, name, |ui| ui.push_id(&variable.key, |ui| editor(ui, "Behaviour", &field)).inner);
                         if clicked {
                             let mut list = runs.to_vec();
                             list[i].values.remove(&variable.key);
@@ -1034,12 +1039,19 @@ fn key_button(ui: &mut Ui, animated: bool, hovered: bool) -> egui::Response {
 
 /// A drop-down of `field`'s words; one not in the list (a typo, or a word
 /// the helper doesn't know) is shown as written, marked.
-fn choice(ui: &mut Ui, field: &Field) -> Option<Value> {
+fn choice(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
     let current = field.value.as_ref().and_then(Value::as_str);
     let known = current.is_some_and(|word| field.choices.iter().any(|c| c == word));
     // An `EditorIcon`'s: the icon itself before its name.
     let glyph = |word: &str| icons::by_name(word).filter(|_| field.key == "icon");
-    let label = |word: &str| glyph(word).map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)));
+    let bus = (component, field.key.as_str()) == ("Sound", "bus");
+    let label = |word: &str| {
+        if bus {
+            // By the name it has in the project's settings, as it's written there.
+            return audio_settings::bus_label(word, field.choice_icons.get(word).map(String::as_str));
+        }
+        glyph(word).map_or_else(|| humanize(word), |g| format!("{g} {}", humanize(word)))
+    };
     let shown = match current {
         Some(word) if known => RichText::new(label(word)),
         // Not chosen yet (a `Layer` just added): no mistake.
@@ -1059,9 +1071,9 @@ fn choice(ui: &mut Ui, field: &Field) -> Option<Value> {
 }
 
 /// The editor for `field`'s value; the new value if the user changed it.
-fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
+fn editor(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
     if !field.choices.is_empty() {
-        return choice(ui, field);
+        return choice(ui, component, field);
     }
     match &field.value {
         Some(Value::Bool(on)) => {

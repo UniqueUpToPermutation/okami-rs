@@ -90,7 +90,7 @@ function route(shared, process, event) {
       if (shared.ready) shared.ready = { ...shared.ready, collision_layers: event.collision_layers };
       break;
     case "choices":
-      if (shared.ready) shared.ready = { ...shared.ready, choices: event.choices };
+      if (shared.ready) shared.ready = { ...shared.ready, choices: event.choices, choice_icons: event.choice_icons };
       break;
     case "stopped":
       shared.process = null;

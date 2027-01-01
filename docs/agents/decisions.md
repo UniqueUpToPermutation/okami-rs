@@ -5490,3 +5490,9 @@ entity it's about, its state its own fields instead of a component beside it.
 
 - **Owner:** "remove the "x" button and change deletion to right click on component -> delete". Behaviours an entity runs go the same way.
 - **Properties has the settings pages' look** ([design/settings-look.md](../design/settings-look.md)): cards, and the same two columns all down.
+
+## 2027-01-02: A bus has an icon, and sounds choose theirs from a list
+
+- **Owner:** "Bus should be a drop down menu, and I would like it if we could have icons for each bus."
+- **`icon` is in `config/audio.toml`** with the rest of the bus, which the audio engine reads and ignores: whoever opens the project sees the same.
+- **A profile can't change it** for one of the project's buses: a profile is about how things sound.
