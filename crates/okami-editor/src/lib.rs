@@ -842,6 +842,12 @@ impl Session {
         self.step(false); // marked: the gizmo and the outline see it next
     }
 
+    /// The pointer over the file's entity `index` in the Scene panel, or over nothing.
+    pub fn hover(&mut self, index: Option<usize>) {
+        self.command(SceneCommand::Hover { entity: index, made: None, group: false });
+        self.step(false); // marked: the outline sees it next
+    }
+
     pub fn set_mode(&mut self, mode: GizmoMode) {
         self.command(SceneCommand::Gizmo { mode });
     }

@@ -338,6 +338,9 @@ Scene panel and Properties too); click empty space to deselect. A click
 picks what's drawn under the pointer, its transparent parts left out (a
 sprite's soft edge picks what's behind). Dragging still turns the view.
 
+Point at an entity in the Scene panel to see where it is: it gets a blue
+box in the viewport, without being selected.
+
 Drag an asset from the Content tab into the scene editor's viewport
 (move the pointer over the scene editor once first, so it knows where
 it is on screen): a scene is placed as a new
