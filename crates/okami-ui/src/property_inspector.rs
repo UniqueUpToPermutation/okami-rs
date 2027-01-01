@@ -56,19 +56,27 @@ pub enum PropertyChange {
 /// The inspector: see the [module docs](self).
 pub struct PropertyInspector {
     id_salt: egui::Id,
+    label_width: Option<f32>,
 }
 
 impl PropertyInspector {
     /// `id_salt` tells several inspectors on one screen apart.
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        Self { id_salt: egui::Id::unique(("okami-property-inspector", id_salt)) }
+        Self { id_salt: egui::Id::unique(("okami-property-inspector", id_salt)), label_width: None }
+    }
+
+    /// How wide the names' column is, to line up with what's around it.
+    /// (Unless it's said, a share of what there is.)
+    pub fn label_width(mut self, width: f32) -> Self {
+        self.label_width = Some(width);
+        self
     }
 
     /// Draw `properties`; returns what the user changed this frame.
     pub fn show(&self, ui: &mut Ui, properties: &[Property<'_>]) -> Vec<PropertyChange> {
         icons::install(ui.ctx());
         let mut changes = Vec::new();
-        let label_width = (ui.available_width() * 0.38).clamp(80.0, 180.0);
+        let label_width = self.label_width.unwrap_or((ui.available_width() * 0.38).clamp(80.0, 180.0));
         ui.push_id(self.id_salt, |ui| {
             for property in properties {
                 ui.push_id(&property.schema.name, |ui| {
@@ -149,9 +157,8 @@ fn row(ui: &mut Ui, property: &Property<'_>, label_width: f32) -> Option<Propert
         body(ui, &mut change);
     } else {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             head(ui, &mut change);
-            // Room for the slider's number box next to it.
-            ui.spacing_mut().slider_width = (ui.available_width() - 70.0).clamp(40.0, 400.0);
             body(ui, &mut change);
         });
     }
@@ -221,7 +228,10 @@ fn editor(ui: &mut Ui, property: &Property<'_>) -> Option<PropertyValue> {
             let response = match (min, max) {
                 (Some(min), Some(max)) => {
                     let wide = *max > 1000 && *max > min.saturating_mul(100);
-                    ui.add(egui::Slider::new(&mut value, *min..=*max).logarithmic(wide).smart_aim(true))
+                    let mut number = value as f64;
+                    let look = NumberLook { ratios: wide, digits: 0, unit: "" };
+                    let changed = number_slider(ui, &mut number, *min as f64..=*max as f64, look).changed;
+                    return changed.then_some(PropertyValue::Int(number as i64));
                 }
                 _ => {
                     let range = min.unwrap_or(i64::MIN)..=max.unwrap_or(i64::MAX);
@@ -233,7 +243,12 @@ fn editor(ui: &mut Ui, property: &Property<'_>) -> Option<PropertyValue> {
         PropertyEditor::Float { min, max } => {
             let Some(mut value) = as_float(current) else { return mismatch(ui, current) };
             let response = match (min, max) {
-                (Some(min), Some(max)) => ui.add(egui::Slider::new(&mut value, *min..=*max)),
+                (Some(min), Some(max)) => {
+                    // Enough of them that a small range has steps.
+                    let digits = (3.0 - (max - min).abs().max(1e-6).log10().ceil()).clamp(2.0, 6.0) as usize;
+                    let changed = number_slider(ui, &mut value, *min..=*max, NumberLook { ratios: false, digits, unit: "" }).changed;
+                    return changed.then_some(PropertyValue::Float(value));
+                }
                 _ => {
                     let range = min.unwrap_or(f64::NEG_INFINITY)..=max.unwrap_or(f64::INFINITY);
                     ui.add(egui::DragValue::new(&mut value).range(range).speed(0.05))
@@ -263,7 +278,8 @@ fn editor(ui: &mut Ui, property: &Property<'_>) -> Option<PropertyValue> {
                 other => other.display(),
             };
             let mut picked = None;
-            egui::ComboBox::from_id_salt("choice").selected_text(text(current)).show_ui(ui, |ui| {
+            let width = ui.available_width();
+            egui::ComboBox::from_id_salt("choice").width(width).selected_text(text(current)).show_ui(ui, |ui| {
                 for option in options {
                     if ui.selectable_label(option == current, text(option)).clicked() && option != current {
                         picked = Some(option.clone());
@@ -305,6 +321,46 @@ fn as_float(value: &PropertyValue) -> Option<f64> {
         PropertyValue::Int(i) => Some(*i as f64),
         _ => None,
     }
+}
+
+/// How a [`number_slider`] goes and shows its number.
+#[derive(Debug, Clone, Copy)]
+pub struct NumberLook {
+    /// It's felt by its ratios, as a frequency is: as far from 10 to 100 as from 100 to 1000.
+    pub ratios: bool,
+    /// The most digits after the point; 0: whole numbers.
+    pub digits: usize,
+    /// Written after it: `" dB"`.
+    pub unit: &'static str,
+}
+
+/// What a [`number_slider`] was done to.
+#[derive(Debug, Clone, Copy)]
+pub struct NumberMoved {
+    pub changed: bool,
+    /// It's being dragged or typed in, and may change yet.
+    pub held: bool,
+}
+
+/// A slider up to the right edge but for the number itself, in a box to drag
+/// or type in, as wide for every one: so a column of them lines up.
+pub fn number_slider(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, look: NumberLook) -> NumberMoved {
+    /// How wide the number's box is.
+    const NUMBER: f32 = 76.0;
+    let NumberLook { ratios, digits, unit } = look;
+    let (low, high) = (*range.start(), *range.end());
+    ui.spacing_mut().slider_width = (ui.available_width() - NUMBER - ui.spacing().item_spacing.x).max(40.0);
+    let slider = ui.add(egui::Slider::new(value, range.clone()).logarithmic(ratios).show_value(false).trailing_fill(true));
+    let speed = if ratios { value.abs().max(low) * 0.01 } else { (high - low) * 0.005 };
+    let typed = egui::DragValue::new(value).range(range).speed(speed).max_decimals(digits).suffix(unit).update_while_editing(false);
+    let typed = ui.add_sized([NUMBER, ui.spacing().interact_size.y], typed);
+    let changed = slider.changed() || typed.changed();
+    if changed {
+        // As it's shown.
+        let shown = 10f64.powi(digits as i32);
+        *value = (*value * shown).round() / shown;
+    }
+    NumberMoved { changed, held: slider.dragged() || typed.dragged() || typed.has_focus() }
 }
 
 /// An on/off switch (after egui's demo toggle).

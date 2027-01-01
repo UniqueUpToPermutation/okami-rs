@@ -3,14 +3,14 @@
 //! from `config/audio.toml`'s text and edited in it. Or a profile's
 //! (`config/profiles/audio/<name>.toml`): the same, with what it changes over them.
 
-use egui::{Align, ComboBox, DragValue, Label, Layout, RichText, Ui, collapsing_header::CollapsingState};
-use okami_ui::{humanize, icons, modify_toggle};
+use egui::{Align, ComboBox, Label, Layout, RichText, Ui, collapsing_header::CollapsingState};
+use okami_ui::{NumberLook, humanize, icons, modify_toggle};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     project_settings::{remove, table_at},
     render_layers::{array_in, insert, remove_at},
-    settings_ui::{self, Form, Hovered, INDENT},
+    settings_ui::{self, Dragged, Form, Hovered, INDENT},
 };
 
 /// The bus there always is, which the speakers play (okami-audio's `MASTER`:
@@ -382,8 +382,7 @@ pub(crate) const PROFILE_INFO: &str =
 pub struct AudioPage {
     device: Option<String>,
     new_bus: String,
-    /// The number being typed or dragged, until it's let go: whose, and what it's at.
-    dragged: Option<(String, f64)>,
+    dragged: Dragged,
 }
 
 /// What a bus's card is drawn from.
@@ -410,7 +409,12 @@ impl AudioPage {
         settings_ui::section(ui, "Output", None, |_| {});
         self.device_ui(ui, shown, &mut change);
         let about = "A Sound names the bus it plays on. A bus's sound goes through its filters, from the top, then its volume, into another bus.";
-        settings_ui::section(ui, "Buses", Some(about), |ui| self.add_bus(ui, &audio, &mut change));
+        settings_ui::section(ui, "Buses", Some(about), |ui| {
+            let problem = |name: &str| bus_name_problem(name, &audio);
+            if let Some(name) = settings_ui::add_named(ui, "Add a bus", "New bus", &mut self.new_bus, problem) {
+                change = Some(Change::AddBus(name));
+            }
+        });
         for bus in &audio.buses {
             settings_ui::card(ui, |ui| self.bus_ui(ui, shown, bus, &mut change));
             ui.add_space(4.0);
@@ -444,29 +448,6 @@ impl AudioPage {
                 *change = Some(Change::Device(device.into()));
             }
         }
-    }
-
-    /// The + by the buses' heading: a name to type, and it's added.
-    fn add_bus(&mut self, ui: &mut Ui, audio: &Audio, change: &mut Option<Change>) {
-        let button = settings_ui::icon_button(ui, icons::ADD, None).on_hover_text("Add a bus");
-        let popup = egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        popup.show(|ui| {
-            ui.horizontal(|ui| {
-                let field = ui.add(egui::TextEdit::singleline(&mut self.new_bus).hint_text("New bus").desired_width(140.0));
-                if button.clicked() {
-                    field.request_focus();
-                }
-                let name = self.new_bus.trim().to_owned();
-                let problem = bus_name_problem(&name, audio);
-                let good = problem.is_none();
-                let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
-                if good && (add.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))) {
-                    self.new_bus.clear();
-                    *change = Some(Change::AddBus(name));
-                    ui.close();
-                }
-            });
-        });
     }
 
     /// A bus's card: its name, and, unless it's closed, its settings.
@@ -596,33 +577,11 @@ impl AudioPage {
         }
     }
 
-    /// A number to drag or type; what it's become once it's let go (one edit,
-    /// and one undo, not one a pixel). `id` says whose it is.
     fn number_ui(&mut self, ui: &mut Ui, id: &str, now: f64, param: &Param) -> Option<f64> {
-        /// How wide the number itself is, by its slider.
-        const NUMBER: f32 = 76.0;
-        let mut value = self.dragged.as_ref().filter(|(of, _)| of == id).map_or(now, |(_, value)| *value);
-        let (low, high) = (*param.range.start(), *param.range.end());
         // Frequencies are felt by their ratios.
-        let ratios = high > 1000.0;
-        ui.spacing_mut().slider_width = (ui.available_width() - NUMBER - ui.spacing().item_spacing.x).max(40.0);
-        let slider = ui.add(egui::Slider::new(&mut value, param.range.clone()).logarithmic(ratios).show_value(false).trailing_fill(true));
-        let speed = if ratios { value.abs().max(low) * 0.01 } else { (high - low) * 0.005 };
-        let digits = if ratios { 0 } else { 2 };
-        let typed = DragValue::new(&mut value).range(param.range.clone()).speed(speed).max_decimals(digits).suffix(param.unit).update_while_editing(false);
-        let typed = ui.add_sized([NUMBER, ui.spacing().interact_size.y], typed);
-        if slider.changed() || typed.changed() {
-            self.dragged = Some((id.to_owned(), value));
-        }
-        let held = slider.dragged() || typed.dragged() || typed.has_focus();
-        if held || self.dragged.as_ref().is_none_or(|(of, _)| of != id) {
-            return None;
-        }
-        let (_, value) = self.dragged.take()?;
-        // As it's shown.
-        let shown = 10f64.powi(digits as i32);
-        let value = (value * shown).round() / shown;
-        (value != now).then_some(value)
+        let ratios = *param.range.end() > 1000.0;
+        let look = NumberLook { ratios, digits: if ratios { 0 } else { 2 }, unit: param.unit };
+        self.dragged.number(ui, id, now, param.range.clone(), look)
     }
 }
 

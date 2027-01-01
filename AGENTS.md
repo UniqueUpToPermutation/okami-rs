@@ -193,7 +193,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
 - [design/profiles.md](docs/design/profiles.md): **profiles** (built, 2027-01-01): a module's settings in `config/<kind>.toml`, and
   overrides of them in `config/profiles/<kind>/<name>.toml`, chosen by the project at start or (render, audio) by a scene; any module's in the
   Projects view (`Registry::configure`); the player's own choice still open
-- [design/settings-look.md](docs/design/settings-look.md): **how the settings pages look** (2027-01-02; the audio page built): the pieces they're built of, little text
+- [design/settings-look.md](docs/design/settings-look.md): **how the settings pages look** (2027-01-02; built): the pieces they're built of, little text
 - [design/debug-draw.md](docs/design/debug-draw.md): **immediate-mode debug drawing** (built,
   2026-12-10): points, lines, triangles (and boxes, axes, circles, grids) drawn for one frame,
   depth-tested or on top; any block's `Out<DebugDraw>` collected by the sim's aggregator and
