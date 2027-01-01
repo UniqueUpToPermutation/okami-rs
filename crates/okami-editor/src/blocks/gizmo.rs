@@ -1059,5 +1059,5 @@ fn moved(entity: usize, mode: GizmoMode, start: &Transform, now: &Transform, mor
     if translation.is_none() && now.translation.distance(start.translation) > 1e-5 {
         translation = Some(now.translation.to_array());
     }
-    SceneEvent::Moved { entity, translation, rotation_degrees, scale, more, made: None }
+    SceneEvent::Moved { entity, translation, rotation_degrees, scale, more, made: None, look: None }
 }

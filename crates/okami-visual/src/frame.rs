@@ -790,14 +790,15 @@ impl Block for Frame {
     }
 }
 
-/// The camera a scene is seen through: the first of its cameras with a
+/// The camera a scene is seen through: the one
+/// [`Presented`](crate::Presented), else the first of its cameras with a
 /// [`View`](crate::View), else its first.
 fn scene_camera(cameras: &CameraQuery, in_scene: impl Fn(okami_ecs::Entity) -> bool) -> Option<okami_ecs::Entity> {
     let cameras = cameras.view();
     let played = |e| !cameras.world().is_some_and(|w| w.is_unplayed(e));
-    let mut its = cameras.iter().filter(|&(e, _)| in_scene(e) && played(e)).map(|(e, (_, _, view, _))| (e, view.is_some()));
-    let first = its.next()?;
-    if first.1 { Some(first.0) } else { Some(its.find(|(_, viewed)| *viewed).unwrap_or(first).0) }
+    // The first of the highest (`min_by_key` keeps the first of equals).
+    let its = cameras.iter().filter(|&(e, _)| in_scene(e) && played(e));
+    its.min_by_key(|(_, (_, _, view, presented, _))| (presented.is_none(), view.is_none())).map(|(e, _)| e)
 }
 
 /// The shadow maps' size `shadows` asks for, kept to 256..8192 and what the

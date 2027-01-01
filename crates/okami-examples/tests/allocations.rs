@@ -45,6 +45,7 @@ static ALLOCATOR: Counting = Counting;
 const LIMITS: &[(&str, u64)] = &[
     ("chess", 60),
     ("csg", 60),
+    ("cutscene", 112),
     ("fence", 60),
     ("first_person", 87),
     ("lights", 80),

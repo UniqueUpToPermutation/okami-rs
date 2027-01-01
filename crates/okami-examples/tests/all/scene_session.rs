@@ -151,6 +151,7 @@ fn a_scene_is_edited_by_messages_and_never_made_again() {
     }
     assert_eq!(s.session.edited_scene().entities, last.entities);
     dragged(&mut s);
+    a_camera_is_flown(&mut s);
     saved_and_read_again(&mut s);
     copied(&mut s);
     played(&mut s);
@@ -262,6 +263,75 @@ fn dragged(s: &mut Opened) {
     s.send(SceneCommand::Undo);
     s.session.select(None);
     assert_eq!(s.session.edited_scene().parts, before.parts);
+}
+
+/// The view put through a camera: moving the view moves it, keyed at the
+/// playhead, one step a gesture; let go, the view is where it was.
+fn a_camera_is_flown(s: &mut Opened) {
+    let before = s.session.edited_scene();
+    let free = s.session.view();
+    s.send(SceneCommand::Time { seconds: 0.0, animation: None, playing: false });
+    s.session.look_through(Some(CUBE as usize));
+    assert_eq!(s.session.looked_through(), None, "no camera");
+    s.session.look_through(Some(CAMERA as usize));
+    s.session.render().unwrap();
+    assert_eq!(s.session.looked_through(), Some(CAMERA as usize));
+    let start = s.place(CAMERA);
+    assert!(s.session.view().eye.distance(start) < 1e-4);
+
+    // Dragged: turned around the scene, not yet an edit; let go, a key.
+    let centre = Vec2::new(80.0, 60.0);
+    let keys = |s: &Opened| {
+        let parts = s.session.edited_scene().parts;
+        let track = parts.get("track").and_then(|t| t.as_array()).and_then(|all| all.iter().find(|t| t["entity"].as_str() == Some("camera"))).cloned();
+        track.map_or(Vec::new(), |t| t["keys"].as_array().unwrap().iter().map(|k| (k["time"].as_float().or(k["time"].as_integer().map(|t| t as f64)).unwrap(), k.clone())).collect())
+    };
+    let fly = |s: &mut Opened, by: Vec2| {
+        let right = |kind, at| Pointer { button: PointerButton::Right, ..pointer(kind, at) };
+        s.send(SceneCommand::Pointer(right(PointerKind::Down, centre)));
+        s.send(SceneCommand::Pointer(right(PointerKind::Move, centre + by / 2.0)));
+        let held = keys(s).len();
+        s.send(SceneCommand::Pointer(right(PointerKind::Move, centre + by)));
+        assert_eq!(keys(s).len(), held, "held: not written yet");
+        s.send(SceneCommand::Pointer(right(PointerKind::Up, centre + by)));
+    };
+    fly(s, Vec2::new(40.0, 10.0));
+    let there = s.place(CAMERA);
+    assert!(there.distance(start) > 0.5 && there.y > start.y, "{start} -> {there}");
+    assert!(s.session.view().eye.distance(there) < 1e-3, "still through it");
+    let first = keys(s);
+    assert_eq!(first.iter().map(|k| k.0).collect::<Vec<_>>(), [0.0], "a track of its own, which it hadn't: {first:?}");
+    assert!(first[0].1.get("translation").is_some() && first[0].1.get("rotation_degrees").is_some(), "{first:?}");
+
+    // At another time, another key; there again, the same one changed.
+    s.send(SceneCommand::Time { seconds: 1.0, animation: None, playing: false });
+    fly(s, Vec2::new(-60.0, 0.0));
+    assert_eq!(keys(s).iter().map(|k| k.0).collect::<Vec<_>>(), [0.0, 1.0]);
+    let (second, at_one) = (keys(s)[1].clone(), s.place(CAMERA));
+    // The wheel's turns: a step to undo, all of them.
+    let wheel = Pointer { kind: PointerKind::Wheel, delta: -1.0, ..pointer(PointerKind::Wheel, centre) };
+    for _ in 0..3 {
+        s.send(SceneCommand::Pointer(wheel));
+    }
+    assert_eq!(keys(s).iter().map(|k| k.0).collect::<Vec<_>>(), [0.0, 1.0]);
+    assert_ne!(keys(s)[1], second);
+    let closer = s.place(CAMERA);
+    assert!(closer.distance(at_one) > 0.1);
+    assert!(s.session.view().eye.distance(closer) < 1e-3);
+    s.send(SceneCommand::Undo);
+    assert_eq!(keys(s)[1], second, "the wheel undone at once");
+    assert!(s.session.view().eye.distance(at_one) < 1e-3, "and seen");
+    s.send(SceneCommand::Time { seconds: 0.0, animation: None, playing: false });
+    assert!(s.session.view().eye.distance(there) < 1e-3, "it follows the playhead");
+
+    // Let go: the view where it was, and moving it moves no camera.
+    s.session.look_through(None);
+    assert_eq!((s.session.looked_through(), s.session.view().eye), (None, free.eye));
+    fly(s, Vec2::new(30.0, 0.0));
+    assert!(s.place(CAMERA).distance(there) < 1e-3);
+    s.send(SceneCommand::Undo);
+    s.send(SceneCommand::Undo);
+    assert_eq!((s.session.edited_scene().entities, s.session.edited_scene().parts), (before.entities, before.parts));
 }
 
 fn pointer(kind: PointerKind, at: Vec2) -> Pointer {

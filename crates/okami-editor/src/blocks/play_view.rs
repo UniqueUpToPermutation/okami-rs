@@ -134,8 +134,8 @@ impl Block for PlayView {
         let mut game = io.write(self.game_pointer);
         for command in commands_for(&io.read(self.commands), &tab) {
             match command {
-                SceneCommand::Through { on: true } => state.through = state.scene_camera.is_some(),
-                SceneCommand::Through { on: false } => {
+                SceneCommand::Through { on: true, entity: None } => state.through = state.scene_camera.is_some(),
+                SceneCommand::Through { on: false, entity: None } => {
                     if state.through {
                         game.push(GamePointer::Lost);
                     }
@@ -164,7 +164,7 @@ impl Block for PlayView {
             *io.write(self.view) = Some(view);
         }
         if self.said.replace(state.through) != Some(state.through) {
-            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() }));
+            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some(), entity: None }));
         }
         let capture = self.wants_cursor && state.through;
         if std::mem::replace(&mut self.said_capture, capture) != capture {

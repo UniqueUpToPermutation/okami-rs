@@ -93,10 +93,14 @@ fn pose(event: &SceneEvent) -> Vec<(&'static str, Value)> {
 
 /// An entity whose `Transform` is animated, moved: what the drag changed
 /// keyed where the playhead is. `None`: it isn't animated.
+///
+/// The camera looked through ([`SceneEvent::Moved`]'s `look`) is keyed in the
+/// animation shown (every one: the first) whether or not it's animated there.
 pub fn keys(scene: &SceneModel, event: &SceneEvent, at: &At) -> Option<Vec<Change>> {
-    let SceneEvent::Moved { entity, made: None, translation, rotation_degrees, scale, .. } = event else { return None };
+    let SceneEvent::Moved { entity, made: None, translation, rotation_degrees, scale, look, .. } = event else { return None };
     let name = scene.get(SceneId(*entity as u32)).ok()?.name.as_deref()?;
-    let animation = animations::moving(scene, at.animation.as_deref(), name)?;
+    let shown = || look.map(|_| at.animation.clone().unwrap_or_else(|| animations::first(scene)));
+    let animation = animations::moving(scene, at.animation.as_deref(), name).or_else(shown)?;
     let parts = [(Part::Translation, translation), (Part::Rotation, rotation_degrees), (Part::Scale, scale)];
     let keyed = parts.into_iter().filter_map(|(part, value)| Some((part, KeyValue::vector(value.as_ref()?)?)));
     let key = |(part, value): (Part, KeyValue)| {

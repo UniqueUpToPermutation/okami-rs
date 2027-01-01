@@ -33,6 +33,8 @@ type Eyes = Query<(FirstPersonEyes, Parent, Transform, Option<StairStep>)>;
 /// What a character's player did in a step.
 fn hear(settings: &FirstPerson, state: &mut FirstPersonState, signal: FirstPersonSignal, value: &BehaviourValue<Entity>) {
     match (signal, value) {
+        // (What's held is still heard: a key let go meanwhile is let go after.)
+        (FirstPersonSignal::Look | FirstPersonSignal::Jump, _) if settings.frozen => {}
         (FirstPersonSignal::Move, BehaviourValue::Vec3(to)) => state.wish = Vec2::new(to.x, to.z).clamp_length_max(1.0),
         (FirstPersonSignal::Look, BehaviourValue::Vec3(by)) if by.is_finite() => {
             let by = by.truncate() * settings.sensitivity.to_radians();
@@ -46,9 +48,11 @@ fn hear(settings: &FirstPerson, state: &mut FirstPersonState, signal: FirstPerso
     }
 }
 
-/// How fast it goes now, if it goes: slower crouched, and until it's up again.
+/// How fast it goes now, if it goes: slower crouched, and until it's up again; not at all frozen.
 fn speed(settings: &FirstPerson, state: &FirstPersonState) -> f32 {
-    if state.crouch || state.height < settings.standing_height - 1e-3 {
+    if settings.frozen {
+        0.0
+    } else if state.crouch || state.height < settings.standing_height - 1e-3 {
         settings.crouch_speed
     } else {
         settings.speed

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 /// eyes_below_top = 0.15
 /// sensitivity = 0.2          # degrees turned per unit the mouse moves (its own, unaccelerated)
 /// max_pitch = 89.0           # degrees up or down
+/// frozen = false             # its player can't move or turn it (a cutscene: set by a behaviour)
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Component)]
 #[serde(deny_unknown_fields, default)]
@@ -41,6 +42,7 @@ pub struct FirstPerson {
     pub eyes_below_top: f32,
     pub sensitivity: f32,
     pub max_pitch: f32,
+    pub frozen: bool,
 }
 
 impl Default for FirstPerson {
@@ -60,6 +62,7 @@ impl Default for FirstPerson {
             eyes_below_top: 0.15,
             sensitivity: 0.2,
             max_pitch: 89.0,
+            frozen: false,
         }
     }
 }

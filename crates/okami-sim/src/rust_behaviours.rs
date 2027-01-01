@@ -93,7 +93,8 @@ impl<A: Keep, B: Keep> Keep for (A, B) {
 /// - a signal's value: `bool`, `f32`, `Vec3`, `Entity`, `Arc<str>`, or `Value<Entity>`, whatever it is;
 /// - who sent it: [`Sender`];
 /// - `#[on(click)]`: [`Click`]; `#[on(mouse_move)]`: `Option<(Vec3, Vec3)>`, the ray through the mouse;
-/// - `#[on(key)]`: [`Key`]; `#[on(text)]`: `Arc<str>`.
+/// - `#[on(key)]`: [`Key`]; `#[on(text)]`: `Arc<str>`;
+/// - `#[on(collision)]`: [`Collided`].
 #[diagnostic::on_unimplemented(
     message = "nothing a behaviour hears gives a `{Self}`",
     note = "a signal's value is a `bool`, `f32`, `Vec3`, `Entity`, `Arc<str>` or `Value<Entity>`; who sent it, a `Sender`; and see `okami_sim::FromSignal`"
@@ -148,6 +149,19 @@ impl FromSignal for Sender {
     fn from_signal(signal: &Signal<Entity>) -> Option<Self> {
         match signal {
             Signal::Named { from, .. } => from.map(Sender),
+            _ => None,
+        }
+    }
+}
+
+/// Who an entity began to touch (`#[on(collision)]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collided(pub Entity);
+
+impl FromSignal for Collided {
+    fn from_signal(signal: &Signal<Entity>) -> Option<Self> {
+        match *signal {
+            Signal::Collision { other } => Some(Self(other)),
             _ => None,
         }
     }
@@ -233,6 +247,8 @@ pub(crate) enum Did {
     Timeline { timeline: NewTimeline, then: Then },
     Animate(Animate),
     Scene(Arc<str>),
+    /// Seen through this camera (none: the scene's own).
+    Camera(Option<Entity>),
     Multiplayer(MultiplayerRequest),
     /// To the body solver, which carries it out this step.
     Body(Entity, BodyCommand),
@@ -371,6 +387,12 @@ impl<'a> Cx<'a> {
     /// Play another scene instead of this one, by its content path.
     pub fn load_scene(&mut self, path: &str) {
         self.did.push(Did::Scene(path.into()));
+    }
+
+    /// Show the game through the `Camera` of `camera` from now on, instead of the scene's own; `None`:
+    /// through the scene's own again. On this program's screen only, when several play.
+    pub fn set_camera(&mut self, camera: Option<Entity>) {
+        self.did.push(Did::Camera(camera));
     }
 
     /// Host a game, join one, or play alone from now on.

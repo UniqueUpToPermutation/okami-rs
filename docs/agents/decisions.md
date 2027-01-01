@@ -5440,3 +5440,24 @@ entity it's about, its state its own fields instead of a component beside it.
 - **A lane of volume and one of pan for each lane of sounds**, not two for each sound: a lane's sounds follow each other, so their curves do.
 - **Sampled on the audio thread** (sampling never allocates; the `SoundKeeper` holds the curves as it does samples): the sim steps 60 times
   a second and a preview is mailed when the playhead moves, both too seldom for a fade to be smooth.
+
+## 2027-01-01: Cameras flown from the Timeline, triggers, a cutscene
+
+- **Owner:** switch the editor's camera to one animated by a timeline, by "a camera icon next to such an entity", moving it then making or
+  changing a keyframe; the presented camera set in behaviour graphs; `OnCollision`; a trigger box that's "just an entity with a
+  BoxCollider and an editor icon"; a scene where walking into one starts a cutscene. ([timeline](../design/timeline.md) §5,
+  [behaviours](../design/behaviours.md) §8, [collision](../design/collision.md) §13.)
+- **The icon is on the Timeline's rows**, for any entity with a `Camera`, a track or not: the first move makes the track.
+- **A key as the drag ends**, not at each move: a scene's file isn't rewritten sixty times a second, and a drag is one undo.
+- **`Presented`, a marker, rather than moving `View`s**: the first person character puts its `View` back on its player's eyes every
+  step; a cutscene shouldn't fight it, and taking the marker away is all that ending one takes.
+- **`trigger` is a field of `Collider`**, not a component of its own: a box is then made, drawn and edited as any. Without it a
+  collider is solid, and the player would stop at the box.
+- **`on_collision` is heard once, as they meet**, by both. Every step they touch would run a cutscene's start again and again.
+- **Hits on meshes named the wrong entity**: a triangle's index was read as one, so the example's floor "was" the player. Fixed for rays and contacts too.
+- **`FirstPerson.frozen`** rather than speed 0: a scene would have to know the speed to give back.
+
+## 2027-01-01: No first person character in Add Entity
+
+- **Owner:** "I don't think it should be" an option there. The menu has what any scene may need, and the project's own prefabs; the
+  character is one kind of game's. It's placed by its prefab, as in the examples.

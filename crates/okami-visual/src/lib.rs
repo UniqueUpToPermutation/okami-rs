@@ -110,7 +110,7 @@ pub use backend::{
 };
 pub use uploader::GpuUploader;
 pub use camera::{
-    ActiveView, Camera, CullCamera, MAIN_TARGET, PlacedCamera, Projection, Tonemap, View, active_views, looked_through,
+    ActiveView, Camera, CullCamera, MAIN_TARGET, PlacedCamera, Presented, Projection, Tonemap, View, active_views, looked_through,
     looked_through_entity,
 };
 pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};

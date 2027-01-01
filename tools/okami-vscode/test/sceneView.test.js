@@ -112,6 +112,12 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
     { type: "view", side: "free", split: false, wireframe: true },
     { type: "through", on: true },
   ]);
+  // The Timeline's camera icon: through that camera, the button lit until it's let go.
+  page.fire("window", "message", { data: { type: "look-through", entity: 3, on: true } });
+  assert.deepStrictEqual(looks(), [{ type: "through", on: true, entity: 3 }]);
+  page.fire("window", "message", { data: { type: "event", event: { type: "camera", through: false, available: true, entity: 3 } } });
+  page.fire("through", "click", {});
+  assert.deepStrictEqual(looks(), [{ type: "through", on: false }]);
   page.fire("wireframe", "click", {});
   page.sent.length = 0;
   // Brush mode on (as the page was left), but no grid selected: nothing painted, no badge.

@@ -885,7 +885,19 @@ impl Session {
     }
 
     pub fn set_through(&mut self, on: bool) {
-        self.command(SceneCommand::Through { on });
+        self.command(SceneCommand::Through { on, entity: None });
+    }
+
+    /// Look through the camera of the file's `entity`, and move it by moving
+    /// the view; `None`: no more.
+    pub fn look_through(&mut self, entity: Option<usize>) {
+        // (Off: of the one there is, whichever's named.)
+        self.command(SceneCommand::Through { on: entity.is_some(), entity: Some(entity.unwrap_or_default()) });
+    }
+
+    /// The camera looked through by [`look_through`](Self::look_through).
+    pub fn looked_through(&self) -> Option<usize> {
+        self.tab_state::<blocks::ViewState>().looked_through()
     }
 
     /// Something dropped at pixel (`x`, `y`): asked with the next frame.

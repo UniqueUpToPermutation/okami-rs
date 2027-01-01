@@ -15,12 +15,14 @@
 //            ──key { edit }──────────────────▶ `key`
 //            ──animation_edit { edit }───────▶ `animation`
 //            ──fps { fps }───────────────────▶ `fps`
+//            ──look_through { entity, on }───▶ the editor's view through that camera (its helper: `through`), or back
 //            ──undo · redo───────────────────▶ the scene editor's undo
-//            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons } · clear── whenever the editor or its scene changes
+//            ◀─scene { file, text, time, animation, marks, entity_icons, component_icons, cameras, looking } · clear── whenever the editor or its scene changes
 //            ◀─waveforms { clips } · audio { config, listing }── when those change: how its sounds look (the helper's);
 //                the project's buses (config/audio.toml) and sound files
 //                (`text`: its tracks, sounds and animations; `marks`: which fields are colours or have a range, from the helper;
-//                the icons: Codicons, the entities' as in the scene tree)
+//                the icons: Codicons, the entities' as in the scene tree;
+//                `cameras`: the entities with a `Camera`; `looking`: the one the view is through)
 "use strict";
 
 const vscode = require("vscode");
@@ -84,6 +86,8 @@ function attach(view, log) {
       marks: editor.fieldMarks,
       entity_icons: copy ? sceneModel.entityIcons(copy) : {},
       component_icons: editor.componentIcons,
+      cameras: copy ? sceneModel.cameraNames(copy) : [],
+      looking: (copy && editor.looking !== null && copy.nameOf(editor.looking)) || null,
     });
     if (ready) {
       const { waveforms, sounds } = editor;
@@ -137,6 +141,9 @@ function attach(view, log) {
         return;
       case "fps":
         await ask({ change: "fps", fps: Number(message.fps) });
+        return;
+      case "look_through":
+        if (!editor.lookThrough(String(message.entity), !!message.on)) send();
         return;
       case "undo":
       case "redo":

@@ -1456,7 +1456,8 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   drag: it only focuses); Home; **look
   through the scene's camera** (`#through`: sends `through { on }`; lit
   and enabled by the helper's `camera { through, available }`, so it
-  goes out when the view is turned; not kept across a restart);
+  goes out when the view is turned; not kept across a restart; lit too while a
+  camera is flown from the Timeline, and ends it);
   **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
   `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
   side, split, wireframe }` on change and on `ready`; the sides locked while
@@ -1512,7 +1513,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
   in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
   menu or a drop; then the content folder's others; at most 12; never the
-  scene itself). A pick posts `add_entity { what, path? }` and goes the
+  scene itself). Each row has an icon (owner, 2027-01-01; named in
+  `sceneMenu.KINDS`, drawn from `media/menuIcons.js`: SVG, most of them Codicons' outlines, a kind's
+  its component's in Properties; a new kind's goes in both). A pick posts `add_entity { what, path? }` and goes the
   drops' way (`drops` gets `{ kind: "add", what, path }`, `place` →
   `placed`): a new entity at the ground under the click, its component
   (`Light`, `Camera`, `VoxelGrid`, `PixelGrid`) as an empty table (its
@@ -1817,6 +1820,10 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 ## The Timeline (`okami-webview/src/timeline.rs`, `timelinePanel.js`)
 
 Design: [design/timeline.md](../design/timeline.md) §5.
+
+**A camera's row has a camera button** (`look_button`; design/timeline.md §5): `timelinePanel.js` sends which entities
+have a `Camera` (`cameras`, from `sceneModel.cameraNames`) and the one flown (`looking`); a click posts `look_through {
+entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the helper's `camera { entity }` says what is.
 
 - **A webview view** (`okami.timeline`) in a panel container of its own,
   `okami-timeline` (a tab of the bottom panel after Content, icon

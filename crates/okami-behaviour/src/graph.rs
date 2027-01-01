@@ -96,6 +96,8 @@ pub enum Event {
     Key(Key),
     /// Text typed.
     Text,
+    /// It began to touch another entity (a trigger: what's moved into it).
+    Collision,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +130,7 @@ pub(crate) enum EventPin {
     Origin,
     Direction,
     Text,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -614,6 +617,7 @@ impl Reader {
                 }
                 "on_mouse_move" => Kind::Event(Event::MouseMove),
                 "on_text" => Kind::Event(Event::Text),
+                "on_collision" => Kind::Event(Event::Collision),
                 "on_key" => {
                     let name = pins.text("key")?;
                     let key = Key::from_name(&name)
@@ -720,7 +724,7 @@ impl Reader {
         }
         match op {
             "select" | "vec3" | "vec4" | "x" | "y" | "z" | "w" | "get" | "parent" | "entity" | "child" | "in_state" | "get_var" => Class::Pure,
-            "on_tick" | "on_start" | "on" | "on_click" | "on_mouse_move" | "on_key" | "on_text" => Class::Event,
+            "on_tick" | "on_start" | "on" | "on_click" | "on_mouse_move" | "on_key" | "on_text" | "on_collision" => Class::Event,
             _ => match catalogue::op(op).map(|info| info.kind) {
                 Some(NodeKind::Pure) => Class::Pure,
                 Some(NodeKind::Event) => Class::Event,
@@ -785,6 +789,7 @@ impl Reader {
                 "on" => &[("value", EventPin::Value), ("from", EventPin::From)],
                 "on_click" | "on_mouse_move" => &[("origin", EventPin::Origin), ("direction", EventPin::Direction)],
                 "on_text" => &[("text", EventPin::Text)],
+                "on_collision" => &[("other", EventPin::Other)],
                 "on_start" | "on_key" => &[],
                 _ => return Err(format!("{at}: `{node}` has one output: write `{node}`")),
             };

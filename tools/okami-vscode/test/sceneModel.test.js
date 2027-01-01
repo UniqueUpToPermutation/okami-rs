@@ -152,6 +152,7 @@ test("fields of collision layers are given the project's; those a tool writes ar
 
   // The Timeline's entities, each its icon in the scene tree.
   const yard = scene([["yard", null, {}], ["lamp", 0, { Light: "" }], ["box", 0, {}], [null, null, { Camera: "" }]]);
+  assert.deepEqual(model.cameraNames(yard), []);
   assert.deepEqual(model.entityIcons(yard), { yard: "symbol-namespace", lamp: "lightbulb", box: "symbol-misc" });
 
   // One the helper says is a colour is told so; a range changes nothing here.

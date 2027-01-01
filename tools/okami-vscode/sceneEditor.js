@@ -84,6 +84,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   setTime: (seconds: number, animation?: string, playing?: boolean) => void,
  *   waveforms: Record<string, { seconds: number, peaks: string }>,
  *   sounds: { config: string, listing: any },
+ *   looking: number | null,
+ *   lookThrough: (name: string, on: boolean) => boolean,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
  *   change: (make: (copy: import("./sceneCopy").SceneCopy) => import("./sceneCopy").EditChange[] | null) => Promise<boolean>,
  *   history: (command: "undo" | "redo") => Promise<void>,
@@ -435,6 +437,20 @@ function attach(context, panel, document, dir, rel, file, log) {
         properties.stream(source, { type: "playhead", source: source.key, time: seconds });
       }
     },
+    // The camera the view is put through (the Timeline's camera icon), as
+    // the helper says it: moving the view keys it at the playhead.
+    looking: null,
+    lookThrough(name, on) {
+      if (editor.playing) {
+        vscode.window.showInformationMessage(PLAYING);
+        return false;
+      }
+      const camera = [...(session.copy?.entities.values() ?? [])].find((e) => e.name === name && e.components.some((c) => c.name === "Camera"));
+      if (!camera || !helper || !ready) return false;
+      // The page says it to the helper: it shows the free view for it.
+      post({ type: "look-through", entity: camera.id, on });
+      return true;
+    },
     // A state machine preview's frame: these animations at their times,
     // blended (the State Machines view runs the machine); the next
     // `setTime` shows the playhead again.
@@ -647,6 +663,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               showEntity();
             }
             layered = false; // a new helper shows the playhead
+            editor.looking = null; // and sees the scene as the editor does
             drops.length = 0; // and won't answer the last one's drops
             dropsAnswered = dropsAsked;
             components = Array.isArray(event.components) ? event.components : [];
@@ -823,6 +840,15 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.playing = !!event.on;
             showEntity();
             break;
+          case "camera": {
+            // (A play says its own: the camera the view was put through is back after it.)
+            if (editor.playing) break;
+            const looking = Number.isInteger(event.entity) ? event.entity : null;
+            if (looking === editor.looking) break;
+            editor.looking = looking;
+            if (current === editor) changed.fire(undefined);
+            break;
+          }
           case "dumped":
             if (typeof event.text === "string") saveDump(document.uri, event.text, event.warnings);
             break;
@@ -988,7 +1014,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       case "context_menu": {
         // A right click that didn't drag: the menu, with this content's prefabs.
         if (editor.playing) return;
-        const shown = sceneMenu.menu(contentRoot, file, components);
+        const shown = sceneMenu.menu(contentRoot, file);
         panel.webview.postMessage({ type: "context-menu", clientX: message.clientX, clientY: message.clientY, x: message.x, y: message.y, ...shown });
         return;
       }
@@ -1287,7 +1313,7 @@ function pageHtml(webview, media) {
                   border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
                   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); font-size: 13px; user-select: none; }
   #context-menu.on { display: block; }
-  .menu-item { position: relative; display: flex; align-items: baseline; gap: 12px; padding: 3px 22px 3px 14px;
+  .menu-item { position: relative; display: flex; align-items: center; gap: 12px; padding: 3px 22px 3px 14px;
                white-space: nowrap; cursor: default; border-radius: 3px; margin: 0 4px; }
   .menu-item:not(.disabled):hover, .menu-item.open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
                   color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground)); }
@@ -1295,6 +1321,8 @@ function pageHtml(webview, media) {
   .menu-item.disabled > span { opacity: 0.55; }
   .menu-item.menu-heading > span { opacity: 0.65; }
   .menu-item.menu-heading { font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
+  .menu-icon { width: 16px; height: 16px; flex: none; margin: 0 -4px 0 -4px; }
+  .menu-icon svg { width: 16px; height: 16px; display: block; }
   .menu-detail { margin-left: auto; opacity: 0.6; font-size: 11px; }
   .has-submenu::after { content: "›"; position: absolute; right: 8px; }
   .submenu { display: none; position: absolute; left: 100%; top: -5px; min-width: 170px; padding: 4px 0; border-radius: 5px;

@@ -30,6 +30,9 @@
 //!   ＋ Sound puts one at the playhead; click one for its file, time, volume, pan,
 //!   speed and bus in the bar; drag it in time or to another lane; Delete.
 //!   They're heard as it plays and as the playhead is dragged.
+//! - An entity with a `Camera` has a film camera at the right of its name: a
+//!   click puts the scene editor's view through it, where the playhead has it,
+//!   and moving the view then keys it there; another click takes the view back.
 //! - The names column's edge drags to widen it. Ctrl+scroll zooms,
 //!   Shift+scroll pans; ⛶ fits the animation.
 //!
@@ -41,10 +44,11 @@
 //!
 //! ```text
 //! extension ──scene { file, text, time, animation, marks,
-//!           │   entity_icons, component_icons } · waveforms { clips }
+//!           │   entity_icons, component_icons, cameras, looking } · waveforms { clips }
 //!           │   · audio { config, listing } · clear──▶ Timeline
 //!           ◀──time { seconds, animation, playing } · track_edits { edits } · key { edit }
-//!              · sound_edits { edits } · animation_edit { edit } · fps { fps } · undo · redo──
+//!              · sound_edits { edits } · animation_edit { edit } · fps { fps }
+//!              · look_through { entity, on } · undo · redo──
 //! ```
 //!
 //! **A particle effect's tracks** too (docs/design/particles.md, *Tracks*),
@@ -85,6 +89,8 @@ const INDENT: f32 = 14.0;
 /// Where a name's icon is (its middle), and the name: after what closes it.
 const ICON: f32 = 27.0;
 const NAME: f32 = 38.0;
+/// How wide a camera's look-through button is.
+const LOOK: f32 = 22.0;
 /// A key's mark: its half size.
 const MARK: f32 = 5.0;
 
@@ -110,6 +116,12 @@ pub enum TimelineMessage {
         entity_icons: BTreeMap<String, String>,
         #[serde(default)]
         component_icons: BTreeMap<String, String>,
+        /// The entities with a `Camera`, by name, and the one the scene
+        /// editor's view is put through, if any.
+        #[serde(default)]
+        cameras: BTreeSet<String>,
+        #[serde(default)]
+        looking: Option<String>,
     },
     /// How the scene's sounds look, by path: all those known.
     Waveforms { clips: BTreeMap<String, Waveform> },
@@ -150,6 +162,9 @@ pub enum TimelineRequest {
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
+    /// See through this camera in the scene editor, and key it by moving the
+    /// view; or no more (`on: false`).
+    LookThrough { entity: String, on: bool },
 }
 
 /// The particle effect shown.
@@ -656,6 +671,9 @@ pub struct TimelineApp {
     /// The entities' icons, and the components'.
     entity_icons: BTreeMap<String, String>,
     component_icons: BTreeMap<String, String>,
+    /// The cameras, and the one the scene editor's view is put through.
+    cameras: BTreeSet<String>,
+    looking: Option<String>,
     outgoing: Vec<String>,
 }
 
@@ -691,6 +709,8 @@ impl Default for TimelineApp {
             marks: FieldMarks::new(),
             entity_icons: BTreeMap::new(),
             component_icons: BTreeMap::new(),
+            cameras: BTreeSet::new(),
+            looking: None,
             outgoing: Vec::new(),
         }
     }
@@ -705,10 +725,11 @@ impl TimelineApp {
     pub fn receive(&mut self, json: &str) {
         let Ok(message) = serde_json::from_str::<TimelineMessage>(json) else { return };
         match message {
-            TimelineMessage::Scene { file, text, time, animation, marks, entity_icons, component_icons } => {
+            TimelineMessage::Scene { file, text, time, animation, marks, entity_icons, component_icons, cameras, looking } => {
                 self.marks = marks;
                 self.entity_icons = entity_icons;
                 self.component_icons = component_icons;
+                (self.cameras, self.looking) = (cameras, looking);
                 let new_file = self.file.as_ref() != Some(&file);
                 if new_file {
                     self.new_file();
@@ -1726,6 +1747,38 @@ impl TimelineApp {
         };
         if response.on_hover_text(format!("{count}: click to {}", if closed { "open" } else { "close" })).clicked() {
             self.toggle(group);
+        }
+        if component.is_none() && self.cameras.contains(entity) {
+            self.look_button(ui, names, entity);
+        }
+    }
+
+    /// The film camera at the right of a camera's line: puts the scene
+    /// editor's view through it, or takes it back.
+    fn look_button(&mut self, ui: &mut Ui, names: Rect, entity: &str) {
+        let on = self.looking.as_deref() == Some(entity);
+        let center = pos2(names.right() - LOOK / 2.0 - 2.0, names.center().y);
+        let rect = Rect::from_center_size(center, vec2(LOOK, ROW - 4.0));
+        // (Made after the line's, so a click here is its.)
+        let response = ui.interact(rect, ui.make_persistent_id(("look", entity)), Sense::click());
+        let visuals = ui.visuals();
+        // Over a long name: its own background.
+        let (fill, color) = match (on, response.hovered()) {
+            (true, _) => (visuals.selection.bg_fill, visuals.selection.stroke.color),
+            (false, true) => (visuals.widgets.hovered.weak_bg_fill, visuals.strong_text_color()),
+            (false, false) => (visuals.panel_fill, visuals.weak_text_color()),
+        };
+        let painter = ui.painter_at(names);
+        painter.rect_filled(rect, 3.0, fill);
+        painter.text(center, Align2::CENTER_CENTER, icon("device-camera-video", '◉'), FontId::proportional(14.0), color);
+        let tip = match on {
+            true => "The scene editor's view is through this camera: moving the view moves it, a key where the playhead is. Click to go back to the editor's own view",
+            false => "See through this camera in the scene editor, where the playhead has it; moving the view then moves it, a key where the playhead is",
+        };
+        if response.on_hover_text(tip).clicked() {
+            // Shown at once; the editor says it, too.
+            self.looking = (!on).then(|| entity.to_owned());
+            self.post(&TimelineRequest::LookThrough { entity: entity.to_owned(), on: !on });
         }
     }
 
@@ -2777,6 +2830,44 @@ keys = [{ time = 0.5, value = 0.5 }, { time = 1, value = 0.75 }]
             let icon = okami_ui::icons::by_name(icon).unwrap();
             assert!(drawn.contains(icon) && drawn.contains(name), "{name}: {drawn:?}");
         }
+    }
+
+    /// A camera's line has a button that puts the scene editor's view through
+    /// it, and takes it back; clicking it doesn't close the line.
+    #[test]
+    fn a_camera_is_looked_through_from_its_line() {
+        let track = |entity: &str| format!("[[track]]\nentity = \"{entity}\"\nfield = \"Transform\"\nkeys = [{{ time = 0, scale = 1 }}]\n");
+        let text = track("lamp") + &track("eye");
+        let mut app = TimelineApp::new();
+        let scene = |looking: Option<&str>| {
+            serde_json::json!({ "type": "scene", "file": "a", "text": text, "cameras": ["eye"], "looking": looking }).to_string()
+        };
+        app.receive(&scene(None));
+        let film = icon("device-camera-video", '◉').to_string();
+        // Where the film cameras are.
+        let buttons = |app: &mut TimelineApp, input: egui::RawInput, ctx: &egui::Context| {
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+            output.textures_delta.clear();
+            let text = output.shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t) } else { None });
+            text.filter(|t| t.galley.text() == film).map(|t| t.visual_bounding_rect().center()).collect::<Vec<_>>()
+        };
+        let ctx = egui::Context::default();
+        buttons(&mut app, egui::RawInput::default(), &ctx);
+        let found = buttons(&mut app, egui::RawInput::default(), &ctx);
+        let [at] = found[..] else { panic!("one camera: {found:?}") };
+        let click = |app: &mut TimelineApp| {
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let events = vec![egui::Event::PointerMoved(at), button];
+                buttons(app, egui::RawInput { events, ..Default::default() }, &ctx);
+            }
+            app.take_outgoing().into_iter().filter(|m| m.contains("look_through")).collect::<Vec<_>>()
+        };
+        let lines = app.lines();
+        assert_eq!(click(&mut app), [r#"{"type":"look_through","entity":"eye","on":true}"#]);
+        app.receive(&scene(Some("eye")));
+        assert_eq!(click(&mut app), [r#"{"type":"look_through","entity":"eye","on":false}"#]);
+        assert_eq!(app.lines(), lines, "nothing closed");
     }
 
     /// Entities and components close and open; what's hidden isn't selected.

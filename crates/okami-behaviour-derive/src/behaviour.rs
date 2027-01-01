@@ -79,7 +79,7 @@ enum On {
     Signal(Path),
 }
 
-const EVENTS: &str = "start, tick, click, mouse_move, key, text";
+const EVENTS: &str = "start, tick, click, mouse_move, key, text, collision";
 
 impl On {
     fn read(attr: &Attribute) -> Result<Self> {
@@ -100,6 +100,7 @@ impl On {
             On::Event(name) if name == "click" => quote!(#event::Click(_)),
             On::Event(name) if name == "mouse_move" => quote!(#event::MouseMove),
             On::Event(name) if name == "key" => quote!(#event::Key(_)),
+            On::Event(name) if name == "collision" => quote!(#event::Collision),
             On::Event(_) => quote!(#event::Text),
             On::Signal(path) => quote!(#event::Signal(name) if **name == *::okami_sim::BehaviourEnum::name(#path)),
         }
