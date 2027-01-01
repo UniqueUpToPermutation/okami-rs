@@ -108,8 +108,10 @@ fn project() -> PathBuf {
     let config = to.join("config/render.toml");
     let mut text = String::new();
     text.push_str("layers = [\"scene\", \"weapon\"]\npasses = [{ type = \"color\" }, { type = \"transparent\" }, ");
-    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n[profiles.plain]\n");
+    text.push_str("{ type = \"color\", layer = \"weapon\", depth = \"clear\" }, { type = \"transparent\", layer = \"weapon\" }]\n");
     std::fs::write(config, text).unwrap();
+    std::fs::create_dir_all(to.join("config/profiles/render")).unwrap();
+    std::fs::write(to.join("config/profiles/render/plain.toml"), "").unwrap();
     // Ground (terrain_is_picked_and_outlined).
     crate::copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
@@ -286,7 +288,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
     let brushes = &okami_editor::defaults()["BrushSets"];
     assert!(brushes.iter().any(|d| d.field == "sets" && d.value == "[]"), "brush sets are a component of their own: {brushes:?}");
-    let choices = okami_editor::choices(&okami_editor::render_settings(&std::fs::read_to_string(project().join("config/render.toml")).unwrap()).unwrap());
+    let configs = okami_editor::EditorConfigs::new(&okami_engine::Project::load(project()).unwrap(), &okami_engine::Registry::new()).unwrap();
+    let choices = okami_editor::choices(&configs.render().unwrap(), &configs);
     assert_eq!((choices["Layer"]["name"].len(), choices["LayerCamera"]["layer"].len()), (2, 2), "the project's layers");
     assert_eq!(choices["RenderProfile"]["name"], ["plain"], "its profiles");
     assert_eq!(choices["LayerCamera"]["place"], ["view", "entity"]);
@@ -505,6 +508,8 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
     csg_geometry_edit_picks_elements(&mut session);
+    transformed_by_keys(&mut session);
+    points_edges_and_faces_are_edited(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
@@ -534,6 +539,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(session.through());
     session.set_through(false);
     views_and_panes(&mut session);
+    the_view_flies(&mut session);
     two_tabs(&mut session);
     session.stop();
 }
@@ -1071,6 +1077,254 @@ fn meshes_of_no_object_are_edited(session: &mut Session) {
 
     session.set_csg_edit(CsgMode::Object, false);
     session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// G, R and S, as in Blender: what's selected moved, turned or scaled with
+/// no button held, along an axis, by a number; cancelled, back as it was.
+fn transformed_by_keys(session: &mut Session) {
+    use okami_protocol::scene::{CsgMode, KeyTransform, TransformAxis, TransformPhase};
+    use okami_visual::glam::{Quat, Vec3};
+    let place = |session: &Session| *session.world().get::<Transform>(session.entity(1).unwrap()).unwrap();
+    let hold = |mode| KeyTransform { mode, ..KeyTransform::default() };
+    let done = KeyTransform { phase: TransformPhase::Done, ..KeyTransform::default() };
+    let cancel = KeyTransform { phase: TransformPhase::Cancel, ..KeyTransform::default() };
+    let (x, y, z) = (Some(TransformAxis::X), Some(TransformAxis::Y), Some(TransformAxis::Z));
+    // (The cube turned a quarter round Y: its own X is the world's -Z.)
+    let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n\
+                 [[entity]]\nname = \"thing\"\n[entity.Transform]\nrotation_degrees = [0, 90, 0]\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    session.set_brush(false);
+    session.select(None);
+    session.home();
+    session.render().unwrap();
+    assert_eq!(session.transform(hold(GizmoMode::Translate)), [SceneEvent::Transforming { on: false }], "nothing selected");
+    session.select(Some(1));
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+
+    // G X 2.5: as typed, whatever the pointer does; said once it's done.
+    let began = place(session);
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    session.pointer(pointer(PointerKind::Move, centre + Vec2::new(30.0, 0.0)));
+    assert_eq!(session.transform(hold(GizmoMode::Translate)), [SceneEvent::Moving { entity: 1 }]);
+    let keys = KeyTransform { axis: x, amount: Some(2.5), ..hold(GizmoMode::Translate) };
+    assert_eq!(session.transform(keys), []);
+    session.pointer(pointer(PointerKind::Move, centre));
+    assert_eq!(place(session).translation, Vec3::X * 2.5);
+    // The line it keeps to, right across the view.
+    session.render().unwrap();
+    let image = session.render().unwrap();
+    let png = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone()).unwrap();
+    png.save(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("keyed.png")).unwrap();
+    let view_proj = session.view().view_proj(WIDTH as f32 / HEIGHT as f32);
+    let clip = view_proj.project_point3(Vec3::X * -2.0);
+    let on_line = Vec2::new((clip.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y) * 0.5 * HEIGHT as f32);
+    let [r, g, b] = pixel(&image, on_line);
+    assert!(r > 100 && r > g * 2 && r > b * 2, "{:?}", [r, g, b]);
+    let said = session.transform(done);
+    assert!(matches!(said[..], [SceneEvent::Moved { entity: 1, translation: Some([2.5, 0.0, 0.0]), rotation_degrees: None, scale: None, .. }]), "{said:?}");
+
+    // Its own X, another axis's plane, and cancelled: back where it was.
+    let before = place(session);
+    session.transform(KeyTransform { local: true, ..keys });
+    assert!(place(session).translation.abs_diff_eq(Vec3::new(2.5, 0.0, -2.5), 1e-4), "{}", place(session).translation);
+    session.transform(KeyTransform { axis: y, plane: true, ..hold(GizmoMode::Translate) });
+    session.pointer(pointer(PointerKind::Move, centre + Vec2::new(25.0, 20.0)));
+    let moved = place(session).translation - before.translation;
+    assert!(moved.y.abs() < 1e-4 && moved.x > 0.1 && moved.z > 0.1, "on the ground: {moved}");
+    assert_eq!(session.transform(cancel), []);
+    assert_eq!(place(session), before);
+
+    // R Z 90, then S instead: from where it was; scaled twice by the pointer
+    // twice as far from its middle, along its own axes.
+    session.transform(KeyTransform { axis: z, amount: Some(90.0), ..hold(GizmoMode::Rotate) });
+    let turned = Quat::from_rotation_z(90f32.to_radians()) * before.rotation;
+    assert!(place(session).rotation.abs_diff_eq(turned, 1e-4) && place(session).translation == before.translation);
+    let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32).project_point3(before.translation);
+    let middle = Vec2::new((clip.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y) * 0.5 * HEIGHT as f32);
+    session.transform(cancel);
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(0.0, 20.0)));
+    session.transform(KeyTransform { axis: x, ..hold(GizmoMode::Scale) });
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(-40.0, 0.0)));
+    let now = place(session);
+    assert!(now.scale.abs_diff_eq(Vec3::new(2.0, 1.0, 1.0), 1e-3) && now.rotation == before.rotation, "{now:?}");
+    // R with the pointer: a quarter turn round the middle, seen as it goes.
+    session.transform(cancel);
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(30.0, 0.0)));
+    session.transform(hold(GizmoMode::Rotate));
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(21.0, -21.0)));
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(0.0, -30.0)));
+    let about = Quat::from_axis_angle(-session.view().forward(), 90f32.to_radians());
+    assert!(place(session).rotation.angle_between(about * before.rotation) < 1e-2, "anticlockwise");
+    // The mouse gone, and back: it goes on. Done, it's the file's.
+    session.pointer(pointer(PointerKind::Leave, middle));
+    let said = session.transform(done);
+    assert!(matches!(said[..], [SceneEvent::Moved { rotation_degrees: Some(_), translation: None, .. }]), "{said:?}");
+    assert!(place(session) != began);
+
+    // Selected points: S Z 0 flattens them onto their middle's plane.
+    let mesh = "[entity.Points]\npositions = [[-1, 0, 1], [1, 0, 3]]\n";
+    assert_eq!(session.scene(&(scene.replace("rotation_degrees = [0, 90, 0]\n", "") + mesh)), Ok(2));
+    session.set_brush(true);
+    session.select(Some(1));
+    session.set_csg_edit(CsgMode::Point, true);
+    for _ in 0..6 {
+        session.render().unwrap();
+    }
+    session.pointer(pointer(PointerKind::Down, Vec2::splat(1.0)));
+    session.pointer(pointer(PointerKind::Move, Vec2::new(60.0, 60.0)));
+    session.pointer(pointer(PointerKind::Move, Vec2::new(WIDTH as f32 - 2.0, HEIGHT as f32 - 2.0)));
+    session.pointer(pointer(PointerKind::Up, Vec2::new(WIDTH as f32 - 2.0, HEIGHT as f32 - 2.0)));
+    for _ in 0..4 {
+        session.render().unwrap();
+    }
+    assert_eq!(session.picked_elements.last().map(Vec::len), Some(2), "both points");
+    session.transform(KeyTransform { axis: z, amount: Some(0.0), ..hold(GizmoMode::Scale) });
+    let said = session.transform(done);
+    let Some(SceneEvent::Reshaped { entity: 1, components, .. }) = said.first() else { panic!("{said:?}") };
+    let points: okami_geometry::Points = toml::from_str(&components[0].text).unwrap();
+    assert_eq!(points.positions[..], [Vec3::new(-1.0, 0.0, 2.0), Vec3::new(1.0, 0.0, 2.0)]);
+
+    session.set_csg_edit(CsgMode::Object, false);
+    session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// Points, edges and faces of meshes of no CSG object, each edited in a
+/// mode of its own, and only those a mesh has: points alone, lines, a
+/// surface open all round (no solid).
+fn points_edges_and_faces_are_edited(session: &mut Session) {
+    use okami_protocol::scene::{CsgMode, ElementPart};
+    use okami_visual::glam::Vec3;
+    let corners = [Vec3::new(-2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, -2.0), Vec3::new(-2.0, 0.0, -2.0)];
+    let sheet = MeshData::from_loops(corners.to_vec(), &[vec![vec![0, 1, 2, 3]]]).unwrap();
+    let component = |name: &str, text: String| format!("[entity.{name}]\n{text}\n");
+    let points = component("Points", toml::to_string(&sheet.points).unwrap());
+    let edges = component("EdgeTopology", toml::to_string(&sheet.edges).unwrap());
+    let faces = component("FaceTopology", toml::to_string(&sheet.faces).unwrap());
+    let open = |session: &mut Session, mesh: &str| {
+        let scene = format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"mesh\"\n[entity.Transform]\n{mesh}"
+        );
+        assert_eq!(session.scene(&scene), Ok(2));
+        session.select(None);
+        session.home();
+        session.set_brush(true);
+        session.select(Some(1));
+        settle(session);
+        assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Mesh)));
+    };
+    fn settle(session: &mut Session) {
+        for _ in 0..6 {
+            session.render().unwrap();
+        }
+    }
+    let at = |session: &Session, p: Vec3| {
+        let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32) * p.extend(1.0);
+        Vec2::new((clip.x / clip.w + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y / clip.w) * 0.5 * HEIGHT as f32)
+    };
+    // A left press at `from`, dragged to `to`: what's selected after, and what was said.
+    let drag = |session: &mut Session, from: Vec2, to: Vec2| {
+        session.picked_elements.clear();
+        let mut said = session.pointer(pointer(PointerKind::Down, from));
+        if from != to {
+            said.extend(session.pointer(pointer(PointerKind::Move, from.midpoint(to))));
+            said.extend(session.pointer(pointer(PointerKind::Move, to)));
+        }
+        said.extend(session.pointer(pointer(PointerKind::Up, to)));
+        settle(session);
+        let parts: Vec<ElementPart> = session.picked_elements.last().cloned().unwrap_or_default().into_iter().map(|e| e.part).collect();
+        (parts, said)
+    };
+    let click = |session: &mut Session, p: Vec3| {
+        let at = at(session, p);
+        drag(session, at, at).0
+    };
+    let mode = |session: &mut Session, mode| {
+        session.set_csg_edit(mode, false);
+        settle(session);
+    };
+    // What the gizmo's blue arrow pulled towards the eye says.
+    let pull = |session: &mut Session| {
+        let gizmo = session.gizmo().expect("a gizmo on what's selected");
+        let (from, end) = gizmo.line(2).unwrap();
+        let tip = from.lerp(end, 0.8);
+        let to = at(session, gizmo.origin + Vec3::Z * (gizmo.along(Vec3::Z, tip).unwrap() + 1.0));
+        let (_, said) = drag(session, tip, to);
+        let Some(SceneEvent::Reshaped { entity: 1, components, more: false }) = said.last().cloned() else { panic!("moved: {said:?}") };
+        components
+    };
+    let names = |components: &[okami_protocol::scene::ComponentText]| components.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let corner = |components: &[okami_protocol::scene::ComponentText], i: usize| {
+        let points: okami_geometry::Points = toml::from_str(&components[0].text).unwrap();
+        points.positions[i]
+    };
+
+    // Points alone: no edges or faces to edit, seen though nothing draws them.
+    open(session, &points);
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point]);
+    mode(session, CsgMode::Point);
+    assert_eq!(click(session, corners[1]), [ElementPart::Vertex(1)]);
+    let components = pull(session);
+    assert_eq!(names(&components), ["Points"], "nothing it hasn't got");
+    assert!((corner(&components, 1).z - 3.0).abs() < 0.05 && corner(&components, 0) == corners[0], "{components:?}");
+    for none in [CsgMode::Edge, CsgMode::Face] {
+        mode(session, none);
+        assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "{none:?}");
+    }
+
+    // Lines: a point's mode takes only points, an edge's only edges.
+    open(session, &format!("{points}{edges}"));
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge]);
+    mode(session, CsgMode::Point);
+    assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "an edge, in point mode");
+    mode(session, CsgMode::Edge);
+    assert_eq!(click(session, corners[0] + Vec3::X * 0.05).len(), 1, "at a corner, an edge in edge mode");
+    // (Its gizmo is where the next click goes: cleared first.)
+    assert_eq!(drag(session, Vec2::splat(4.0), Vec2::splat(4.0)).0, []);
+    assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [ElementPart::Edge([0, 1])]);
+    let components = pull(session);
+    assert_eq!(names(&components), ["Points", "EdgeTopology"]);
+    assert!((corner(&components, 0).z - 3.0).abs() < 0.05 && (corner(&components, 1).z - 3.0).abs() < 0.05, "both its ends");
+
+    // An open surface: a box of edges, a face pushed, a corner bending it.
+    open(session, &format!("{points}{edges}{faces}"));
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge, CsgMode::Face]);
+    mode(session, CsgMode::Edge);
+    let (low, high) = (at(session, Vec3::new(-2.6, 0.0, 2.6)), at(session, Vec3::new(2.6, 0.0, -1.0)));
+    assert_eq!(drag(session, low, high).0, [ElementPart::Edge([0, 1])], "both ends in the box");
+    mode(session, CsgMode::Face);
+    let middle = at(session, Vec3::ZERO);
+    let (picked, said) = drag(session, middle, middle - Vec2::new(0.0, 30.0));
+    assert!(matches!(picked[..], [ElementPart::Face(_)]), "{picked:?}");
+    let Some(SceneEvent::Reshaped { components, .. }) = said.last() else { panic!("pushed: {said:?}") };
+    let pushed = mesh_of(components);
+    assert!(pushed.points.positions.iter().all(|p| p.y > 0.3) && pushed.faces.len() == 1, "up, though no solid: {pushed:?}");
+
+    // Its edges and faces gone from the file: their modes too.
+    open(session, &points);
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point]);
+    mode(session, CsgMode::Point);
+    let drawn = session.render().unwrap();
+    let clip = at(session, corners[1]);
+    let white = pixel(&drawn, clip);
+    assert!(white.iter().take(3).all(|&c| c > 120), "a point drawn, with nothing else to show it: {white:?}");
+
+    // Out of brush mode, nothing of it is edited.
+    session.set_brush(false);
+    settle(session);
+    assert_eq!(click(session, corners[1]), []);
+    session.set_csg_edit(CsgMode::Object, false);
     session.select(None);
     session.picks.clear();
     session.picked_faces.clear();
@@ -1639,7 +1893,7 @@ fn icons_show(session: &mut Session) {
     let scene = format!(
         "{SCENE}\n[[entity]]\nname = \"controller\"\n[entity.Transform]\ntranslation = [0, -0.5625, -1.5]\n[entity.EditorIcon]\nicon = \"circle-filled\"\ncolor = [0, 1, 0, 1]\n"
     );
-    assert!(!okami_editor::choices(&Default::default())["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
+    assert!(!okami_editor::choices(&Default::default(), &Default::default())["EditorIcon"]["icon"].is_empty(), "a drop-down in Properties");
     assert_eq!(session.scene(&scene), Ok(3));
     session.select(None);
     session.home();
@@ -2072,6 +2326,168 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
+}
+
+/// The free view moved by another controller: the same picture when it's
+/// switched, then it looks around from where it is and flies, until told to
+/// stop (or it can't: playing, hidden, from a side).
+fn the_view_flies(session: &mut Session) {
+    use okami_protocol::scene::{CameraController, Flight, ViewSide};
+    use okami_visual::glam::Vec3;
+    let controller = |session: &mut Session, controller| session.command(SceneCommand::Controller { controller });
+    let fly = |session: &mut Session, flight: Flight| session.command(SceneCommand::Fly(flight));
+    let on = Flight { on: true, speed: 5.0, ..Flight::default() };
+    let wait = || thread::sleep(Duration::from_millis(30));
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
+    render_until_drawn(session);
+    let start = session.view();
+    assert_eq!(session.controller(), CameraController::Orbit);
+    // Orbiting, it doesn't fly.
+    fly(session, Flight { forward: 1.0, ..on });
+    wait();
+    session.step(false);
+    assert_eq!(session.view(), start);
+    controller(session, CameraController::Fly);
+    assert_eq!((session.controller(), session.view()), (CameraController::Fly, start), "switching moves nothing");
+
+    // Looking around: the eye stays.
+    fly(session, on);
+    session.command(SceneCommand::Motion { dx: 60.0, dy: 0.0 });
+    let looked = session.view();
+    assert!(looked.eye.distance(start.eye) < 1e-4);
+    assert!(looked.forward().dot(start.rotation * Vec3::X) > 0.1, "to the right: {}", looked.forward());
+
+    // Forward, step after step with nothing more said; by the time, not the steps.
+    let (from, began) = (session.view().eye, std::time::Instant::now());
+    fly(session, Flight { forward: 1.0, ..on });
+    for _ in 0..4 {
+        wait();
+        session.step(false);
+    }
+    let (gone, most) = (session.view().eye - from, 5.0 * began.elapsed().as_secs_f32() + 1e-3);
+    assert!(gone.length() > 0.5 && gone.length() <= most, "{} of at most {most}", gone.length());
+    assert!(gone.normalize().abs_diff_eq(looked.forward(), 1e-3));
+
+    // Let go: it stays, and the mouse no longer turns it.
+    fly(session, Flight::default());
+    let stopped = session.view();
+    wait();
+    session.command(SceneCommand::Motion { dx: 60.0, dy: 0.0 });
+    assert_eq!(session.view(), stopped);
+
+    // Hidden, or seen from a side: it stops, and doesn't go on after.
+    for (away, back) in [
+        (SceneCommand::Visible { on: false }, SceneCommand::Visible { on: true }),
+        (
+            SceneCommand::View { side: ViewSide::Top, split: false, wireframe: false },
+            SceneCommand::View { side: ViewSide::Free, split: false, wireframe: false },
+        ),
+    ] {
+        fly(session, Flight { up: 1.0, ..on });
+        session.command(away.clone());
+        session.command(back);
+        let there = session.view_from(ViewSide::Free);
+        wait();
+        session.step(false);
+        assert_eq!(session.view_from(ViewSide::Free), there, "{away:?}");
+    }
+    // Playing too; the controller is the one it was.
+    fly(session, Flight { up: 1.0, ..on });
+    assert!(session.play());
+    session.stop_play();
+    session.step(false);
+    let there = session.view();
+    wait();
+    session.step(false);
+    assert_eq!((session.view(), session.controller()), (there, CameraController::Fly));
+
+    // Orbiting again: the same view, around what's ahead of it.
+    session.command(SceneCommand::Through { on: false, entity: None });
+    let flown = session.view();
+    controller(session, CameraController::Orbit);
+    let (now, orbit) = (session.view(), session.orbit());
+    assert!(now.eye.distance(flown.eye) < 1e-3 && now.forward().abs_diff_eq(flown.forward(), 1e-3));
+    assert!(orbit.target.distance(orbit.eye()) > 0.05);
+
+    // Looking at the cube from wherever, its near side is the pivot, and about
+    // a second away: where it's drawn, known a frame after it's asked.
+    session.home();
+    session.step(false);
+    let speed = |said: &[SceneEvent]| said.iter().find_map(|e| if let SceneEvent::FlySpeed { speed } = e { Some(*speed) } else { None });
+    // Flying from now on, or orbiting, and what it said once it was drawn.
+    let switch = |session: &mut Session, to| {
+        let mut said = controller(session, to);
+        said.extend(session.step(true));
+        session.render_step();
+        said.extend(session.step(false));
+        said
+    };
+    // From the cube's middle to a side of it or a corner, a little more or less.
+    let near = |on: f32, middle: f32| (0.3..=0.9).contains(&(middle - on));
+    let said = switch(session, CameraController::Fly);
+    let first = speed(&said).unwrap_or_else(|| panic!("how fast: {said:?}"));
+    assert!(near(first, session.view().eye.length()), "{first}: the cube is {} away", session.view().eye.length());
+    // Behind the scene's camera: its icon is the editor's own, not what's
+    // looked at.
+    fly(session, Flight { forward: -1.0, speed: 50.0, ..on });
+    wait();
+    fly(session, Flight::default());
+    switch(session, CameraController::Orbit);
+    assert!(session.orbit().target.length() < 0.1, "not the icon: {}", session.orbit().target);
+    session.home();
+    session.step(false);
+    let home = session.view().eye.length();
+    controller(session, CameraController::Fly);
+    fly(session, Flight { forward: 1.0, speed: 10.0, ..on });
+    wait();
+    fly(session, Flight::default());
+    let away = session.view().eye.length();
+    assert!(away < home - 0.2, "nearer: {away}, not {home}");
+    let before = session.view();
+    controller(session, CameraController::Orbit);
+    assert!(session.orbit().target.length() < 0.1, "at once, the middle of its box: {}", session.orbit().target);
+    session.render().unwrap();
+    assert!(near(session.orbit().distance, away), "then its near side: {}", session.orbit().target);
+    assert!(session.view().eye.distance(before.eye) < 1e-3 && session.view().forward().abs_diff_eq(before.forward(), 1e-3), "the same picture");
+    let again = speed(&switch(session, CameraController::Fly)).unwrap();
+    assert!(near(again, away), "{again}: {away} away");
+    controller(session, CameraController::Orbit);
+    // Split: in the free view's pane.
+    session.command(SceneCommand::View { side: ViewSide::Free, split: true, wireframe: false });
+    let split = speed(&switch(session, CameraController::Fly)).expect("how fast, split");
+    assert!(near(split, away), "{split}: {away} away");
+    session.command(SceneCommand::View { side: ViewSide::Free, split: false, wireframe: false });
+    switch(session, CameraController::Orbit);
+
+    // Over ground: what's in the middle of the picture, on it.
+    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
+                [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 60, 0]\nrotation_degrees = [-60, 0, 0]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(land), Ok(2));
+    session.home();
+    render_until_drawn(session);
+    controller(session, CameraController::Fly);
+    switch(session, CameraController::Orbit);
+    let target = session.orbit().target;
+    assert!((0.0..=10.0).contains(&target.y) && target.z < -20.0, "on the ground: {target}");
+
+    // In a room cut out of a CSG object: its wall, not the box of its mesh.
+    let room = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n[[entity]]\nname = \"block\"\nparent = \"room\"\n[entity.Transform]\n".to_owned()
+        + &piece(slab(12.0, 12.0), CsgOp::Union, 0)
+        + "\n[[entity]]\nname = \"inside\"\nparent = \"room\"\n[entity.Transform]\n"
+        + &piece(slab(10.0, 10.0), CsgOp::Subtract, 0)
+        + "\n[[entity]]\nname = \"camera\"\n[entity.Transform]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(&room), Ok(4));
+    session.home();
+    render_until_drawn(session);
+    controller(session, CameraController::Fly);
+    switch(session, CameraController::Orbit);
+    assert!(session.orbit().target.distance(Vec3::NEG_Z * 5.0) < 0.05, "the wall: {}", session.orbit().target);
+
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    render_until_drawn(session);
 }
 
 /// A 2D scene (a `Scene2D` in the file): the view is flat (orthographic,

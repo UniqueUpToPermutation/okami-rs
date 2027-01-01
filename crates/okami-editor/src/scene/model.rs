@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use toml::{Table, Value};
 
 use super::{animations, machines, text_of};
@@ -72,6 +72,7 @@ pub enum Change {
     Key(KeyEdit),
     Track(TrackEdit),
     Animation(AnimationEdit),
+    Sound(SoundEdit),
     /// The frame rate keys snap to.
     Fps(f32),
     Machine(MachineEdit),
@@ -324,6 +325,7 @@ impl SceneModel {
             Change::Key(edit) => self.edit_parts(|scene, parts| animations::key(scene, parts, edit)),
             Change::Track(edit) => self.edit_parts(|_, parts| animations::track(parts, edit)),
             Change::Animation(edit) => self.edit_parts(|_, parts| animations::animation(parts, edit)),
+            Change::Sound(edit) => self.edit_parts(|_, parts| animations::sound(parts, edit)),
             Change::Fps(fps) => self.edit_parts(|_, parts| animations::fps(parts, *fps)),
             Change::Machine(edit) => self.edit_parts(|_, parts| machines::edit(parts, edit)),
             Change::Picture { file, picture } => {

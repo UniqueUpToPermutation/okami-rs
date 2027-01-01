@@ -69,6 +69,8 @@ pub enum Signal<E> {
     },
     /// Text was typed: all of a step's together.
     Text { text: Arc<str> },
+    /// It began to touch `other`, or `other` it.
+    Collision { other: E },
 }
 
 /// A key by its name.
@@ -96,6 +98,7 @@ impl<E> Signal<E> {
             Signal::MouseMove { .. } => Event::MouseMove,
             Signal::Key { key } => Event::Key(*key),
             Signal::Text { .. } => Event::Text,
+            Signal::Collision { .. } => Event::Collision,
         }
     }
 }
@@ -319,6 +322,7 @@ impl<'a, W: World> Run<'a, W> {
             (EventPin::Step, Signal::Tick { step, .. }) => Value::Number(*step as f32),
             (EventPin::Value, Signal::Named { value, .. }) => value.clone(),
             (EventPin::From, Signal::Named { from: Some(from), .. }) => Value::Entity(*from),
+            (EventPin::Other, Signal::Collision { other }) => Value::Entity(*other),
             (EventPin::Text, Signal::Text { text }) => Value::Text(text.clone()),
             (EventPin::Origin, Signal::Click { origin, .. }) => Value::Vec3(*origin),
             (EventPin::Direction, Signal::Click { direction, .. }) => Value::Vec3(*direction),

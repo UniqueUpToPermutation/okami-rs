@@ -175,7 +175,7 @@ impl Headless {
         // The render module isn't run (the harness draws offscreen), but its
         // settings are the project's, as in a window.
         let render_settings = match config.modules.iter().find(|m| m.kind == "render") {
-            Some(module) => module.settings.parse::<RenderSettings>().map_err(|err| format!("config/render.toml: {err}"))?,
+            Some(module) => RenderSettings::read(&module.settings)?,
             None => RenderSettings::default(),
         };
         config.modules.retain(|m| m.kind == "content" || m.kind == "sim");

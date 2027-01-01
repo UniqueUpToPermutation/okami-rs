@@ -290,6 +290,7 @@ impl Node {
             "on_key" => (text("key"), "key pressed".into(), vec!["key"]),
             "text" => (format!("“{}”", self.table.get("text").and_then(|v| v.as_str()).unwrap_or_default()), op.into(), vec!["text"]),
             "on_text" => ("text typed".into(), "what's typed".into(), vec![]),
+            "on_collision" => ("collision".into(), "begins to touch".into(), vec![]),
             "on_mouse_move" => ("mouse move".into(), "what it points at".into(), vec![]),
             // Its `then` is when it's over.
             _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time, then goes on".into(), vec![]),

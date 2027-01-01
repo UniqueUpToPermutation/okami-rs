@@ -5,7 +5,9 @@
 // Plain script, no WebAssembly: the tree and the properties are VS Code's
 // own views.
 "use strict";
+import { ICONS } from "./menuIcons.js";
 import { ScreenPoints } from "./screenPoints.js";
+import { shortcutsHtml } from "./shortcuts.js";
 
 // @ts-ignore: given by VS Code to webviews
 const vscode = acquireVsCodeApi();
@@ -73,6 +75,7 @@ window.addEventListener("message", (e) => {
       setKinds(event.voxel_kinds);
       setMode(mode);
       setSnap(snap);
+      setController(flying.controller, false);
       setLook(look);
       return;
     case "frame":
@@ -88,18 +91,38 @@ window.addEventListener("message", (e) => {
     // "loaded" and "error": the extension's (errors are notifications).
     case "playing":
       if (!event.on) setCapture(false);
+      endFlight();
       showPlaying(!!event.on);
       return;
     case "camera":
       // The helper's view: through the scene's camera, or not; and
       // whether the scene has one (else the button can't be pressed).
-      through.classList.toggle("on", !!event.through);
+      // (`entity`: the camera the Timeline put it through, moved with the view.)
+      through.classList.toggle("on", !!event.through || Number.isInteger(event.entity));
       through.disabled = !event.available;
-      through.title = event.available
+      flatView = !!event.flat;
+      if (flatView) endFlight();
+      showController();
+      through.title = Number.isInteger(event.entity)
+        ? "The view is through a camera, from the Timeline: moving the view moves it, a key where the playhead is. Click to go back to the editor's own view"
+        : event.available
         ? "Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)"
         : "The scene has no camera to look through";
       return;
+    case "fly_speed":
+      if (!takesSpeed || !(event.speed > 0)) return;
+      takesSpeed = false;
+      setFlying({ speed: event.speed }, false);
+      if (inFlight) sendFlight();
+      return;
+    case "transforming":
+      // It's over, or there was nothing to transform (the helper told too: it may be over only here).
+      if (!event.on && keyed) endKeyed("cancel");
+      return;
     case "stopped":
+      keyed = null;
+      endFlight();
+      showKeyed();
       setCapture(false);
       showPlaying(false);
       through.classList.remove("on");
@@ -176,6 +199,16 @@ function setCapture(on) {
   showCaptureHint();
 }
 document.addEventListener("pointerlockchange", showCaptureHint);
+/**
+ * Take the cursor (the browser's Pointer Lock). The mouse's own movement,
+ * not the pointer's sped up by the system; or that, where there's no other.
+ * Refused, just after Escape: the next time may not be.
+ */
+function takeCursor() {
+  Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
+    .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
+    .catch(() => {});
+}
 /** How far the mouse moved since it was last sent. */
 let motion = { dx: 0, dy: 0 };
 let motionDue = false;
@@ -191,6 +224,146 @@ function moveCaptured(e) {
   });
 }
 
+// ---- flying the view ------------------------------------------------------------------
+//
+// With the fly camera (the button, or C), the right button held flies the
+// free view: the mouse looks around, W A S D go, E and Q up and down, Shift
+// faster, the wheel sets the speed. Only while it's held: the keys are the
+// editor's shortcuts otherwise. It begins at a drag or one of its keys, so a
+// right click still opens the menu. The helper moves the view (`fly`: which
+// way, until the next one; `motion`).
+
+const flyButton = /** @type {HTMLButtonElement} */ (document.getElementById("fly"));
+/** What moves the free view (`orbit` or `fly`: the tab's, else the last one used), and how fast it flies. */
+let flying = {
+  controller: flyButton.dataset.controller === "fly" ? "fly" : "orbit",
+  speed: 8,
+  ...((vscode.getState() || {}).flying || {}),
+};
+/**
+ * The helper's `fly_speed` (by how far what's looked at is) is taken: as it's
+ * switched to, or in a new tab. Not by a page or a helper started again, which
+ * keeps the speed the wheel set.
+ */
+let takesSpeed = !(vscode.getState() || {}).flying;
+/** The view is flat (a 2D scene's): no flying. */
+let flatView = false;
+/** The right button is held to fly: where it went down. @type {{ x: number, y: number } | null} */
+let flyPress = null;
+/** It flies (moved or a key pressed since). */
+let inFlight = false;
+/** The cursor was captured for this flight. */
+let flightCaptured = false;
+/** Its keys held, by their place on the keyboard. @type {Set<string>} */
+const flyHeld = new Set();
+const FLY_KEYS = /** @type {Record<string, [string, number]>} */ ({
+  KeyW: ["forward", 1], KeyS: ["forward", -1], KeyD: ["right", 1], KeyA: ["right", -1], KeyE: ["up", 1], KeyQ: ["up", -1],
+});
+const FLY_FASTER = 4;
+const flyBadge = /** @type {HTMLElement} */ (document.getElementById("transform-mode"));
+
+function sendFlight() {
+  const way = /** @type {Record<string, number>} */ ({ right: 0, up: 0, forward: 0 });
+  for (const key of flyHeld) if (FLY_KEYS[key]) way[FLY_KEYS[key][0]] += FLY_KEYS[key][1];
+  const faster = flyHeld.has("ShiftLeft") || flyHeld.has("ShiftRight") ? FLY_FASTER : 1;
+  send({ type: "fly", on: true, ...way, speed: flying.speed * faster });
+  flyBadge.textContent = `Fly: ${Number((flying.speed * faster).toPrecision(2))} units/s  ·  wheel: speed  ·  ⇧ faster`;
+}
+/** @param {{ controller?: string, speed?: number }} next @param {boolean} [chosen] by hand: new tabs start with it */
+function setFlying(next, chosen = true) {
+  flying = { ...flying, ...next };
+  vscode.setState({ ...(vscode.getState() || {}), flying });
+  if (chosen) vscode.postMessage({ type: "camera-controller", controller: flying.controller });
+}
+function showController() {
+  flyButton.classList.toggle("on", flying.controller === "fly" && !flatView);
+  flyButton.disabled = flatView;
+}
+/** @param {string} controller @param {boolean} [chosen] */
+function setController(controller, chosen = true) {
+  endFlight();
+  takesSpeed ||= chosen;
+  setFlying({ controller }, chosen);
+  showController();
+  send({ type: "controller", controller });
+}
+const toggleController = () => setController(flying.controller === "fly" ? "orbit" : "fly");
+/** Whether the right button pressed at `e` is for flying: over the free view. @param {PointerEvent} e */
+function canFly(e) {
+  if (flying.controller !== "fly" || flatView || play.classList.contains("on")) return false;
+  if (!look.split) return look.side === "free";
+  const { x, y } = at(e);
+  return x < frame.width / 2 && y < frame.height / 2;
+}
+function beginFlight() {
+  if (inFlight) return;
+  inFlight = true;
+  flightCaptured = false;
+  rightPress = undefined; // not a click: no menu
+  takeCursor();
+  flyBadge.classList.toggle("on", true);
+  sendFlight();
+}
+function endFlight() {
+  flyPress = null;
+  flyHeld.clear();
+  if (!inFlight) return;
+  inFlight = false;
+  // (What the mouse last did, first.)
+  if (motion.dx || motion.dy) send({ type: "motion", ...motion });
+  motion = { dx: 0, dy: 0 };
+  send({ type: "fly", on: false });
+  flyBadge.classList.toggle("on", false);
+  if (captured()) document.exitPointerLock();
+}
+/** The mouse moved with the right button held to fly. @param {PointerEvent} e */
+function flyMove(e) {
+  // (Another button held too: no release comes for the right one alone.)
+  if (!(e.buttons & 2)) return endFlight();
+  if (!inFlight) {
+    if (!flyPress || Math.hypot(e.clientX - flyPress.x, e.clientY - flyPress.y) <= CLICK_SLOP) return;
+    beginFlight();
+  }
+  moveCaptured(e);
+}
+document.addEventListener("pointerlockchange", () => {
+  if (captured()) {
+    // (Given after it was let go: given back.)
+    if (inFlight) flightCaptured = true;
+    else if (!wantsCursor) document.exitPointerLock();
+  } else if (inFlight && flightCaptured) endFlight(); // Escape
+});
+document.addEventListener("visibilitychange", endFlight);
+window.addEventListener("blur", endFlight);
+// First of the page's keys: while the button is held, none is a shortcut.
+/** @param {KeyboardEvent} e */
+function flyKey(e) {
+  if (!flyPress) return;
+  const pressed = e.type === "keydown";
+  if (pressed && (e.metaKey || e.ctrlKey || e.altKey) && !["Control", "Alt", "Meta"].includes(e.key)) return endFlight(); // VS Code's
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (pressed && e.key === "Escape") return endFlight();
+  if (!FLY_KEYS[e.code] && !e.code.startsWith("Shift")) return;
+  // (A repeat of one held since before the button was: it counts now.)
+  if (flyHeld.has(e.code) === pressed) return;
+  if (pressed) flyHeld.add(e.code);
+  else flyHeld.delete(e.code);
+  if (inFlight) sendFlight();
+  else if (pressed && FLY_KEYS[e.code]) beginFlight();
+}
+window.addEventListener("keydown", flyKey, true);
+window.addEventListener("keyup", flyKey, true);
+// C: the other controller.
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "c" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
+  if (e.target instanceof HTMLInputElement || flatView || play.classList.contains("on")) return;
+  e.preventDefault();
+  toggleController();
+});
+flyButton.addEventListener("click", toggleController);
+setController(flying.controller, false);
+
 /** A move waiting for the next animation frame (moves come faster than frames). */
 /** @type {PointerEvent | undefined} */
 let pendingMove;
@@ -205,13 +378,8 @@ let focusedAt = -Infinity;
 const FOCUS_CLICK_MS = 150;
 viewport.addEventListener("pointerdown", (e) => {
   if (wantsCursor && !captured() && e.button === 0) {
-    // This click only takes the cursor: it's not the game's. (Refused, just
-    // after Escape: the next click may.)
-    // The mouse's own movement, not the pointer's sped up by the system; or that, where
-    // there's no other.
-    Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
-      .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
-      .catch(() => {});
+    // This click only takes the cursor: it's not the game's.
+    takeCursor();
     return;
   }
   // (Held, the pointer has no place to capture.)
@@ -219,6 +387,13 @@ viewport.addEventListener("pointerdown", (e) => {
   const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
   if (brushingNow() && e.button === 0 && gettingFocus) {
     focusPress = true;
+    return;
+  }
+  if (e.button === 2 && canFly(e)) {
+    // (Where it is, first: the pane's the view's.)
+    pendingMove = undefined;
+    pointer("move", e);
+    flyPress = { x: e.clientX, y: e.clientY };
     return;
   }
   pointer("down", e);
@@ -238,6 +413,7 @@ viewport.addEventListener("dblclick", (e) => {
 const unfocused = () => brushingNow() && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
+  if (flyPress) return flyMove(e);
   if (captured()) return moveCaptured(e);
   if (focusPress) return;
   if (unfocused()) {
@@ -255,6 +431,7 @@ viewport.addEventListener("pointermove", (e) => {
   pendingMove = e;
 });
 viewport.addEventListener("pointerup", (e) => {
+  if (flyPress) return endFlight();
   if (focusPress && e.button === 0) {
     focusPress = false;
     pointer("move", e);
@@ -265,7 +442,7 @@ viewport.addEventListener("pointerup", (e) => {
   pointer("up", e);
 });
 viewport.addEventListener("pointerleave", (e) => {
-  if (!viewport.hasPointerCapture(e.pointerId)) pointer("leave", e);
+  if (!flyPress && !viewport.hasPointerCapture(e.pointerId)) pointer("leave", e);
   over = undefined;
 });
 
@@ -322,6 +499,12 @@ viewport.addEventListener(
     e.preventDefault();
     // In lines: pixels (most mice and trackpads) as about 100 a line.
     const lines = e.deltaMode === 1 ? e.deltaY : e.deltaY / 100;
+    if (flyPress) {
+      takesSpeed = false; // the hand's, from now on
+      setFlying({ speed: Math.min(1000, Math.max(0.1, flying.speed * 1.15 ** -lines)) }, false);
+      if (inFlight) sendFlight();
+      return;
+    }
     pointer("wheel", e, { delta: lines });
   },
   { passive: false },
@@ -408,66 +591,120 @@ function setBrush(on) {
   if (brush) sendPaint();
   showBrushTools();
 }
-/** Whether there's anything for brush mode: the game's brush types, or something selected that needs none (a terrain). */
-const hasBrushes = () => kinds.length > 0 || brushBase === "terrain";
+/** Whether brush mode has anything to work on: the game's brush types, or a CSG object, a mesh or a terrain selected. */
+const canBrush = () => kinds.length > 0 || brushBase === "csg" || brushBase === "mesh" || brushBase === "terrain";
 /** B or the brush button: brush mode on or off. */
 function toggleBrush() {
-  setBrush(!brush && hasBrushes());
+  setBrush(!brush && canBrush());
 }
-/** The painting tools and the badge: only while clicks paint; a CSG object's modes while brush mode is on it. */
+/** The brush button: there only when brush mode can be turned on, or off. */
+function showBrushButton() {
+  document.querySelector('#modes button[data-mode="paint"]')?.classList.toggle("none", !brush && !canBrush());
+}
+/** The painting tools and the badge: only while clicks paint; a CSG object's or a mesh's modes while brush mode is on it. */
 function showBrushTools() {
   paintTools.classList.toggle("on", paintingNow());
-  csgTools.classList.toggle("on", csgNow());
+  csgTools.classList.toggle("on", csgNow() && brushBase === "csg");
+  meshTools.classList.toggle("on", csgNow() && brushBase === "mesh");
   sculptTools.classList.toggle("on", sculptingNow());
-  document.querySelector('#modes button[data-mode="paint"]')?.classList.toggle("none", !hasBrushes());
+  showBrushButton();
   showPaintMode();
 }
 
-// ---- a CSG object's modes ---------------------------------------------------------------
+// ---- geometry editing's modes -----------------------------------------------------------
 //
 // Brush mode on a CSG object: object mode (clicks select primitives, the
 // gizmo moves them), face mode (a press picks a face, its drag pushes it;
 // 1–9 finish it with the palette's brush of that number) or vertex mode
 // (a click picks a vertex, else an edge; a left drag a box of vertices;
-// X-ray, X: every vertex, seen or not); the toolbar's buttons, or Tab, cycle.
+// X-ray, X: every vertex, seen or not). On a mesh of its own (points,
+// edges, faces; in no CSG object): object mode, or its points, its edges or
+// its faces, each alone; a mode it has nothing for can't be chosen. The
+// toolbar's buttons, or Tab, cycle.
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
+const meshTools = /** @type {HTMLElement} */ (document.getElementById("mesh-tools"));
 const CSG_MODES = ["object", "face", "vertex"];
-/** The mode, and vertex mode's X-ray (on unless turned off): kept across the page's reloads. */
+const MESH_MODES = ["object", "point", "edge", "face"];
+/** The modes in which X-ray matters. */
+const XRAY_MODES = ["vertex", "point", "edge"];
+/** The mode chosen for CSG objects, and the one for meshes; X-ray (on unless turned off): kept across the page's reloads. */
 let csgMode = CSG_MODES.includes((vscode.getState() || {}).csgMode) ? (vscode.getState() || {}).csgMode : "object";
+let meshMode = MESH_MODES.includes((vscode.getState() || {}).meshMode) ? (vscode.getState() || {}).meshMode : "object";
 let csgXray = (vscode.getState() || {}).csgXray !== false;
-/** Whether brush mode is on a CSG object, or a mesh of its own, now (not playing): they share the modes. */
+/** The modes the selected mesh has elements for (the helper's `paint_sets`' `modes`). */
+let meshModes = MESH_MODES;
+/** Whether brush mode is on a CSG object, or a mesh of its own, now (not playing). */
 const csgNow = () => brush && (brushBase === "csg" || brushBase === "mesh") && !play.classList.contains("on");
+/** The modes that can be chosen now. */
+const editModes = () => (brushBase === "mesh" ? MESH_MODES.filter((m) => meshModes.includes(m)) : CSG_MODES);
+/** The mode now: the one chosen; a mesh without such elements: its points. */
+function editMode() {
+  if (brushBase !== "mesh") return csgMode;
+  return meshModes.includes(meshMode) ? meshMode : meshModes.includes("point") ? "point" : "object";
+}
+/** The `csg_edit` last sent, as JSON. */
+let sentEdit = "";
+/** The buttons as the mode now has them, and the helper told of it if it's another. */
+function showEdit() {
+  const mode = editMode();
+  for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.classList.toggle("on", m === mode);
+  for (const m of MESH_MODES) {
+    const button = /** @type {HTMLButtonElement | null} */ (document.getElementById(`mesh-${m}`));
+    if (!button) continue;
+    button.classList.toggle("on", m === mode);
+    button.disabled = !meshModes.includes(m);
+  }
+  for (const id of ["csg-xray", "mesh-xray"]) {
+    const button = document.getElementById(id);
+    button?.classList.toggle("on", csgXray);
+    button?.classList.toggle("none", !XRAY_MODES.includes(mode));
+  }
+  const command = { type: "csg_edit", mode, xray: csgXray };
+  const text = JSON.stringify(command);
+  if (text === sentEdit) return;
+  sentEdit = text;
+  send(command);
+}
 /** @param {string} mode @param {boolean} xray */
 function setCsgEdit(mode, xray = csgXray) {
-  csgMode = mode;
+  if (!editModes().includes(mode)) return;
+  if (brushBase === "mesh") meshMode = mode;
+  else csgMode = mode;
   csgXray = xray;
-  vscode.setState({ ...(vscode.getState() || {}), csgMode, csgXray });
-  for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.classList.toggle("on", m === mode);
-  const xrayButton = document.getElementById("csg-xray");
-  xrayButton?.classList.toggle("on", xray);
-  xrayButton?.classList.toggle("none", mode !== "vertex");
-  send({ type: "csg_edit", mode, xray });
+  vscode.setState({ ...(vscode.getState() || {}), csgMode, meshMode, csgXray });
+  showEdit();
 }
 for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.addEventListener("click", () => setCsgEdit(m));
-document.getElementById("csg-xray")?.addEventListener("click", () => setCsgEdit(csgMode, !csgXray));
-// X: X-ray on and off, in vertex mode (where its button shows).
+for (const m of MESH_MODES) document.getElementById(`mesh-${m}`)?.addEventListener("click", () => setCsgEdit(m));
+for (const id of ["csg-xray", "mesh-xray"]) document.getElementById(id)?.addEventListener("click", () => setCsgEdit(editMode(), !csgXray));
+// X: X-ray on and off, in the modes where its button shows.
 window.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "x" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || csgMode !== "vertex") return;
+  if (e.key.toLowerCase() !== "x" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || !XRAY_MODES.includes(editMode())) return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  setCsgEdit(csgMode, !csgXray);
+  setCsgEdit(editMode(), !csgXray);
 });
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !csgNow()) return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  if (!e.repeat) setCsgEdit(CSG_MODES[(CSG_MODES.indexOf(csgMode) + 1) % CSG_MODES.length]);
+  const modes = editModes();
+  if (!e.repeat) setCsgEdit(modes[(modes.indexOf(editMode()) + 1) % modes.length]);
+});
+// 1, 2 and 3: a mesh's points, edges and faces, as in Blender. (A CSG
+// object's face mode has its brushes on the number keys.)
+window.addEventListener("keydown", (e) => {
+  const next = { 1: "point", 2: "edge", 3: "face" }[e.key];
+  if (!next || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "mesh") return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  setCsgEdit(next);
 });
 // Face mode: a number key finishes the selected face with the palette's
 // brush of that number (the extension knows which).
 window.addEventListener("keydown", (e) => {
-  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "csg" || csgMode !== "face") return;
+  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "csg" || editMode() !== "face") return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   vscode.postMessage({ type: "face-brush-key", digit: e.key });
@@ -579,7 +816,8 @@ function sendPaint() {
 function setKinds(list) {
   kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
   // (Nothing's known to be selected yet: a terrain's brush mode is B again.)
-  if (brush && !hasBrushes()) setBrush(false);
+  if (brush && !canBrush()) setBrush(false);
+  showBrushButton();
   showBrushTools();
 }
 paintRect.addEventListener("click", () => {
@@ -616,8 +854,115 @@ function gameKey(e) {
 window.addEventListener("keydown", gameKey, true);
 window.addEventListener("keyup", gameKey, true);
 
-// W, E, R as in most 3D editors, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
-const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale", b: "paint" });
+// ---- transforming by keys, as in Blender ------------------------------------------------
+//
+// G moves what's selected, R turns it, S scales it: at once, with the
+// pointer, no button held. X, Y or Z: along (around) that axis; again, its
+// own axis; a third time, free again; with Shift, the other two axes. A
+// number: that much. A click, Enter or Space: done; a right click or
+// Escape: back as it was. Another of G, R, S: that instead. The helper does
+// it (`transform`, all of it said at each key).
+
+const TRANSFORMS = /** @type {Record<string, string>} */ ({ g: "translate", r: "rotate", s: "scale" });
+/** What's being done (null: nothing). `text`: the number as typed. @type {{ mode: string, axis: string | null, plane: boolean, local: boolean, text: string } | null} */
+let keyed = null;
+const keyedBadge = /** @type {HTMLElement} */ (document.getElementById("transform-mode"));
+/** The number typed, if it's one yet. @param {string} text */
+function amountOf(text) {
+  const amount = /\d/.test(text) ? Number(text) : NaN;
+  return Number.isFinite(amount) ? { amount } : {};
+}
+function showKeyed() {
+  keyedBadge.classList.toggle("on", !!keyed);
+  if (!keyed) return;
+  const { mode, axis, plane, local, text } = keyed;
+  const what = { translate: "Translate", rotate: "Rotate", scale: "Scale" }[mode];
+  const along = !axis ? "" : ` ${plane && mode !== "rotate" ? ["X", "Y", "Z"].filter((a) => a !== axis.toUpperCase()).join("") : axis.toUpperCase()}${local ? " (local)" : ""}`;
+  const unit = mode === "rotate" ? "°" : "";
+  keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}`;
+}
+function sendKeyed() {
+  if (!keyed) return;
+  const { text, ...rest } = keyed;
+  send({ type: "transform", phase: "hold", ...rest, ...amountOf(text) });
+  showKeyed();
+}
+/** @param {"done" | "cancel"} phase */
+function endKeyed(phase) {
+  if (!keyed) return;
+  // (Where the pointer is now, first.)
+  if (pendingMove) pointer("move", pendingMove);
+  pendingMove = undefined;
+  send({ type: "transform", phase, mode: keyed.mode });
+  keyed = null;
+  showKeyed();
+}
+/** The number as `key` leaves it; null: not a key of a number's. @param {string} text @param {string} key */
+function typed(text, key) {
+  if (/^[0-9]$/.test(key)) return text + key;
+  if (key === "." || key === ",") return text.includes(".") ? text : `${text}.`;
+  if (key === "-") return text.startsWith("-") ? text.slice(1) : `-${text}`;
+  return key === "Backspace" ? text.slice(0, -1) : null;
+}
+// First, so that no other shortcut sees its keys (X is X-ray's, numbers modes').
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.target instanceof HTMLInputElement || play.classList.contains("on")) return;
+    const key = e.key.toLowerCase();
+    if (["control", "meta", "shift", "alt"].includes(key)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return endKeyed("cancel"); // VS Code's: undo, save...
+    const mode = TRANSFORMS[key];
+    if (!keyed && (!mode || e.shiftKey || e.repeat || paintingNow() || menu.classList.contains("on"))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!keyed) {
+      keyed = { mode, axis: null, plane: false, local: false, text: "" };
+      return sendKeyed();
+    }
+    if (key === "enter" || key === " ") return endKeyed("done");
+    if (key === "escape") return endKeyed("cancel");
+    const text = typed(keyed.text, e.key);
+    if (text !== null) keyed.text = text;
+    else if (e.repeat) return;
+    else if (mode) {
+      if (mode === keyed.mode) return;
+      keyed = { ...keyed, mode, text: "" };
+    } else if (key === "x" || key === "y" || key === "z") {
+      const again = keyed.axis === key && keyed.plane === e.shiftKey;
+      keyed = { ...keyed, axis: again && keyed.local ? null : key, plane: e.shiftKey && !(again && keyed.local), local: again && !keyed.local };
+    } else return;
+    sendKeyed();
+  },
+  true,
+);
+// A press ends it, wherever: in the viewport it does nothing else.
+/** The press that ended it is still held. */
+let keyedPress = false;
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    keyedPress = false;
+    if (!keyed) return;
+    endKeyed(e.button === 2 ? "cancel" : "done");
+    if (!viewport.contains(/** @type {Node} */ (e.target))) return;
+    keyedPress = true;
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+window.addEventListener(
+  "pointerup",
+  (e) => {
+    if (keyedPress) e.stopImmediatePropagation();
+    keyedPress = false;
+  },
+  true,
+);
+window.addEventListener("blur", () => endKeyed("cancel"));
+
+// W, E, T the gizmo's modes, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
+const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", t: "scale", b: "paint" });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement) return; // typing a step
@@ -630,7 +975,7 @@ window.addEventListener("keydown", (e) => {
 });
 setMode(mode);
 setBrush(brush);
-setCsgEdit(csgMode, csgXray);
+showEdit();
 setSculpt({});
 
 // ---- the palette ------------------------------------------------------------------------
@@ -675,6 +1020,8 @@ window.addEventListener("message", (e) => {
     groundPlants = strings(m.plants);
     const gone = (/** @type {string} */ kind, /** @type {string[]} */ names, /** @type {string} */ name) => sculpt.kind === kind && names.length > 0 && !names.includes(name);
     if (gone("paint", groundLayers, sculpt.layer) || gone("plant", groundPlants, sculpt.plant)) setSculpt({});
+    if (brushBase === "mesh") meshModes = Array.isArray(m.modes) ? m.modes : ["object"];
+    showEdit();
     showBrushTools();
   }
 });
@@ -789,11 +1136,19 @@ home.addEventListener("click", () => send({ type: "home" }));
 const dump = /** @type {HTMLButtonElement} */ (document.getElementById("dump"));
 dump.addEventListener("click", () => send({ type: "dump" }));
 play.addEventListener("click", () => send({ type: "play", on: !play.classList.contains("on") }));
-through.addEventListener("click", () => {
-  const on = !through.classList.contains("on");
+/**
+ * The view through the scene's camera, or through `entity`'s (or no more).
+ * @param {boolean} on @param {number} [entity]
+ */
+function setThrough(on, entity) {
   // (It's the free view that goes through the camera: from a side, there first.)
   if (on && !look.split && look.side !== "free") setLook({ ...look, side: "free" });
-  send({ type: "through", on });
+  send({ type: "through", on, ...(entity === undefined ? {} : { entity }) });
+}
+through.addEventListener("click", () => setThrough(!through.classList.contains("on")));
+// The Timeline's camera icon.
+window.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "look-through" && Number.isInteger(e.data.entity)) setThrough(!!e.data.on, e.data.entity);
 });
 const run = /** @type {HTMLButtonElement} */ (document.getElementById("run"));
 // (The extension's to do, not the helper's: it works with no helper running.)
@@ -801,6 +1156,32 @@ run.addEventListener("click", () => vscode.postMessage({ type: "run" }));
 restart.addEventListener("click", () => vscode.postMessage({ type: "restart" }));
 
 vscode.postMessage({ type: "ready" });
+
+// ---- help ------------------------------------------------------------------------------
+//
+// ?, or its button: every shortcut (shortcuts.js). It stays while one works, to
+// try them with it there; ? again, its cross or Escape closes it.
+
+const help = /** @type {HTMLButtonElement} */ (document.getElementById("help"));
+const helpPanel = /** @type {HTMLElement} */ (document.getElementById("help-panel"));
+/** @type {HTMLElement} */ (document.getElementById("help-list")).innerHTML = shortcutsHtml(/Mac/.test(navigator.platform));
+/** @param {boolean} on */
+function showHelp(on) {
+  helpPanel.classList.toggle("on", on);
+  help.classList.toggle("on", on);
+  help.setAttribute("aria-expanded", String(on));
+}
+const toggleHelp = () => showHelp(!helpPanel.classList.contains("on"));
+help.addEventListener("click", toggleHelp);
+document.getElementById("help-close")?.addEventListener("click", () => showHelp(false));
+window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement || play.classList.contains("on") || e.repeat) return;
+  const closes = e.key === "Escape" && helpPanel.classList.contains("on") && !menu.classList.contains("on");
+  if (e.key !== "?" && !closes) return;
+  e.preventDefault();
+  if (closes) showHelp(false);
+  else toggleHelp();
+});
 
 // ---- the viewport's menu ---------------------------------------------------------------
 //
@@ -845,13 +1226,21 @@ window.addEventListener("blur", closeMenu);
 viewport.addEventListener("wheel", closeMenu, { passive: true });
 
 /**
- * A menu row: `label` (and a quieter `detail`), doing `pick` when clicked.
- * @param {string} label @param {string} [detail] @param {(() => void) | null} [pick]
+ * A menu row: `label` (and a quieter `detail`), doing `pick` when clicked,
+ * after its `icon` (one of `ICONS`; one not there leaves its place empty).
+ * @param {string} label @param {string} [detail] @param {(() => void) | null} [pick] @param {string} [icon]
  */
-function menuItem(label, detail = "", pick = null) {
+function menuItem(label, detail = "", pick = null, icon = "") {
   const row = document.createElement("div");
   row.className = "menu-item" + (pick ? "" : " disabled");
   row.setAttribute("role", "menuitem");
+  if (icon) {
+    const picture = document.createElement("span");
+    picture.className = "menu-icon";
+    picture.setAttribute("aria-hidden", "true");
+    picture.innerHTML = ICONS[icon] ?? "";
+    row.append(picture);
+  }
   const name = document.createElement("span");
   name.textContent = label;
   row.append(name);
@@ -883,10 +1272,10 @@ function keepInside(box) {
  * while the pointer is in it); flipped to the left, or raised, to stay in
  * the window. Not a disabled row (it has no pick of its own): a disabled
  * row's text is faded.
- * @param {string} label @param {HTMLElement} sub
+ * @param {string} label @param {HTMLElement} sub @param {string} [icon]
  */
-function submenuRow(label, sub) {
-  const row = menuItem(label);
+function submenuRow(label, sub, icon) {
+  const row = menuItem(label, "", null, icon);
   row.classList.remove("disabled");
   row.classList.add("has-submenu");
   sub.className = "submenu";
@@ -918,7 +1307,7 @@ function submenuRow(label, sub) {
  * The menu at (`clientX`, `clientY`): Add Entity ▸ the kinds, then the
  * prefabs. A pick is placed at frame pixel (`x`, `y`).
  * @param {{ clientX: number, clientY: number, x: number, y: number,
- *   kinds: { label: string, what?: string, items?: { what?: string, label: string, detail?: string, path?: string }[] }[],
+ *   kinds: { label: string, icon?: string, what?: string, items?: { what?: string, label: string, icon?: string, detail?: string, path?: string }[] }[],
  *   prefabs: { path: string, label: string, folder: string, recent: boolean }[] }} m
  */
 function showMenu(m) {
@@ -931,12 +1320,12 @@ function showMenu(m) {
       const inner = document.createElement("div");
       for (const item of kind.items) {
         const what = item.what; // (none: a row that only says something)
-        inner.append(menuItem(item.label, item.detail, what === undefined ? null : () => add(what, item.path)));
+        inner.append(menuItem(item.label, item.detail, what === undefined ? null : () => add(what, item.path), item.icon));
       }
-      sub.append(submenuRow(kind.label, inner));
+      sub.append(submenuRow(kind.label, inner, kind.icon));
     } else if (typeof kind.what === "string") {
       const what = kind.what;
-      sub.append(menuItem(kind.label, "", () => add(what)));
+      sub.append(menuItem(kind.label, "", () => add(what), kind.icon));
     }
   }
   const line = document.createElement("div");
@@ -946,9 +1335,9 @@ function showMenu(m) {
   heading.classList.add("menu-heading");
   sub.append(heading);
   if (m.prefabs.length === 0) sub.append(menuItem("No prefabs in the content folder"));
-  for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path)));
+  for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path), "package"));
 
-  const top = submenuRow("Add Entity", sub);
+  const top = submenuRow("Add Entity", sub, "add");
   menu.append(top);
   menu.style.left = `${m.clientX}px`;
   menu.style.top = `${m.clientY}px`;

@@ -12,6 +12,9 @@ const projects = require("./projects");
 /** How long after a change it's listed again: a save touches several files. */
 const SETTLE_MS = 300;
 
+/** The sound files okami plays (okami-asset's importer). */
+const SOUND_FILE = /\.(wav|ogg|mp3|flac)$/i;
+
 /**
  * The Properties message listing the content folder `root`, built into
  * `out`. Scenes' and libraries' texts go too (their generators' outputs are
@@ -29,6 +32,15 @@ function assets(root, out, edited) {
   });
   const { items } = content.readThumbnails(out);
   return { type: "assets", listing: { root: projects.pathKey(root), dirs, files: listed, thumbnails: items } };
+}
+
+/**
+ * Of a content folder's `listing`, its sound files (what the Timeline's
+ * picker offers), and every folder.
+ * @param {{ root: string, dirs: string[], files: { path: string }[] }} listing
+ */
+function sounds({ root, dirs, files }) {
+  return { root, dirs, files: files.filter(({ path }) => SOUND_FILE.test(path)) };
 }
 
 /**
@@ -61,4 +73,4 @@ function watch(root, out, changed) {
   };
 }
 
-module.exports = { assets, watch };
+module.exports = { assets, sounds, watch };

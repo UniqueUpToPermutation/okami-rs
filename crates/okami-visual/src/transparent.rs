@@ -135,12 +135,13 @@ impl Block for TransparentSort {
                 out.frustums.push(None);
                 continue;
             }
-            let mut encoder = crate::draws::bundle_encoder(&frame.context, frame.context.color_format, "okami transparent");
+            let samples = frame.samples(f, crate::Draws::Blended);
+            let mut encoder = crate::draws::bundle_encoder(&frame.context, frame.context.color_format, samples, "okami transparent");
             encoder.set_bind_group(0, Some(&frustum.globals), &[]);
             let mut last = None;
             for draw in &self.sorted {
                 let batch = &kinds[draw.kind].batches[draw.batch];
-                batch.bound.bind(&mut encoder, last);
+                batch.bound.bind(&mut encoder, last, samples);
                 last = Some(&batch.bound);
                 match &batch.elements {
                     Elements::Indices(indices) => encoder.draw_indexed(indices.clone(), 0, draw.instances.clone()),

@@ -169,16 +169,21 @@ pub fn modify(property: &Property<'_>, on: bool) -> PropertyChange {
 /// The modify toggle (a pencil, lit while modified); true when clicked.
 fn modify_button(ui: &mut Ui, property: &Property<'_>) -> bool {
     let on = property.own.is_some();
-    let icon = RichText::new(icons::EDIT.to_string());
-    let icon = if on { icon.color(ui.visuals().selection.stroke.color) } else { icon.weak() };
-    let size = Vec2::splat(ui.spacing().interact_size.y);
-    let response = ui.add(egui::Button::selectable(on, icon).min_size(size));
     let hover = if on {
         format!("Stop modifying: inherit {} from {} (removes it from this file)", property.inherited.display(), property.inherited_from)
     } else {
         "Modify: set it in this file".to_owned()
     };
-    response.on_hover_text(hover).clicked()
+    modify_toggle(ui, on, &hover)
+}
+
+/// The pencil by which a value that's inherited is set here instead (`on`:
+/// it is), for a page with controls of its own; true when clicked.
+pub fn modify_toggle(ui: &mut Ui, on: bool, hover: &str) -> bool {
+    let icon = RichText::new(icons::EDIT.to_string());
+    let icon = if on { icon.color(ui.visuals().selection.stroke.color) } else { icon.weak() };
+    let size = Vec2::splat(ui.spacing().interact_size.y);
+    ui.add(egui::Button::selectable(on, icon).min_size(size)).on_hover_text(hover).clicked()
 }
 
 fn tooltip(ui: &mut Ui, property: &Property<'_>) {

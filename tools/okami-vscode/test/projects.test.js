@@ -245,6 +245,46 @@ test("refuses a folder that isn't okami", async () => {
   await assert.rejects(projects.createProject({ source: os.tmpdir(), dir: "x", name: "x" }), /isn't the okami source/);
 });
 
+test("any module that described its settings, or has a file of them, has a page", () => {
+  const said = [
+    { kind: "pulse", file: "config/pulse.toml", title: "Heartbeat", icon: "pulse", about: "How fast" },
+    { kind: "gone", file: "config/gone.toml", title: "Gone", icon: "x", about: "" },
+  ];
+  const pages = projects.settingsPages(["render", "pulse", "clock", "sim"], said, (kind) => kind === "clock");
+  assert.deepStrictEqual(pages.map((page) => [page.file, page.title, page.icon]), [
+    ["config/engine.toml", "Project Settings", "settings-gear"],
+    ["config/render.toml", "Renderer Settings", "device-camera"],
+    ["config/pulse.toml", "Heartbeat", "pulse"],
+    ["config/clock.toml", "Clock Settings", "settings"],
+  ]);
+});
+
+test("a module's profiles are the files in its folder of them", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "okami-profiles-"));
+  try {
+    assert.deepStrictEqual(projects.profilesOf(dir, "render"), []);
+    const folder = path.join(dir, ...projects.profilesFolder("render").split("/"));
+    fs.mkdirSync(path.join(folder, "folder.toml"), { recursive: true });
+    for (const name of ["outdoors.toml", "low.toml", "notes.txt"]) fs.writeFileSync(path.join(folder, name), "");
+    assert.deepStrictEqual(projects.profilesOf(dir, "render"), ["low", "outdoors"]);
+    assert.ok(projects.hasConfig(dir, "render") && !projects.hasConfig(dir, "audio"));
+    assert.deepStrictEqual(projects.configAt(path.join(folder, "low.toml")), { dir, file: "config/profiles/render/low.toml", kind: "render", profile: "low" });
+    assert.deepStrictEqual(projects.configAt(path.join(dir, "config", "audio.toml")), { dir, file: "config/audio.toml", kind: "audio", profile: null });
+    assert.strictEqual(projects.configAt(path.join(dir, "content", "a.toml")), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.strictEqual(projects.profileNameProblem(" cave-2 ", ["low"]), null);
+  for (const name of ["", "a b", "../x", "a.b", "LOW"]) assert.ok(projects.profileNameProblem(name, ["low"]), name);
+});
+
+test("the profile a project starts with is in its engine.toml", () => {
+  const text = `[engine]\nmodules = ["render"]\n\n[profiles] # at start\n# audio = "x"\nrender = "low" # slow machines\n\n[modules.sim]\naudio = "no"\n`;
+  assert.strictEqual(projects.startProfile(text, "render"), "low");
+  assert.strictEqual(projects.startProfile(text, "audio"), null);
+  assert.strictEqual(projects.startProfile("", "render"), null);
+});
+
 test("a project has the settings of the modules it has", () => {
   const pages = (text) => projects.settingsPages(projects.moduleKinds(text)).map((page) => page.title);
   assert.deepStrictEqual(pages(`[engine]\nmodules = ["winit", "content", "render", "audio", "sim"]\n`), ["Project Settings", "Renderer Settings", "Audio Settings"]);

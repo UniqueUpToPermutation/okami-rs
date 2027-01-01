@@ -2,8 +2,8 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Hidden, Parent, PrefabIndex, Query, Store};
-use okami_geometry::Points;
-use okami_protocol::scene::{SceneCommand, TabCommand};
+use okami_geometry::{EdgeTopology, FaceTopology, Points};
+use okami_protocol::scene::{CsgMode, SceneCommand, TabCommand};
 use okami_sim::{
     Csg, HIDE_BRUSH_MADE,
     brush::{BrushMade, MadeKey},
@@ -35,12 +35,23 @@ pub(super) fn csg_object(entity: Entity, parents: &Query<(Parent,)>, csgs: &Quer
     okami_sim::csg::object_of(entity, |e| parents.get(e).map(|(p,)| p.get()), |e| csgs.get(e).is_some())
 }
 
-/// Entities with mesh data: the least of it, points.
-pub type Pointed = Query<(Points,)>;
+/// Entities with mesh data: points at least.
+pub type Pointed = Query<(Points, Option<EdgeTopology>, Option<FaceTopology>)>;
+
+/// The modes the mesh of `entity`, its own, can be edited in: the entity
+/// whole, its points, and its edges and faces if it has any.
+pub(super) fn mesh_modes(entity: Entity, pointed: &Pointed) -> Vec<CsgMode> {
+    let view = pointed.view();
+    let Some((_, edges, faces)) = view.get(entity) else { return Vec::new() };
+    let mut modes = vec![CsgMode::Object, CsgMode::Point];
+    modes.extend(edges.filter(|e| !e.is_empty()).map(|_| CsgMode::Edge));
+    modes.extend(faces.filter(|f| !f.is_empty()).map(|_| CsgMode::Face));
+    modes
+}
 
 /// What geometry edit works on in the scene rooted at `root`: the CSG
 /// object brush mode does ([`brush_csg`]), else the active entity, if it
-/// has mesh data of its own.
+/// has mesh data of its own, and any points.
 pub(super) fn edited_mesh(
     root: Option<Entity>,
     selected: &Query<(Selected,)>,
@@ -50,7 +61,7 @@ pub(super) fn edited_mesh(
 ) -> Option<Entity> {
     brush_csg(root, selected, parents, csgs).or_else(|| {
         let active = active_in(root?, selected, parents)?;
-        pointed.view().get(active).map(|_| active)
+        pointed.view().get(active).filter(|(points, ..)| !points.positions.is_empty()).map(|_| active)
     })
 }
 

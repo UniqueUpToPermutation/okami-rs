@@ -20,7 +20,8 @@ const ENGINE_CONFIG = path.join("config", "engine.toml");
  * The files of a project's settings (relative to it, with `/`), each a page
  * in Properties and an item in the Projects view. With a `kind`, the
  * settings are a module's: a project without a module of that kind hasn't
- * them (the engine's SETTINGS_FILES).
+ * them. These are known without asking the project's app; what it says of its
+ * modules' (the engine's `Registry::configure`) goes before.
  * @typedef {{ file: string, kind: string | null, title: string, icon: string, about: string }} SettingsPage
  * @type {SettingsPage[]}
  */
@@ -30,8 +31,85 @@ const SETTINGS_PAGES = [
   { file: "config/audio.toml", kind: "audio", title: "Audio Settings", icon: "unmute", about: "The output device, and buses with their filters" },
 ];
 
-/** The settings pages a project with modules of these `kinds` has. @param {string[]} kinds */
-const settingsPages = (kinds) => SETTINGS_PAGES.filter((page) => page.kind === null || kinds.includes(page.kind));
+/**
+ * The settings pages a project with modules of these `kinds` has: its
+ * own, the renderer's and audio's, then those of any other module that described
+ * one, or has a file.
+ * @param {string[]} kinds @param {any[]} [described] what the app said of its modules' (`configs`)
+ * @param {(kind: string) => boolean} [hasFile] whether there's a `config/<kind>.toml`, or a profile of it
+ * @returns {SettingsPage[]}
+ */
+function settingsPages(kinds, described = [], hasFile = () => false) {
+  const known = SETTINGS_PAGES.filter((page) => page.kind === null || kinds.includes(page.kind));
+  const others = [...new Set(kinds)].filter((kind) => !known.some((page) => page.kind === kind) && `config/${kind}.toml` !== "config/engine.toml");
+  const all = [...known, ...others.map((kind) => ({ file: `config/${kind}.toml`, kind, title: "", icon: "settings", about: `The ${kind} module's settings` }))];
+  return all.flatMap((page) => {
+    const said = page.kind !== null && described.find((d) => d && d.kind === page.kind);
+    if (said && said.title) return [{ ...page, title: String(said.title), icon: String(said.icon || page.icon), about: String(said.about || page.about) }];
+    if (page.title) return [page];
+    return page.kind && hasFile(page.kind) ? [{ ...page, title: `${page.kind[0].toUpperCase()}${page.kind.slice(1)} Settings` }] : [];
+  });
+}
+
+/** Where the profiles of the modules of `kind` are (relative to the project, with `/`). @param {string} kind */
+const profilesFolder = (kind) => `config/profiles/${kind}`;
+
+/** The names of project `dir`'s profiles of the modules of `kind`, sorted. @param {string} dir @param {string} kind */
+function profilesOf(dir, kind) {
+  try {
+    const files = fs.readdirSync(path.join(dir, ...profilesFolder(kind).split("/")), { withFileTypes: true });
+    return files.filter((f) => !f.isDirectory() && f.name.endsWith(".toml") && f.name !== ".toml").map((f) => f.name.slice(0, -".toml".length)).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Whether project `dir` has a settings file of the modules of `kind`, or a profile. @param {string} dir @param {string} kind */
+const hasConfig = (dir, kind) => fs.existsSync(path.join(dir, "config", `${kind}.toml`)) || profilesOf(dir, kind).length > 0;
+
+/**
+ * Which settings the file `at` is, by where it is: a module's
+ * (`config/<kind>.toml`; the project's own: kind `engine`), or a profile's
+ * (`config/profiles/<kind>/<name>.toml`).
+ * @param {string} at @returns {{ dir: string, file: string, kind: string, profile: string | null } | null}
+ */
+function configAt(at) {
+  if (!at.endsWith(".toml")) return null;
+  const parts = at.split(/[\\/]/);
+  const name = String(parts.at(-1)).slice(0, -".toml".length);
+  /** @param {number} deep how many of `parts` are the file's */
+  const found = (deep, /** @type {string} */ kind, /** @type {string | null} */ profile) => {
+    let dir = at;
+    for (let i = 0; i < deep; i++) dir = path.dirname(dir);
+    return { dir, file: parts.slice(-deep).join("/"), kind, profile };
+  };
+  if (parts.at(-4) === "config" && parts.at(-3) === "profiles") return found(4, String(parts.at(-2)), name);
+  return parts.at(-2) === "config" ? found(2, name, null) : null;
+}
+
+/** Why `name` can't be a new profile beside `names`, if it can't. @param {string} name @param {string[]} names */
+function profileNameProblem(name, names) {
+  const typed = name.trim();
+  if (!typed) return "Type its name";
+  if (!/^[A-Za-z0-9_-]+$/.test(typed)) return "A profile is letters, digits, _ and -";
+  // (Two that differ only in case are one file on Windows and macOS.)
+  if (names.some((n) => n.toLowerCase() === typed.toLowerCase())) return `There's a profile ${typed} already`;
+  return null;
+}
+
+/**
+ * The profile the modules of `kind` start with, by `config/engine.toml`'s
+ * `text` (`[profiles]`). Read loosely, as `describe`.
+ * @param {string} text @param {string} kind @returns {string | null}
+ */
+function startProfile(text, kind) {
+  const table = text.split(/^[ \t]*(?=\[)/m).find((t) => t.startsWith("[profiles]"));
+  for (const line of (table || "").split("\n")) {
+    const at = /^\s*"?([A-Za-z0-9_-]+)"?\s*=\s*"([^"]*)"/.exec(line);
+    if (at && at[1] === kind) return at[2];
+  }
+  return null;
+}
 
 /**
  * The kinds of the modules `config/engine.toml`'s `text` lists: a module's
@@ -410,6 +488,12 @@ function contentFolders(dir) {
 
 module.exports = {
   settingsPages,
+  profilesFolder,
+  profilesOf,
+  hasConfig,
+  configAt,
+  profileNameProblem,
+  startProfile,
   moduleKinds,
   buildContentCommand,
   cargoManifest,

@@ -210,4 +210,29 @@ mod tests {
         assert_eq!(at(&camera, inside), Some(barrel));
         assert_eq!(at(&PlacedCamera { camera: LENS, ..camera }, Vec3::new(-0.4, 2.0, 0.6)), Some(wall));
     }
+
+    /// Depth is cleared before the gun is drawn, and it has a camera of its own:
+    /// each surface is still where it is in the world.
+    #[test]
+    fn depths_are_through_each_layers_camera() {
+        let mut headless = Headless::<LayersExample>::new();
+        let LayersExample { barrel, wall, .. } = *headless.example();
+        let camera = gun_camera();
+        let mut at = |from: &PlacedCamera, p: Vec3| {
+            let clip = from.view_proj(640.0 / 360.0).project_point3(p);
+            let (x, y) = ((clip.x + 1.0) * 320.0, (1.0 - clip.y) * 180.0);
+            headless.depth(x as u32, y as u32, 0).surface.expect("something there")
+        };
+        let inside = camera.transform().to_matrix().transform_point3(MUZZLE.with_z(-2.55));
+        let on_barrel = at(&camera, inside);
+        assert_eq!(on_barrel.entity, barrel);
+        // Its near skin, on the way to the point inside it.
+        let (seen, way) = (on_barrel.point - EYE, inside - EYE);
+        assert!(seen.reject_from(way).length() < 0.02, "{}, not on the way to {inside}", on_barrel.point);
+        assert!((0.5..1.0).contains(&(seen.length() / way.length())), "{} of {}", seen.length(), way.length());
+        let on_face = Vec3::new(-0.4, 2.0, 0.6);
+        let on_wall = at(&PlacedCamera { camera: LENS, ..camera }, on_face);
+        assert_eq!(on_wall.entity, wall);
+        assert!(on_wall.point.distance(on_face) < 0.05, "{}, not {on_face}", on_wall.point);
+    }
 }

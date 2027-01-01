@@ -78,7 +78,7 @@ pub enum Pace {
 /// **Tabs.** Every command names its tab ([`TabCommand`]). Each tab is
 /// paced on its own ([`TabPace`]: busy after its changes and while its
 /// picture changes by itself (particles, materials reading the time: what
-/// the renderer says with it), idle every [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
+/// the renderer says with it) or its view flies, idle every [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
 /// hidden); a render step is due when any tab's frame is, and draws the
 /// due tabs (their targets are drawn on demand: `publish frame` asks for
 /// them), one a click picks in too, but only the due tabs' pictures go
@@ -188,6 +188,9 @@ pub struct TabPace {
     /// Its picture changes by itself (particles, materials reading the
     /// time): drawn on.
     animated: bool,
+    /// Its view flies somewhere (a key held says nothing more until it's
+    /// let go): drawn on.
+    flying: bool,
     /// Whether its entity is in the world yet.
     spawn: Spawn,
 }
@@ -207,7 +210,7 @@ enum Spawn {
 
 impl TabPace {
     fn new(now: Instant) -> Self {
-        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, animated: false, spawn: Spawn::No }
+        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, animated: false, flying: false, spawn: Spawn::No }
     }
 
     /// Whether its next frame may be asked for at `now`.
@@ -489,6 +492,7 @@ impl Block for AwaitEditor {
                     SceneCommand::Visible { on } => {
                         if let Some(pace) = self.tabs.get_mut(&tab) {
                             pace.visible = on;
+                            pace.flying &= on;
                             pace.busy_until = now + SETTLE;
                             pace.next_frame = now;
                         }
@@ -527,6 +531,9 @@ impl Block for AwaitEditor {
                             continue;
                         }
                         if self.can_play {
+                            if let Some(pace) = self.tabs.get_mut(&tab) {
+                                pace.flying = false;
+                            }
                             self.play = PlayPhase::Starting;
                             self.playing = Some(tab.clone());
                             events.push(TabEvent::new(tab, SceneEvent::Playing { on: true }));
@@ -541,6 +548,15 @@ impl Block for AwaitEditor {
                         if self.play == PlayPhase::On && self.playing.as_deref() == Some(&tab) {
                             self.play = PlayPhase::StopAsked;
                         }
+                    }
+                    // (Not held during Play: it'd fly off once that's over.)
+                    SceneCommand::Fly(_) if self.play.away() => {}
+                    SceneCommand::Fly(flight) => {
+                        busy(&mut self.tabs, &tab);
+                        if let Some(pace) = self.tabs.get_mut(&tab) {
+                            pace.flying = flight.moves();
+                        }
+                        received.push(TabCommand { tab, command: SceneCommand::Fly(flight) });
                     }
                     // What Begin's blocks take, during Play too.
                     command @ (SceneCommand::Pointer(_)
@@ -639,7 +655,7 @@ impl Block for AwaitEditor {
                     self.asked.clear();
                     for (tab, pace) in self.tabs.iter_mut().filter(|(_, pace)| pace.due(now)) {
                         let played = self.play.playing() && self.playing.as_ref() == Some(tab);
-                        let fast = now < pace.busy_until || pace.animated || played;
+                        let fast = now < pace.busy_until || pace.animated || pace.flying || played;
                         let period = if fast { Duration::from_secs_f64(1.0 / FPS) } else { IDLE };
                         // A frame behind: from now, not a burst.
                         pace.next_frame = (pace.next_frame + period).max(now);

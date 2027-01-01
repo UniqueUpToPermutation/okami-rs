@@ -26,7 +26,7 @@ const properties = require("./propertiesView");
 const { componentOf } = require("./sceneModel");
 
 /** The scene's own tables it shows, or takes names from. */
-const PARTS = ["behaviours", "machine", "state", "transition", "timeline", "animation", "track"];
+const PARTS = ["behaviours", "machine", "state", "transition", "timeline", "animation", "track", "sound"];
 
 /**
  * Register the Behaviours view (at activation).

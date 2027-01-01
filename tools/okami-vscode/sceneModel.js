@@ -132,6 +132,15 @@ function entityIcons(copy) {
 }
 
 /**
+ * The named entities with a `Camera` (those the Timeline's camera icon puts
+ * the scene editor's view through).
+ * @param {SceneCopy} copy @returns {string[]}
+ */
+function cameraNames(copy) {
+  return [...copy.entities.values()].filter((e) => e.name && e.components.some((c) => c.name === "Camera")).map((e) => /** @type {string} */ (e.name));
+}
+
+/**
  * Entity `id` as the Properties view shows it; null: there's none.
  * @param {SceneCopy | null} copy @param {number | null} id
  * @param {string} [animation] the one whose tracks count as animating it (any: `undefined`)
@@ -682,6 +691,7 @@ module.exports = {
   behaviourRuns,
   entityIcon,
   entityIcons,
+  cameraNames,
   withoutToolFields,
   withColors,
   withNotes,

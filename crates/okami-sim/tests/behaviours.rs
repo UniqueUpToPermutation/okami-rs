@@ -106,6 +106,7 @@ fn load(text: &str) -> Result<(okami_ecs::Prefab, okami_ecs::DynamicDelta), Stri
     ComponentRegistry::global().write().unwrap().add::<Level>("Level").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::Collider>("Collider").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavGraph>("NavGraph").unwrap();
+    ComponentRegistry::global().write().unwrap().add::<okami_sim::KinematicBody>("KinematicBody").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_sim::NavNode>("NavNode").unwrap();
     ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let cx = LoadContext::new(Registry::new());
@@ -1449,4 +1450,134 @@ tag = { op = "set", component = "Tags", field = "seen", value = true }
     let wrong = text.replace("field = \"says\"", "field = \"sayz\"");
     let err = load(&wrong).unwrap_err();
     assert!(err.contains("`Sign` has no field `sayz`"), "{err}");
+}
+
+/// A body walking over the floor and through a trigger: each hears of the other once,
+/// as they meet, and again only when they meet again. The trigger stops nothing.
+#[test]
+fn on_collision_is_heard_once_each_time_they_meet() {
+    let text = r#"
+[[entity]]
+name = "floor"
+[entity.Transform]
+translation = [0, -0.5, 0]
+[entity.Collider]
+shape = { box = { size = [40, 1, 4] } }
+[entity.Behaviour]
+graph = "count"
+
+[[entity]]
+name = "trigger"
+[entity.Transform]
+translation = [0, 1, 0]
+[entity.Collider]
+shape = { box = { size = [2, 3, 2] } }
+trigger = true
+[entity.Behaviour]
+graph = "count"
+
+# Neither body nor in a body's way: nothing to hear.
+[[entity]]
+name = "other trigger"
+[entity.Transform]
+translation = [0, 1, 1]
+[entity.Collider]
+shape = { box = { size = [2, 3, 1] } }
+trigger = true
+mask = []
+[entity.Behaviour]
+graph = "count"
+
+[[entity]]
+name = "body"
+[entity.Transform]
+translation = [-4, 0.5, 0]
+[entity.Collider]
+shape = { capsule = { radius = 0.3, half_height = 0.5 } }
+offset = [0, 0.8, 0]
+[entity.KinematicBody]
+velocity = [1, -1, 0]
+[entity.Behaviour]
+graph = "count"
+
+[behaviours.count.variables]
+met = 0
+[behaviours.count.nodes]
+hit = { op = "on_collision", then = ["add", "keep"] }
+add = { op = "set_var", var = "met", value = { op = "add", a = "met", b = 1 } }
+keep = { op = "set_var", var = "who", value = "hit.other" }
+"#;
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, text);
+    let heard = |ecs: &Ecs, name: &str| {
+        let (e, world) = (named(ecs, name), ecs.world());
+        let behaviour = world.get::<Behaviour>(e).unwrap();
+        let (a, b) = (behaviour.variable(0, 0), behaviour.variable(0, 1));
+        (a.as_number().or(b.as_number()).unwrap(), a.as_entity().or(b.as_entity()))
+    };
+    (0..4).for_each(|_| ws.step());
+    let body = named(&ecs, "body");
+    assert_eq!(heard(&ecs, "floor"), (1.0, Some(body)), "landed");
+    assert_eq!(heard(&ecs, "trigger"), (0.0, None), "not there yet");
+    (0..16).for_each(|_| ws.step());
+    let x = |ecs: &Ecs| ecs.world().get::<Transform>(body).unwrap().translation.x;
+    assert!(x(&ecs) > 2.0, "through it: {}", x(&ecs));
+    assert_eq!(heard(&ecs, "trigger"), (1.0, Some(body)));
+    assert_eq!(heard(&ecs, "floor").0, 1.0, "on it all along");
+    assert_eq!(heard(&ecs, "other trigger"), (0.0, None), "it meets nothing");
+    assert_eq!(heard(&ecs, "body"), (2.0, Some(named(&ecs, "trigger"))));
+    assert!(ecs.world().get::<okami_sim::Touching>(named(&ecs, "trigger")).is_none(), "it left");
+
+    // Back again.
+    let back = okami_sim::KinematicBody { velocity: glam::Vec3::new(-1.0, -1.0, 0.0), ..*ecs.world().get::<okami_sim::KinematicBody>(body).unwrap() };
+    ecs.world_mut().insert(body, back);
+    (0..11).for_each(|_| ws.step());
+    assert_eq!(heard(&ecs, "trigger"), (2.0, Some(body)));
+    assert_eq!(heard(&ecs, "floor").0, 1.0);
+}
+
+/// `set_camera` shows the scene through a camera until another's chosen, or none;
+/// what has no camera changes nothing.
+#[test]
+fn set_camera_presents_one_camera_at_a_time() {
+    let text = r#"
+[[entity]]
+name = "a"
+[entity.Transform]
+[entity.Camera]
+
+[[entity]]
+name = "b"
+[entity.Transform]
+[entity.Camera]
+
+[[entity]]
+name = "director"
+[entity.Transform]
+[entity.Behaviour]
+graph = "direct"
+
+[behaviours.direct.nodes]
+tick = { op = "on_tick", then = ["one", "two", "three", "four"] }
+one = { op = "branch", if = { op = "equals", a = "tick.time", b = 1 }, then = "a" }
+two = { op = "branch", if = { op = "equals", a = "tick.time", b = 2 }, then = "b" }
+three = { op = "branch", if = { op = "equals", a = "tick.time", b = 3 }, then = "wrong" }
+four = { op = "branch", if = { op = "equals", a = "tick.time", b = 4 }, then = "none" }
+a = { op = "set_camera", camera = { op = "entity", name = "a" } }
+b = { op = "set_camera", camera = { op = "entity", name = "b" } }
+wrong = { op = "set_camera", camera = "self" }
+none = { op = "set_camera" }
+"#;
+    let ecs = Ecs::new();
+    let mut ws = sim_of(&ecs, text);
+    ws.step();
+    let mut seen = Vec::new();
+    // Half a second a step: to 0.5, 1, 1.5, ... 4.5.
+    for _ in 0..9 {
+        ws.step();
+        let world = ecs.world();
+        let presented = world.storage::<okami_visual::Presented>().map_or(Vec::new(), |s| s.entities().to_vec());
+        seen.push(presented.iter().map(|&e| world.get::<Name>(e).unwrap().as_str().to_owned()).collect::<Vec<_>>().join("+"));
+    }
+    assert_eq!(seen, ["", "a", "a", "b", "b", "b", "b", "", ""]);
 }

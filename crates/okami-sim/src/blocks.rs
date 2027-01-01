@@ -381,6 +381,8 @@ impl Block for SimParallel {
         // The collision world (tag COLLISION_WORLD): game blocks request it.
         self.collider_changes = r.child("collider changes", crate::ColliderChanges::default());
         self.collision = r.child("collision world", crate::CollisionWorldKeeper::default());
+        // Who began to touch whom, for behaviours' `on_collision`.
+        r.child("collisions", crate::FindCollisions::default());
         // After the collision world (it requests COLLISION_WORLD); before
         // `propagate transforms` (late), which takes its Transform writes.
         self.kinematic = r.child("move kinematic bodies", crate::MoveKinematicBodies::default());
@@ -778,7 +780,7 @@ impl SimBegin {
         self.collect(io);
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
-        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut());
+        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut(), period);
         let held = self.follow.held();
         if held != self.said_held {
             self.said_held = held;

@@ -149,15 +149,46 @@ impl World {
         self.server(entity).is_none()
     }
 
-    /// Whether `entity` is shared and stepped ahead of the host ([`Server::predicted`]), and
-    /// not [`PlayedBy`] another player than this client's own.
+    /// Whether `entity` is shared and stepped ahead of the host: marked so
+    /// ([`Server::predicted`]), and on a client not [`PlayedBy`] another player, but for those
+    /// [`predict_players`](Self::predict_players) says.
     pub fn is_predicted(&self, entity: Entity) -> bool {
-        self.server(entity).is_some_and(|server| server.predicted) && !self.is_anothers(entity)
+        self.may_be_predicted(entity) && (!self.is_anothers(entity) || self.is_guessed(entity))
     }
 
-    /// Whether `entity` is stepped only by the server: another player's, on a client.
+    /// Whether `entity` is marked to be stepped ahead of the host ([`Server::predicted`]),
+    /// whoever plays it.
+    pub fn may_be_predicted(&self, entity: Entity) -> bool {
+        self.server(entity).is_some_and(|server| server.predicted)
+    }
+
+    /// Whether `entity` is predicted, and nobody else's: what this program's keys and local
+    /// entities may tell things.
+    pub fn is_own(&self, entity: Entity) -> bool {
+        self.is_predicted(entity) && !self.is_anothers(entity)
+    }
+
+    /// Whether `entity` is another player's, and this is a client.
     fn is_anothers(&self, entity: Entity) -> bool {
         matches!(self.role, Role::Client { player } if self.is_played_by_another(entity, player))
+    }
+
+    /// Whether `entity` is of another player who's [predicted too](Self::predict_players).
+    fn is_guessed(&self, entity: Entity) -> bool {
+        !self.guessed.is_empty() && self.marked_by::<PlayedBy>(entity).is_some_and(|e| self.guessed.contains(&e))
+    }
+
+    /// On a client, have these other players' entities (those with the [`PlayedBy`]) stepped
+    /// ahead too, as if they went on doing what they do, and no others: while they and one's
+    /// own touch, both must be of the same moment. Their keys are still theirs
+    /// ([`is_own`](Self::is_own)). Snapshots don't have it, like the [`role`](Self::role).
+    pub fn predict_players(&mut self, players: HashSet<Entity>) {
+        self.guessed = players;
+    }
+
+    /// The other players' entities stepped ahead too ([`predict_players`](Self::predict_players)).
+    pub fn predicted_players(&self) -> &HashSet<Entity> {
+        &self.guessed
     }
 
     /// Whether `entity` is a player's ([`PlayedBy`]), and not `player`'s.
@@ -186,6 +217,9 @@ impl World {
     }
 
     pub fn set_role(&mut self, role: Role) {
+        if self.role != role {
+            self.guessed.clear();
+        }
         self.role = role;
         self.hosts = match role {
             Role::Client { .. } => ComponentRegistry::sent().into_iter().map(|sent| sent.component).collect(),
@@ -208,12 +242,12 @@ impl World {
 
     /// Whether the signals of the controllers here reach `entity`. Played alone,
     /// all do. A host's reach no other player's. A client's reach only what it steps
-    /// ahead ([`is_predicted`](Self::is_predicted)), and its own local entities.
+    /// ahead and is nobody else's ([`is_own`](Self::is_own)), and its own local entities.
     pub fn is_controlled_here(&self, entity: Entity) -> bool {
         match self.role {
             Role::Alone => true,
             Role::Host { player } => !self.is_played_by_another(entity, player),
-            Role::Client { .. } => self.is_predicted(entity) || self.is_local(entity),
+            Role::Client { .. } => self.is_own(entity) || self.is_local(entity),
         }
     }
 

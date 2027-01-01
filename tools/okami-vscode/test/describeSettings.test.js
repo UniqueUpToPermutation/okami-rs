@@ -17,9 +17,9 @@ test("an app with the describe mode: its settings line", async () => {
     if (process.env.OKAMI_DESCRIBE !== "settings") process.exit(3);
     if ("OKAMI_VSCODE" in process.env) process.exit(4);
     console.log("Compiling app");
-    console.log(JSON.stringify({ type: "settings", settings: ${JSON.stringify(SECTIONS)} }));
+    console.log(JSON.stringify({ type: "settings", settings: ${JSON.stringify(SECTIONS)}, configs: [{ kind: "pulse" }] }));
   `);
-  assert.deepStrictEqual(await describeSettings(run), SECTIONS);
+  assert.deepStrictEqual(await describeSettings(run), { sections: SECTIONS, configs: [{ kind: "pulse" }] });
 });
 
 test("an older app runs as the helper: its ready's settings, and it's stopped", async () => {
@@ -30,7 +30,7 @@ test("an older app runs as the helper: its ready's settings, and it's stopped", 
     process.stdin.resume();
     process.stdin.on("end", () => process.exit(0));
   `);
-  assert.deepStrictEqual(await describeSettings(run), SECTIONS);
+  assert.deepStrictEqual(await describeSettings(run), { sections: SECTIONS, configs: [] });
 });
 
 test("an app that fails: its error lines say why", async () => {

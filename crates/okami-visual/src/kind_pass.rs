@@ -41,6 +41,7 @@ macro_rules! color_pass {
                         variant: $crate::Variant::Main,
                         draws: $crate::Draws::Opaque,
                         color_format: frame.context.color_format,
+                        into: $crate::draws::DrawnInto::Picture,
                         view: None,
                     };
                     $crate::draws::record(frame, &io.read(self.list), &what, concat!("okami ", $kind, " colour"))
@@ -68,7 +69,7 @@ macro_rules! id_pass {
             #[input(requests = $crate::frame::FRAME)]
             pub frame: okami_block::In<Option<$crate::frame::FrameInfo>>,
             #[input(requests = $crate::id_pass::PICKS)]
-            pub picks: okami_block::In<Vec<$crate::PickRequest>>,
+            pub picks: okami_block::In<Vec<$crate::Ask>>,
             #[input]
             pub list: okami_block::In<$crate::draws::DrawList>,
             #[output(provides = $tag)]

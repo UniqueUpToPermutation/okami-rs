@@ -133,7 +133,8 @@ impl Part {
         &self.ids[..self.len as usize]
     }
 
-    /// The innermost id, if any.
+    /// The innermost id, if any: whose collider it is (in the sim, the
+    /// entity), whichever [triangle](Self::triangle) of it was hit.
     pub fn last(&self) -> Option<u64> {
         self.ids().last().copied()
     }
@@ -369,6 +370,9 @@ mod tests {
 
         let mut cx = QueryContext::default();
         let part = cx.within(7, |cx| cx.within(9, |cx| cx.part()));
+        let triangle = part.on_triangle(3);
+        assert_eq!((triangle.last(), triangle.triangle()), (Some(9), Some(3)), "a mesh's triangle isn't whose it is");
+        assert_eq!((part.triangle(), Part::default().on_triangle(3).last()), (None, None));
         assert_eq!(part.ids(), &[7, 9]);
         assert_eq!(cx.part().ids(), &[] as &[u64], "left as it was");
         let deep = (0..20).fold(Part::default(), |p, i| p.with(i));

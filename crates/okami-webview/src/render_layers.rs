@@ -88,16 +88,9 @@ pub fn edit(doc: &mut DocumentMut, change: &RenderLayerChange) {
             if table.contains_key("passes") {
                 take(array_in(table, "passes", Array::new), |v| is_of(v, name));
             }
-            let casts_no_more = |shadows: Option<&mut Item>| {
-                if let Some(casting) = shadows.and_then(|s| s.get_mut("layers")).and_then(Item::as_array_mut) {
-                    take(casting, |v| v.as_str() == Some(name));
-                }
-            };
-            casts_no_more(table.get_mut("shadows"));
-            // Nor in a render profile.
-            let profiles = table.get_mut("profiles").and_then(Item::as_table_like_mut);
-            for (_, profile) in profiles.into_iter().flat_map(|p| p.iter_mut()) {
-                casts_no_more(profile.get_mut("shadows"));
+            let casting = table.get_mut("shadows").and_then(|s| s.get_mut("layers")).and_then(Item::as_array_mut);
+            if let Some(casting) = casting {
+                take(casting, |v| v.as_str() == Some(name));
             }
         }
         RenderLayerChange::AfterPost(name, on) => {

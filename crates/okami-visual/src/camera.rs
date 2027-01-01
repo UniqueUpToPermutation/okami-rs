@@ -248,9 +248,17 @@ impl okami_ecs::Component for View {
     }
 }
 
-/// The camera to look through for [`MAIN_TARGET`], placed: the first with
-/// a [`View`] into it, else the first with a `View`, else the first
-/// (`None`: no camera). What a block working on the main picture (the
+/// On the camera a game's seen through instead of its scene's own, from now
+/// until it's taken away: what a behaviour's `set_camera` chose (a
+/// cutscene's). It wins over the [`View`] into [`MAIN_TARGET`] that shows its
+/// scene (a player's own eyes), which is drawn through it, and changes no
+/// other target. One per scene: of several, the first (by entity).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, okami_ecs::Component)]
+pub struct Presented;
+
+/// The camera to look through for [`MAIN_TARGET`], placed: the
+/// [`Presented`] one of its scene, else the first with a [`View`] into it, else
+/// the first with a `View`, else the first (`None`: no camera). What a block working on the main picture (the
 /// editor's gizmo, clicks) looks through.
 pub fn looked_through(cameras: &crate::CameraQuery) -> Option<PlacedCamera> {
     looked_through_entity(cameras).map(|(_, placed)| placed)
@@ -259,18 +267,31 @@ pub fn looked_through(cameras: &crate::CameraQuery) -> Option<PlacedCamera> {
 /// [`looked_through`], with the camera's entity.
 pub fn looked_through_entity(cameras: &crate::CameraQuery) -> Option<(okami_ecs::Entity, PlacedCamera)> {
     let view = cameras.view();
+    let scene_of = |entity| view.world().map_or(entity, |w| w.scene_of(entity));
+    let mut main = None;
     let mut viewed = None;
     let mut first = None;
+    let mut presented = Vec::new();
     let played = |entity| !view.world().is_some_and(|w| w.is_unplayed(entity));
-    for (entity, (camera, world, chosen, _)) in view.iter().filter(|&(e, _)| played(e)) {
+    for (entity, (camera, world, chosen, chosen_now, _)) in view.iter().filter(|&(e, _)| played(e)) {
         let placed = PlacedCamera::new(*camera, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()));
+        if chosen_now.is_some() {
+            presented.push((entity, placed));
+        }
         match chosen {
-            Some(chosen) if chosen.target == MAIN_TARGET => return Some((entity, placed)),
+            Some(chosen) if chosen.target == MAIN_TARGET => {
+                let scene = chosen.shows.unwrap_or_else(|| scene_of(entity));
+                main = main.or(Some((scene, (entity, placed))));
+            }
             Some(_) => viewed = viewed.or(Some((entity, placed))),
             None => first = first.or(Some((entity, placed))),
         }
     }
-    viewed.or(first)
+    let of = |scene| presented.iter().copied().find(|&(e, _)| scene_of(e) == scene);
+    match main {
+        Some((scene, camera)) => of(scene).or(Some(camera)),
+        None => viewed.or_else(|| presented.first().copied()).or(first),
+    }
 }
 
 /// A view drawn this frame ([`active_views`]).
@@ -289,7 +310,8 @@ pub struct ActiveView {
 /// The views to draw this frame: every camera with a [`View`] whose scene
 /// isn't [`Disabled`](okami_ecs::Disabled), the first per target; with no
 /// `View` at all, the first camera (or the default one) into
-/// [`MAIN_TARGET`].
+/// [`MAIN_TARGET`]. A scene with a [`Presented`] camera is seen through that
+/// one there.
 pub fn active_views(
     cameras: &crate::CameraQuery,
     parents: &okami_ecs::QueryView<'_, (okami_ecs::Parent,)>,
@@ -306,7 +328,7 @@ pub fn active_views(
     let mut views: Vec<ActiveView> = Vec::new();
     let mut any = false;
     let played = |entity: okami_ecs::Entity| !cameras.world().is_some_and(|w| w.is_unplayed(entity));
-    for (entity, (camera, world, view, _)) in cameras.iter().filter(|&(e, _)| played(e)) {
+    for (entity, (camera, world, view, ..)) in cameras.iter().filter(|&(e, _)| played(e)) {
         let Some(view) = view else { continue };
         any = true;
         let scene = view.shows.or_else(|| own_scene(entity));
@@ -316,7 +338,8 @@ pub fn active_views(
         views.push(ActiveView { camera: Some(entity), placed: placed(&camera, world.as_deref()), target: view.target.clone(), scene, wireframe: view.wireframe });
     }
     if !any {
-        let first = cameras.iter().find(|&(e, _)| played(e));
+        let chosen = cameras.iter().find(|&(e, (.., presented, _))| played(e) && presented.is_some());
+        let first = chosen.or_else(|| cameras.iter().find(|&(e, _)| played(e)));
         let view = match first {
             Some((entity, (camera, world, ..))) => {
                 let scene = own_scene(entity);
@@ -337,6 +360,13 @@ pub fn active_views(
             }),
         };
         views.extend(view);
+    }
+    if let Some(main) = views.iter_mut().find(|v| v.target == MAIN_TARGET) {
+        let here = |e: okami_ecs::Entity| main.scene.is_none_or(|scene| parents.scene_of(e) == scene);
+        let presented = cameras.iter().find(|&(e, (.., presented, _))| presented.is_some() && played(e) && here(e));
+        if let Some((entity, (camera, world, ..))) = presented {
+            (main.camera, main.placed) = (Some(entity), placed(&camera, world.as_deref()));
+        }
     }
     views
 }
@@ -441,6 +471,21 @@ mod tests {
         assert_eq!(eye(), Some(1.0), "the first");
         ecs.world_mut().insert(b, View::default());
         assert_eq!(eye(), Some(2.0), "the chosen one");
+        ecs.world_mut().insert(a, Presented);
+        assert_eq!(eye(), Some(2.0), "another scene's (each is a root here)");
+        let scene = ecs.world_mut().spawn();
+        ecs.world_mut().insert(a, okami_ecs::Parent::new(scene));
+        ecs.world_mut().insert(b, okami_ecs::Parent::new(scene));
+        assert_eq!(eye(), Some(1.0), "the one presented in its scene");
+        let (mut cameras, mut parents, mut disabled) =
+            (crate::CameraQuery::default(), okami_ecs::ParentQuery::default(), okami_ecs::Query::<(okami_ecs::Disabled,)>::default());
+        cameras.refresh_from(&ecs);
+        parents.refresh_from(&ecs);
+        disabled.refresh_from(&ecs);
+        let drawn: Vec<_> = active_views(&cameras, &parents.view(), &disabled.view()).iter().map(|v| (v.camera, v.placed.eye.x)).collect();
+        assert_eq!(drawn, [(Some(a), 1.0)], "and drawn through, the same view");
+        ecs.world_mut().remove::<Presented>(a);
+        assert_eq!(eye(), Some(2.0), "the chosen one again");
         ecs.world_mut().despawn(a);
         ecs.world_mut().despawn(b);
         assert_eq!(eye(), None);

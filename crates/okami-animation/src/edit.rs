@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Interpolation, Part, Value};
+use crate::{Interpolation, Part, SoundCue, Value};
 
 /// `value` keyed at `time` (seconds) on `entity`'s `field`
 /// (`Component.field`, `Transform.translation`) in `animation`: on its track
@@ -69,10 +69,22 @@ pub enum AnimationEdit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         autoplay: Option<bool>,
     },
-    /// With its tracks, and in the states and transitions playing it.
+    /// With its tracks and sounds, and in the states and transitions playing it.
     Rename { name: String, to: String },
     /// Likewise.
     Delete { name: String },
+}
+
+/// An edit of an animation's sounds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SoundEdit {
+    Add { sound: SoundCue },
+    /// Sound `index` (among the scene's) is `sound` now. `clip`: what it
+    /// plays, so an edit made against an older scene is refused rather than
+    /// misplaced.
+    Set { index: usize, clip: String, sound: SoundCue },
+    Delete { index: usize, clip: String },
 }
 
 /// A change to the scene's state machines. A transition is its index among

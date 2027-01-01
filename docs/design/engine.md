@@ -36,6 +36,7 @@ my-show/
 ├── .gitmodules
 ├── config/engine.toml which modules, in order, and their settings
 ├── config/render.toml the renderer's settings; config/audio.toml: the audio's
+├── config/profiles/   what a profile changes of them (profiles.md)
 ├── content/           assets, found by modules via cx.content_dir()
 └── crates/
     └── app/           main() { okami_engine::main(registry) }; a project's own
@@ -81,7 +82,8 @@ address = "127.0.0.1:7878"     # "off" to not connect; OKAMI_VSCODE overrides
 - **The `render` and `audio` modules' settings have files of their own**
   (owner, 2026-12-31), `config/render.toml` and `config/audio.toml`, the
   settings at the top: `[shadows]`, not `[modules.render.shadows]`. Found by
-  the module's kind; a missing file is the defaults, one whose module the
+  the module's kind; a missing file is the defaults (any
+  other kind of module can have one too, and **profiles** of it: [profiles.md](profiles.md)), one whose module the
   project hasn't is warned about. In `engine.toml` they're an error that says
   where they go.
 - Typos are errors (`deny_unknown_fields`), except that a module's own

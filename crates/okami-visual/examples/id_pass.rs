@@ -177,4 +177,28 @@ mod tests {
         let around = pick(h, crate::GLASS_AT, 80).region;
         assert!(around.ids.contains(&(glass.index() + 1)), "the glass's edges");
     }
+
+    /// What's asked about a pixel's depth is where the surface is: the
+    /// cube's near side, the sphere's top (not the glow's faint edge over it).
+    #[test]
+    fn a_depth_is_where_the_surface_is() {
+        let h = &mut Headless::<crate::IdPassExample>::new();
+        let (cube, sphere) = (h.example().cube, h.example().sphere);
+        let camera = PlacedCamera::looking_at(crate::CAMERA, crate::EYE, crate::TARGET);
+        let mut at = |p: Vec3| {
+            let (x, y) = pixel(p);
+            h.depth(x, y, 0).surface
+        };
+        let on_cube = at(crate::CUBE_AT).expect("the cube");
+        assert_eq!(on_cube.entity, cube);
+        let from_middle = on_cube.point.distance(crate::CUBE_AT);
+        assert!((0.49..=0.87).contains(&from_middle), "on its side: {from_middle} from its middle");
+        assert!(on_cube.point.distance(crate::EYE) < crate::CUBE_AT.distance(crate::EYE), "the near one");
+        let ahead = (on_cube.point - crate::EYE).dot(camera.forward());
+        assert!((on_cube.distance - ahead).abs() < 1e-2, "{} or {ahead}", on_cube.distance);
+        let on_sphere = at(crate::SPHERE_AT + Vec3::new(0.0, 0.6, 0.0)).expect("the sphere");
+        assert_eq!(on_sphere.entity, sphere);
+        assert!((on_sphere.point.distance(crate::SPHERE_AT) - 0.8).abs() < 0.01, "{}", on_sphere.point);
+        assert_eq!(at(Vec3::new(0.0, -3.0, 0.0)), None, "nothing there");
+    }
 }

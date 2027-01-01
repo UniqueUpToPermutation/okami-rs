@@ -101,6 +101,12 @@ impl MeshShape {
     /// one: the faces beside it stay in their planes. None if what's left is
     /// no solid.
     pub fn push(&self, face: usize, distance: f32) -> Option<(Self, SplitFaces)> {
+        self.moved(self.pushed(face, distance)?).settled().ok()
+    }
+
+    /// Where [`push`](Self::push) takes `face`'s corners, each by its
+    /// number. None: no such face, or one with no area.
+    pub fn pushed(&self, face: usize, distance: f32) -> Option<Vec<(usize, Vec3)>> {
         let (_, normal) = self.face_frame(face)?;
         let outline = self.faces.get(face)?;
         let edges = self.edges();
@@ -122,7 +128,7 @@ impl MeshShape {
             let way = if let ([way], false) = (&ways[..], straight) { *way } else { normal };
             (corner as usize, self.vertices[corner as usize] + way * distance)
         });
-        self.moved(moves).settled().ok()
+        Some(moves.collect())
     }
 
     /// The smallest and largest corner of the box round it.

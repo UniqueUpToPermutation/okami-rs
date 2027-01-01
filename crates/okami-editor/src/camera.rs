@@ -3,11 +3,15 @@
 //! 2D scene it's flat ([`OrbitCamera::flat`]): looking down −Z,
 //! orthographic, panning and zooming about the pointer, never turning. So
 //! are the views from a side ([`OrbitCamera::from_side`]), each along its axis.
+//!
+//! Flying ([`CameraController::Fly`]) is the same camera moved otherwise:
+//! turned, its eye stays and the point it turned around goes. So the view is
+//! the same whichever moves it, and nothing is converted between them.
 
-use okami_protocol::scene::{Pointer, PointerButton, PointerKind, ViewSide};
+use okami_protocol::scene::{CameraController, Pointer, PointerButton, PointerKind, ViewSide};
 use okami_visual::{
     Camera, PlacedCamera, Projection,
-    glam::{Mat4, Vec2, Vec3},
+    glam::{Mat4, Quat, Vec2, Vec3},
 };
 
 /// A camera turning around `target`, `distance` away, from `yaw` (around
@@ -34,6 +38,11 @@ const FLAT_DEPTH: f32 = 500.0;
 
 /// Turning: radians per pixel dragged.
 const TURN: f32 = 0.008;
+/// Looking around from the eye: radians per pixel (finer: what's seen moves
+/// by all of it, near or far).
+const LOOK: f32 = 0.0035;
+/// Seen at least this far (world units), however near what the view turns around is.
+const MIN_FAR: f32 = 1000.0;
 /// Zooming: the distance times this per wheel line.
 const ZOOM: f32 = 1.12;
 /// Not straight up or down (where "up" stops making sense).
@@ -142,7 +151,7 @@ impl OrbitCamera {
         let lens = Camera {
             fov_y: self.fov_y,
             near: (self.distance * 0.01).clamp(0.001, 0.1),
-            far: (self.distance * 20.0).max(100.0),
+            far: (self.distance * 20.0).max(MIN_FAR),
             ..Camera::default()
         };
         PlacedCamera::looking_at(lens, self.eye(), self.target)
@@ -158,8 +167,34 @@ impl OrbitCamera {
         if self.is_flat() {
             return;
         }
-        self.yaw -= delta.x * TURN;
-        self.pitch = (self.pitch + delta.y * TURN).clamp(-MAX_PITCH, MAX_PITCH);
+        self.turn_by(delta * TURN);
+    }
+
+    /// Turned around the target by `angles` (radians: right, down).
+    fn turn_by(&mut self, angles: Vec2) {
+        self.yaw -= angles.x;
+        self.pitch = (self.pitch + angles.y).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Dragged by `delta` pixels: looks around, the eye where it was (flat:
+    /// never).
+    pub fn look(&mut self, delta: Vec2) {
+        if self.is_flat() {
+            return;
+        }
+        let eye = self.eye();
+        self.turn_by(delta * LOOK);
+        self.target += eye - self.eye();
+    }
+
+    /// Moved by `by` (world units): right, up the world's Y, and forward,
+    /// where it looks (flat: never).
+    pub fn travel(&mut self, by: Vec3) {
+        if self.is_flat() {
+            return;
+        }
+        let forward = (self.target - self.eye()).normalize_or_zero();
+        self.target += travelled(forward, by);
     }
 
     /// Dragged by `delta` pixels in a frame `height` pixels tall: the
@@ -226,6 +261,8 @@ pub enum Looked {
     Pan(Vec2),
     /// Zoom by this many wheel lines, the pointer here.
     Zoom { lines: f32, at: Vec2 },
+    /// Fly this far (world units): right, up, forward.
+    Travel(Vec3),
     /// A click at this pixel (`toggle`: Ctrl/Cmd held).
     Click { x: u32, y: u32, toggle: bool },
 }
@@ -306,21 +343,149 @@ impl Looking {
 
 impl OrbitCamera {
     /// Apply a gesture (turn, pan or zoom; `size`: the viewport's, in
-    /// pixels). Whether it moved.
-    pub fn apply(&mut self, looked: Looked, size: Vec2) -> bool {
+    /// pixels) as `controller` has it. Whether it moved. Flat, both do the same.
+    pub fn apply(&mut self, controller: CameraController, looked: Looked, size: Vec2) -> bool {
+        let fly = controller == CameraController::Fly && !self.is_flat();
         match looked {
+            Looked::Turn(delta) if fly => self.look(delta),
             Looked::Turn(delta) => self.turn(delta),
             Looked::Pan(delta) => self.pan(delta, size.y),
+            // As far as zooming would go, but on past the target.
+            Looked::Zoom { lines, .. } if fly => self.travel(Vec3::Z * closer(self.distance, lines)),
             Looked::Zoom { lines, at } => self.zoom_at(lines, at, size),
+            Looked::Travel(by) => self.travel(by),
             Looked::Nothing | Looked::Click { .. } => return false,
         }
         true
     }
 }
 
+/// How much closer the wheel turned `lines` brings a camera to what's
+/// `distance` ahead.
+fn closer(distance: f32, lines: f32) -> f32 {
+    distance - (distance * ZOOM.powf(lines)).clamp(0.01, 10_000.0)
+}
+
+/// `by` (right, up, forward) in the world, for a camera looking `forward`.
+fn travelled(forward: Vec3, by: Vec3) -> Vec3 {
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    right * by.x + Vec3::Y * by.y + forward * by.z
+}
+
+/// Apply a gesture to a scene's camera itself, looked through: turned around
+/// the point `ahead` in front of it, slid with the pointer, or moved closer to
+/// that point or further (`ahead` follows; an orthographic camera stays:
+/// closer looks the same). As [`OrbitCamera::apply`], but it keeps its roll.
+/// Flying, turning keeps its eye and the wheel keeps `ahead`. Whether it moved.
+pub fn move_camera(camera: &mut PlacedCamera, ahead: &mut f32, controller: CameraController, looked: Looked, size: Vec2) -> bool {
+    let fly = controller == CameraController::Fly;
+    match looked {
+        Looked::Turn(delta) => {
+            let target = camera.eye + camera.forward() * *ahead;
+            let forward = camera.forward();
+            // Level, so its roll stays what it is (straight up or down: its own right).
+            let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(camera.rotation * Vec3::X);
+            let pitch = (-forward.y).clamp(-1.0, 1.0).asin();
+            let angles = delta * if fly { LOOK } else { TURN };
+            let pitched = (pitch + angles.y).clamp(-MAX_PITCH, MAX_PITCH) - pitch;
+            let turn = Quat::from_rotation_y(-angles.x) * Quat::from_axis_angle(right, -pitched);
+            camera.rotation = (turn * camera.rotation).normalize();
+            if !fly {
+                camera.eye = target - camera.forward() * *ahead;
+            }
+        }
+        Looked::Pan(delta) => {
+            let scale = camera.camera.world_per_pixel(*ahead, size);
+            camera.eye += camera.rotation * Vec3::new(-delta.x, delta.y, 0.0) * scale;
+        }
+        Looked::Zoom { lines, .. } => {
+            if camera.camera.projection == Projection::Orthographic {
+                return false;
+            }
+            let closer = closer(*ahead, lines);
+            camera.eye += camera.forward() * closer;
+            if !fly {
+                *ahead -= closer;
+            }
+        }
+        Looked::Travel(by) => camera.eye += travelled(camera.forward(), by),
+        Looked::Nothing | Looked::Click { .. } => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A camera looked through moves as the orbit camera there would, and
+    /// keeps its roll.
+    #[test]
+    fn a_camera_moves_as_the_orbit_camera_does() {
+        let target = Vec3::new(0.5, 0.5, 0.0);
+        let upright = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 5.0), target);
+        let size = Vec2::new(400.0, 200.0);
+        let rolled = PlacedCamera { rotation: upright.rotation * Quat::from_rotation_z(0.4), ..upright };
+        let gestures = [
+            Looked::Turn(Vec2::new(30.0, 20.0)),
+            Looked::Turn(Vec2::new(-10.0, 1e4)),
+            Looked::Pan(Vec2::new(12.0, -7.0)),
+            Looked::Zoom { lines: 2.0, at: Vec2::ZERO },
+            Looked::Travel(Vec3::new(1.0, 2.0, 3.0)),
+        ];
+        let both = [CameraController::Orbit, CameraController::Fly];
+        for (controller, looked) in both.into_iter().flat_map(|c| gestures.map(|g| (c, g))) {
+            let mut ahead = upright.eye.distance(target);
+            let mut orbit = OrbitCamera::looking(&upright, ahead);
+            let mut camera = upright;
+            let apply = |orbit: &mut OrbitCamera, camera: &mut PlacedCamera, ahead: &mut f32, looked| {
+                orbit.apply(controller, looked, size) && move_camera(camera, ahead, controller, looked, size)
+            };
+            assert!(apply(&mut orbit, &mut camera, &mut ahead, looked));
+            assert!(camera.eye.distance(orbit.eye()) < 1e-3, "{looked:?}: {} or {}", camera.eye, orbit.eye());
+            assert!(camera.forward().abs_diff_eq(orbit.camera().forward(), 1e-3), "{looked:?}");
+            assert!((ahead - orbit.distance).abs() < 1e-3, "{looked:?}");
+            if matches!(looked, Looked::Turn(_)) {
+                let (mut ahead, mut tilted) = (upright.eye.distance(target), rolled);
+                move_camera(&mut tilted, &mut ahead, controller, looked, size);
+                let roll = camera.rotation.inverse() * tilted.rotation;
+                assert!(roll.abs_diff_eq(Quat::from_rotation_z(0.4), 1e-3), "{looked:?}: {roll}");
+            }
+        }
+        let mut flat = PlacedCamera { camera: Camera { projection: Projection::Orthographic, ..Camera::default() }, ..upright };
+        assert!(!move_camera(&mut flat, &mut 5.0, CameraController::Orbit, Looked::Zoom { lines: 2.0, at: Vec2::ZERO }, size));
+    }
+
+    /// Flying, turning keeps the eye and the wheel goes past what was the
+    /// target; a flat view does as it ever does.
+    #[test]
+    fn flying_looks_around_from_the_eye() {
+        let size = Vec2::new(400.0, 200.0);
+        let start = OrbitCamera::framing(Vec3::new(1.0, 2.0, 3.0), 4.0, false);
+        let mut camera = start;
+        camera.apply(CameraController::Fly, Looked::Turn(Vec2::new(200.0, -50.0)), size);
+        assert!(camera.eye().distance(start.eye()) < 1e-4, "{} or {}", camera.eye(), start.eye());
+        // The mouse to the right looks right, up looks up.
+        let (was, now) = (start.camera(), camera.camera());
+        assert!(now.forward().dot(was.rotation * Vec3::X) > 0.1 && now.forward().y > was.forward().y);
+        // Forward is where it looks; up is the world's.
+        let eye = camera.eye();
+        camera.apply(CameraController::Fly, Looked::Travel(Vec3::new(0.0, 0.0, 2.0)), size);
+        assert!((camera.eye() - eye).abs_diff_eq(now.forward() * 2.0, 1e-4));
+        camera.apply(CameraController::Fly, Looked::Travel(Vec3::new(0.0, 1.0, 0.0)), size);
+        assert!((camera.eye() - eye).abs_diff_eq(now.forward() * 2.0 + Vec3::Y, 1e-4));
+        // The wheel: on past the target, however often.
+        for _ in 0..40 {
+            camera.apply(CameraController::Fly, Looked::Zoom { lines: -1.0, at: Vec2::ZERO }, size);
+        }
+        assert!(camera.eye().distance(eye) > 3.0 * start.distance && camera.distance == start.distance);
+        // Flat: no turning, no travelling.
+        let flat = OrbitCamera::framing(Vec3::ZERO, 4.0, true);
+        let mut moved = flat;
+        moved.apply(CameraController::Fly, Looked::Turn(Vec2::splat(50.0)), size);
+        moved.apply(CameraController::Fly, Looked::Travel(Vec3::ONE), size);
+        assert_eq!(moved, flat);
+    }
 
     #[test]
     fn looking_through_a_camera_keeps_where_it_is() {

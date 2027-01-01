@@ -18,7 +18,7 @@
 //!                             redo → what differs, on the entities there are
 //!             save scene      `save`, `backup`: into the file, its comments kept
 //!             describe scene  tells VS Code what the scene is, then what changed
-//!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
+//!             gizmo           W/E/T, G/R/S, snapping, the pointer on the gizmo → Transforms;
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick
@@ -32,6 +32,8 @@
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
 //!             playhead        tracks at the playhead, or a state machine's preview
+//!             hear timeline   the sounds at the playhead, played or dragged ──▶ audio scene
+//!             waveforms       how the scene's sounds look, for the Timeline
 //!             icons           sprites for EditorIcons, lights and cameras
 //!             outline         boxes round what's selected
 //!             visualize       nav graphs and colliders (VS Code's Debugging tab)
@@ -69,7 +71,9 @@ use std::collections::HashMap;
 
 mod await_editor;
 mod elements;
+mod focus;
 mod gizmo;
+mod hear_timeline;
 mod hello;
 mod hide_made;
 mod icons;
@@ -92,6 +96,7 @@ mod selection;
 mod tabs;
 mod to_game;
 mod view;
+mod waveforms;
 mod visualize;
 
 use okami_block::{Block, Child, LateScope, Linker, Ports, Registrar, Tag};
@@ -108,6 +113,7 @@ use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::impo
 pub use await_editor::{AwaitEditor, Pace, TabPace};
 pub use elements::{Elements, ElementsState};
 pub use gizmo::{GizmoBlock, GizmoState};
+pub use hear_timeline::HearTimeline;
 pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
@@ -131,6 +137,7 @@ pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene,
 pub use to_game::ToGame;
 pub use view::{View, ViewState};
 pub use visualize::Visualize;
+pub use waveforms::{Waveforms, WaveformsState};
 
 use crate::{Image, camera::OrbitCamera, scene::SceneModel};
 
@@ -185,6 +192,8 @@ pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::e
 /// What a click picked (the file's entity, whether it toggles), for the
 /// selection, each tab's.
 pub const PICKED_FILE: Tag<PerTab<PickedFile>> = Tag::named("okami_editor::picked_file");
+/// How far away what's drawn is, asked with this frame's delta (the view's).
+pub const DEPTH_REQUEST: Tag<Vec<okami_visual::DepthRequest>> = Tag::named("okami_editor::depth_request");
 /// The pick requests to mail with this frame's delta (each naming its tab's target).
 pub const PICK_REQUEST: Tag<Vec<PickRequest>> = Tag::named("okami_editor::pick_request");
 /// The heightmaps and paint written into the content folder, as written, by path:
@@ -486,6 +495,9 @@ pub struct EditorParts {
     pub sim_blocks: Vec<okami_sim::BlockFactory>,
     /// The game's brush sets, for the paint tool.
     pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
+    /// Whether the program plays sounds (it has the `audio` module): the
+    /// Timeline's are heard.
+    pub sounds: bool,
     /// Whether lights, cameras, grids and `EditorIcon`s get their icons
     /// (not in scene thumbnails).
     pub icons: bool,
@@ -520,6 +532,7 @@ pub struct EditorParallel {
     pub selection: Child<SelectionBlock>,
     pub elements: Child<Elements>,
     pub playhead: Child<Playhead>,
+    pub waveforms: Child<Waveforms>,
     pub icons: Child<Icons>,
     pub outline: Child<Outline>,
     pub visualize: Child<Visualize>,
@@ -551,6 +564,7 @@ impl EditorParallel {
             selection: Child::default(),
             elements: Child::default(),
             playhead: Child::default(),
+            waveforms: Child::default(),
             icons: Child::default(),
             outline: Child::default(),
             visualize: Child::default(),
@@ -594,6 +608,10 @@ impl Block for EditorParallel {
         self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
+        self.waveforms = r.child("waveforms", Waveforms::default());
+        if parts.sounds {
+            r.child("hear timeline", HearTimeline::default());
+        }
         self.icons = r.child("icons", Icons::new(icons));
         self.outline = r.child("outline", Outline::new(parts.layers.clone()));
         self.visualize = r.child("visualize", Visualize::default());
@@ -627,6 +645,7 @@ impl Block for EditorParallel {
             l[self.sculpt].events,
             l[self.made_list].events,
             l[self.effects].events,
+            l[self.waveforms].events,
             l[self.pick].events,
             l[self.selection].events,
             l[self.elements].events,
@@ -642,31 +661,37 @@ impl Block for EditorParallel {
 }
 
 /// The mesh data `mesh` geometry edit made of an entity (its place in the
-/// file `index`), as `reshaped` says it.
+/// file `index`), as `reshaped` says it: what it has of points, edges and faces.
 pub(crate) fn mesh_said(index: usize, mesh: &okami_geometry::MeshData, more: bool) -> okami_protocol::scene::SceneEvent {
     let text = |name: &str, value: Result<toml::Value, toml::ser::Error>| {
         let table = value.ok().and_then(|value| value.as_table().cloned()).unwrap_or_default();
         ComponentText { name: name.into(), text: component_lines(&table) }
     };
-    let components = vec![
-        text("Points", toml::Value::try_from(&mesh.points)),
-        text("EdgeTopology", toml::Value::try_from(&mesh.edges)),
-        text("FaceTopology", toml::Value::try_from(&mesh.faces)),
-    ];
+    let mut components = vec![text("Points", toml::Value::try_from(&mesh.points))];
+    if !mesh.edges.is_empty() {
+        components.push(text("EdgeTopology", toml::Value::try_from(&mesh.edges)));
+    }
+    if !mesh.faces.is_empty() {
+        components.push(text("FaceTopology", toml::Value::try_from(&mesh.faces)));
+    }
     okami_protocol::scene::SceneEvent::Reshaped { entity: index, components, more }
 }
 
-/// Whether the file gives its entity `index` a mesh: geometry edit's to change.
-pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
+/// Whether the file gives its entity `index` all of `mesh` it has (points,
+/// edges, faces): geometry edit's to change.
+pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize, mesh: &okami_geometry::MeshData) -> bool {
     let entity = scene.scene().get(crate::scene::SceneId(index as u32));
-    entity.is_ok_and(|entity| entity.component("FaceTopology").is_some())
+    entity.is_ok_and(|entity| {
+        let has = |name: &str| entity.component(name).is_some();
+        has("Points") && (mesh.edges.is_empty() || has("EdgeTopology")) && (mesh.faces.is_empty() || has("FaceTopology"))
+    })
 }
 
 /// The editor workstream's Begin: see the [module docs](self). None of it
 /// touches the world (it runs during Play).
 #[derive(okami_block::BlockDoc)]
 pub struct EditorBegin {
-    parts: Option<(AwaitEditor, Viewport, okami_visual::runtime::RenderSettings, VoxelKinds)>,
+    parts: Option<(AwaitEditor, Viewport, okami_visual::runtime::RenderSettings, crate::EditorConfigs, VoxelKinds)>,
     controllers: Controllers,
     pub await_editor: Child<AwaitEditor>,
     pub hello: Child<Hello>,
@@ -685,12 +710,12 @@ pub struct VoxelKinds {
 }
 
 impl EditorBegin {
-    /// `render`: the project's render module;
+    /// `render`: the project's render module; `configs`: its settings files;
     /// `voxel_kinds`: the game's voxel brush types, their icons and sets;
     /// `controllers`: the game's, which hear what's played.
-    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: okami_visual::runtime::RenderSettings, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
+    pub fn new(await_editor: AwaitEditor, viewport: Viewport, render: okami_visual::runtime::RenderSettings, configs: crate::EditorConfigs, voxel_kinds: VoxelKinds, controllers: Controllers) -> Self {
         Self {
-            parts: Some((await_editor, viewport, render, voxel_kinds)),
+            parts: Some((await_editor, viewport, render, configs, voxel_kinds)),
             controllers,
             await_editor: Child::default(),
             hello: Child::default(),
@@ -712,9 +737,9 @@ impl Ports for EditorBegin {
 #[okami_block::block]
 impl Block for EditorBegin {
     fn register(&mut self, r: &mut Registrar) {
-        let Some((await_editor, viewport, render, voxel_kinds)) = self.parts.take() else { return };
+        let Some((await_editor, viewport, render, configs, voxel_kinds)) = self.parts.take() else { return };
         self.await_editor = r.child("await editor", await_editor);
-        self.hello = r.child("hello", Hello::new(render, voxel_kinds));
+        self.hello = r.child("hello", Hello::new(render, configs, voxel_kinds));
         self.size = r.child("viewport size", ViewportSize::new(viewport));
         self.play_view = r.child("play view", PlayView::default());
         self.to_game = r.child("to game", ToGame::default());

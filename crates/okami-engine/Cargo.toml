@@ -11,6 +11,8 @@ okami-block.workspace = true
 okami-core.workspace = true
 # Workstreams with an ECS (`ecs = true` in a module's settings).
 okami-ecs.workspace = true
+# What VS Code shows of a module's settings (`ConfigInfo`).
+okami-protocol.workspace = true
 okami-vscode.workspace = true
 log.workspace = true
 # okami_engine::window: the window interface between modules.
@@ -18,6 +20,8 @@ raw-window-handle.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+# Settings described in the order their type declares them (`infer_properties`).
+toml_edit.workspace = true
 
 # The log goes to the terminal natively, to the console in a browser.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

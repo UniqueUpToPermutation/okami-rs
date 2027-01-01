@@ -202,10 +202,14 @@ again without bringing it in front of the Timeline.
   (items under the project in the **Projects** view, or selecting its
   `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
   **Properties**: the default scene, multiplayer and collision layers;
-  shadows and render layers; the output device, and the buses with their
+  shadows, antialiasing and render layers; the output device, and the buses with their
   filters. The last two are there only if the project has a `render` or
-  `audio` module. Edits are written into the file (with Undo/Redo). The
-  scene editor redraws with new shadows straight away; the rest is used
+  `audio` module; a module of your own has one too, once it describes its
+  settings and you've opened a scene. In each module's settings is a
+  **Profiles** folder: right-click it and choose **Add New...** to make a set
+  of changes to those settings (`config/profiles/render/low.toml`), click one
+  to edit it, right-click it to delete it. Edits are written into the file (with Undo/Redo). The
+  scene editor redraws with new shadows and antialiasing straight away; the rest is used
   when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,
@@ -288,6 +292,21 @@ Scene panel; Shift-click a range in the panel). The gizmo sits on the
 last one picked, and Properties shows it; dragging moves, turns (around
 the gizmo) or scales them all. Delete, copy, cut and duplicate take them
 all.
+
+What's selected (entities, or a mesh's points, edges or faces) can be
+moved by keys too, as in Blender: **G** moves it, **R** rotates it, **S**
+scales it, following the mouse with no button held.
+
+- **X**, **Y** or **Z** keeps to that axis; the same key again, to the
+  selected entity's own axis; a third time, to none. With Shift, to the
+  other two axes.
+- A number is how much: `G X 2.5` Enter moves by 2.5, `R Z 90` turns by
+  90°, `S 2` doubles. `-` changes its sign, Backspace takes a digit away.
+- A click, Enter or Space keeps it; a right click or Escape puts it all
+  back.
+
+W, E and T choose which gizmo is shown (move, rotate, scale). In brush
+mode, 1, 2 and 3 are a mesh's points, edges and faces.
 
 Delete (or Cmd/Ctrl+Backspace) deletes what's selected, in the scene
 editor or the Scene panel.

@@ -1,4 +1,5 @@
 # How the picture is drawn. Also in VS Code: the project's Renderer Settings.
+# Files in profiles/render/ change some of this, for scenes with a RenderProfile.
 
 vsync = true         # wait for the display: no tearing, up to a frame more latency
 queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3): each a refresh more lag, but they hide slow frames
@@ -15,3 +16,11 @@ distance = 30.0      # how far from the camera shadows reach
 cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sharp, far ones coarse
 map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
 # layers = ["scene"] # which layers cast them; left out, the first
+
+[antialiasing]   # the staircases along edges
+mode = "none"        # "fxaa": smoothed in the finished picture, cheap; "msaa": several samples a pixel, sharper, more memory
+samples = 4          # with "msaa": 2, 4 or 8 (where the GPU has it)
+
+[corrections]   # playing together: what the host puts right is drawn there bit by bit
+half_life = 0.1      # seconds until half of it is made up for; 0: at once
+furthest = 4.0       # further off than this, it's there at once

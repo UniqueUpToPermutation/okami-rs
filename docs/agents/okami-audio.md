@@ -60,7 +60,11 @@ the renderer is blocks now, render-blocks.md).
   (leftovers of one that's gone: `collect_garbage`). Who sends them: `scene.rs`.
 - `scene.rs`: **the audio's own copy of the scene** ([design/audio.md](../design/audio.md)): `Sound`, `Listener2D`,
   `Listener3D`, the `AudioSet` the sim sends the changes of, and the `audio scene` workstream
-  (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. Something new to hear by (a wall, a reverb
+  (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. `PlaySounds` also plays what has no entity: `OneOff`s
+  (an animation's sounds, sent with a step's changes) and the editor's `Preview`. A `PlayingSound` is told apart by its
+  `SoundId` (an entity's, a one-off's, a preview's: never the same), so a voice goes on from frame to frame, and has a
+  `pan`, a `start` and an `end`. Its `curves` (volume and pan with keys, timeline.md §9) the voice samples itself, once a buffer,
+  by how far it is; the `SoundKeeper` holds them like samples. Something new to hear by (a wall, a reverb
   zone): a component in `AudioSet`, read by a block here.
 - A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).
@@ -175,3 +179,11 @@ listeners), `tests/scene.rs` (how long the hand-off takes; ignored), and okami-s
 VST3 hosting (`okami-plugin`, as a block whose ports come from the plugin),
 analysis blocks sending levels to visuals by mailbox, delay
 blocks for feedback.
+
+## Profiles
+
+Which buses there are can change while sounds play (`config/profiles/audio/`, [design](../design/profiles.md)). `BusNodes::world` makes an
+`AudioWorld` for any `Buses`, using again the nodes it made before (by bus, place and kind) and setting **every** parameter: one left out
+would keep what the last buses gave it. The `audio scene` workstream reads the scene's `AudioProfile`, and says its name on `scene::PROFILE`
+when it's another; okami-engine's `audio` module hears it in `update` and submits that profile's world (again at the next one if the audio
+thread hasn't taken the last: `AudioError::Busy`).

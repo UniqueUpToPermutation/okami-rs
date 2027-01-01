@@ -366,7 +366,9 @@ Planned as a pull request each; one for all in the end (owner).
 8. **Editors by data, not by component** (built, 2026-12-30). Element selection reads `MeshRef`,
    so the point, edge and face tools work on whatever has that data; painting
    a face goes through the brush set. Edits are written to the source. (Built:
-   mesh data with no source in the file are selected, not dragged.)
+   mesh data with no source in the file are selected, not dragged.) Since
+   2027-01-01 a mesh of no CSG object has modes of its own: object, points,
+   edges and faces, those it has (csg.md §9, "Meshes of no CSG object").
 9. **One `Csg`, mesh data in files** (built, 2026-12-30; added by the owner):
    `CsgShape` goes, §2's file form, `brush` an array beside the faces.
 10. **Point and edge brushes** (built, 2026-12-30), point and edge sets of their own in scene

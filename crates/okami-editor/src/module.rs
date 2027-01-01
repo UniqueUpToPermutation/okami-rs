@@ -40,7 +40,7 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
@@ -118,18 +118,21 @@ pub fn add_editor(
     port::<Heightmap>(engine, &load);
     port::<Weights>(engine, &load);
     port::<Density>(engine, &load);
+    port::<SoundClip>(engine, &load);
 
+    let sounds = engine.workstreams().any(|(_, label)| *label == *okami_audio::scene::WORKSTREAM);
     let parts = EditorParts {
         load,
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
+        sounds,
         icons: look.icons,
         layers: render.stack.layers().into(),
         content: run.content,
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
-        EditorBegin::new(AwaitEditor::new(run.quit, run.pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render.clone(), voxel_kinds, run.controllers),
+        EditorBegin::new(AwaitEditor::new(run.quit, run.pace, ecs.clone(), can_play, scene.filter(|s| !s.is_empty()).map(str::to_owned)), viewport, render.clone(), run.configs, voxel_kinds, run.controllers),
         EcsParallel::new(&ecs, EditorParallel::new(parts)),
         EditorEnd::new(PublishFrame::new(ecs.clone())),
     )
@@ -159,6 +162,8 @@ pub struct EditorRun {
     pub controllers: Controllers,
     /// The project's content folder.
     pub content: std::path::PathBuf,
+    /// The project's settings files.
+    pub configs: crate::EditorConfigs,
 }
 
 /// How the editor's scenes look: their background, and the editor's icons.
@@ -208,6 +213,8 @@ pub struct EditorIo {
     /// The project's render settings (`config/render.toml`: its passes, its
     /// shadows).
     pub render: okami_visual::runtime::RenderSettings,
+    /// The project's settings files.
+    pub configs: crate::EditorConfigs,
     /// Set when the scene editor says `quit` (or stdin closes).
     pub quit: Arc<AtomicBool>,
     /// Instead of VS Code, the scene thumbnails' driver
@@ -251,7 +258,7 @@ impl Module for EditorModule {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
-            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned() };
+            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
             let editor = add_editor(&mut engine, viewport, None, &io.render, look, run)?;
             let shots = crate::thumbnails::add_shots(&mut engine, thumbnails, io.quit)?;
             let ports = okami_preview::viewport::render_ports(&engine, render)?;
@@ -274,7 +281,7 @@ impl Module for EditorModule {
 
         // Content and the sim (its play) are configured already: the
         // editor loads through one, and plays on the other's world.
-        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned() };
+        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
         let editor =
             add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render, EditorLook::editing(io.clear_color), run)?;
         let id = editor.id;

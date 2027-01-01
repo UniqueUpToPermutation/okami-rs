@@ -430,7 +430,7 @@ impl GeneratorFile {
 
     /// The top-level keys of a scene's own (its entities, animations and
     /// state machines), not its generators': skipped here.
-    pub const SCENE_KEYS: [&str; 8] = ["entity", "animation", "track", "timeline", "machine", "state", "transition", "behaviours"];
+    pub const SCENE_KEYS: [&str; 9] = ["entity", "animation", "track", "sound", "timeline", "machine", "state", "transition", "behaviours"];
 
     /// What of a scene's (or library's) text is its generators: the file
     /// without its own tables ([`Self::SCENE_KEYS`]), as TOML (`None`: no generators or
@@ -454,7 +454,7 @@ impl GeneratorFile {
         let mut errors = Vec::new();
         for key in table.keys().filter(|k| !matches!(k.as_str(), "parameters" | "generators") && !Self::SCENE_KEYS.contains(&k.as_str())) {
             errors.push(GeneratorError::file(format!(
-                "unknown key `{key}` (generators are in [parameters] and [generators]; a scene's entities in [[entity]], its animations in [[animation]], [[track]] and [timeline], its state machines in [[machine]], [[state]] and [[transition]])"
+                "unknown key `{key}` (generators are in [parameters] and [generators]; a scene's entities in [[entity]], its animations in [[animation]], [[track]], [[sound]] and [timeline], its state machines in [[machine]], [[state]] and [[transition]])"
             )));
         }
         let mut file = GeneratorFile::default();

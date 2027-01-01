@@ -80,7 +80,7 @@ impl Block for Playhead {
             let mut due = false;
             for command in commands_for(&commands, id) {
                 match command {
-                    SceneCommand::Time { seconds, animation } => {
+                    SceneCommand::Time { seconds, animation, .. } => {
                         let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
                         if state.time != seconds || state.animation != *animation || state.shown.is_some() {
                             state.time = seconds;

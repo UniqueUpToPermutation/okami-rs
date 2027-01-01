@@ -55,6 +55,8 @@ pub struct World {
     pub(crate) again: bool,
     /// What this program is to the others playing ([`role`](World::role)).
     pub(crate) role: crate::Role,
+    /// The other players stepped ahead too ([`predict_players`](World::predict_players)).
+    pub(crate) guessed: HashSet<Entity>,
     /// No deltas are made for now.
     held: bool,
     /// While it's a client: the types the host sends.
@@ -62,6 +64,10 @@ pub struct World {
     /// How far from the previous frame to the newest it's looked at (while
     /// frames are numbered); `None`: at the newest.
     pub(crate) between: Option<f32>,
+    /// How far what the host put right is still drawn from where it is ([`ease`](World::ease)).
+    pub(crate) eased: HashMap<Entity, crate::Correction>,
+    /// The frame up to which [`Corrections`](crate::Corrections) are in `eased`.
+    pub(crate) eased_to: Option<u64>,
 }
 
 /// One tracked component type: the entities its changes were on since the

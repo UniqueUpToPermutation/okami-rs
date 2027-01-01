@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
-    BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
+    BrushBase, CsgMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
 use okami_sim::brush::{BrushOverride, BrushSets, PaintedVoxels, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::okami_asset::{Resource, import::{BrushLibrary, LoadContext}};
@@ -421,7 +421,7 @@ type SaidSets = (Option<BrushBase>, Vec<String>, [Vec<GroundLayer>; 2]);
 #[derive(Clone, Default)]
 pub struct PaintState {
     /// What brush mode works on, and its sets, as last said.
-    said_sets: Option<SaidSets>,
+    said_sets: Option<(SaidSets, Vec<CsgMode>)>,
     /// Brush mode is on (B): the tool paints whenever a grid is selected.
     brush: bool,
     kind: Option<String>,
@@ -806,18 +806,23 @@ impl Paint {
             let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents), selection);
             let brushes_of = |e: Entity| io.read(self.brushes).view().get(e).map(|(b,)| b.clone()).unwrap_or_default();
             let mut ground = [Vec::new(), Vec::new()];
+            // A mesh of its own: the modes it can be edited in.
+            let mut modes = Vec::new();
             let (base, brushes) = match target {
                 Some((e, _)) if grids.view().get(e).is_some() => (Some(BrushBase::Voxels), brushes_of(e)),
                 Some((e, _)) => (Some(BrushBase::Pixels), brushes_of(e)),
                 None => {
                     let (selected, parents, csgs) = (io.read(self.selected), io.read(self.parents), io.read(self.csgs));
                     let csg = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs);
-                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &io.read(self.pointed));
+                    let pointed = io.read(self.pointed);
+                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &pointed);
                     match csg {
                         Some(object) => (Some(BrushBase::Csg), brushes_of(object)),
                         None => {
                             let terrain = || super::sculpt::sculpted_terrain(edited.root, &selected, &parents, &io.read(self.terrains));
-                            let base = mesh().map(|_| BrushBase::Mesh).or_else(|| {
+                            let mesh = mesh();
+                            modes = mesh.map(|e| super::hide_made::mesh_modes(e, &pointed)).unwrap_or_default();
+                            let base = mesh.map(|_| BrushBase::Mesh).or_else(|| {
                                 let terrain = terrain()?;
                                 ground = [super::sculpt::ground_layers(&io.read(self.terrains), terrain), super::sculpt::ground_plants(&io.read(self.covers), terrain)];
                                 Some(BrushBase::Terrain)
@@ -835,10 +840,11 @@ impl Paint {
                 self.say_content_sets(&brushes, events);
             }
             let sets = brushes.sets;
-            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone(), ground.clone())) {
-                state.said_sets = Some((base, sets.clone(), ground.clone()));
-                let [layers, plants] = ground;
-                events.push(SceneEvent::PaintSets { sets, base, layers, plants });
+            let said = ((base, sets, ground), modes);
+            if !catching_up && state.said_sets.as_ref() != Some(&said) {
+                let ((base, sets, [layers, plants]), modes) = said.clone();
+                state.said_sets = Some(said);
+                events.push(SceneEvent::PaintSets { sets, base, layers, plants, modes });
             }
         }
         let pointers = io.read(self.pointer);

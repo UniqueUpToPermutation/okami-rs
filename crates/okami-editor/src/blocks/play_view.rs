@@ -2,7 +2,7 @@
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_engine::input::{CURSOR_CAPTURE, CursorCapture};
-use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
+use okami_protocol::scene::{CameraController, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::play::{EditorLook, EditorView};
 use okami_visual::{Camera, PlacedCamera};
 
@@ -134,8 +134,8 @@ impl Block for PlayView {
         let mut game = io.write(self.game_pointer);
         for command in commands_for(&io.read(self.commands), &tab) {
             match command {
-                SceneCommand::Through { on: true } => state.through = state.scene_camera.is_some(),
-                SceneCommand::Through { on: false } => {
+                SceneCommand::Through { on: true, entity: None } => state.through = state.scene_camera.is_some(),
+                SceneCommand::Through { on: false, entity: None } => {
                     if state.through {
                         game.push(GamePointer::Lost);
                     }
@@ -151,7 +151,7 @@ impl Block for PlayView {
                     self.looking.flat = state.orbit.flat;
                     let looked = self.looking.pointer(pointer);
                     if !matches!(looked, Looked::Nothing | Looked::Click { .. }) {
-                        state.orbit.apply(looked, size);
+                        state.orbit.apply(CameraController::Orbit, looked, size);
                     }
                 }
                 _ => {}
@@ -164,7 +164,7 @@ impl Block for PlayView {
             *io.write(self.view) = Some(view);
         }
         if self.said.replace(state.through) != Some(state.through) {
-            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some() }));
+            io.write(self.events).push(TabEvent::new(tab.clone(), SceneEvent::Camera { through: state.through, available: state.scene_camera.is_some(), entity: None, flat: state.orbit.flat }));
         }
         let capture = self.wants_cursor && state.through;
         if std::mem::replace(&mut self.said_capture, capture) != capture {

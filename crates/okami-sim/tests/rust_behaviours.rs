@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use okami_block::Workstream;
-use okami_ecs::{Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams, StateReader, StateWriter};
-use okami_sim::{BehaviourBlocks, BehaviourEnum, Cx, GameBlock, KinematicBody, Messages, NewTimeline, Sender, SignalMail, SimParallel, SimSettings, TimelineEnd, behaviour};
+use okami_ecs::{ComponentRegistry, Ecs, Entity, Name, PrefabBackend, PrefabImporter, PrefabParams, StateReader, StateWriter};
+use okami_sim::{BehaviourBlocks, BehaviourEnum, Collided, Cx, GameBlock, KinematicBody, Messages, NewTimeline, Sender, SignalMail, SimParallel, SimSettings, TimelineEnd, behaviour};
 use okami_visual::{
     Transform,
     okami_asset::{
@@ -196,6 +196,23 @@ impl Mover {
     }
 }
 
+/// Shows the scene through what last moved into it.
+#[behaviour]
+#[derive(Debug, Default)]
+struct Spotter {
+    #[state]
+    met: Vec<Entity>,
+}
+
+#[behaviour]
+impl Spotter {
+    #[on(collision)]
+    fn met(&mut self, cx: &mut Cx, by: Collided) {
+        self.met.push(by.0);
+        cx.set_camera(Some(by.0));
+    }
+}
+
 /// Sends the mover `open` in the fourth step, `close` in the eighth, as a player's input comes.
 #[derive(okami_block::Ports, Default)]
 struct Player {
@@ -224,11 +241,13 @@ impl okami_block::Block for Player {
 
 fn sim(ecs: &Ecs, text: &str) -> Workstream {
     okami_sim::register_components(); // as a program does as it starts
+    ComponentRegistry::global().write().unwrap().add::<okami_visual::Camera>("Camera").unwrap();
     let mut blocks = BehaviourBlocks::default();
     blocks.add_behaviour::<Door>("Door").unwrap();
     blocks.add_behaviour::<Visitor>("Visitor").unwrap();
     blocks.add_behaviour::<Counter>("Counter").unwrap();
     blocks.add_behaviour::<Mover>("Mover").unwrap();
+    blocks.add_behaviour::<Spotter>("Spotter").unwrap();
     okami_sim::okami_behaviour::declare_signals(Signal::CHOICES.iter().copied());
     let cx = LoadContext::new(Registry::new());
     let compiled = PrefabImporter::compile(text.as_bytes(), &PrefabParams::default()).unwrap();
@@ -458,4 +477,36 @@ shape = { sphere = { radius = 0.5 } }
         .collect();
     // A step is a quarter of a second.
     assert_eq!(xs, [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 1.0]);
+}
+
+/// `#[on(collision)]` is given who, and `set_camera` shows the scene through it.
+#[test]
+fn a_behaviour_hears_what_moves_into_its_trigger() {
+    let ecs = Ecs::new();
+    let text = r#"
+[[entity]]
+name = "walker"
+[entity.Transform]
+translation = [-3, 0, 0]
+[entity.Camera]
+[entity.Collider]
+shape = { sphere = { radius = 0.5 } }
+[entity.KinematicBody]
+velocity = [4, 0, 0]
+
+[[entity]]
+name = "trigger"
+[entity.Transform]
+[entity.Collider]
+shape = { box = { size = [2, 2, 2] } }
+trigger = true
+[entity.Spotter]
+"#;
+    let mut ws = sim(&ecs, text);
+    (0..12).for_each(|_| ws.step());
+    let (walker, trigger) = (named(&ecs, "walker"), named(&ecs, "trigger"));
+    let world = ecs.world();
+    assert!(world.get::<Transform>(walker).unwrap().translation.x > 3.0, "through it");
+    assert_eq!(world.get::<Spotter>(trigger).unwrap().met, [walker]);
+    assert!(world.get::<okami_visual::Presented>(walker).is_some());
 }

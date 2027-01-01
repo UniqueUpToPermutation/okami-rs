@@ -1,5 +1,5 @@
 //! Blocks behaviours use that the interpreter doesn't do itself
-//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `own_player`, `raycast`, `find_path`, `load_scene`), and a game's
+//! (docs/design/behaviours.md §8): the engine's (`mouse_ray`, `own_player`, `raycast`, `find_path`, `load_scene`, `set_camera`), and a game's
 //! own, described by an [`OpInfo`] and done by a Rust function
 //! ([`Game::behaviour_value`](crate::Game::behaviour_value),
 //! [`Game::behaviour_action`](crate::Game::behaviour_action),
@@ -309,6 +309,8 @@ pub struct BlockWrites {
     pub(crate) scene: Option<Arc<str>>,
     /// Who to play with from now on (the last wins).
     pub(crate) multiplayer: Option<MultiplayerRequest>,
+    /// The cameras scenes are seen through from now on (`None`: their own), by the scene's root.
+    pub(crate) cameras: Vec<(Entity, Option<Entity>)>,
 }
 
 impl BlockWrites {
@@ -316,6 +318,12 @@ impl BlockWrites {
     /// the last given wins).
     pub fn set<T: Component>(&mut self, entity: Entity, component: T) {
         self.components.push((entity, Box::new(component)));
+    }
+
+    /// See `scene` (its root) through the `Camera` of `camera`, or through its own (`None`); the last wins.
+    pub(crate) fn set_camera(&mut self, scene: Entity, camera: Option<Entity>) {
+        self.cameras.retain(|(of, _)| *of != scene);
+        self.cameras.push((scene, camera));
     }
 }
 
@@ -361,8 +369,9 @@ impl Default for BehaviourBlocks {
                 blocks.blocks.insert(info.op, (info, Run::Value(run)));
             }
         }
-        let engine: [(&str, ActionFn); 4] = [
+        let engine: [(&str, ActionFn); 5] = [
             ("load_scene", Arc::new(load_scene)),
+            ("set_camera", Arc::new(|cx, args, writes| writes.set_camera(cx.scene_of(cx.me), args.entity("camera")))),
             ("host_game", Arc::new(|_, _, writes| writes.multiplayer = Some(MultiplayerRequest::Host))),
             ("join_game", Arc::new(join_game)),
             ("leave_game", Arc::new(|_, _, writes| writes.multiplayer = Some(MultiplayerRequest::Leave))),

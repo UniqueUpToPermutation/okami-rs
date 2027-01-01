@@ -20,8 +20,8 @@ okami_sim::register_with_game(&mut registry, |game| { okami_character::game(game
 okami_character::controllers(&mut registry);
 ```
 
-A scene places the prefab (the scene editor: right click ▸ Add Entity ▸ First Person
-Character). What the placing entity has itself replaces the prefab's, whole, so
+A scene places the prefab, in its file (not in the scene editor's Add Entity menu:
+it's one kind of game's; owner, 2027-01-01). What the placing entity has itself replaces the prefab's, whole, so
 its settings are there to edit in Properties:
 
 ```toml
@@ -77,7 +77,11 @@ WASD or the arrows go, the mouse looks, Space jumps, Ctrl or C held crouches. C 
 
 The renderer draws cameras with a `View`, else the first camera. `OwnView` puts a `View` on one's own eyes, so
 they're looked through whatever other cameras the scene has. In the scene editor's Play, "through the scene's camera"
-follows it too (`FollowEditorView`).
+follows it too (`FollowEditorView`). A behaviour's `set_camera` (`Presented`) wins over it: a cutscene.
+
+**Held still:** `frozen = true` on `FirstPerson` and its player can't move, turn or jump it (it still falls, and keys let
+go meanwhile are let go). A behaviour sets it: `set { of, component = "FirstPerson", field = "frozen", value = true }`.
+`cargo run -p okami-examples -- cutscene` has both.
 
 ## Not yet
 

@@ -61,11 +61,13 @@
 //!   a `render` workstream that draws into the window module's window.
 
 mod animated;
+mod antialiasing;
 mod backend;
 mod uploader;
 mod camera;
 mod context;
 pub mod debug;
+mod depth;
 mod editor_icon;
 mod draws;
 mod kind_pass;
@@ -104,12 +106,13 @@ mod visibility;
 // Re-exports: the crate's public API, flattened so users write
 // `okami_visual::GpuUploader` instead of `okami_visual::uploader::GpuUploader`.
 pub use animated::{ANIMATED, Animated};
+pub use antialiasing::{Antialiasing, AntialiasingSettings, Fxaa, MSAA_SAMPLES};
 pub use backend::{
     BackendDelta, Backends, FontBackend, HeightmapBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };
 pub use uploader::GpuUploader;
 pub use camera::{
-    ActiveView, Camera, CullCamera, MAIN_TARGET, PlacedCamera, Projection, Tonemap, View, active_views, looked_through,
+    ActiveView, Camera, CullCamera, MAIN_TARGET, PlacedCamera, Presented, Projection, Tonemap, View, active_views, looked_through,
     looked_through_entity,
 };
 pub use context::{DEPTH_FORMAT, HDR_FORMAT, MAX_TEXTURES, RenderContext};
@@ -123,7 +126,8 @@ pub use frame::{FRAME, Frame, FrameInfo};
 pub use gpu::{Gpu, GpuError};
 pub use layers::{Layer, LayerCamera, LayerPlace, Layers, MAX_LAYERS, seen_from};
 pub use light::{Ambient, Light, LightKind, MAX_LIGHTS};
-pub use id_pass::{IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
+pub use depth::{DEPTH, DEPTH_READ, DepthRead, DepthRequest, Surface};
+pub use id_pass::{Ask, IdBundles, IdPass, IdRegion, PICK, PICKED, PickRequest, Picked, Picks};
 pub use color_pass::{ColorPass, PassDraws, TransparentPass};
 pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};

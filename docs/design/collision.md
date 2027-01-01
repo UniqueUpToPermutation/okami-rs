@@ -639,9 +639,13 @@ give a constraint for the velocity of a kinematic body".
 - **Ground and riding** (`settle`): the ground under each body where it
   ended: the level, or another body (a cast against its shape this step).
   On another body, `ground` names it, and next step the body is first
-  **carried** by that body's move: exact for infinite mass (`velocity·dt`),
-  else its last step's. A rider trails a sideways platform by one step
+  **carried** by that body's move **of that step** (since 2027-01-01; it was its last one's, so a rider lost its
+  ground whenever the one below jumped or turned round): bodies move in order, the one below first
+  (`carriers_first`). What the contact solve then shoves the one below by, sideways, its riders get too, as far as
+  there's room. A rider trails a sideways platform by one step
   (its first, before it knew what it stood on), and the gap doesn't grow.
+- **On a client, a body that's as the host says** (`World::is_followed`) has infinite mass and no velocity here:
+  it can't give way, as its move would be dropped (multiplayer.md §6).
 - **Crushed**: still inside the level or a body of infinite mass by more
   than `max(4·skin, 0.02)` after the solve: an elevator pressing it into a
   ceiling. Nothing can resolve it; `crushed` is set and those contacts are
@@ -719,6 +723,40 @@ drop-down of checkboxes** to edit a set of layers.
   a mask) "From the matrix", which takes the key out of the file. Project
   Settings has a Collision Layers section: the matrix as a triangle of
   checkboxes, layers added and removed (not renamed: files name them).
+
+## 13. Triggers, and what begins to touch (built, 2027-01-01)
+
+Owner: "A trigger box is just an entity with a BoxCollider and an editor icon
+set to a trigger icon so it can be selected in the editor", and an
+`on_collision` node for behaviours.
+
+```toml
+[entity.Collider]
+shape = { box = { size = [4, 3, 1] } }
+trigger = true                 # not solid
+[entity.EditorIcon]
+icon = "symbol-event"          # seen and clicked in the editor only
+```
+
+- **A trigger isn't in the collision world** (`Collider::trigger`, `Collider2D`
+  too): nothing stops at it, no ray or query meets it, and the game needn't
+  mask it out everywhere. `FindCollisions` (`collisions.rs`, after the
+  collision world) asks the world instead what's inside each trigger.
+  Triggers therefore don't meet each other, and a mesh can't be one's shape.
+- **One of the two is always a body** (`KinematicBody`): a trigger resting in
+  a floor doesn't hear of the floor. Layers and masks count as for any
+  collider. What's under the same entity as the trigger (one above the other)
+  doesn't count: a sword's trigger doesn't meet who holds it.
+- **Bodies meet solid things too**: what they hit as they moved
+  (`KinematicMotion::contacts`). One sliding along a wall hits it in some steps and not
+  in others, so a pair that touched goes on touching while the two are within
+  0.02 (and the body's `skin`).
+- **Told once, as they begin to**, to both, in the step after the move. Who
+  touches whom is kept in the world (`Touching`, on the trigger or the
+  body), sent with the state, so steps gone back to agree. There's no event for parting yet.
+- **Whose a mesh's triangle is**: a hit's path ends in a triangle's index for
+  a mesh (every CSG object). The sim read it as the entity, for rays and
+  bodies' contacts too; now `Part::last` is always whose collider it is, and `Part::triangle` which of its triangles.
 
 ## Later (owner, 2026-12-20: on the list, not yet)
 
