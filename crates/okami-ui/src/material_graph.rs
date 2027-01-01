@@ -1607,6 +1607,10 @@ pub struct MaterialGraphView {
     fit_pending: bool,
     /// How much of the top-right corner is covered ([`Self::keep_clear`]).
     covered: f32,
+    /// The room the graph was last fitted in (the view's size, and what of
+    /// it is covered), until the person looks elsewhere: it's fitted again
+    /// when that changes.
+    fitted_in: Option<(Vec2, f32)>,
     /// Where each node the file's `[layout]` can name was when last built
     /// or reported moved (by key): one elsewhere, with the pointer let go,
     /// is a move to report ([`GraphEvent::Moved`]).
@@ -1646,6 +1650,7 @@ impl Default for MaterialGraphView {
             fresh: false,
             fit_pending: false,
             covered: 0.0,
+            fitted_in: None,
             settled: HashMap::new(),
             attached: Vec::new(),
             editing: None,
@@ -1915,12 +1920,15 @@ impl MaterialGraphView {
     /// Draw it; `textures` gives parameter nodes their pictures.
     pub fn show(&mut self, ui: &mut Ui, textures: &mut dyn Textures) {
         icons::install(ui.ctx());
+        let room = (ui.available_size(), self.covered);
+        self.fit_pending |= self.fitted_in.is_some_and(|fitted| fitted != room);
         if self.fit_pending
             && self.rects.len() == self.nodes.len()
             && let Some(bounds) = self.bounds()
         {
-            self.canvas.fit_clear_of(bounds.expand(40.0), ui.available_size(), self.covered);
+            self.canvas.fit_clear_of(bounds.expand(40.0), room.0, room.1);
             self.fit_pending = false;
+            self.fitted_in = Some(room);
         }
         self.keep_comments_on_their_boxes();
         let group_rects = self.group_rects();
@@ -1952,7 +1960,12 @@ impl MaterialGraphView {
             groups: &self.groups,
             group_rects: &group_rects,
         };
+        let before = self.canvas.view_rect();
         let response = self.canvas.show(ui, &mut nodes, &wires, &mut viewer);
+        let view = self.canvas.view_rect();
+        if (view.min - before.min).length().max((view.max - before.max).length()) > before.width() * 1e-3 {
+            self.fitted_in = None; // moved, or zoomed
+        }
         let toggles = std::mem::take(&mut viewer.toggles);
         let requests = std::mem::take(&mut viewer.requests);
         for (place, node) in self.places.iter_mut().zip(&nodes) {

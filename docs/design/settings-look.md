@@ -69,6 +69,16 @@ Shown to the owner as a picture first ("This is good. Start"). `assets.rs` draws
   one button that's filled.
 - **Inside a scene, what it has none of isn't shown.** In a picker, outputs are under the file they're from.
 
+## The generator inspector
+
+The owner, of the generator graphs: "Those could use a similar visual refresh". Its canvas had it with the other graphs'; now what's round it too.
+
+- **Two lines on top, not three**: which output is shown, its file after it in grey; then the tabs, the one shown underlined in blue
+  (`settings_ui::tab`), with the graph's tools at their right. The way back out of a function has a line only inside one.
+- **No frame round the graph**, as in Behaviours. It's fitted beside the preview, and again when the view's or the preview's size changes, until the
+  person moves it; a small graph isn't blown up.
+- **Bindings are cards** in the settings' two columns: a colour one swatch, a type only its icon (its name on hover). Errors are cards too.
+
 ## Menus and drop-downs
 
 The owner: the drop-downs look "kinda weak compared to vscode". Every one in the panels is drawn by `okami_ui`'s `menus.rs`, in the colours of VS

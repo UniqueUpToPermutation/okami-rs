@@ -103,10 +103,11 @@ use okami_ui::{GraphContext, GraphEvent, GraphView, MaterialGraphView, ParamInfo
 use serde::{Deserialize, Serialize};
 
 use crate::code_text;
-use crate::content::output_name;
+use crate::content::{display_name, file_name, output_name};
 use crate::effect::{Asked, EffectView, Role};
 use crate::live_preview::{LivePreview, PreviewCommand, PreviewEvent, Showing, editable, value_editor};
 use crate::preview::{Preview, Previews};
+use crate::settings_ui::{self, Form};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1063,50 +1064,62 @@ impl MaterialInspector {
         self.inspection.as_ref().is_some_and(|i| i.function.is_some())
     }
 
+    /// Two lines: what's shown, and its tabs (with the Graph tab's tools at their
+    /// right).
     fn header(&mut self, ui: &mut Ui) {
         let Some(inspection) = &self.inspection else { return };
         let path = inspection.path.clone();
-        let facts = match &inspection.function {
-            Some(function) => vec!["function".to_owned(), signature(function)],
+        let (output, outputs) = (inspection.output.clone(), inspection.outputs.clone());
+        let kind = outputs.iter().find(|o| o.name == output).map_or("", |o| o.kind.as_str()).to_owned();
+        // Said in passing: the file, and what its output is.
+        let about = match &inspection.function {
+            Some(function) => vec![path.clone(), signature(function)],
             None => {
-                // A texture graph has no blend: it isn't drawn, it's baked.
-                let mut facts: Vec<String> =
-                    [&inspection.domain, &inspection.blend].into_iter().filter(|f| !f.is_empty()).cloned().collect();
+                // (A texture graph has no blend: it isn't drawn, it's baked. An effect's domain is its kind.)
+                let mut about = vec![path.clone()];
+                let facts = [&inspection.domain, &inspection.blend].into_iter();
+                about.extend(facts.filter(|fact| !fact.is_empty() && **fact != kind).cloned());
                 if inspection.double_sided {
-                    facts.push("double-sided".to_owned());
+                    about.push("double-sided".to_owned());
                 }
-                facts
+                about
             }
-        };
+        }
+        .join(" · ");
         let errors = inspection.errors.len();
         let function = inspection.function.is_some();
-        let (output, outputs) = (inspection.output.clone(), inspection.outputs.clone());
         let effect = inspection.effect.is_some();
         let mut picked = None;
         icons::install(ui.ctx());
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&path).strong());
             // A generator file: which of its outputs (any kind) is shown.
-            if !outputs.is_empty() {
-                let shown = |name: &str, kind: &str| format!("{}  ·  {kind}", output_name(name, kind));
-                let kind = outputs.iter().find(|o| o.name == output).map_or("", |o| o.kind.as_str());
-                okami_ui::drop_down("generator-output")
-                    .selected_text(shown(&output, kind))
-                    .show_ui(ui, |ui| {
-                        for o in &outputs {
-                            if ui.selectable_label(o.name == output, shown(&o.name, &o.kind)).clicked() && o.name != output {
-                                picked = Some(o.name.clone());
+            let shown = |name: &str, kind: &str| format!("{} · {kind}", output_name(name, kind));
+            match outputs.as_slice() {
+                [] => {
+                    ui.label(RichText::new(display_name(file_name(&path))).strong());
+                }
+                [only] => {
+                    ui.label(RichText::new(shown(&only.name, &only.kind)).strong());
+                }
+                _ => {
+                    okami_ui::drop_down("generator-output")
+                        .selected_text(RichText::new(shown(&output, &kind)).strong())
+                        .show_ui(ui, |ui| {
+                            for o in &outputs {
+                                if ui.selectable_label(o.name == output, shown(&o.name, &o.kind)).clicked() && o.name != output {
+                                    picked = Some(o.name.clone());
+                                }
                             }
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "The output shown: the graph making it (only the nodes it reads), and in the \
-                         preview a material on its stand-in scene, a texture on a card, a \
-                         mesh in clay, an effect's particles rising",
-                    );
+                        })
+                        .response
+                        .on_hover_text(
+                            "The output shown: the graph making it (only the nodes it reads), and in the \
+                             preview a material on its stand-in scene, a texture on a card, a \
+                             mesh in clay, an effect's particles rising",
+                        );
+                }
             }
-            ui.weak(facts.join(" · "));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, "refresh", "Refresh: inspect the file again").clicked() {
                     // Textures too: they're read once otherwise.
@@ -1127,11 +1140,14 @@ impl MaterialInspector {
                     ui.spinner();
                 }
                 if self.unsaved {
-                    ui.weak("● not saved (Ctrl+S)").on_hover_text(
+                    ui.weak("● Not saved").on_hover_text(
                         "Where the boxes are and the comments, as changed here: in the file's text, \
                          saved with Ctrl+S (Cmd+S)",
                     );
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&about).weak()).truncate()).on_hover_text(&about);
+                });
             });
         });
         if let Some(output) = picked {
@@ -1140,85 +1156,115 @@ impl MaterialInspector {
         }
         // The tabs: an icon and its name (owner, 2026-12-30: "I like these
         // expanded tabs with words").
+        let mut beside = false;
         ui.horizontal(|ui| {
-            let tab = |ui: &mut Ui, now: &mut Tab, to: Tab, text: RichText, tip: &str| {
-                ui.selectable_value(now, to, text).on_hover_text(tip);
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let mut tab = |ui: &mut Ui, to: Tab, name: &str, text: &str, color: Option<egui::Color32>, tip: &str| {
+                if settings_ui::tab(ui, self.tab == to, icon(name), text, color).on_hover_text(tip).clicked() {
+                    self.tab = to;
+                }
             };
-            let named = |name: &str, text: &str| RichText::new(format!("{} {text}", icon(name)));
             if effect {
-                tab(ui, &mut self.tab, Tab::Bindings, named("symbol-parameter", "Parameters"), "Its settings, and what's keyed over a particle's life");
-                tab(ui, &mut self.tab, Tab::Function, named("symbol-method", "Particle function"), "The WGSL that runs for each particle");
+                tab(ui, Tab::Bindings, "symbol-parameter", "Parameters", None, "Its settings, and what's keyed over a particle's life");
+                tab(ui, Tab::Function, "symbol-method", "Particle function", None, "The WGSL that runs for each particle");
                 return;
             }
-            tab(ui, &mut self.tab, Tab::Graph, named("type-hierarchy-sub", "Graph"), "The graph as written, or as compiled");
-            tab(
-                ui,
-                &mut self.tab,
-                Tab::Blocks,
-                named("extensions", "Blocks"),
-                "The blocks making it, a block per node (a function call's and a for_each's holding \
-                 their graphs' blocks), stepped once",
-            );
+            tab(ui, Tab::Graph, "type-hierarchy-sub", "Graph", None, "The graph as written, or as compiled");
+            let blocks = "The blocks making it, a block per node (a function call's and a for_each's holding \
+                          their graphs' blocks), stepped once";
+            tab(ui, Tab::Blocks, "extensions", "Blocks", None, blocks);
             if function {
-                tab(ui, &mut self.tab, Tab::Bindings, named("arrow-swap", "Inputs and outputs"), "What it takes and gives");
+                tab(ui, Tab::Bindings, "arrow-swap", "Inputs and outputs", None, "What it takes and gives");
             } else {
-                tab(ui, &mut self.tab, Tab::Bindings, named("symbol-parameter", "Bindings"), "Its parameters, textures and slots");
-                tab(ui, &mut self.tab, Tab::Shader, named("code", "Shader"), "The WGSL it compiles to");
+                tab(ui, Tab::Bindings, "symbol-parameter", "Bindings", None, "Its parameters, textures and slots");
+                tab(ui, Tab::Shader, "code", "Shader", None, "The WGSL it compiles to");
             }
-            let (text, tip) = if errors == 0 {
-                (named("pass", "Errors"), "None")
+            if errors == 0 {
+                tab(ui, Tab::Errors, "pass", "Errors", None, "None");
             } else {
-                (named("error", &format!("Errors ({errors})")).color(ui.visuals().error_fg_color), "What's wrong with it")
-            };
-            tab(ui, &mut self.tab, Tab::Errors, text, tip);
+                let red = ui.visuals().error_fg_color;
+                tab(ui, Tab::Errors, "error", &format!("Errors ({errors})"), Some(red), "What's wrong with it");
+            }
+            ui.spacing_mut().item_spacing.x = 8.0;
+            beside = ui.available_width() >= GRAPH_TOOLS;
+            if beside && self.tab == Tab::Graph {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.graph_tools(ui));
+            }
         });
+        if !beside && !effect && self.tab == Tab::Graph {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| self.graph_tools(ui),
+                )
+            });
+        }
     }
 
-    /// The Graph tab: its bar, then the graph (or a function's code).
-    /// Returns where that starts, down the view.
-    fn graph_tab(&mut self, ui: &mut Ui) -> f32 {
-        let Some(inspection) = &self.inspection else { return ui.cursor().top() };
-        let stages: Vec<String> =
-            inspection.compiled.as_ref().map(|c| c.stages.iter().map(|(s, _)| s.clone()).collect()).unwrap_or_default();
-        // The mode toggle and the way back.
-        let (mut mode, mut crumbs) = (self.mode, self.crumbs.len());
-        let (saved, mut reset) = (self.layout_target().is_some(), false);
-        let is_code = self.code().is_some();
-        ui.horizontal(|ui| {
-            // Authored, or a compiled stage: one dropdown.
-            let name = |mode: Mode| match mode {
-                Mode::Authored => "Authored".to_owned(),
-                Mode::Compiled(k) => format!("Compiled: {}", stages.get(k).map_or("", String::as_str)),
-            };
-            okami_ui::drop_down("graph-mode")
-                .selected_text(name(mode))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut mode, Mode::Authored, name(Mode::Authored));
-                    for k in 0..stages.len() {
-                        ui.selectable_value(&mut mode, Mode::Compiled(k), name(Mode::Compiled(k)));
-                    }
-                })
-                .response
-                .on_hover_text("The graph as written, or a compiled stage's (what the shader computes, per vertex or pixel)");
-            if stages.is_empty() {
-                ui.weak(match inspection.domain.as_str() {
-                    _ if inspection.function.is_some() => "(a function compiles only inside a material)",
-                    "texture" => "(baked, not compiled)",
-                    "geometry" => "(built, not compiled)",
-                    "particles" => "(moved by functions in WGSL, not a graph)",
-                    "brushes" => "(cut into brushes, not compiled)",
-                    "prefab" => "(built into a scene, not compiled)",
-                    _ => "(not compiled)",
-                });
+    /// The compiled stages' names.
+    fn stages(&self) -> Vec<String> {
+        let compiled = self.inspection.as_ref().and_then(|i| i.compiled.as_ref());
+        compiled.map(|c| c.stages.iter().map(|(stage, _)| stage.clone()).collect()).unwrap_or_default()
+    }
+
+    /// The Graph tab's tools, from the right: fit it in view, lay it out
+    /// again, and which graph (as written, or a compiled stage's).
+    fn graph_tools(&mut self, ui: &mut Ui) {
+        // (Code: nothing to fit or lay out.)
+        if self.code().is_none() {
+            if icon_button(ui, "screen-full", "Fit: show the whole graph (or double-click the background)").clicked() {
+                self.view.fit();
             }
-            ui.separator();
-            let root = match self.mode {
-                Mode::Authored if inspection.function.is_some() => "function".to_owned(),
-                // What the output is: a material, a texture, a mesh.
-                Mode::Authored if !inspection.kind.is_empty() => inspection.kind.clone(),
-                Mode::Authored => "material".to_owned(),
-                Mode::Compiled(k) => stages.get(k).cloned().unwrap_or_default(),
+            let tip = if self.layout_target().is_some() {
+                "Reset layout: lay this graph out again, forgetting where its boxes were put \
+                 (its places go from the file: saved with Ctrl+S, undone with Ctrl+Z \
+                 in its text editor)"
+            } else {
+                "Reset layout: lay this graph out again, forgetting where its boxes were moved"
             };
+            if icon_button(ui, "discard", tip).clicked() {
+                self.reset_layout();
+            }
+        }
+        // (Only what's compiled, a material, has stages to show.)
+        let stages = self.stages();
+        if stages.is_empty() {
+            return;
+        }
+        let name = |mode: Mode| match mode {
+            Mode::Authored => "As written".to_owned(),
+            Mode::Compiled(k) => format!("Compiled · {}", stages.get(k).map_or("", String::as_str)),
+        };
+        let mut mode = self.mode;
+        okami_ui::drop_down("graph-mode")
+            .selected_text(name(mode))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut mode, Mode::Authored, name(Mode::Authored));
+                for k in 0..stages.len() {
+                    ui.selectable_value(&mut mode, Mode::Compiled(k), name(Mode::Compiled(k)));
+                }
+            })
+            .response
+            .on_hover_text("The graph as written, or a compiled stage's (what the shader computes, per vertex or pixel)");
+        if mode != self.mode {
+            self.mode = mode;
+            self.crumbs.clear();
+        }
+    }
+
+    /// Inside a function or a body: the way back out.
+    fn crumb_bar(&mut self, ui: &mut Ui) {
+        let Some(inspection) = self.inspection.as_ref().filter(|_| !self.crumbs.is_empty()) else { return };
+        let root = match self.mode {
+            Mode::Authored if inspection.function.is_some() => "function".to_owned(),
+            // What the output is: a material, a texture, a mesh.
+            Mode::Authored if !inspection.kind.is_empty() => inspection.kind.clone(),
+            Mode::Authored => "material".to_owned(),
+            Mode::Compiled(k) => self.stages().get(k).cloned().unwrap_or_default(),
+        };
+        let (is_code, mut crumbs) = (self.code().is_some(), self.crumbs.len());
+        ui.horizontal(|ui| {
             if ui.link(root).clicked() {
                 crumbs = 0;
             }
@@ -1228,7 +1274,10 @@ impl MaterialInspector {
                     Crumb::Function(path, _) => path.clone(),
                     Crumb::Body(id) => format!("{id} (body)"),
                 };
-                if ui.link(name).clicked() {
+                // (Where we are isn't a way to anywhere.)
+                if k + 1 == self.crumbs.len() {
+                    ui.strong(name);
+                } else if ui.link(name).clicked() {
                     crumbs = k + 1;
                 }
             }
@@ -1243,33 +1292,18 @@ impl MaterialInspector {
                     self.outgoing.push(request(&MaterialRequest::OpenFile { path: file }));
                 }
             }
-            if is_code {
-                return; // code: nothing to fit or lay out
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, "screen-full", "Fit: show the whole graph (or double-click the background)").clicked() {
-                    self.view.fit();
-                }
-                let tip = if saved {
-                    "Reset layout: lay this graph out again, forgetting where its boxes were put \
-                     (its places go from the file: saved with Ctrl+S, undone with Ctrl+Z \
-                     in its text editor)"
-                } else {
-                    "Reset layout: lay this graph out again, forgetting where its boxes were moved"
-                };
-                reset = icon_button(ui, "discard", tip).clicked();
-            });
         });
-        if reset {
-            self.reset_layout();
-        }
-        if mode != self.mode {
-            self.mode = mode;
-            self.crumbs.clear();
-        } else if crumbs < self.crumbs.len() {
-            self.crumbs.truncate(crumbs);
-        }
+        self.crumbs.truncate(crumbs);
         ui.separator();
+    }
+
+    /// The Graph tab: the way back out of what was opened, then the graph
+    /// (or a function's code). Returns where that starts, down the view.
+    fn graph_tab(&mut self, ui: &mut Ui) -> f32 {
+        if self.inspection.is_none() {
+            return ui.cursor().top();
+        }
+        self.crumb_bar(ui);
 
         let top = ui.cursor().top();
         if self.code().is_some() {
@@ -1331,10 +1365,7 @@ impl MaterialInspector {
         let mut textures = PreviewTextures { previews: &mut self.previews, outgoing: &mut self.outgoing };
         let view = &mut self.view;
         view.keep_clear(self.live.covers());
-        egui::Frame::canvas(ui.style()).inner_margin(0).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            view.show(ui, &mut textures);
-        });
+        view.show(ui, &mut textures);
         for event in self.view.take_events() {
             match event {
                 GraphEvent::Open { node } => {
@@ -1356,10 +1387,8 @@ impl MaterialInspector {
             ui.weak("No blocks: the file didn't parse, or its blocks couldn't be built (see Errors).");
             return;
         }
-        egui::Frame::canvas(ui.style()).inner_margin(0).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            self.blocks.show(ui);
-        });
+        self.blocks.keep_clear(self.live.covers());
+        self.blocks.show(ui);
     }
 
     /// Save where the nodes are into their file's `[layout]`
@@ -1666,107 +1695,102 @@ impl MaterialInspector {
     }
 
     fn bindings_tab(&mut self, ui: &mut Ui) {
+        // Beside the preview, not under it.
+        ui.set_max_width((ui.available_width() - self.live.covers()).clamp(200.0, PAGE));
         let Some(inspection) = &self.inspection else { return };
         if let Some(function) = &inspection.function {
-            ui.heading("Inputs");
+            settings_ui::section(ui, "Inputs", None, |_| ());
             if inspection.parameters.is_empty() {
                 ui.weak("None.");
-            }
-            egui::Grid::new("inputs").striped(true).show(ui, |ui| {
-                for p in &inspection.parameters {
-                    ui.label(RichText::new(&p.name).strong());
-                    typed(ui, &p.ty);
-                    if p.default.is_empty() {
-                        ui.weak("required");
-                    } else {
-                        ui.monospace(format!("default {}", p.default));
+            } else {
+                settings_ui::card(ui, |ui| {
+                    let form = Form::new(ui);
+                    for p in &inspection.parameters {
+                        form.row(ui, 0.0, |ui| typed(ui, &p.name, &p.ty, ""), |ui| match p.default.as_str() {
+                            "" => ui.weak("required"),
+                            default => ui.monospace(default).on_hover_text("What it is unless it's given"),
+                        });
                     }
-                    ui.end_row();
-                }
-            });
-            ui.add_space(8.0);
-            ui.heading("Outputs");
-            egui::Grid::new("outputs").striped(true).show(ui, |ui| {
+                });
+            }
+            settings_ui::section(ui, "Outputs", None, |_| ());
+            settings_ui::card(ui, |ui| {
                 for (name, ty) in &function.outputs {
-                    ui.label(RichText::new(name).strong());
-                    typed(ui, ty);
-                    ui.end_row();
+                    ui.horizontal(|ui| typed(ui, name, ty, ""));
                 }
             });
             return;
         }
-        ui.horizontal(|ui| {
-            ui.heading("Parameters");
-            if self.live.has_values() && ui.button("Reset values").clicked() {
-                self.live.reset(None);
-            }
-        });
+        let effect = inspection.effect.is_some();
+        let set = self.live.has_values();
+        let about = "Changing a value changes the preview only; the file keeps its defaults.";
+        let reset = settings_ui::section(ui, "Parameters", Some(about), |ui| set && ui.button("Reset").on_hover_text("Every value back to the file's").clicked());
+        if reset {
+            self.live.reset(None);
+        }
         if inspection.parameters.is_empty() {
             ui.weak("None.");
         } else {
-            ui.weak("Changing a value changes the preview only; the file keeps its defaults.");
-        }
-        egui::Grid::new("parameters").striped(true).show(ui, |ui| {
-            for p in &inspection.parameters {
-                ui.label(RichText::new(&p.name).strong());
-                typed(ui, &p.ty);
-                let default = p.value.as_ref().map(|v| v.values.clone()).filter(|v| editable(&p.ty) == Some(v.len()));
-                match default {
-                    Some(default) => {
+            settings_ui::card(ui, |ui| {
+                let form = Form::new(ui);
+                for p in &inspection.parameters {
+                    let note = match (p.per.as_str(), p.sharp) {
+                        ("instance", _) => "per instance",
+                        (_, true) => "sharp pixels",
+                        _ => "",
+                    };
+                    let default = p.value.as_ref().map(|v| v.values.clone()).filter(|v| editable(&p.ty) == Some(v.len()));
+                    form.row(ui, 0.0, |ui| typed(ui, &p.name, &p.ty, note), |ui| {
+                        let Some(default) = default else {
+                            ui.add(egui::Label::new(RichText::new(if p.default.is_empty() { "(white)" } else { &p.default }).monospace()).truncate());
+                            return;
+                        };
                         let set = self.live.value(&p.name).map(<[f32]>::to_vec);
                         let mut value = set.clone().unwrap_or(default);
-                        if value_editor(ui, &mut value) {
-                            self.live.set(&p.name, value);
-                        }
-                        ui.weak(if p.per == "instance" { "per instance" } else { "" });
-                        if set.is_some()
-                            && ui.small_button("↺").on_hover_text(format!("Back to the file's {}", p.default)).clicked()
-                        {
-                            self.live.reset(Some(&p.name));
-                        }
-                    }
-                    _ => {
-                        ui.monospace(if p.default.is_empty() { "(white)" } else { &p.default });
-                        ui.weak(match (p.per.as_str(), p.sharp) {
-                            ("instance", _) => "per instance",
-                            (_, true) => "sharp pixels",
-                            _ => "",
+                        // (A material's vectors are colours, mostly; an effect's, places and speeds.)
+                        let color = crate::entity::is_color(&p.name) || (!effect && p.ty != "vec2");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if set.is_some()
+                                && icon_button(ui, "discard", &format!("Back to the file's {}", p.default)).clicked()
+                            {
+                                self.live.reset(Some(&p.name));
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                if value_editor(ui, &mut value, color) {
+                                    self.live.set(&p.name, value);
+                                }
+                            });
                         });
-                    }
+                    });
                 }
-                ui.end_row();
-            }
-        });
-        if inspection.effect.is_some() {
+            });
+        }
+        if effect {
             return; // (its functions' WGSL is all there is)
         }
-        ui.add_space(8.0);
-        ui.heading("Slots");
         let Some(compiled) = &inspection.compiled else {
-            ui.weak("Not compiled (see Errors).");
             return;
         };
-        ui.weak("What the shared shader reads from this material: by parameter (hover for its field).");
-        egui::Grid::new("slots").striped(true).show(ui, |ui| {
+        let about = "What the shared shader reads from this material, by parameter (hover for its field).";
+        settings_ui::section(ui, "Slots", Some(about), |_| ());
+        if compiled.slots.is_empty() && compiled.textures.is_empty() {
+            ui.weak("None.");
+            return;
+        }
+        settings_ui::card(ui, |ui| {
+            let form = Form::new(ui);
+            let value = |ui: &mut Ui, text: &str| {
+                ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
+            };
             for slot in &compiled.slots {
-                let per = if slot.field.starts_with('i') { "per instance" } else { "" };
-                let name = match &slot.parameter {
-                    Some(name) => ui.label(RichText::new(name).strong()),
-                    None => ui.weak(slot_name(slot)),
-                };
-                name.on_hover_text(format!("the shader's {}", slot.field));
-                typed(ui, &slot.ty);
-                ui.monospace(&slot.value);
-                ui.weak(per);
-                ui.end_row();
+                let per = if slot.field.starts_with('i') { ", per instance" } else { "" };
+                let field = format!("the shader's {}{per}", slot.field);
+                form.row(ui, 0.0, |ui| typed(ui, &slot_name(slot), &slot.ty, &field), |ui| value(ui, &slot.value));
             }
             for texture in &compiled.textures {
-                ui.label(RichText::new(&texture.parameter).strong())
-                    .on_hover_text(format!("the shader's {}", texture.field));
-                typed(ui, "texture");
-                ui.monospace(texture.default.as_deref().unwrap_or("(white)"));
-                ui.weak("");
-                ui.end_row();
+                let field = format!("the shader's {}", texture.field);
+                let shown = texture.default.as_deref().unwrap_or("(white)");
+                form.row(ui, 0.0, |ui| typed(ui, &texture.parameter, "texture", &field), |ui| value(ui, shown));
             }
         });
     }
@@ -1792,15 +1816,17 @@ impl MaterialInspector {
             ui.weak("Not compiled (see Errors).");
             return;
         };
-        ui.horizontal(|ui| {
-            ui.label("Key");
-            ui.monospace(format!("@shaders/{}", compiled.key));
-        });
         ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("@shaders/{}", compiled.key)).monospace().weak());
+            settings_ui::info(
+                ui,
+                "The shader is shared by every material that computes the same thing, so its slots are \
+                 numbered, not named. The comments are this material's names.",
+            );
             if compiled.shared_with.is_empty() {
-                ui.weak("No other material shares this shader (as of the last build).");
+                ui.weak("Not shared").on_hover_text("No other material has this shader (as of the last build)");
             } else {
-                ui.label("Shared with");
+                ui.weak("Shared with");
                 for path in &compiled.shared_with {
                     if ui.link(path).on_hover_text("Inspect it").clicked() {
                         self.post(&MaterialRequest::Open { path: path.clone() });
@@ -1810,13 +1836,10 @@ impl MaterialInspector {
         });
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            egui::CollapsingHeader::new("Canonical graph (the key is its hash)").show(ui, |ui| {
+            egui::CollapsingHeader::new("Canonical graph").show(ui, |ui| {
+                ui.weak("What the shader's key is the hash of.");
                 ui.add(egui::Label::new(RichText::new(&compiled.text).monospace()).selectable(true));
             });
-            ui.weak(
-                "The shader is shared by every material that computes the same thing, so its slots are \
-                 numbered, not named. The comments are this material's names.",
-            );
             let text = annotate_wgsl(&compiled.wgsl, &compiled.slots, &compiled.textures);
             ui.add(code_text::code(ui, &text));
         });
@@ -1829,19 +1852,26 @@ impl MaterialInspector {
             return;
         }
         let mut show = None;
+        ui.set_max_width((ui.available_width() - self.live.covers()).max(200.0));
         for error in &inspection.errors {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(node) = &error.node {
-                    let at = match &error.input {
-                        Some(input) => format!("{node}.{input}"),
-                        None => node.clone(),
-                    };
-                    if ui.link(RichText::new(at).monospace()).on_hover_text("Show it in the graph").clicked() {
-                        show = Some(node.clone());
-                    }
-                }
-                ui.colored_label(ui.visuals().error_fg_color, &error.message);
+            settings_ui::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, icon("error").to_string());
+                    ui.vertical(|ui| {
+                        if let Some(node) = &error.node {
+                            let at = match &error.input {
+                                Some(input) => format!("{node}.{input}"),
+                                None => node.clone(),
+                            };
+                            if ui.link(RichText::new(at).monospace()).on_hover_text("Show it in the graph").clicked() {
+                                show = Some(node.clone());
+                            }
+                        }
+                        ui.add(egui::Label::new(&error.message).wrap());
+                    });
+                });
             });
+            ui.add_space(2.0);
         }
         if let Some(node) = show {
             self.tab = Tab::Graph;
@@ -1939,13 +1969,12 @@ fn comments_under(comments: &[InspectedComment], prefix: &str) -> Vec<InspectedC
         .collect()
 }
 
-/// A type in a table: its icon (as on the graph's pins), then its name.
-fn typed(ui: &mut Ui, ty: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        okami_ui::type_icon(ui, ty);
-        ui.monospace(ty);
-    });
+/// A name and, before it, its type's icon (as on the graph's pins); `note`
+/// is said on hovering it, after the type.
+fn typed(ui: &mut Ui, name: &str, ty: &str, note: &str) {
+    okami_ui::type_icon(ui, ty);
+    let tip = if note.is_empty() { format!("{name}: {ty}") } else { format!("{name}: {ty}\n{note}") };
+    settings_ui::name(ui, name, &tip, false);
 }
 
 /// The entries of `layout` under `prefix` (`light/`), without it.
@@ -1989,7 +2018,11 @@ fn places_in(text: &str, tables: &Tables) -> Option<Places> {
 
 /// How tall an effect's tracks are, until dragged (points).
 const EFFECT_TRACKS: f32 = 240.0;
-/// How big a tab's icon is (points).
+/// How much room the Graph tab's tools take beside the tabs, at least.
+const GRAPH_TOOLS: f32 = 230.0;
+/// How wide the settings' columns get.
+const PAGE: f32 = 520.0;
+/// How big a tool's icon is (points).
 const TAB_ICON: f32 = 15.0;
 
 /// Codicon `name`'s glyph (`?` if the font lacks it).

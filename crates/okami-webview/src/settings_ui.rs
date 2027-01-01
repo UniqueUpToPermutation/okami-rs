@@ -83,6 +83,21 @@ pub(crate) fn clickable_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt
     })
 }
 
+/// One of a view's tabs, a line of VS Code's blue under the one shown:
+/// whether it was clicked.
+pub(crate) fn tab(ui: &mut Ui, shown: bool, icon: char, text: &str, color: Option<Color32>) -> Response {
+    let visuals = ui.visuals();
+    let color = color.unwrap_or(if shown { visuals.strong_text_color() } else { visuals.text_color() });
+    let button = Button::new(RichText::new(format!("{icon} {text}")).color(color)).frame(false).min_size(vec2(0.0, 26.0));
+    let response = ui.add(button);
+    if shown {
+        let (rect, blue) = (response.rect, okami_ui::accent(ui.visuals()).0);
+        let line = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), rect.right_bottom());
+        ui.painter().rect_filled(line, 1.0, blue);
+    }
+    response
+}
+
 /// How wide a [`chevron`] is.
 pub(crate) const CHEVRON: f32 = 14.0;
 

@@ -74,6 +74,8 @@ pub struct GraphView {
     selected: Option<String>,
     /// Fit the whole graph on the next frame.
     fit: bool,
+    /// How much of the top-right corner is covered ([`Self::keep_clear`]).
+    covered: f32,
     /// A block was double-clicked in the last `show`.
     double_clicked: bool,
     /// A block to go to, asked for in the details (see `take_jump`).
@@ -108,6 +110,7 @@ impl Default for GraphView {
             canvas: GraphCanvas::new("okami-graph"),
             selected: None,
             fit: false,
+            covered: 0.0,
             double_clicked: false,
             jump: None,
             open_type: None,
@@ -230,6 +233,12 @@ impl GraphView {
         self.selected = block.map(str::to_owned);
     }
 
+    /// Something `covered` points wide and high is drawn over the view's
+    /// top-right corner: fitting the graph keeps clear of it.
+    pub fn keep_clear(&mut self, covered: f32) {
+        self.covered = covered;
+    }
+
     /// Fit the whole graph on the next frame.
     pub fn fit(&mut self) {
         self.fit = true;
@@ -243,7 +252,7 @@ impl GraphView {
             return;
         };
         if self.fit && self.layout.bounds.is_positive() {
-            self.canvas.set_view_rect(self.layout.bounds.expand(40.0));
+            self.canvas.fit_clear_of(self.layout.bounds.expand(40.0), ui.available_size(), self.covered);
             self.fit = false;
         }
         let blocks: HashMap<&str, &BlockNode> =
