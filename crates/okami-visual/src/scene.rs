@@ -31,6 +31,7 @@ use crate::{
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
     terrain::Terrain,
+    textures::TextureCollection,
     text::TextDraw,
 };
 
@@ -148,6 +149,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
     registry.add::<Terrain>("Terrain")?;
+    registry.add::<TextureCollection>("TextureCollection")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -168,6 +170,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("SpriteDraw", "file-media"),
         ("ParticleEmitter", "sparkle"),
         ("Terrain", "globe"),
+        ("TextureCollection", "library"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
@@ -450,6 +453,7 @@ pub type RenderSet = (
     LayerCamera,
     crate::PostProcess,
     Terrain,
+    TextureCollection,
     crate::RenderProfile,
 );
 
@@ -493,7 +497,7 @@ pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<World
 /// What gives off particles.
 pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// The ground.
-pub type TerrainQuery = Query<EvenDisabled<(Terrain, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+pub type TerrainQuery = Query<EvenDisabled<(Terrain, TextureCollection, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 

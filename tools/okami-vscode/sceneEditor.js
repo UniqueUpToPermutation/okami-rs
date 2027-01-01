@@ -567,7 +567,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks))), effects, file), choices), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,

@@ -4,13 +4,11 @@
 //! heights are all it holds, and which cells a query is over is arithmetic,
 //! so it needs no tree.
 
-use std::sync::Arc;
-
 use glam::Vec3;
 
 use crate::collider::{Collider, Flow, Hit, Part, Placement, QueryContext};
 use crate::contact::{Contact, contact, intersects, shape_cast};
-use crate::{Aabb, Convex, Placed, Ray};
+use crate::{Aabb, Convex, Heights, Placed, Ray};
 
 /// How far past a query's box cells are still looked at, for rounding.
 const NEAR: f32 = 1e-3;
@@ -29,8 +27,8 @@ const SEAM: f32 = 1e-3;
 pub struct HeightField {
     /// Across (x) and down (z).
     cells: [u32; 2],
-    /// `(cells[0] + 1) × (cells[1] + 1)`, row after row.
-    heights: Arc<[u16]>,
+    /// `(cells[0] + 1) × (cells[1] + 1)`.
+    heights: Heights,
     size: Vec3,
     bounds: Aabb,
 }
@@ -44,17 +42,16 @@ struct Span {
 }
 
 impl HeightField {
-    /// `heights`: `columns × rows` of them, row after row (x, then z), shared;
-    /// 0 is y 0 and 65535 is `size.y`. `None` if there aren't that many, or
-    /// fewer than 2 either way, or `size` isn't one (x and z over 0, y not
-    /// under it).
-    pub fn new(columns: u32, rows: u32, heights: Arc<[u16]>, size: Vec3) -> Option<Self> {
-        let count = columns as usize * rows as usize;
+    /// `heights`: columns along x, rows along z, shared; 0 is y 0 and 65535
+    /// is `size.y`. `None` if there are fewer than 2 either way, or `size`
+    /// isn't one (x and z over 0, y not under it).
+    pub fn new(heights: Heights, size: Vec3) -> Option<Self> {
+        let [columns, rows] = heights.size().to_array();
         let sized = size.is_finite() && size.x > 0.0 && size.z > 0.0 && size.y >= 0.0;
-        if columns < 2 || rows < 2 || heights.len() != count || !sized {
+        if columns < 2 || rows < 2 || !sized {
             return None;
         }
-        let (low, high) = heights.iter().fold((u16::MAX, 0), |(low, high), &h| (low.min(h), high.max(h)));
+        let [low, high] = heights.range();
         let up = |h: u16| f32::from(h) / 65535.0 * size.y;
         let half = Vec3::new(size.x, 0.0, size.z) * 0.5;
         let bounds = Aabb::new(Vec3::Y * up(low) - half, Vec3::Y * up(high) + half);
@@ -106,8 +103,7 @@ impl HeightField {
     }
 
     fn height(&self, x: u32, z: u32) -> f32 {
-        let i = z as usize * (self.cells[0] as usize + 1) + x as usize;
-        f32::from(self.heights[i]) / 65535.0 * self.size.y
+        f32::from(self.heights.get(x, z)) / 65535.0 * self.size.y
     }
 
     /// A cell's corners' heights: at its first corner, one across, one down,
@@ -390,8 +386,8 @@ mod tests {
     /// Bumps 13 × 9 cells over, and the same as a mesh of triangles.
     fn bumps() -> (HeightField, TriangleMesh) {
         let mut random = Random(7);
-        let heights: Arc<[u16]> = (0..14 * 10).map(|_| (random.next() * 65535.0) as u16).collect();
-        let field = HeightField::new(14, 10, heights, SIZE).unwrap();
+        let heights: Vec<u16> = (0..14 * 10).map(|_| (random.next() * 65535.0) as u16).collect();
+        let field = HeightField::new(Heights::new(14, 10, &heights).unwrap(), SIZE).unwrap();
         let count = 13 * 9 * 2;
         let vertices = (0..count).flat_map(|i| field.triangle(i).unwrap()).collect();
         let mesh = TriangleMesh::new(vertices, (0..count as u32).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect()).unwrap();
@@ -465,8 +461,8 @@ mod tests {
     #[test]
     fn no_ray_slips_through_a_seam() {
         let mut random = Random(3);
-        let heights: Arc<[u16]> = (0..1025 * 1025).map(|_| (random.next() * 65535.0) as u16).collect();
-        let field = HeightField::new(1025, 1025, heights, Vec3::new(1000.0, 8.0, 1000.0)).unwrap();
+        let heights: Vec<u16> = (0..1025 * 1025).map(|_| (random.next() * 65535.0) as u16).collect();
+        let field = HeightField::new(Heights::new(1025, 1025, &heights).unwrap(), Vec3::new(1000.0, 8.0, 1000.0)).unwrap();
         let mut cx = QueryContext::default();
         let cell = 1000.0 / 1024.0;
         for i in 0..4000 {
@@ -484,7 +480,7 @@ mod tests {
 
     #[test]
     fn what_has_sunk_in_is_pushed_up() {
-        let flat = HeightField::new(3, 3, vec![65535; 9].into(), Vec3::new(10.0, 2.0, 10.0)).unwrap();
+        let flat = HeightField::new(Heights::new(3, 3, &[65535; 9]).unwrap(), Vec3::new(10.0, 2.0, 10.0)).unwrap();
         let mut cx = QueryContext::default();
         let mut at = |y: f32| {
             let capsule = Convex::Capsule { half_height: 0.6, radius: 0.3 }.placed(Mat4::from_translation(Vec3::new(1.0, y, 1.3))).unwrap();
@@ -512,12 +508,11 @@ mod tests {
             assert!((field.height_at(middle.x, middle.z).unwrap() - middle.y).abs() < 1e-4);
         }
         assert_eq!((field.height_at(13.1, 0.0), field.height_at(0.0, f32::NAN)), (None, None));
-        let heights: Arc<[u16]> = vec![0; 6].into();
-        assert!(HeightField::new(3, 2, heights.clone(), Vec3::new(1.0, 0.0, 1.0)).is_some(), "flat");
-        assert!(HeightField::new(3, 3, heights.clone(), Vec3::ONE).is_none());
-        assert!(HeightField::new(6, 1, heights.clone(), Vec3::ONE).is_none());
-        assert!(HeightField::new(3, 2, heights.clone(), Vec3::new(0.0, 1.0, 1.0)).is_none());
-        assert!(HeightField::new(3, 2, heights, Vec3::new(1.0, f32::NAN, 1.0)).is_none());
+        let heights = |columns, rows| Heights::new(columns, rows, &[0; 6]).unwrap();
+        assert!(HeightField::new(heights(3, 2), Vec3::new(1.0, 0.0, 1.0)).is_some(), "flat");
+        assert!(HeightField::new(heights(6, 1), Vec3::ONE).is_none());
+        assert!(HeightField::new(heights(3, 2), Vec3::new(0.0, 1.0, 1.0)).is_none());
+        assert!(HeightField::new(heights(3, 2), Vec3::new(1.0, f32::NAN, 1.0)).is_none());
         let ray = Ray::new(Vec3::splat(f32::NAN), Vec3::NEG_Y);
         assert_eq!(field.raycast(&Placement::IDENTITY, ray, 1.0, &mut QueryContext::default()), None);
     }

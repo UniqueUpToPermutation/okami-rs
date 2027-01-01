@@ -3,7 +3,7 @@
 
 use okami_block::{Block, Child, LinkError, Linker, Ports};
 
-use super::TerrainPrep;
+use super::{TerrainBrush, TerrainPrep};
 use crate::kind_pass::{color_pass, id_pass, shadow_pass};
 
 color_pass!(TerrainColorPass, TERRAIN_COLOR, "terrain", "the ground");
@@ -12,12 +12,14 @@ shadow_pass!(TerrainShadow, TERRAIN_SHADOW, "terrain", "the ground");
 
 /// Draws the scene's ground (terrain), once a frame, into every pass it takes part in.
 ///
-/// [`TerrainPrep`] gets it ready (output `list`); each pass's sub-block
+/// [`TerrainBrush`] keeps its textures as the scene's are; [`TerrainPrep`] gets it ready (output `list`); each pass's sub-block
 /// draws that list: [`TerrainColorPass`] (the picture), [`TerrainIdPass`]
 /// (which entity is where, on a click) and [`TerrainShadow`] (into the
 /// shadow map).
 #[derive(Ports, Default)]
 pub struct TerrainRenderer {
+    #[child(name = "terrain brush", init = TerrainBrush::default())]
+    pub brush: Child<TerrainBrush>,
     #[child(name = "terrain prep", init = TerrainPrep::default())]
     pub prep: Child<TerrainPrep>,
     #[child(name = "terrain color pass", init = TerrainColorPass::default())]
@@ -31,6 +33,7 @@ pub struct TerrainRenderer {
 #[okami_block::block]
 impl Block for TerrainRenderer {
     fn link(&mut self, l: &mut Linker) -> Result<(), LinkError> {
+        l.connect(l[self.brush].grounds, l[self.prep].grounds)?;
         l.connect(l[self.prep].list, l[self.color].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
         l.connect(l[self.prep].list, l[self.shadow].list)

@@ -5339,3 +5339,15 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
   gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
 - **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
+
+## 2027-01-01: A terrain's heights are a `TextureCollection` beside it
+
+- **Owner's design**: a data type for brushes holding textures with what they're for, and a terrain brush that can make a small section again
+  ([terrain-brushes](../design/terrain-brushes.md)). `Terrain.heightmap` is gone; a scene with it says so (`unknown field`).
+- **Shared sections, compared by pointer**, not a list of edits: an edit list must reach every reader once and in order, and a world gone back to
+  (`Snapshot`) would have to undo it. Two collections can always be compared.
+- **The textures are sent from the render workstream**, by `TerrainBrush`, since GPU handles stay there. The delta carries the component, whose
+  sections are `Arc`s, so nothing is copied on the way.
+- **Slopes' smaller levels come from the 16-bit floats of the level above**, no longer from exact ones, so that a part made again is the same to the bit.
+- **No keeper in the sim yet**, though planned for this step: nothing there makes anything of sections until trees do.
+- A `RenderSet` can now have 30 components.

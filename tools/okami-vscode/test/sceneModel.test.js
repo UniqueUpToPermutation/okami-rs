@@ -172,6 +172,14 @@ test("a sprite shows both its texture and its material, the one it hasn't got em
   assert.deepEqual(looks("").map(([key]) => key), ["texture", "material"]);
 });
 
+test("a texture collection's textures are fields naming their files", () => {
+  const rows = (/** @type {string} */ text) =>
+    model.withTextures(model.entityModel(scene([["land", null, { TextureCollection: text }]]), 0)).components[0].fields.map((f) => [f.key, f.label, f.value, f.asset]);
+  const height = ["textures.height", "height", "a.heightmap.png", undefined];
+  assert.deepEqual(rows('textures = { height = { file = "a.heightmap.png", use = "height" } }'), [height]);
+  assert.deepEqual(rows(""), [["textures.height", "height", "", "heightmap"]]);
+});
+
 test("an entity has the same icon in Properties as in the scene tree", () => {
   const copy = scene([["rig", null, {}], ["eye", 0, { Camera: "" }], ["sun", 0, { Light: "" }], ["box", 0, { MeshDraw: "" }]]);
   assert.deepEqual([0, 1, 2, 3].map((id) => model.entityModel(copy, id)?.icon), ["symbol-namespace", "device-camera", "lightbulb", "symbol-misc"]);

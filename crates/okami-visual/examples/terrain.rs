@@ -12,7 +12,7 @@ mod common;
 use common::{Example, Setup, Sim};
 use okami_ecs::Entity;
 use okami_visual::{
-    Ambient, Camera, Light, ShadowSettings, Transform,
+    Ambient, Camera, Light, ShadowSettings, TextureCollection, Transform,
     glam::{Quat, Vec2, Vec3, Vec4},
     okami_asset::{Heightmap, functions::engine::fbm},
     static_mesh::{MeshData, MeshDraw},
@@ -66,7 +66,8 @@ impl Example for TerrainExample {
         let sim = &mut setup.sim;
         sim.globals().clear_color = Vec4::new(0.45, 0.62, 0.85, 1.0);
         let land = sim.spawn();
-        sim.set(land, Terrain::new(heights, material, SIZE, HEIGHT));
+        sim.set(land, TextureCollection::of_heights(heights));
+        sim.set(land, Terrain::new(material, SIZE, HEIGHT));
 
         let mut posts = Vec::new();
         for i in 0..400 {
@@ -100,6 +101,8 @@ impl Example for TerrainExample {
 /// `examples/golden/terrain.png` (see `common::assert_golden`).
 #[cfg(test)]
 mod tests {
+    use okami_visual::glam::UVec2;
+
     use super::*;
     use crate::common::Headless;
 
@@ -131,7 +134,8 @@ mod tests {
             let sim = &mut setup.sim;
             sim.globals().clear_color = Vec4::new(1.0, 0.0, 1.0, 1.0);
             let land = sim.spawn();
-            sim.set(land, Terrain::new(map, material, Vec2::new(1300.0, 1100.0), 60.0));
+            sim.set(land, TextureCollection::of_heights(map));
+            sim.set(land, Terrain::new(material, Vec2::new(1300.0, 1100.0), 60.0));
             // Turned: its edges and rows aren't the picture's.
             sim.set(land, Transform::from_rotation(Quat::from_rotation_y(0.4)));
             sim.set(land, Ambient { color: Vec3::ONE, intensity: 1.0 });
@@ -195,7 +199,8 @@ mod tests {
             let plain = setup.graph_material("plain", "lights", |m| m.with_param("bumps", 0.0f32));
             let sim = &mut setup.sim;
             let land = sim.spawn();
-            sim.set(land, Terrain::new(map, material, Vec2::splat(600.0), 60.0));
+            sim.set(land, TextureCollection::of_heights(map));
+            sim.set(land, Terrain::new(material, Vec2::splat(600.0), 60.0));
             if RIDGE {
                 // Its top is lower than the ridge's.
                 let behind = sim.spawn();
@@ -215,6 +220,71 @@ mod tests {
         fn simulate(&mut self, _time: f64, sim: &mut Sim<'_>) {
             sim.set_camera(Camera { far: 4000.0, ..Camera::default() }, Vec3::new(0.0, 70.0, 180.0), Vec3::new(0.0, 5.0, 60.0));
         }
+    }
+
+    /// A crater in rough ground, seen from `FROM` metres away: dug in the last frame
+    /// if `DUG`, else there from the start, in the file.
+    struct Crater<const DUG: bool, const FROM: u32> {
+        land: Entity,
+    }
+
+    /// Round, over the corner where four sections meet.
+    fn crater(at: UVec2, was: u16) -> u16 {
+        let out = (at.as_vec2() - Vec2::new(258.0, 255.0)).length() / 12.0;
+        if out < 1.0 { (f32::from(was) * (0.3 + 0.7 * out * out)) as u16 } else { was }
+    }
+
+    impl<const DUG: bool, const FROM: u32> Example for Crater<DUG, FROM> {
+        const TITLE: &'static str = "crater";
+        const GOLDEN_TIME: f64 = 3.0 / 60.0;
+        const GOLDEN_DRAWS_ALL: bool = true;
+
+        fn init(setup: &mut Setup<'_>) -> Self {
+            let rough = |at: Vec2| 0.5 + 0.4 * fbm(at * 30.0, 0.5, 2.0).value;
+            let map = Heightmap::from_fn(513, 449, rough).unwrap();
+            let heights = map.heights().iter().enumerate().map(|(i, was)| crater(UVec2::new(i as u32 % 513, i as u32 / 513), was));
+            let dug = Heightmap::new(513, 449, heights.collect()).unwrap();
+            let map = setup.heightmap("land", if DUG { map } else { dug });
+            let material = setup.graph_material("ground", "ground", |m| m);
+            let sim = &mut setup.sim;
+            let land = sim.spawn();
+            sim.set(land, TextureCollection::of_heights(map.clone()));
+            sim.set(land, Terrain::new(material.clone(), Vec2::new(512.0, 448.0), 60.0));
+            // Another of the same file, which stays as it is.
+            let other = sim.spawn();
+            sim.set(other, TextureCollection::of_heights(map));
+            sim.set(other, Terrain::new(material, Vec2::new(512.0, 448.0), 60.0));
+            sim.set(other, Transform::from_translation(Vec3::X * 2000.0));
+            let sun = sim.spawn();
+            sim.set(sun, Light::directional(Vec3::ONE, 1.5));
+            sim.set(sun, Transform::from_rotation(Quat::from_rotation_x(-0.7)));
+            sim.set(sun, Ambient { color: Vec3::ONE, intensity: 0.3 });
+            Self { land }
+        }
+
+        fn simulate(&mut self, time: f64, sim: &mut Sim<'_>) {
+            let from = Vec3::new(0.3, 0.8, 0.5) * FROM as f32;
+            sim.set_camera(Camera { far: 4000.0, ..Camera::default() }, Vec3::new(2.0, 20.0, 31.0) + from, Vec3::new(2.0, 20.0, 31.0));
+            if DUG && time == Self::GOLDEN_TIME {
+                let textures = sim.get_mut::<TextureCollection>(self.land);
+                assert!(textures.edit_heights(UVec2::new(240, 240), UVec2::new(280, 280), crater));
+            }
+        }
+    }
+
+    fn assert_crater<const FROM: u32>() {
+        let (dug, there) = (Headless::<Crater<true, FROM>>::new(), Headless::<Crater<false, FROM>>::new());
+        // Only where it is, of the 224 there are.
+        assert_eq!((dug.sections_sent(), there.sections_sent()), (4, 0));
+        assert!(dug.image() == there.image(), "from {FROM}");
+    }
+
+    /// Ground changed while it's drawn is as if its file had been so, near and, in its
+    /// coarser levels, far; only the sections changed are sent.
+    #[test]
+    fn a_crater_is_drawn() {
+        assert_crater::<60>();
+        assert_crater::<900>();
     }
 
     fn brightness<E: Example>() -> Vec<f32> {

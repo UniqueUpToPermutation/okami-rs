@@ -255,6 +255,36 @@ function withSpriteLooks(model) {
   return { ...model, components };
 }
 
+/** An entity's textures, by name, each with its `file` and what it's for (`use`). */
+const TEXTURES = "TextureCollection";
+
+/** The textures of a {@link TEXTURES}, by name. @param {ComponentText | undefined} component @returns {Record<string, any>} */
+function texturesOf(component) {
+  const textures = valueOf(component, "textures");
+  return textures && typeof textures === "object" && !Array.isArray(textures) ? textures : {};
+}
+
+/**
+ * `model` with a {@link TEXTURES}' `textures` a field each, its file
+ * (`textures.<name>`); `height`, which a terrain stands on, there to choose if it has none.
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @returns {M}
+ */
+function withTextures(model) {
+  const components = model.components.map((component) => {
+    if (component.name !== TEXTURES) return component;
+    const row = component.fields.find((f) => f.key === "textures");
+    const textures = texturesOf({ name: TEXTURES, text: row ? `textures = ${row.text}` : "" });
+    const files = Object.entries({ ...(Object.keys(textures).length ? {} : { height: {} }), ...textures }).map(([name, texture]) => {
+      const file = typeof texture?.file === "string" ? texture.file : "";
+      const field = { key: `textures.${name}`, label: name, value: file, text: JSON.stringify(file) };
+      return file ? field : { ...field, default: true, asset: "heightmap" };
+    });
+    return { ...component, fields: [...files, ...component.fields.filter((f) => f !== row)] };
+  });
+  return { ...model, components };
+}
+
 /**
  * What fields' numbers mean, by component and field, as the helper's
  * `ready` gives them (`field_marks`).
@@ -661,6 +691,9 @@ module.exports = {
   SPRITE,
   SPRITE_LOOKS,
   withSpriteLooks,
+  TEXTURES,
+  texturesOf,
+  withTextures,
   madeModel,
   withBrushComponents,
   csgObjectOf,

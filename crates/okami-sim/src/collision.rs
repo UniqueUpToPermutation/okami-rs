@@ -39,10 +39,11 @@ use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Disabled, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
-    Convex, CollisionWorld, CollisionWorldDelta, Flow, HeightField, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
+    Convex, CollisionWorld, CollisionWorldDelta, Flow, HeightField, Heights, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
 use okami_visual::{
-    okami_asset::{CollisionMesh, Heightmap, Resource},
+    TextureCollection,
+    okami_asset::{CollisionMesh, Resource},
     terrain::Terrain,
 };
 use serde::{Deserialize, Serialize};
@@ -222,15 +223,15 @@ impl ColliderShape {
     }
 
     /// What it is in the collision world: a primitive, or a mesh shared by
-    /// everything naming it, or the ground of `terrain`, its entity's
+    /// everything naming it, or the ground of `terrain` and its `textures`, its entity's
     /// (`None`: unusable, not loaded, or no terrain there).
-    pub fn node_collider(&self, terrain: Option<&Terrain>) -> Option<NodeCollider> {
+    pub fn node_collider(&self, terrain: Option<&Terrain>, textures: Option<&TextureCollection>) -> Option<NodeCollider> {
         match self {
             ColliderShape::Terrain => {
                 let terrain = terrain?;
-                let map = terrain.heightmap.get()?;
+                let heights = textures?.heights()?.clone();
                 let size = Vec3::new(terrain.size.x, terrain.height, terrain.size.y);
-                let ground = HeightField::new(map.width, map.height, map.shared_heights(), size)?;
+                let ground = HeightField::new(heights, size)?;
                 Some(NodeCollider::Asset(Arc::new(ground)))
             }
             ColliderShape::Mesh { mesh } => {
@@ -446,26 +447,28 @@ struct NodeState {
     placement: Mat4,
 }
 
-/// What a terrain's collider is made from: of its [`Terrain`], all but how
+/// What a terrain's collider is made from: its heights, and of its [`Terrain`], all but how
 /// it looks.
 #[derive(Clone, Debug, PartialEq)]
 struct Ground {
-    heightmap: Resource<Heightmap>,
+    /// `None`: there are none, or they may still come.
+    heights: Option<Heights>,
     size: Vec2,
     height: f32,
 }
 
 impl Ground {
     /// `collider`'s, if it's the ground.
-    fn of(collider: &Collider, terrain: Option<&Terrain>) -> Option<Self> {
+    fn of(collider: &Collider, terrain: Option<&Terrain>, textures: Option<&TextureCollection>) -> Option<Self> {
         let terrain = terrain.filter(|_| collider.shape == ColliderShape::Terrain)?;
-        Some(Self { heightmap: terrain.heightmap.clone(), size: terrain.size, height: terrain.height })
+        Some(Self { heights: textures.and_then(TextureCollection::heights).cloned(), size: terrain.size, height: terrain.height })
     }
+}
 
-    /// Whether its heightmap may still come.
-    fn is_loading(&self) -> bool {
-        !self.heightmap.is_loaded() && !self.heightmap.is_failed()
-    }
+/// Whether its heights may still come.
+fn is_loading(textures: Option<&TextureCollection>) -> bool {
+    let texture = textures.and_then(TextureCollection::height);
+    texture.is_some_and(|t| t.heights().is_none() && !t.file.is_failed())
 }
 
 /// Moves smaller than this aren't sent (an ancestor's move re-propagates
@@ -485,6 +488,7 @@ type ColliderQueryData = (
     Option<Children>,
     Option<Collider2D>,
     Option<Terrain>,
+    Option<TextureCollection>,
 );
 type ColliderQuery = Query<ColliderQueryData>;
 type View<'a> = QueryView<'a, ColliderQueryData>;
@@ -502,6 +506,8 @@ pub struct ColliderChanges {
     pub colliders_2d_changed: In<Changed<Collider2D>>,
     #[input]
     pub terrains_changed: In<Changed<Terrain>>,
+    #[input]
+    pub textures_changed: In<Changed<TextureCollection>>,
     #[input]
     pub moved: In<Changed<WorldTransform>>,
     #[input]
@@ -521,7 +527,7 @@ pub struct ColliderChanges {
     /// Colliders warned about (no scene above, a bad shape), so once each.
     #[state]
     warned: HashSet<Entity>,
-    /// Terrains whose heightmap is still loading: looked at again each step.
+    /// Terrains whose heights are still loading: looked at again each step.
     #[state]
     waiting: BTreeSet<Entity>,
 }
@@ -536,6 +542,7 @@ impl Block for ColliderChanges {
             both(&io.read(self.colliders_changed)).collect::<Vec<_>>(),
             both(&io.read(self.colliders_2d_changed)).collect(),
             both(&io.read(self.terrains_changed)).collect(),
+            both(&io.read(self.textures_changed)).collect(),
             both(&io.read(self.moved)).collect(),
             both(&io.read(self.prefabs_changed)).collect(),
         ] {
@@ -587,7 +594,7 @@ impl Block for ColliderChanges {
         }
 
         for &e in &dirty {
-            let (collider, world, _, parent, _, flat, terrain) = view.get(e).unwrap_or_default();
+            let (collider, world, _, parent, _, flat, terrain, textures) = view.get(e).unwrap_or_default();
             // What's switched off doesn't collide.
             let off = view.world().is_some_and(|w| w.is_disabled(e));
             let collider = effective_collider(collider, flat).filter(|_| !off);
@@ -613,13 +620,13 @@ impl Block for ColliderChanges {
             }
             // Its collider, in the nearest scene at or above it.
             let scene = if self.scenes.contains_key(&e) { Some(e) } else { parent.and_then(|p| root_at_or_above(&view, p.get())) };
-            let ground = collider.as_ref().and_then(|(c, _)| Ground::of(c, terrain));
+            let ground = collider.as_ref().and_then(|(c, _)| Ground::of(c, terrain, textures));
             let wanted = collider.and_then(|(c, is_flat)| {
                 let Some(scene) = scene else {
                     self.warn(e, "has a Collider but no scene above it (no PrefabInstance): skipped");
                     return None;
                 };
-                if ground.as_ref().is_some_and(Ground::is_loading) {
+                if ground.is_some() && is_loading(textures) {
                     self.waiting.insert(e);
                     return None;
                 }
@@ -635,10 +642,10 @@ impl Block for ColliderChanges {
                 if self.nodes.get(&e).is_some_and(same) {
                     return Some((scene, c, None, placement));
                 }
-                let Some(node) = c.shape.node_collider(terrain) else {
+                let Some(node) = c.shape.node_collider(terrain, textures) else {
                     let what = match (&c.shape, terrain) {
                         (ColliderShape::Terrain, None) => "has a Collider of the shape `terrain`, but no Terrain beside it: skipped",
-                        (ColliderShape::Terrain, _) => "has a Collider whose Terrain is unusable (no heightmap, a size that isn't one): skipped",
+                        (ColliderShape::Terrain, _) => "has a Collider whose Terrain is unusable (no heights in a TextureCollection beside it, a size that isn't one): skipped",
                         _ => "has a Collider whose shape is unusable (a size below 0, a NaN, a mesh not loaded): skipped",
                     };
                     self.warn(e, what);

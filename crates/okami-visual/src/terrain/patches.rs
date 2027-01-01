@@ -37,11 +37,21 @@ pub(crate) struct Ground {
 impl Ground {
     /// A node's box, before `world`.
     fn node(&self, tree: &HeightTree, level: u32, node: UVec2) -> Aabb {
-        let [low, high] = tree.range(level, node).map(|h| f32::from(h) / 65535.0 * self.size.y);
+        let [low, high] = self.heights(tree.range(level, node));
         let (from, to) = tree.covers(level, node);
         let place = |at: UVec2| (at.as_vec2() / tree.cells.as_vec2() - 0.5) * self.size.xz();
         let (from, to) = (place(from), place(to));
         Aabb::new(Vec3::new(from.x, low, from.y), Vec3::new(to.x, high, to.y))
+    }
+
+    fn heights(&self, range: [u16; 2]) -> [f32; 2] {
+        range.map(|h| f32::from(h) / 65535.0 * self.size.y)
+    }
+
+    /// Its box, before `world`, its lowest and highest being `range`.
+    pub fn within(&self, range: [u16; 2]) -> Aabb {
+        let ([low, high], half) = (self.heights(range), self.size.xz() / 2.0);
+        Aabb::new(Vec3::new(-half.x, low, -half.y), Vec3::new(half.x, high, half.y))
     }
 
     /// Its box, before `world`.
@@ -142,7 +152,7 @@ mod tests {
     #[test]
     fn every_cell_is_drawn_once() {
         for (w, h) in [(1025, 1025), (700, 301), (33, 33), (2, 90)] {
-            let tree = hills(w, h).data().tree;
+            let tree = hills(w, h).data().pyramid.tree().clone();
             for eye in eyes() {
                 let eye = GROUND.eye(&tree, eye).unwrap();
                 let mut patches = Vec::new();
@@ -159,7 +169,7 @@ mod tests {
 
     /// What `terrain_point` (prelude.wgsl) does, in cells and height.
     fn point(data: &okami_asset::HeightmapData, patch: &Patch, eye: Vec3, at: UVec2) -> Vec3 {
-        let cells = data.tree.cells.as_vec2();
+        let cells = data.pyramid.tree().cells.as_vec2();
         let place = |at: UVec2, level: u32| (at << level).as_vec2().min(cells);
         let height = |at: UVec2, level: u32| {
             let texels = &data.levels[(level as usize).min(data.levels.len() - 1)];
@@ -181,7 +191,7 @@ mod tests {
     fn neighbours_share_their_edges() {
         for (w, h) in [(1025, 1025), (700, 301)] {
             let data = hills(w, h).data();
-            let tree = &data.tree;
+            let tree = data.pyramid.tree();
             for eye in eyes() {
                 let eye = GROUND.eye(tree, eye).unwrap();
                 let mut patches = Vec::new();
@@ -227,7 +237,7 @@ mod tests {
 
     #[test]
     fn only_whats_seen_and_as_fine_as_it_is_near() {
-        let tree = hills(1025, 1025).data().tree;
+        let tree = hills(1025, 1025).data().pyramid.tree().clone();
         let eye = Vec3::new(0.0, 60.0, 100.0);
         let at = GROUND.eye(&tree, eye).unwrap();
         let mut all = Vec::new();

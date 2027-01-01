@@ -1809,7 +1809,7 @@ fn clicks_pick(session: &mut Session) {
 
 /// Ground is selected by a click, a box round all of it.
 fn terrain_is_picked_and_outlined(session: &mut Session) {
-    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
+    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(scene), Ok(1));
     session.select(None);
     session.home();

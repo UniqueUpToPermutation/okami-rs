@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
 use okami_visual::{
-    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, Transform,
+    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, TextureCollection, Transform,
     okami_asset::{
         Heightmap, Material, ParticleSystem, Resource, ShaderKind, Skeleton,
         graph::Domain,
@@ -297,7 +297,8 @@ impl Stage {
                 })?;
                 let ground = spawn(world, Transform::IDENTITY);
                 let hills = assets.heightmap("hills", hills);
-                world.insert(ground, Terrain::new(hills, material.clone(), Vec2::splat(3.0), 1.1));
+                world.insert(ground, TextureCollection::of_heights(hills));
+                world.insert(ground, Terrain::new(material.clone(), Vec2::splat(3.0), 1.1));
                 stage.drawn.push(ground);
                 (stage.focus, stage.distance) = (Vec3::Y * 0.2, 3.7);
             }

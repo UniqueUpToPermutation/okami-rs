@@ -95,6 +95,7 @@ mod shadow;
 mod target;
 pub mod terrain;
 pub mod text;
+pub mod textures;
 mod ticks;
 mod tonemap;
 mod transparent;
@@ -154,8 +155,9 @@ pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpriteP
 pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};
 pub use terrain::{
-    TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, Terrain, TerrainColorPass, TerrainIdPass, TerrainPrep, TerrainRenderer, TerrainShadow,
+    Grounds, TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, Terrain, TerrainBrush, TerrainColorPass, TerrainIdPass, TerrainPrep, TerrainRenderer, TerrainShadow,
 };
+pub use textures::{CollectionTexture, TextureCollection, TextureUse};
 pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer, TextTransparent, TEXT_TRANSPARENT};
 

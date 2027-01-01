@@ -1,6 +1,6 @@
 # Terrain brushes: sculpting, painting, foliage
 
-Draft, 2027-01-01. Nothing here is built. Step 4 of [terrain](terrain.md), on the brush model of
+Draft, 2027-01-01; step 1 built (§8): `TextureCollection` with heights, and sending only the sections changed. Step 4 of [terrain](terrain.md), on the brush model of
 [data-and-brushes](data-and-brushes.md). What's still the owner's to decide: §9.
 
 ## Owner's brief (2027-01-01)
@@ -51,9 +51,10 @@ palette = { 1 = { type = "layer", name = "grass" }, 2 = { type = "layer", name =
   depends on it: its format, which tools work on it, how its smaller levels are made (heights picked, weights averaged), whether it has slopes.
   Values: `height`, `weights`, `density`, `data` (anything else: a game's own).
 - **It stays plain data**: names, `use`s and `Resource`s, as scene components must be. No GPU handle is in it.
-- **In memory a texture is tiles**, an `Arc` a section. A change copies one section (2 KB of heights), not the map; a snapshot shares
-  all of them; what changed is found by comparing pointers. `HeightField` and `HeightTree` read the same tiles, where today a change means
-  making all of both again.
+- **In memory a texture is tiles**, an `Arc` a section (okami-geometry `Heights`). A change copies one section (2 KB of heights), not the map; a snapshot shares
+  all of them; what changed is found by comparing pointers (`Heights::changed`). `HeightField` and `HeightTree` read the same tiles.
+- **Changed from Rust** with `TextureCollection::edit_heights(from, to, |at, was| now)`: the collider and the picture follow. The change is in the
+  world only: a dump, or who else is playing (O6), has the file's heights.
 - **Files are pictures**, which other programs can open, and a map shared by two scenes stays one file.
 
 ### Where a texture is
@@ -79,7 +80,17 @@ One side has the **newest** of each texture, and each section a revision that sa
 1. **what's drawn**: the section's heights at each level of detail, slopes, weights and numbers, on the GPU;
 2. **what's known of it on the CPU**: the lowest and highest point in `HeightTree` (culling), and the collider, which reads the same tiles.
 
-It makes no entities. What's registered is a brush type like any other (`Over::Section`), so a game can have its own over the same data: a
+**Built** as two readers of the same component, each finding by itself what changed since it last looked:
+
+- `TerrainBrush` (okami-visual `src/terrain/brush.rs`, in the `render` workstream, where the GPU is). A terrain as in its file is drawn from the file's textures, shared. At its first
+  change it gets copies of its own (made on the GPU), then only what changed: `HeightPyramid::update` (okami-asset) works out the new texels of every level and slope, and the tree's nodes,
+  exactly as if all were made anew (tested).
+- `ColliderChanges` in the sim: a new `HeightField` over the same tiles.
+
+**Not built: the keeper and `Over::Section`.** Nothing in the sim makes anything of sections yet, so it would have run for nobody. It comes with the first that
+does: trees following the ground (step 5), or a game's own brush over sections.
+
+It makes no entities. What's to be registered is a brush type like any other (`Over::Section`), so a game can have its own over the same data: a
 river following the low ground, snow that lies where it's flat.
 
 ## 4. Sculpting, on the GPU
@@ -189,12 +200,12 @@ Entity ▸ Terrain* makes flat ground and its pictures.
 
 ## 8. Steps
 
-1. **`TextureCollection`**, with heights only: tiles, `use`, the keeper, the terrain brush, a changed section sent up alone; `Terrain.heightmap` replaced, both projects converted. *Done when:* the golden images are
+1. **`TextureCollection`**, with heights only. Built, but for the keeper (§3): tiles, `use`, the terrain brush, a changed section sent up alone; `Terrain.heightmap` replaced, both projects converted. *Done when:* the golden images are
    unchanged, and a crater made by a test is drawn and stood on, with only its sections sent.
 2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. *Done when:* a stroke undone gives the file back byte for byte.
 3. **Layers and painting.** Texture arrays, the `layers` node, numbers and weights. *Done when:* sections with different fours side by side show no seam.
 4. **Ground cover**, from `grows` and painted density.
-5. **Trees**: lasting ids for points, `Move`, points on the ground, the tool.
+5. **Trees**: the keeper of sections (§3), lasting ids for points, `Move`, points on the ground, the tool.
 
 ## 9. Open
 

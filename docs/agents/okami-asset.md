@@ -493,9 +493,12 @@ depend on this crate and find each other by its tags.
     16-bit samples; `SoundParams { mono }`, `sounds.toml`) → `SoundClip` (`Arc<SoundSamples>`, okami-core's).
   - `heightmap.rs`: `HeightmapImporter` (`heightmap.png`, config
   `heightmaps.toml`, nothing to set; docs/design/terrain.md): a grey picture as
-  16-bit samples (`OKHM`, the size, `u16`s); loading makes the
+  16-bit samples (`OKHM`, the size, `u16`s); the front end's `Heights`
+  (okami-geometry) are in shared sections; loading makes the
   `HeightmapData`: levels of detail (every other sample), slopes with
-  mips (`Rg16Float`), the `HeightTree` (lowest and highest per patch).
+  mips (`Rg16Float`, each level from the one above as stored, so a part made again
+  is the same), and the `HeightPyramid`, which makes both again where sections changed
+  (`update`), with the `HeightTree` (lowest and highest per patch).
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

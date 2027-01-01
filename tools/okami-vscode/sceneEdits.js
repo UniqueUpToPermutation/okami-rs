@@ -473,6 +473,13 @@ function entityChange(copy, entity, change, context) {
         const value = change.value === null ? null : formatValue(change.value, info ? info.value : "");
         return change.value !== null && value === null ? null : [...changes, setField(id, component, ["values", setting[1]], value)];
       }
+      const texture = component === sceneModel.TEXTURES && /^textures\.(.+)$/.exec(change.key);
+      // A texture's file: what it's for stays as it is.
+      if (texture && typeof change.value === "string") {
+        const use = sceneModel.texturesOf(own)[texture[1]]?.use ?? "height";
+        const value = `{ file = ${JSON.stringify(change.value)}, use = ${JSON.stringify(use)} }`;
+        return [...changes, setField(id, component, ["textures", texture[1]], value)];
+      }
       // Taken out (a mask back to the collision matrix's).
       if (change.value === null) return [...changes, setField(id, component, [change.key], null)];
       const animated = sceneModel.trackFields(copy, entity.name, context.animation).has(`${component}.${change.key}`);

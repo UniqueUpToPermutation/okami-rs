@@ -387,20 +387,24 @@ fn heightmap_backend(ctx: &RenderContext, contents: &Contents<Heightmap>) -> Res
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             bytes,
         );
-        Ok(texture.create_view(&Default::default()))
+        Ok(texture)
     };
     let finest = data.levels.first().ok_or("no heights")?;
     let texels: Vec<u16> = data.levels.iter().flat_map(|level| &level.texels).copied().collect();
     let heights =
         upload("heights", (finest.width, finest.height), data.levels.len(), wgpu::TextureFormat::R16Uint, bytemuck::cast_slice(&texels))?;
-    let slopes = upload("slopes", (map.width, map.height), data.slopes.len(), wgpu::TextureFormat::Rg16Float, &data.slopes.concat())?;
-    Ok(HeightmapBackend { heights, slopes, tree: data.tree.clone() })
+    let samples = map.heights().size();
+    let steep = data.slopes.concat();
+    let slopes =
+        upload("slopes", (samples.x, samples.y), data.slopes.len(), wgpu::TextureFormat::Rg16Float, bytemuck::cast_slice(&steep))?;
+    let views = [&heights, &slopes].map(|texture| texture.create_view(&Default::default()));
+    Ok(HeightmapBackend { heights, slopes, views, now: map.heights().clone(), pyramid: data.pyramid.clone() })
 }
 
 fn font_backend(ctx: &RenderContext, contents: &Contents<Font>) -> Result<FontBackend, String> {

@@ -312,7 +312,7 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
   the shared `Arc<TriangleMesh>` the asset's front end holds
   (`NodeCollider::Asset`), or, for `Terrain` (`shape = "terrain"`), the
-  ground of the entity's `Terrain` (a `HeightField`; `waiting` while its
+  ground of the entity's `Terrain` and `TextureCollection` (a `HeightField`, a new one when the heights are changed; `waiting` while its
   heightmap loads; design/terrain.md §6). `Collider` isn't `Copy` (the mesh's
   `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect

@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use okami_asset::{AssetKey, BlendMode, HeightTree, ShaderKind};
+use okami_asset::{AssetKey, BlendMode, HeightPyramid, ShaderKind};
 use okami_ecs::{Component, DatabaseDelta};
 
 use crate::{
@@ -84,14 +84,24 @@ pub struct MeshBackend {
     pub bounds: okami_geometry::Aabb,
 }
 
-/// A heightmap on the GPU, and what picks a terrain's patches from it.
+/// A heightmap as in its file, on the GPU, and what its terrains are made from.
 #[derive(Debug, Clone)]
 pub struct HeightmapBackend {
-    /// `R16Uint`, a level of detail per mip.
-    pub(crate) heights: wgpu::TextureView,
-    /// `Rg16Float`, with every mip.
-    pub(crate) slopes: wgpu::TextureView,
-    pub(crate) tree: Arc<HeightTree>,
+    pub(crate) heights: wgpu::Texture,
+    pub(crate) slopes: wgpu::Texture,
+    /// Of both, in that order.
+    pub(crate) views: [wgpu::TextureView; 2],
+    /// What they're of.
+    pub(crate) now: okami_geometry::Heights,
+    pub(crate) pyramid: Arc<HeightPyramid>,
+}
+
+impl HeightmapBackend {
+    /// What a terrain that's as in the file is drawn from.
+    pub(crate) fn textures(&self) -> crate::terrain::GroundTextures {
+        let [heights, slopes] = self.views.clone();
+        crate::terrain::GroundTextures { heights, slopes, tree: self.pyramid.tree().clone() }
+    }
 }
 
 /// A skeleton, checked, with its inverse bind matrices (skinning is done

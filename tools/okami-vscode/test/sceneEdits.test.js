@@ -67,6 +67,14 @@ test("a sprite's texture and material take each other's place", () => {
   assert.deepEqual(set("material", "b.material.toml", shown), [copied(shown), field(0, "SpriteDraw", ["texture"]), field(0, "SpriteDraw", ["material"], '"b.material.toml"')]);
 });
 
+test("a texture's file is chosen, what it's for kept", () => {
+  const land = (/** @type {string} */ text) => [{ name: "TextureCollection", text }];
+  const set = (/** @type {string} */ text) => change(0, { kind: "set", component: "TextureCollection", key: "textures.soil", value: "b.png" }, { brush: land(text) })[1];
+  const written = (/** @type {string} */ use) => field(0, "TextureCollection", ["textures", "soil"], `{ file = "b.png", use = "${use}" }`);
+  assert.deepEqual(set('textures = { soil = { file = "a.png", use = "data" } }'), written("data"));
+  assert.deepEqual(set(""), written("height"));
+});
+
 test("components added and taken away, an entity renamed, its behaviours", () => {
   const add = (id, component) => change(id, { kind: "add_component", component });
   assert.deepEqual(add(0, "Orbit"), [{ change: "set", entity: 0, component: "Orbit", value: "" }]);
