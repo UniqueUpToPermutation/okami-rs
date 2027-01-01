@@ -228,3 +228,20 @@ fn the_visualizers_turned_on_are_passed_on() {
     client.publish(engine.snapshot());
     wait_for("them again", || heard.drain().last() == Some(shown.clone()));
 }
+
+/// A block added (a link made) while the connection waits for something to
+/// write hears what's on with the next snapshot, though nothing else is said.
+#[test]
+fn a_block_added_later_hears_the_visualizers_with_the_next_snapshot() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (mut engine, client) = connect(listener.local_addr().unwrap().to_string(), options());
+    let first = engine.listen_tag(VISUALIZERS, Delivery::default()).unwrap();
+    let mut host = Host::accept(&listener);
+    host.send(r#"{"type":"visualizers","shown":["navigation"]}"#);
+    wait_for("the visualizers", || first.drain().last().is_some());
+    // Long enough that the writer is asleep again, waiting for mail.
+    std::thread::sleep(Duration::from_millis(100));
+    let late = engine.listen_tag(VISUALIZERS, Delivery::default()).unwrap();
+    client.publish(engine.snapshot());
+    wait_for("the visualizers, by the one added later", || late.drain().last().is_some_and(|shown| shown.has("navigation")));
+}

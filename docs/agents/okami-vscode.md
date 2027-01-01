@@ -140,7 +140,9 @@ host → okami:
 after each session's `hello` and to every session when one is turned on or
 off. `WriteVsCode` mails it under `VISUALIZERS` (`okami-vscode/src/
 visualizers.rs`, `okami_engine::visualizers`), and again with each new
-snapshot so a block added since hears it. The scene editor's helper, whose
+snapshot so a block added since hears it; both **a step after** the news
+came, as a link made while the writer waits for mail takes effect only at its
+next step (`AwaitVsCode` doesn't wait in that one). The scene editor's helper, whose
 session is its pipes, reads the same line as a `SceneCommand`. The **okami
 Debugging** activity-bar tab holds the Workstreams view (`okami.sessions`)
 and the Visualizers view (`okami.visualizers`, a checkbox each; also the

@@ -161,16 +161,21 @@ pub struct WriteVsCode {
     pub host: In<Vec<Host>>,
     /// The debug visualizers the host turned on, to the blocks that draw
     /// them: when they change, and again with each new snapshot (the engine
-    /// changed: a block may be new, and not have heard).
+    /// changed: a block may be new, and not have heard). Said the step
+    /// *after* the news: a link made while Begin waits for mail only takes
+    /// effect at the next step, so the step that mail wakes would miss it.
+    /// (So Begin mustn't wait in the step after one with news: [`AwaitVsCode`].)
     #[outbox(provides = VISUALIZERS)]
     pub visualizers: Outbox<Visualizers>,
-    /// As last said.
+    /// What the host last asked for.
     shown: Option<Visualizers>,
+    /// To say `shown` in the next step.
+    say_shown: bool,
 }
 
 impl WriteVsCode {
     pub fn new(app: impl Into<String>, watch: Arc<Watch>) -> Self {
-        Self { app: app.into(), watch, stream: None, newest: None, snapshot: In::default(), host: In::default(), visualizers: Outbox::default(), shown: None }
+        Self { app: app.into(), watch, stream: None, newest: None, snapshot: In::default(), host: In::default(), visualizers: Outbox::default(), shown: None, say_shown: false }
     }
 
     /// Whether it has a connection to write to.
@@ -197,14 +202,15 @@ impl WriteVsCode {
 #[okami_block::block]
 impl Block for WriteVsCode {
     fn process(&mut self, io: &Io) {
+        if std::mem::take(&mut self.say_shown) && let Some(shown) = &self.shown {
+            io.send(self.visualizers, shown.clone());
+        }
         let mut send_newest = false;
         if let Some(published) = io.take(self.snapshot) {
             let line = line(&ClientMessage::Snapshot { engine: crate::graph(&published.snapshot) });
             self.newest = Some((line.into(), published.generation));
             send_newest = true;
-            if let Some(shown) = &self.shown {
-                io.send(self.visualizers, shown.clone());
-            }
+            self.say_shown = true;
         }
         for host in io.take(self.host) {
             match host {
@@ -220,9 +226,8 @@ impl Block for WriteVsCode {
                 }
                 Host::Heard(HostMessage::RequestSnapshot) => send_newest = true,
                 Host::Heard(HostMessage::Visualizers { shown }) => {
-                    let shown: Visualizers = shown.into_iter().collect();
-                    io.send(self.visualizers, shown.clone());
-                    self.shown = Some(shown);
+                    self.shown = Some(shown.into_iter().collect());
+                    self.say_shown = true;
                 }
                 // A newer host: ignore it, keep the connection.
                 Host::Heard(HostMessage::Unknown) => {}
@@ -409,7 +414,9 @@ impl From<Host> for ToVsCode {
 ///
 /// The `vscode-writer` workstream's Begin: waits for mail (with no time limit:
 /// the thread sleeps until there's something to write), then hands the
-/// newest snapshot and what the reader heard to [`WriteVsCode`].
+/// newest snapshot and what the reader heard to [`WriteVsCode`]. The step
+/// after one with mail doesn't wait: [`WriteVsCode`] says the visualizers
+/// in it, once links made during the wait are in effect.
 #[derive(Ports, Default)]
 pub struct AwaitVsCode {
     #[inbox]
@@ -418,16 +425,19 @@ pub struct AwaitVsCode {
     pub snapshot: Out<Option<Published>>,
     #[output(provides = HOST)]
     pub host: Out<Vec<Host>>,
+    /// The last step had mail.
+    had_mail: bool,
 }
 
 #[okami_block::block]
 impl Block for AwaitVsCode {
     fn process(&mut self, io: &Io) {
-        if io.wait(self.mail, None) == Waited::Interrupted {
+        if !std::mem::take(&mut self.had_mail) && io.wait(self.mail, None) == Waited::Interrupted {
             return;
         }
         let mut host = io.write(self.host);
         for mail in io.receive(self.mail) {
+            self.had_mail = true;
             match mail {
                 ToVsCode::Publish(published) => *io.write(self.snapshot) = Some(published),
                 ToVsCode::Host(heard) => host.push(heard),
