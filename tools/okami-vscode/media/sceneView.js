@@ -5,6 +5,7 @@
 // Plain script, no WebAssembly: the tree and the properties are VS Code's
 // own views.
 "use strict";
+import { ICONS } from "./menuIcons.js";
 import { ScreenPoints } from "./screenPoints.js";
 
 // @ts-ignore: given by VS Code to webviews
@@ -764,13 +765,21 @@ window.addEventListener("blur", closeMenu);
 viewport.addEventListener("wheel", closeMenu, { passive: true });
 
 /**
- * A menu row: `label` (and a quieter `detail`), doing `pick` when clicked.
- * @param {string} label @param {string} [detail] @param {(() => void) | null} [pick]
+ * A menu row: `label` (and a quieter `detail`), doing `pick` when clicked,
+ * after its `icon` (one of `ICONS`; one not there leaves its place empty).
+ * @param {string} label @param {string} [detail] @param {(() => void) | null} [pick] @param {string} [icon]
  */
-function menuItem(label, detail = "", pick = null) {
+function menuItem(label, detail = "", pick = null, icon = "") {
   const row = document.createElement("div");
   row.className = "menu-item" + (pick ? "" : " disabled");
   row.setAttribute("role", "menuitem");
+  if (icon) {
+    const picture = document.createElement("span");
+    picture.className = "menu-icon";
+    picture.setAttribute("aria-hidden", "true");
+    picture.innerHTML = ICONS[icon] ?? "";
+    row.append(picture);
+  }
   const name = document.createElement("span");
   name.textContent = label;
   row.append(name);
@@ -802,10 +811,10 @@ function keepInside(box) {
  * while the pointer is in it); flipped to the left, or raised, to stay in
  * the window. Not a disabled row (it has no pick of its own): a disabled
  * row's text is faded.
- * @param {string} label @param {HTMLElement} sub
+ * @param {string} label @param {HTMLElement} sub @param {string} [icon]
  */
-function submenuRow(label, sub) {
-  const row = menuItem(label);
+function submenuRow(label, sub, icon) {
+  const row = menuItem(label, "", null, icon);
   row.classList.remove("disabled");
   row.classList.add("has-submenu");
   sub.className = "submenu";
@@ -837,7 +846,7 @@ function submenuRow(label, sub) {
  * The menu at (`clientX`, `clientY`): Add Entity ▸ the kinds, then the
  * prefabs. A pick is placed at frame pixel (`x`, `y`).
  * @param {{ clientX: number, clientY: number, x: number, y: number,
- *   kinds: { label: string, what?: string, items?: { what?: string, label: string, detail?: string, path?: string }[] }[],
+ *   kinds: { label: string, icon?: string, what?: string, items?: { what?: string, label: string, icon?: string, detail?: string, path?: string }[] }[],
  *   prefabs: { path: string, label: string, folder: string, recent: boolean }[] }} m
  */
 function showMenu(m) {
@@ -850,12 +859,12 @@ function showMenu(m) {
       const inner = document.createElement("div");
       for (const item of kind.items) {
         const what = item.what; // (none: a row that only says something)
-        inner.append(menuItem(item.label, item.detail, what === undefined ? null : () => add(what, item.path)));
+        inner.append(menuItem(item.label, item.detail, what === undefined ? null : () => add(what, item.path), item.icon));
       }
-      sub.append(submenuRow(kind.label, inner));
+      sub.append(submenuRow(kind.label, inner, kind.icon));
     } else if (typeof kind.what === "string") {
       const what = kind.what;
-      sub.append(menuItem(kind.label, "", () => add(what)));
+      sub.append(menuItem(kind.label, "", () => add(what), kind.icon));
     }
   }
   const line = document.createElement("div");
@@ -865,9 +874,9 @@ function showMenu(m) {
   heading.classList.add("menu-heading");
   sub.append(heading);
   if (m.prefabs.length === 0) sub.append(menuItem("No prefabs in the content folder"));
-  for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path)));
+  for (const prefab of m.prefabs) sub.append(menuItem(prefab.label, prefab.folder, () => add("prefab", prefab.path), "package"));
 
-  const top = submenuRow("Add Entity", sub);
+  const top = submenuRow("Add Entity", sub, "add");
   menu.append(top);
   menu.style.left = `${m.clientX}px`;
   menu.style.top = `${m.clientY}px`;

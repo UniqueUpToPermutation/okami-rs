@@ -8,6 +8,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { pathToFileURL } = require("url");
 const { listPrefabs, listEffects, effectItems, menu, prefabItems, KINDS } = require("../sceneMenu");
 const { SceneCopy } = require("../sceneCopy");
 const { addAt } = require("../sceneEdits");
@@ -73,6 +74,12 @@ test("a light, camera or grid is added where the click was, with its component",
   assert.ok("error" in addAt(ground(), { what: "dragon", point, file: "x" }));
 });
 
+test("every kind has an icon, one the page has", async () => {
+  const { ICONS } = await import(pathToFileURL(path.join(__dirname, "../media/menuIcons.js")).href);
+  const shown = [...KINDS, effectItems(["a.particles.toml"])].flatMap((k) => [k, ...(k.items || [])]);
+  for (const { label, icon } of shown) assert.match(ICONS[icon] ?? "", /^<svg /, `${label}: ${icon}`);
+});
+
 test("the first person character: offered where the game has it, each for another player", () => {
   const offered = (/** @type {string[]} */ has) => menu(os.tmpdir(), null, has).kinds.some((k) => "what" in k && k.what === "first_person");
   assert.deepStrictEqual([offered(["Camera"]), offered(["FirstPerson"])], [false, true]);
@@ -117,7 +124,7 @@ test("particles: the project's effects, an emitter of the one picked where the c
   fs.mkdirSync(path.join(root, "effects"));
   fs.writeFileSync(path.join(root, "effects/embers.particles.toml"), "");
   assert.deepStrictEqual(listEffects(root), ["effects/embers.particles.toml"]);
-  const item = { what: "particles", label: "embers", detail: "effects", path: "effects/embers.particles.toml" };
+  const item = { what: "particles", label: "embers", icon: "sparkle", detail: "effects", path: "effects/embers.particles.toml" };
   assert.deepStrictEqual(submenu(), [item]);
   assert.strictEqual(effectItems(Array(100).fill("a.particles.toml")).items.length, 24);
   const embers = added(ground(), { ...item, point: [1, 0, 2] });

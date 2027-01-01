@@ -1502,7 +1502,9 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
   in workspaceState, recorded whenever a `.prefab.toml` is placed, by the
   menu or a drop; then the content folder's others; at most 12; never the
-  scene itself). A pick posts `add_entity { what, path? }` and goes the
+  scene itself). Each row has an icon (owner, 2027-01-01; named in
+  `sceneMenu.KINDS`, drawn from `media/menuIcons.js`: SVG, most of them Codicons' outlines, a kind's
+  its component's in Properties; a new kind's goes in both). A pick posts `add_entity { what, path? }` and goes the
   drops' way (`drops` gets `{ kind: "add", what, path }`, `place` →
   `placed`): a new entity at the ground under the click, its component
   (`Light`, `Camera`, `VoxelGrid`, `PixelGrid`) as an empty table (its

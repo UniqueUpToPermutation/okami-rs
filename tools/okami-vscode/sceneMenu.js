@@ -26,31 +26,34 @@ const SKIP = new Set(["node_modules", "target"]);
 
 /**
  * What Add Entity makes, besides prefabs: the menu's label and
- * `sceneEdits.addAt`'s `what`, or a submenu of such (`items`).
- * @type {{ label: string, what?: string, needs?: string, items?: { what: string, label: string }[] }[]}
+ * `sceneEdits.addAt`'s `what`, or a submenu of such (`items`); each its
+ * `icon` (one of media/menuIcons.js).
+ * @type {{ label: string, icon: string, what?: string, needs?: string, items?: { what: string, label: string, icon: string }[] }[]}
  */
 const KINDS = [
   {
     label: "Light",
+    icon: "lightbulb",
     items: [
-      { what: "directional_light", label: "Directional" },
-      { what: "point_light", label: "Point" },
+      { what: "directional_light", label: "Directional", icon: "sun" },
+      { what: "point_light", label: "Point", icon: "lightbulb" },
     ],
   },
-  { what: "camera", label: "Camera" },
-  { what: "trigger_box", label: "Trigger Box" },
+  { what: "camera", label: "Camera", icon: "device-camera-video" },
+  { what: "trigger_box", label: "Trigger Box", icon: "symbol-event" },
   // The engine's prefab: offered where the game has registered it (okami-character).
-  { what: "first_person", label: "First Person Character", needs: "FirstPerson" },
-  { what: "voxel_grid", label: "Voxel Grid" },
-  { what: "pixel_grid", label: "Pixel Grid" },
+  { what: "first_person", label: "First Person Character", icon: "person", needs: "FirstPerson" },
+  { what: "voxel_grid", label: "Voxel Grid", icon: "symbol-method" },
+  { what: "pixel_grid", label: "Pixel Grid", icon: "table" },
   {
     // okami's docs/design/csg.md: a box or wedge goes under the CSG object
     // clicked (or the object of the primitive clicked); else a new object.
     label: "CSG",
+    icon: "combine",
     items: [
-      { what: "csg_object", label: "Object" },
-      { what: "csg_box", label: "Box" },
-      { what: "csg_wedge", label: "Wedge" },
+      { what: "csg_object", label: "Object", icon: "combine" },
+      { what: "csg_box", label: "Box", icon: "box" },
+      { what: "csg_wedge", label: "Wedge", icon: "wedge" },
     ],
   },
 ];
@@ -95,16 +98,17 @@ const listEffects = (root) => listFiles(root, EFFECT);
  * Particles ▸ the effects `found` (paths in the content folder), by name,
  * their folders beside them; none: a row saying so.
  * @param {string[]} found
- * @returns {{ label: string, items: { what?: string, label: string, detail?: string, path?: string }[] }}
+ * @returns {{ label: string, icon: string, items: { what?: string, label: string, icon?: string, detail?: string, path?: string }[] }}
  */
 function effectItems(found) {
   const items = found.slice(0, MAX_EFFECTS).map((p) => ({
     what: "particles",
     label: path.posix.basename(p, EFFECT),
+    icon: "sparkle",
     detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "",
     path: p,
   }));
-  return { label: "Particles", items: items.length ? items : [{ label: `No effects (${EFFECT.slice(1)} files) in the content folder` }] };
+  return { label: "Particles", icon: "sparkle", items: items.length ? items : [{ label: `No effects (${EFFECT.slice(1)} files) in the content folder` }] };
 }
 
 /**

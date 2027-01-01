@@ -1272,7 +1272,7 @@ function pageHtml(webview, media) {
                   border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
                   box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); font-size: 13px; user-select: none; }
   #context-menu.on { display: block; }
-  .menu-item { position: relative; display: flex; align-items: baseline; gap: 12px; padding: 3px 22px 3px 14px;
+  .menu-item { position: relative; display: flex; align-items: center; gap: 12px; padding: 3px 22px 3px 14px;
                white-space: nowrap; cursor: default; border-radius: 3px; margin: 0 4px; }
   .menu-item:not(.disabled):hover, .menu-item.open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
                   color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground)); }
@@ -1280,6 +1280,8 @@ function pageHtml(webview, media) {
   .menu-item.disabled > span { opacity: 0.55; }
   .menu-item.menu-heading > span { opacity: 0.65; }
   .menu-item.menu-heading { font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
+  .menu-icon { width: 16px; height: 16px; flex: none; margin: 0 -4px 0 -4px; }
+  .menu-icon svg { width: 16px; height: 16px; display: block; }
   .menu-detail { margin-left: auto; opacity: 0.6; font-size: 11px; }
   .has-submenu::after { content: "›"; position: absolute; right: 8px; }
   .submenu { display: none; position: absolute; left: 100%; top: -5px; min-width: 170px; padding: 4px 0; border-radius: 5px;
