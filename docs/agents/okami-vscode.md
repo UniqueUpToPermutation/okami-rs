@@ -439,7 +439,7 @@ inspector's live preview):
   `okami.profileNew`, *Delete*: `okami.profileDelete`, in `projectSettings.js`), each a page too: `settings`
   has `profile { name, file, text }`, the settings it goes over, whose values are shown where it says nothing; only its own
   are in its file. Each value has the inspector's pencil
-  (`okami_ui::modify_toggle`; Audio Settings' `Part`s: the device, and a bus's filters, volume and output), and can't be edited till it's on.
+  (`okami_ui::modify_toggle`; Audio Settings' `Part`s: the device, and a bus's `muted`, filters, volume and output), and can't be edited till it's on.
   A bus's filters are modified all together, copied first: a list is replaced whole. Each page is a Properties source of its own (`settings:<dir>:<file>`), with its own undo.
   (The renderer's Render
   Layers section `render_layers.rs`: a layer added with its two passes before

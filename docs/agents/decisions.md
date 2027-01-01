@@ -5342,3 +5342,9 @@ entity it's about, its state its own fields instead of a component beside it.
 - **A profile may say anything its module's settings can** (`vsync` was refused in one before): what a scene can't change counts when the
   project starts with it, and the log says so when a scene asks.
 - **Audio keeps its nodes** from one profile's buses to the next: made afresh, every sound would start again and echoes be cut off.
+
+## 2027-01-01: A bus can be muted
+
+- **Owner:** yes to a switch that turns a bus off, for profiles to override, rather than a profile removing one of the project's buses:
+  its sounds would go to `master`, without the filters that place them.
+- **The same volume node, at silence**: sounds aren't started again, and it fades rather than clicks. What feeds into the bus is silent with it.

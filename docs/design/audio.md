@@ -17,6 +17,7 @@ device = "default"               # or part of an output's name, or "none"
 
 [buses.world]
 volume_db = -3.0
+muted = false                    # true: silent, whatever its volume
 output = "master"                # another bus; not given: master
 filters = [                      # in order
     { kind = "listener_3d" },
@@ -28,6 +29,8 @@ filters = [                      # in order
 
 - `master` is always there, set up or not: every bus ends in it, and the speakers play it.
 - A bus plays what's sent to it and the buses that output to it, through its filters, at its volume.
+- **Muted** (`muted = true`), a bus is silent, and so is what goes into it. Its sounds stay on it and go on unheard. It's how a
+  profile does without one of the project's buses, which it can't remove: that would put its sounds on `master`, unplaced.
 - **A listener filter must be first, and the only one**: it places each sound, and past the
   first filter they're one mix. Buses that output to it join after it, so they aren't placed twice.
 - What's wrong (an output that isn't there, a loop, a number out of range) stops the project from

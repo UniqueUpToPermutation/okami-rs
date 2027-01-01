@@ -28,6 +28,9 @@ pub type Buses = BTreeMap<String, BusSettings>;
 pub struct BusSettings {
     /// 0: as it is; -6: about half as loud; -60 or less: silent.
     pub volume_db: f32,
+    /// Silent, whatever its volume; what goes into it too. Its sounds go on
+    /// unheard, to be where they would be when it's heard again.
+    pub muted: bool,
     /// The bus it goes into. Not given: `master`.
     pub output: Option<String>,
     /// What its sound goes through, in order.
@@ -38,7 +41,7 @@ impl BusSettings {
     /// What its sounds go through: its filters, then its volume, each with the
     /// parameters given.
     fn nodes(&self) -> impl Iterator<Item = (NodeDesc, Vec<(&'static str, f32)>)> {
-        let volume = (NodeDesc::Gain, vec![("db", self.volume_db)]);
+        let volume = (NodeDesc::Gain, vec![("db", if self.muted { f32::MIN } else { self.volume_db })]);
         // Quieter than silent is silent.
         let audible = |(name, value)| (name, if name == "db" { f32::max(value, -60.0) } else { value });
         let nodes = self.filters.iter().filter_map(Filter::node).chain([volume]);

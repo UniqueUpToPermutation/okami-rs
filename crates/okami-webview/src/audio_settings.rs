@@ -79,6 +79,7 @@ struct Audio {
 struct Bus {
     name: String,
     volume_db: f64,
+    muted: bool,
     /// `None`: `master`.
     output: Option<String>,
     filters: Vec<Filter>,
@@ -95,7 +96,7 @@ struct Filter {
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
     Device,
-    /// Of this bus: `filters` (all of them), `volume_db` or `output`.
+    /// Of this bus: `muted`, `filters` (all of them), `volume_db` or `output`.
     Bus(String, &'static str),
 }
 
@@ -108,6 +109,7 @@ enum Change {
     /// In a profile: this is set there (to what it is now), or as in the project's settings.
     Modify(Part, bool),
     Volume(String, f64),
+    Mute(String, bool),
     /// `master`: into it, as when it's left out.
     Output(String, String),
     AddFilter(String, &'static str),
@@ -141,6 +143,7 @@ impl Audio {
             buses.push(Bus {
                 name: name.to_owned(),
                 volume_db: item.get("volume_db").and_then(number).unwrap_or(0.0),
+                muted: item.get("muted").and_then(Item::as_bool).unwrap_or(false),
                 output: item.get("output").and_then(Item::as_str).map(str::to_owned),
                 filters,
             });
@@ -200,6 +203,7 @@ fn edit_profile(doc: &mut DocumentMut, base: &DocumentMut, change: &Change) {
                 Item::Value(match *key {
                     "filters" => Array::new().into(),
                     "output" => MASTER.into(),
+                    "muted" => false.into(),
                     _ => 0.0.into(),
                 })
             });
@@ -207,6 +211,7 @@ fn edit_profile(doc: &mut DocumentMut, base: &DocumentMut, change: &Change) {
         }
         Change::Modify(Part::Bus(bus, key), false) => _ = remove(doc.as_table_mut(), &["buses".into(), bus.clone()], key),
         // Left out, it would be the project's.
+        Change::Mute(bus, false) if inherited(base, bus) => _ = table_at(doc, &["buses", bus]).insert("muted", Item::Value(false.into())),
         Change::Output(bus, output) if output == MASTER && inherited(base, bus) => {
             table_at(doc, &["buses", bus]).insert("output", Item::Value(MASTER.into()));
         }
@@ -258,6 +263,8 @@ fn edit(doc: &mut DocumentMut, change: &Change) {
         // (Nothing it goes back to.)
         Change::Modify(..) => {}
         Change::Volume(bus, db) => set(doc, &["buses", bus], "volume_db", (*db).into()),
+        Change::Mute(bus, true) => set(doc, &["buses", bus], "muted", true.into()),
+        Change::Mute(bus, false) => _ = table_at(doc, &["buses", bus]).remove("muted"),
         Change::Output(bus, output) if output == MASTER => _ = table_at(doc, &["buses", bus]).remove("output"),
         Change::Output(bus, output) => set(doc, &["buses", bus], "output", output.as_str().into()),
         Change::AddFilter(bus, kind) => {
@@ -462,6 +469,12 @@ impl AudioPage {
             if name == MASTER {
                 ui.weak("what the speakers play");
             }
+            let on = pencil(ui, over, Part::Bus(name.clone(), "muted"), change);
+            let mut muted = bus.muted;
+            let mute = ui.add_enabled(on, egui::Checkbox::new(&mut muted, "Muted"));
+            if mute.on_hover_text("Silent, with all that goes into it, whatever its volume (`muted`). Its sounds stay on it.").changed() {
+                *change = Some(Change::Mute(name.clone(), muted));
+            }
             // (One of the project's isn't a profile's to remove.)
             if !inherits {
                 let remove = ui.small_button(icons::CLOSE.to_string());
@@ -655,7 +668,7 @@ output = "world"
         assert_eq!(change("device = \"none\"\n", Change::Modify(Part::Device, false)).0, "");
         // The pencil sets what it is already, until it's edited.
         let as_it_was = Audio::read(&base);
-        let parts = [Part::Device, Part::Bus(bus(), "filters"), Part::Bus(bus(), "volume_db"), Part::Bus("steps".into(), "output"), Part::Bus(MASTER.into(), "filters")];
+        let parts = [Part::Device, Part::Bus(bus(), "filters"), Part::Bus(bus(), "volume_db"), Part::Bus(bus(), "muted"), Part::Bus("steps".into(), "output"), Part::Bus(MASTER.into(), "filters")];
         for part in parts {
             let (own, whole) = change("", Change::Modify(part.clone(), true));
             assert!(!own.is_empty(), "{part:?}");
@@ -665,6 +678,10 @@ output = "world"
         // Still modified at what it would be anyway.
         let (own, _) = change("", modify("world", "output", true));
         assert_eq!(change(&own, Change::Output(bus(), MASTER.into())).0, "[buses.world]\noutput = \"master\"\n");
+        // One the project mutes, heard in this profile.
+        let (own, whole) = change("", Change::Mute(bus(), true));
+        assert!(own == "[buses.world]\nmuted = true\n" && whole.buses[0].muted, "{own}");
+        assert_eq!(change(&own, Change::Mute(bus(), false)).0, "[buses.world]\nmuted = false\n");
         // A bus of its own.
         let (own, whole) = change("", Change::AddBus("cave".into()));
         assert!(whole.buses.iter().any(|b| b.name == "cave"));
@@ -679,6 +696,9 @@ output = "world"
         let quiet = change(&music, Change::Volume("music".into(), -6.0));
         assert!(quiet.ends_with("[buses.music]\nvolume_db = -6.0\n"), "{quiet}");
         assert!(change("", Change::Volume(MASTER.into(), -6.0)).contains("[buses.master]\nvolume_db = -6.0"));
+        let muted = change(&music, Change::Mute("music".into(), true));
+        assert!(muted.ends_with("[buses.music]\nmuted = true\n") && read(&muted).buses[2].muted, "{muted}");
+        assert_eq!(change(&muted, Change::Mute("music".into(), false)), music);
         // What went into one removed goes to the master.
         let gone = read(&change(FILE, Change::RemoveBus("world".into())));
         assert_eq!((gone.buses[0].name.as_str(), &gone.buses[0].output), ("steps", &None));
