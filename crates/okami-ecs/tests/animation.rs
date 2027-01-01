@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use okami_asset::{ContentPort, Registry, Resource, Transform, glam::{Quat, Vec3}, import::{Importer, LoadContext}};
+use okami_asset::{ContentPort, Registry, Resource, SoundClip, Transform, glam::{Quat, Vec3}, import::{Importer, LoadContext}};
 use okami_block::{Block, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, PrefabInstance,
@@ -628,4 +628,36 @@ fn a_track_gives_a_field_the_component_needs() {
     let a = data.entities().next().unwrap();
     let (_, animator) = animator_of(&data);
     assert_eq!(value_at::<Glow>(&animator, 1.0, a), Some(Glow { level: 2.0, color: [0.0; 3] }));
+}
+
+/// A scene's sounds: loaded with it, and started as its animation gets to them.
+#[test]
+fn sounds_are_loaded_and_started_as_they_are_gotten_to() {
+    let scene = "[[animation]]\nname = \"open\"\nlength = 2\nloop = true\n\
+                 [[sound]]\nanimation = \"open\"\ntime = 0\nclip = \"a.wav\"\n\
+                 [[sound]]\nanimation = \"open\"\ntime = 1.5\nclip = \"b.wav\"\nbus = \"effects\"\npan = -1\n";
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::<SoundClip>::made_in_code(|_| {}));
+    let (_, data) = PrefabImporter::load(&compile(scene).unwrap(), &cx).unwrap();
+    let (_, mut animator) = animator_of(&data);
+    assert_eq!(animator.sounds().iter().map(|s| s.clip.path()).collect::<Vec<_>>(), ["a.wav", "b.wav"]);
+    let mut started = Vec::new();
+    for step in 0..9 {
+        animator.advance_through(0.5, |i, sound| started.push((step, i, sound.cue.bus.clone())));
+    }
+    let (master, effects) = ("master".to_owned(), "effects".to_owned());
+    assert_eq!(started, [(0, 0, master.clone()), (3, 1, effects.clone()), (4, 0, master.clone()), (7, 1, effects), (8, 0, master)]);
+
+    // Sought, it isn't heard; stopped, nothing is.
+    started.clear();
+    animator.control("open", TrackAction::Seek(1.75));
+    animator.advance_through(0.1, |i, _| started.push((0, i, String::new())));
+    animator.control("open", TrackAction::Stop);
+    animator.advance_through(5.0, |i, _| started.push((0, i, String::new())));
+    assert!(started.is_empty(), "{started:?}");
+
+    let err = |sound: &str| compile(&format!("[[sound]]\n{sound}")).unwrap_err();
+    assert!(err("time = -1\nclip = \"a.wav\"").contains("time"));
+    assert!(err("time = 0\nclip = \"a.wav\"\npan = 2").contains("pan"));
+    assert!(err("time = 0\nclip = \"a.wav\"\nvolume = 2").contains("volume"));
 }

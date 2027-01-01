@@ -64,6 +64,11 @@ T13. **Entities and the components in them open and close** in the Timeline
     scene tree, a component's as in Properties, a field's by its type.
 T14. **A track is deleted from its right-click menu** (2026-12-30), on its
     name or its lane; on a key, the menu deletes the key too. No button a row.
+T15. **Sounds in an animation** (2027-01-01: "the ability to put sounds in
+    timelines (their waveform should render in the timeline editor) ... submit
+    the sound as a one-off to the sound engine. We should support scrubbing ...
+    specify the bus that the sound is sent to, and also edit its parameters like
+    volume, pan, etc."): §9.
 
 ## 1. The file (Proposal)
 
@@ -291,3 +296,44 @@ Nothing at the moment.
 3. okami-editor: `time`.
 4. VS Code: the Timeline view, keying from Properties, renames and
    deletes; docs.
+
+## 9. Sounds (built, 2027-01-01)
+
+```toml
+[[sound]]
+animation = "open"            # main
+time = 0.4                    # when the animation starts it, in seconds
+clip = "sounds/creak.ogg"     # the rest is optional
+bus = "effects"               # master: one of config/audio.toml's
+volume_db = -3.0              # 0
+pan = -0.5                    # 0: -1 left alone ... 1 right alone
+speed = 1.2                   # 1: faster is higher, 0.05 to 20
+lane = 1                      # 0: where the Timeline draws it, nothing else
+volume_keys = [{ time = 0, value = -60 }, { time = 0.5, value = 0 }]   # instead of volume_db: fades in
+pan_keys = [{ time = 0, value = -1 }, { time = 2, value = 1 }]         # instead of pan: left to right
+```
+
+- **Started and forgotten** ([audio](audio.md), *One-offs*): the animation getting to `time` starts it,
+  and it plays to its end, though the animation ends or loops before that. It's silent
+  once the scene's instance is gone or `Hidden`.
+- Each pass of a loop starts it once; one at 0 as the animation starts. **Seeking
+  starts nothing**, neither what's jumped over nor what's already begun. A state machine's animations start theirs too.
+- **Volume and pan with keys** (`SoundCurves`): as a track's, with its interpolations; times are seconds from the sound's own start, as
+  it's heard (at its speed), so they move with it. Where there are keys they alone count, not `volume_db` or `pan`. The audio thread
+  samples them by how far the voice is, once a buffer, and glides between: the game, the preview and a scrubbed moment agree.
+- In multiplayer, a step stepped again starts nothing again.
+- An animation with no `length` is as long as its last key or the start of its last sound, whichever is later;
+  the Timeline plays on until its sounds are over.
+- **In the Timeline**: the sounds are on lanes above the tracks, each a block as long as it's heard, with its
+  waveform (as loud as its volume makes it, keys too). *+ Sound* picks one and puts it at the playhead, on a lane with room for it.
+  Dragged, along in time (snapped as keys are) or to another lane; boxes, Ctrl/Cmd-click and Delete as with keys; its
+  bus, volume, pan, speed and time in the bar at the top. Keys and sounds aren't selected at once.
+- **Its volume and pan are lanes under it**, opened by the chevron on the sound or its lane's name (or a double-click on the sound): a
+  lane each for all the sounds of that lane, each sound's curve as far as it goes, a faint level line while it has no keys. A double-click
+  adds a key where the value is there; keys drag up and down or along in time (Alt: both), are boxed, Ctrl/Cmd-clicked and deleted
+  as tracks' are; the bar has the selected one's time, value and interpolation. Volume goes from -60 to 12 dB (24 if one's louder).
+- **Heard there too**: playing, the sounds play; the playhead dragged, 80 ms of each from where it is, at
+  most every 50 ms. It needs the project's `audio` module, and isn't heard during ▶ (the game is).
+
+**Not yet**: a sound placed in the world (an entity's, heard from where it is: use a `Sound`
+and a track on `playing`); trimmed or looping; its speed keyed.

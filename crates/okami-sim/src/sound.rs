@@ -2,9 +2,11 @@
 //! what's heard of the scene ([`okami_audio::scene`]), brought up to date
 //! at the end of each step ([`PublishSounds`]).
 
-use okami_audio::scene::{APPLIED, SCENE_CHANGES, SceneChanges, SceneDelta, Sound};
+use okami_audio::scene::{APPLIED, SCENE_CHANGES, OneOff, SceneChanges, SceneDelta, Sound};
 use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, Tag};
 use okami_ecs::{Entity, EvenDisabled, Query, Role};
+
+use crate::animate::STARTED_SOUNDS;
 
 /// Who hears the world ([`Hearing`]), from [`SayWhoHears`] to [`PublishSounds`].
 const HEARING: Tag<Hearing> = Tag::named("okami_sim::hearing");
@@ -59,6 +61,9 @@ pub struct PublishSounds {
     pub changes: In<SceneDelta>,
     #[input(requests = HEARING)]
     pub hearing: In<Hearing>,
+    /// What animations started.
+    #[input(requests = STARTED_SOUNDS)]
+    pub started: In<Vec<OneOff>>,
     #[inbox(provides = APPLIED)]
     pub applied: Inbox<SceneDelta>,
     #[outbox(requests = SCENE_CHANGES)]
@@ -79,6 +84,8 @@ impl Block for PublishSounds {
             None => io.take(self.changes),
         };
         let Hearing { role, excluded } = io.read(self.hearing).clone();
-        io.send(self.mail, SceneChanges { delta, role, excluded });
+        // (Mostly none: an empty list takes no memory.)
+        let started = io.read(self.started).clone();
+        io.send(self.mail, SceneChanges { delta, role, excluded, started });
     }
 }

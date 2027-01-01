@@ -61,17 +61,7 @@ fn steady() -> Arc<SoundSamples> {
 }
 
 fn on(bus: &str, samples: &Arc<SoundSamples>) -> PlayingSound {
-    PlayingSound {
-        id: 1,
-        samples: samples.clone(),
-        bus: BusId::of(bus),
-        volume_db: 0.0,
-        speed: 1.0,
-        looping: true,
-        position: None,
-        near: 1.0,
-        far: 100.0,
-    }
+    PlayingSound { looping: true, far: 100.0, ..PlayingSound::new(SoundId::Entity(1), samples.clone(), BusId::of(bus)) }
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -123,6 +113,41 @@ fn speed_is_pitch() {
     let out = rig.render(2400);
     assert!(near(out[2 * 1000], 0.5), "half way at half speed: {}", out[2 * 1000]);
     assert!((out[2 * 1001] - out[2 * 1000] - 0.0005).abs() < 1e-4, "between two samples, both");
+}
+
+#[test]
+fn panned_the_other_side_is_quieter() {
+    let mut rig = Rig::new("");
+    let sound = on("master", &samples(vec![vec![0.5; 1000], vec![-0.5; 1000]]));
+    let mut hear = |pan: f32| {
+        rig.play(&[PlayingSound { pan, ..sound.clone() }]);
+        rig.settled().map(|s| (s * 100.0).round())
+    };
+    assert_eq!([0.0, 0.5, 1.0, -1.0].map(&mut hear), [[50.0, -50.0], [25.0, -50.0], [0.0, -50.0], [50.0, 0.0]]);
+    assert_eq!(hear(f32::NAN), [50.0, -50.0]);
+}
+
+/// From the middle of it for a while: what scrubbing plays.
+#[test]
+fn a_part_of_a_sound_fades_in_and_out() {
+    let mut rig = Rig::new("");
+    rig.render(4800);
+    let ramp = samples(vec![(0..RATE).map(|i| i as f32 / RATE as f32).collect()]);
+    let part = PlayingSound { looping: false, start: 0.5, end: Some(0.6), ..on("master", &ramp) };
+    rig.play(std::slice::from_ref(&part));
+    let out = rig.render(7200);
+    let at = |frame: usize| out[2 * frame];
+    assert!(at(0) < 0.01, "no click where it starts: {}", at(0));
+    assert!(near(at(2400), 0.55), "from its middle: {}", at(2400));
+    assert!(at(4700) > 0.5 && at(7199).abs() < 1e-4, "up to its end: {} {}", at(4700), at(7199));
+    // Put off while it's known: it goes on from where it is (0.65 s in).
+    rig.play(&[PlayingSound { end: Some(0.9), ..part.clone() }]);
+    assert!(near(rig.render(2400)[2 * 2399], 0.7));
+    // Started past its end, it's silent; not a number: from its start.
+    rig.play(&[PlayingSound { id: SoundId::OneOff(1), start: 5.0, end: None, ..part.clone() }]);
+    assert!(silent(rig.settled()));
+    rig.play(&[PlayingSound { id: SoundId::OneOff(2), start: f32::NAN, end: None, ..part }]);
+    assert!(near(rig.settled()[0], 0.1));
 }
 
 #[test]
@@ -255,7 +280,7 @@ fn a_muted_bus_is_silent_till_it_isnt() {
     let mail = engine.lock().unwrap().sender_tag(SOUNDS).unwrap();
     let mut rig = Rig { audio, mail, keeper: SoundKeeper::default(), now: Timestamp::ZERO + Duration::from_secs(1) };
     let steady = steady();
-    rig.play(&[on("world", &steady), PlayingSound { id: 2, ..on("steps", &steady) }]);
+    rig.play(&[on("world", &steady), PlayingSound { id: SoundId::Entity(2), ..on("steps", &steady) }]);
     rig.settled();
     assert!(silent(rig.settled()));
     let world = nodes.world(&mut rig.audio, &buses(false)).unwrap();
@@ -263,4 +288,40 @@ fn a_muted_bus_is_silent_till_it_isnt() {
     rig.settled();
     let [heard, _] = rig.settled();
     assert!(near(heard, 0.5), "both, at half: {heard}");
+}
+
+#[test]
+fn volume_and_pan_follow_their_keys() {
+    use okami_animation::{Interpolation, Key, SoundCue, Value};
+    let key = |time, value| Key::new(time, Value::number(value), Interpolation::Linear);
+    let keyed = |volume_keys, pan_keys| {
+        let cue = SoundCue { volume_keys, pan_keys, ..SoundCue::new("main", 0.0, "a.wav") };
+        cue.curves().map(Arc::new)
+    };
+    let mut rig = Rig::new("");
+    rig.settled();
+    // Silent until it fades in, from left to right; the numbers it has don't count.
+    let curves = keyed(vec![key(0.1, -60.0), key(0.15, 0.0)], vec![key(0.2, -1.0), key(0.35, 1.0)]);
+    let sound = PlayingSound { volume_db: -20.0, pan: 0.3, curves, ..on("master", &steady()) };
+    rig.play(std::slice::from_ref(&sound));
+    assert!(silent(rig.settled()));
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.5) && silent([right, 0.0]), "{left} {right}");
+    let [left, right] = rig.settled();
+    // (The gains are a few milliseconds behind.)
+    assert!((left - 0.333).abs() < 0.06 && near(right, 0.5), "{left} {right}");
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.0) && near(right, 0.5), "{left} {right}");
+
+    // Changed as it plays, it plays on with the new ones; those it has none for are its numbers.
+    rig.play(&[PlayingSound { volume_db: 0.0, curves: keyed(Vec::new(), vec![key(0.0, -1.0)]), ..sound.clone() }]);
+    let [left, right] = rig.settled();
+    assert!(near(left, 0.5) && silent([right, 0.0]), "{left} {right}");
+
+    // Twice as fast, from a second in, it has been heard for half a one.
+    let curves = keyed(vec![key(0.49, -60.0), key(0.5, 0.0)], Vec::new());
+    let long = samples(vec![vec![0.5; 3 * RATE as usize]]);
+    rig.play(&[PlayingSound { id: SoundId::OneOff(1), speed: 2.0, start: 0.9, curves: curves.clone(), ..on("master", &long) }]);
+    assert!(silent([rig.render(960)[1919], 0.0]));
+    assert!(near(rig.settled()[0], 0.5));
 }

@@ -65,6 +65,18 @@ far = 30.0                 # 50: ... silent from here
   ([multiplayer.md](multiplayer.md) §3). A player nobody plays is neither seen nor heard.
 - Up to 128 sounds at once on a bus.
 
+## One-offs
+
+A sound started and forgotten, with no entity: what an animation's `[[sound]]`s are
+([timeline.md](timeline.md) §9). It has a clip, a bus, a volume, a speed and a **pan**, and plays once to its end.
+
+- The sim's `Animate` tells which were started in a step, and `PublishSounds` sends them with the step's changes
+  (`SceneChanges::started`, each a `OneOff`). `PlaySounds` keeps them until they're over, or until what
+  started them is gone, hidden or left out.
+- They have no place, so a listener filter plays them as recorded.
+- **`PREVIEW`**: what an editor lets hear (the Timeline, played or scrubbed), mailed to the `audio scene` workstream by
+  the helper: all of it each time (`PreviewSound`: from where in the clip to where), heard without a step of the sim.
+
 ## Listeners
 
 `Listener3D` (no settings) and `Listener2D { width }`, usually on the player's camera. The filter
@@ -95,5 +107,6 @@ one nobody plays) hears; with none, or a sound that has no place, it's heard as 
 - Streaming: a long piece of music is all in memory.
 - More filters (reverb, compressor, high-pass, equalizer): a node each
   ([okami-audio.md](../agents/okami-audio.md), "Adding a node kind"), then a `Filter`.
-- Buses changed while playing (entities of the audio's world, perhaps); a sound started and forgotten (no entity).
+- Buses changed while playing (entities of the audio's world, perhaps).
+- One-offs from the game's code or a behaviour: only animations start them.
 - Doppler, walls in the way, head-related (HRTF) placing.

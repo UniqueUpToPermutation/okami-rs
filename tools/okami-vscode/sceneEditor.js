@@ -81,7 +81,9 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   run: (ask: (session: import("./sceneSession").SceneSession) => Promise<any>) => Promise<any>,
  *   time: number,
  *   animation: string,
- *   setTime: (seconds: number, animation?: string) => void,
+ *   setTime: (seconds: number, animation?: string, playing?: boolean) => void,
+ *   waveforms: Record<string, { seconds: number, peaks: string }>,
+ *   sounds: { config: string, listing: any },
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
  *   change: (make: (copy: import("./sceneCopy").SceneCopy) => import("./sceneCopy").EditChange[] | null) => Promise<boolean>,
  *   history: (command: "undo" | "redo") => Promise<void>,
@@ -172,8 +174,11 @@ function validElements(list) {
   );
 }
 
+/** Where the project's buses are. */
+const AUDIO_CONFIG = "config/audio.toml";
+
 /** What says how the scene's values are animated. */
-const TRACK_PARTS = ["timeline", "animation", "track"];
+const TRACK_PARTS = ["timeline", "animation", "track", "sound"];
 
 /** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
 function partsOf(document, names) {
@@ -209,6 +214,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   let ready = false;
   /** The helper shows a preview's layers, not the playhead (`showLayers`). */
   let layered = false;
+  /** Whether the playhead was last said to move by itself. */
+  let timePlaying = false;
   /**
    * Assets dropped, and entities added from the viewport's menu (`kind`
    * "add", `what`), waiting for the helper to say where (`placed`, in order).
@@ -404,15 +411,23 @@ function attach(context, panel, document, dir, rel, file, log) {
     // animated values are keyed there.
     time: 0,
     animation: sceneModel.MAIN,
-    setTime(seconds, animation = editor.animation) {
+    // How the sounds of its animations look (the helper's `waveforms`),
+    // and what the Timeline offers for them: config/audio.toml (its
+    // buses) and the content folder's sound files.
+    waveforms: {},
+    sounds: { config: "", listing: {} },
+    // `playing`: it moves by itself (the sounds it gets to play on).
+    setTime(seconds, animation = editor.animation, playing = false) {
       if (!Number.isFinite(seconds) || seconds < 0 || typeof animation !== "string" || animation === "") return;
       // After a preview's layers, the playhead again even if it hasn't moved.
-      if (seconds === editor.time && animation === editor.animation && !layered) return;
+      // (Or stops there, or starts: its sounds do.)
+      if (seconds === editor.time && animation === editor.animation && !layered && playing === timePlaying) return;
       layered = false;
+      timePlaying = playing;
       const switched = animation !== editor.animation;
       editor.time = seconds;
       editor.animation = animation;
-      if (helper && ready) helper.send({ type: "time", seconds, animation });
+      if (helper && ready) helper.send({ type: "time", seconds, animation, ...(playing ? { playing } : {}) });
       if (switched) showEntity(); // which values are animated
       else if (source.state?.model?.playhead) {
         // Only the time (it moves every frame while the Timeline plays).
@@ -514,7 +529,13 @@ function attach(context, panel, document, dir, rel, file, log) {
   // The content folder, for asset fields and their pickers: listed now and
   // again a little after it changes (this scene as it is in the editor).
   const sendAssets = () => {
-    properties.setContext(source, assetListing.assets(contentRoot, out, { file, text: partsOf(document) }));
+    const assets = assetListing.assets(contentRoot, out, { file, text: partsOf(document) });
+    properties.setContext(source, assets);
+    const listing = assetListing.sounds(assets.listing);
+    if (JSON.stringify(listing) !== JSON.stringify(editor.sounds.listing)) {
+      editor.sounds = { ...editor.sounds, listing };
+      if (current === editor) changed.fire(undefined);
+    }
   };
   sendAssets();
   const assetsWatch = assetListing.watch(contentRoot, out, sendAssets);
@@ -767,6 +788,11 @@ function attach(context, panel, document, dir, rel, file, log) {
             effects = event.effects && typeof event.effects === "object" ? event.effects : {};
             showEntity();
             break;
+          case "waveforms":
+            // The scene's sounds, loaded or changed: the Timeline draws them.
+            editor.waveforms = event.clips && typeof event.clips === "object" ? event.clips : {};
+            if (current === editor) changed.fire(undefined);
+            break;
           case "collision_layers":
             // The config's layers edited: offered at once.
             collisionLayers = sceneModel.layersInfo(event.collision_layers);
@@ -891,7 +917,15 @@ function attach(context, panel, document, dir, rel, file, log) {
   // The project's config as edited (Properties, typed, undone): shown at once.
   const configWatch = projectSettings.onConfig((change) => {
     if (change.dir === dir && helper) helper.send({ type: "config", file: change.file, text: change.text });
+    if (change.dir === dir && change.file === AUDIO_CONFIG) audioConfig(change.text);
   });
+  /** @param {string} config */
+  const audioConfig = (config) => {
+    if (disposed || config === editor.sounds.config) return;
+    editor.sounds = { ...editor.sounds, config };
+    if (current === editor) changed.fire(undefined);
+  };
+  projectSettings.configText(dir, AUDIO_CONFIG).then(audioConfig);
   panel.onDidDispose(() => {
     configWatch.dispose();
     assetDrops.dispose();

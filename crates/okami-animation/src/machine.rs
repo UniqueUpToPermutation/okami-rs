@@ -358,12 +358,34 @@ impl MachinePlayer {
     /// started with the transition, run on); a state whose animations all
     /// ended takes its `on_finish` transition.
     pub fn advance(&mut self, machine: &Machine, dt: f32) {
+        self.advance_through(machine, dt, |_, _, _| {});
+    }
+
+    /// [`advance`](Self::advance), telling `played` what it played on the
+    /// way: an animation (an index into the clips), from and to which time
+    /// (seconds since it started). Not those faded out.
+    pub fn advance_through(&mut self, machine: &Machine, dt: f32, mut played: impl FnMut(usize, f32, f32)) {
         if machine.states.is_empty() || !(dt.is_finite() && dt >= 0.0) {
             return;
         }
+        let mut play = |clips: &[usize], from: f32, to: f32| clips.iter().for_each(|&clip| played(clip, from, to));
+        let animations = |state: usize| &machine.states[state].animations[..];
+        let was = *self;
         self.time += dt;
-        if let Some(running) = &mut self.running {
-            running.time += dt;
+        match &mut self.running {
+            None => play(animations(was.state), was.time, self.time),
+            Some(running) => {
+                let t = &machine.transitions[running.transition];
+                let from = running.time;
+                running.time += dt;
+                // The state's, until they've faded out.
+                let fades = (t.duration - from).clamp(0.0, dt);
+                play(animations(was.state), was.time, was.time + fades);
+                match t.animation {
+                    Some((clip, _)) => play(&[clip], from, running.time.min(Self::end(t))),
+                    None => play(animations(t.to), from, running.time),
+                }
+            }
         }
         for _ in 0..MOST_IN_A_STEP {
             if let Some(running) = self.running {
@@ -375,6 +397,9 @@ impl MachinePlayer {
                 let over = running.time - end;
                 // Its target's animations started with it, unless it had its own.
                 let time = if t.animation.is_some() { over } else { running.time };
+                if t.animation.is_some() {
+                    play(animations(t.to), 0.0, over);
+                }
                 self.enter(machine, t.to);
                 self.time = time;
                 continue;
@@ -389,6 +414,12 @@ impl MachinePlayer {
             };
             let over = self.time - finish;
             self.start(machine, i, over);
+            // (Begun `over` ago: a cut's target, or what the transition plays.)
+            let t = &machine.transitions[i];
+            match t.animation {
+                Some((clip, _)) => play(&[clip], 0.0, over.min(Self::end(t))),
+                None => play(animations(t.to), 0.0, over),
+            }
         }
     }
 
@@ -506,7 +537,7 @@ mod tests {
     use crate::Animation;
 
     fn clip(name: &str, length: f32, looping: bool) -> Clip {
-        Clip { animation: Animation { name: name.into(), length: Some(length), looping, autoplay: false }, tracks: Vec::new(), length }
+        Clip { animation: Animation { name: name.into(), length: Some(length), looping, autoplay: false }, tracks: Vec::new(), sounds: Vec::new(), length }
     }
 
     fn clips() -> Vec<Clip> {
@@ -656,6 +687,36 @@ on_finish = true
         // One rotation alone, or none to keep near: as before.
         let alone = blend_rotations(None, &[(1.0, turned(200.0))], Some(Quat::IDENTITY)).unwrap();
         assert!(angle(alone, turned(200.0)) < 1e-3);
+    }
+
+    /// What's told of playing, each animation's together: every moment once.
+    #[test]
+    fn what_it_plays_is_told_once() {
+        let (_, door) = door();
+        let played = |player: &mut MachinePlayer, dt: f32, steps: usize| {
+            let mut spans: Vec<(usize, f32, f32)> = Vec::new();
+            for _ in 0..steps {
+                player.advance_through(&door, dt, |clip, from, to| match spans.iter_mut().find(|s| s.0 == clip && (s.2 - from).abs() < 1e-5) {
+                    Some(span) => span.2 = to,
+                    None if to > from => spans.push((clip, from, to)),
+                    None => {}
+                });
+            }
+            spans
+        };
+        // `shut` until it has faded out, `ajar` from the trigger on.
+        let mut player = MachinePlayer::new(&door);
+        player.fire(&door, "open");
+        let spans = played(&mut player, 0.2, 5);
+        assert!(close(&spans, &[(0, 0.0, 0.5), (1, 0.0, 1.0)]), "{spans:?}");
+        // `ajar` fades out over 0.25; then `swing` to its end, then `shut` from its start.
+        player.fire(&door, "close");
+        let spans = played(&mut player, 0.2, 7);
+        assert!(close(&spans, &[(1, 1.0, 1.25), (2, 0.0, 1.0), (0, 0.0, 0.4)]), "{spans:?}");
+        // Past its end and on, in one step.
+        player.fire(&door, "knock");
+        let spans = played(&mut player, 0.7, 1);
+        assert!(close(&spans, &[(3, 0.0, 0.7), (0, 0.0, 0.2)]), "{spans:?}");
     }
 
     #[test]

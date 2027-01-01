@@ -5416,3 +5416,27 @@ entity it's about, its state its own fields instead of a component beside it.
 - **A number beside the mode** (`samples`, 4 as left out), not modes `msaa2`, `msaa8`: a profile can change just one of them.
 - **A GPU without it draws with the next lower it has, and 4 in place of 2**: never with none, and it's said once in the log.
 - **No golden images of 2 and 8**: many GPUs (the browser, CI's software one) haven't got them. Their test compares them with 4.
+
+## 2027-01-01: Sounds in an animation
+
+- **Owner:** "the ability to put sounds in timelines ... basically submit the sound as a one-off to the sound engine ... support
+  scrubbing ... specify the bus ... volume, pan, etc." ([timeline.md](../design/timeline.md) §9).
+- **`[[sound]]`s of their own, not tracks with sound keys**: a track animates a field of an entity; a sound has a length, a waveform and
+  settings, and no entity.
+- **One-offs go with the step's changes, not by a mailbox of their own**: what a step starts is heard with it, and steps stepped again in
+  multiplayer, whose changes are held back, can't start it twice.
+- **Seeking starts nothing**, not even what's under the new place: a game that seeks would hear sounds begin halfway.
+- **The editor hears through a message of its own (`PREVIEW`), all of it each time**, as `SoundFrame`: a dropped or late one leaves nothing
+  playing. Each says how far to play, so a Timeline that closes goes quiet in half a second.
+- **Scrubbing plays 80 ms from the playhead**, no pitch following the speed of the drag: simpler, and one hears which syllable it is.
+- **Waveforms come from the helper**, which has the clips decoded: the webview would need a decoder per format.
+
+## 2027-01-01: A sound's volume and pan are lanes with keys
+
+- **Owner:** "editing pan and volume ... I would like them as dropdown tracks from the sound" ([timeline.md](../design/timeline.md) §9).
+- **Keys inside the `[[sound]]`, timed from its start**, not `[[track]]`s naming a sound: a sound has no name to be found by, and its
+  fades must move, and go, with it.
+- **Keys count instead of `volume_db` and `pan`, not on top of them**: what a lane shows is what's heard.
+- **A lane of volume and one of pan for each lane of sounds**, not two for each sound: a lane's sounds follow each other, so their curves do.
+- **Sampled on the audio thread** (sampling never allocates; the `SoundKeeper` holds the curves as it does samples): the sim steps 60 times
+  a second and a preview is mailed when the playhead moves, both too seldom for a fade to be smooth.

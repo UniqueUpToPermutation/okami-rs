@@ -195,6 +195,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `set` components are registered (unless `load_known`) and gives each
   such entity its `Behaviour`. `behaviours` is in
   `GeneratorFile::SCENE_KEYS`.
+  **Sounds** (`[[sound]]`, design/timeline.md §9): `TimedSound`s (the cue, its clip loaded), `sounds()`;
+  `advance_through(dt, started)` tells which were gotten to. An animator with only sounds moves nothing.
   **State machines** (design/state-machines.md): `AnimatorData` also holds
   the scene's built `machines` (okami-animation `Machine`s, from
   `[[machine]]`/`[[state]]`/`[[transition]]`, checked in `read_tracks` with

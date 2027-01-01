@@ -436,3 +436,83 @@ fn the_first_person_character_plays_in_the_scene_editor() {
     shown.say(serde_json::json!({"type": "quit"}));
     assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
 }
+
+/// Stands for the audio, so the test makes no noise: keeps what the editor lets hear.
+struct FakeAudio;
+
+static PREVIEWED: Mutex<Vec<Vec<okami_audio::scene::PreviewSound>>> = Mutex::new(Vec::new());
+
+#[derive(okami_block::Ports, Default)]
+struct HearsPreview {
+    #[inbox(provides = okami_audio::scene::PREVIEW)]
+    preview: Inbox<okami_audio::scene::Preview>,
+    #[inbox(provides = okami_audio::scene::SCENE_CHANGES)]
+    changes: Inbox<okami_audio::scene::SceneChanges>,
+    #[output(provides = okami_block::SHOULD_LOOP)]
+    again: okami_block::Out<bool>,
+}
+
+#[okami_block::block]
+impl Block for HearsPreview {
+    fn process(&mut self, io: &Io) {
+        *io.write(self.again) = true;
+        io.wait_any(&[self.preview.into(), self.changes.into()], None);
+        io.receive(self.changes).for_each(drop);
+        PREVIEWED.lock().unwrap().extend(io.receive(self.preview).map(|preview| preview.0));
+    }
+}
+
+impl okami_engine::Module for FakeAudio {
+    fn configure(&mut self, cx: &mut okami_engine::Configure<'_>) -> Result<(), okami_engine::ModuleError> {
+        let workstream = okami_block::Workstream::build(HearsPreview::default())?;
+        cx.add_workstream(okami_audio::scene::WORKSTREAM, workstream, okami_engine::Schedule::Turn(okami_engine::Stage::Draw))?;
+        Ok(())
+    }
+}
+
+/// The Timeline's playhead over a sound (docs/design/timeline.md §9): played, it's
+/// heard on its bus; dragged, a little of it; stopped, not.
+#[test]
+fn the_timelines_sounds_are_heard() {
+    let _alone = crate::alone();
+    let (input, commands) = std::io::pipe().expect("a pipe");
+    let output = Output::default();
+    let written = output.clone();
+    let helper = thread::spawn(move || {
+        let mut registry = okami_engine::Registry::new();
+        okami_content::register(&mut registry);
+        okami_visual::register(&mut registry);
+        okami_sim::register(&mut registry);
+        registry.add("audio", |_| Ok(Box::new(FakeAudio)));
+        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("sounds_editor");
+        let dir = okami_examples::project_dir("sounds");
+        let code = okami_editor::run_helper(&dir, registry, "scenes/main.scene.toml", Some(&out), Some(Box::new(BufReader::new(input))), Box::new(written));
+        code == ExitCode::SUCCESS
+    });
+    let shown = &mut Shown { commands, frames: 0 };
+    output.wait_for(shown, "ready", |l| is(l, "ready"));
+    shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 90}));
+    let scene = std::fs::read_to_string(okami_examples::project_dir("sounds").join("content/scenes/main.scene.toml")).unwrap();
+    shown.say(serde_json::json!({"type": "scene", "text": scene}));
+    let told = output.wait_for(shown, "its waveforms", |l| is(l, "waveforms"));
+    assert!(told["clips"]["sounds/chord.ogg"]["seconds"].as_f64().unwrap() > 1.0);
+
+    let time = |seconds: f32, playing: bool| serde_json::json!({"type": "time", "seconds": seconds, "animation": "round", "playing": playing});
+    let last = || PREVIEWED.lock().unwrap().last().cloned().unwrap_or_default();
+    // The file has one at 1.5 s, twice as fast, on the right.
+    shown.say(time(1.4, true));
+    shown.say(time(1.6, true));
+    output.wait_for(shown, "it playing", |_| !last().is_empty());
+    let sound = last().remove(0);
+    assert_eq!((sound.clip.path(), sound.bus.as_str(), sound.pan, sound.speed), ("sounds/chord.ogg", "music", 0.8, 2.0));
+    assert!((sound.start - 0.2).abs() < 1e-3 && sound.end - sound.start > 0.5, "{sound:?}");
+    shown.say(time(1.6, false));
+    output.wait_for(shown, "it stopping", |_| last().is_empty());
+    shown.say(time(1.7, false));
+    output.wait_for(shown, "a little of it", |_| !last().is_empty());
+    let grain = last().remove(0);
+    assert!((grain.start - 0.4).abs() < 1e-3 && grain.end - grain.start < 0.2, "{grain:?}");
+    shown.say(serde_json::json!({"type": "quit"}));
+    assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
+    PREVIEWED.lock().unwrap().clear(); // (or its clips stay loaded)
+}
