@@ -140,8 +140,13 @@ to = 600.0                        # nothing at all from there on; 0 (or left out
 - **A card casts no shadow**, as no sprite does: a tree's goes with its swap. So swap past the shadows' `distance`, or give the far side a simple mesh.
 - **Seeing it**: a selected entity's range is drawn in the scene editor as rings round what it's measured from. The editor's own view goes by ranges too.
 - **Its cost**: each entity looks up through its parents for ranges, each frame, only in a scene that has any.
-- **These changes can be seen**, unlike a level's. A fade through a pattern of pixels (*dithering*) is what Unity and Bevy do; it looks grainy without TAA, which okami hasn't got. So: first
-  a plain switch, then a short fade if it bothers (O4).
+- **These changes can be seen**, unlike a level's, so they're **faded** (built; the owner asked for it, 2027-01-01): `fade`, a part of the distance, 0.1 if left out: what ends at 60 m goes
+  between 57 and 63. 0 switches at once. Both sides of a swap are drawn there, each on its own pixels of one pattern (*dithering*, as Unity and Bevy do), so together they're always whole: give both the same `fade`.
+  It depends on the distance alone, never on time, so nothing is remembered and the editor shows what the game does. Without TAA, which okami hasn't got, it's a little grainy close up.
+- **How** (`Fade`, `fade.wgsl`): 1 to 127 of 128 steps, coming or going, in the high byte of an instance's `entity` (so an ID has 24 bits), and `okami_fade` in every generated shader but the
+  terrain's and the sky's. It discards only in pipelines of their own (`Pipelines::fading`), since a shader that can `discard` keeps a GPU from skipping hidden pixels: what isn't fading costs
+  nothing more. Those are made when a material first fades. The shadow fades by the same steps, and the shadow map's filter smooths it. A click is on the side there's more of.
+- **What can't fade** (terrain, ground cover, particles, a hand-written shader that doesn't call `okami_fade`) switches in the middle.
 
 ## 7. Woods
 
@@ -157,7 +162,7 @@ Ground cover itself can use its mesh's levels: two indirect draws a kind, near a
    it takes at most a few seconds more.
 2. **Choosing** (built): §4 and §5, `[meshes]` in Renderer Settings, the visualizer, an example (`lod`: a field of one model). *Done when:* with levels and without, the example's picture is the same within
    a small limit, its shadows have no specks, and it draws under a tenth of the triangles. Other examples' golden images are looked at again.
-3. **`VisibleRange`** (built; the example `visible_range`. okami-demos' trees don't use it yet). *Done when:* a tree changes at the same place for its picture and its shadow.
+3. **`VisibleRange`** (built, and its fade; the example `visible_range`. okami-demos' trees don't use it yet). *Done when:* a tree changes at the same place for its picture and its shadow.
 4. **Woods, measured** (§7), and ground cover's levels.
 5. **Impostors**: a tree drawn from many sides into one texture, by the renderer itself (as thumbnails are), and a material that picks the nearest view.
 
@@ -172,6 +177,6 @@ The `chess` example through its camera, 1600 × 900: 1.3% of the pixels differ b
 - **O2. meshoptimizer, or our own simplifier?** meshoptimizer, in its Rust port (the owner asked for one, 2027-01-01). Our own is a good thing to learn from, as the BVH and GJK were, but what's hard
   is the rest: seams in the UVs, hard edges, borders, slivers. It could come behind the same function.
 - **O3 (built so, the owner may still say otherwise). Ranges in metres, or by size on the screen** (Unity's way: "from 10% of the height down")? Proposed: metres, as ground cover's `distance`: easier to picture, and the lens and scale are counted in.
-- **O4. Fading at a range's ends**: now step 3 can be looked at.
+- **O4. Fading at a range's ends?** Decided (owner, 2027-01-01): yes, §6.
 - **O5. Levels made by hand** (a modeller's own `_LOD1`): `VisibleRange` does it. Reading them from a glTF's names, or its `MSFT_lod`, when someone has such a file.
 - **O6. CSG objects**: few triangles, and changed while editing. One level, unless it's measured to matter.

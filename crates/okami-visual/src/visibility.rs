@@ -30,7 +30,7 @@ use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
 use rayon::prelude::*;
 
 use crate::{
-    DebugDraw, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
+    DebugDraw, Fade, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
     frame::{FRAME, FrameInfo},
     levels::Lenses,
     skinned_mesh::SkinnedDraw,
@@ -496,6 +496,8 @@ pub struct Visible {
     /// By entity index: a bit per frustum.
     masks: Vec<u64>,
     frustums: usize,
+    /// What's drawn in part ([`VisibleRange`](crate::VisibleRange)), by entity: how much, in which frustums.
+    fading: HashMap<Entity, Vec<(Fade, u64)>>,
 }
 
 impl Visible {
@@ -505,6 +507,7 @@ impl Visible {
     }
 
     /// The frustums that see `entity`, a bit each (bit `f` for frustum `f`).
+    /// What's fading counts while there's more than half of it.
     pub fn mask(&self, entity: Entity) -> u64 {
         self.masks.get(entity.index() as usize).copied().unwrap_or(0)
     }
@@ -519,15 +522,44 @@ impl Visible {
         }
     }
 
+    /// How `entity` is drawn in those of the frustums `wanted` that see it: `each(how much of it,
+    /// frustums)` for every different fade, nearly always once. `fades`: whether
+    /// its material can ([`MaterialBackend`](crate::MaterialBackend)); if not, it's all of it or nothing.
+    pub(crate) fn drawn(&self, entity: Entity, wanted: u64, fades: bool, mut each: impl FnMut(Fade, u64)) {
+        let fading = if fades { self.fading.get(&entity).map_or(&[][..], |f| f) } else { &[] };
+        let whole = fading.iter().fold(self.mask(entity), |mask, (_, frustums)| mask & !frustums) & wanted;
+        let parts = fading.iter().map(|&(fade, frustums)| (fade, frustums & wanted));
+        std::iter::once((Fade::WHOLE, whole)).chain(parts).filter(|&(_, f)| f != 0).for_each(|(fade, f)| each(fade, f));
+    }
+
+    /// The frustums drawing any of `entity`, however little.
+    pub fn any(&self, entity: Entity) -> u64 {
+        self.fading.get(&entity).into_iter().flatten().fold(self.mask(entity), |mask, (_, frustums)| mask | frustums)
+    }
+
     /// Leave out what's nearer or further than it's to be seen from
-    /// ([`VisibleRange`](crate::VisibleRange)).
+    /// ([`VisibleRange`](crate::VisibleRange)), and note what's coming or going. The last to
+    /// leave anything out.
     fn leave_out_of_range(&mut self, world: &okami_ecs::World, lenses: &Lenses) {
         if world.storage::<crate::VisibleRange>().is_none_or(|ranges| ranges.is_empty()) {
             return;
         }
         for entity in world.entities() {
             if let Some(mask) = self.masks.get_mut(entity.index() as usize).filter(|mask| **mask != 0) {
-                *mask = lenses.in_range(world, entity, *mask);
+                let mut parts: Vec<(Fade, u64)> = Vec::new();
+                lenses.in_range(world, entity, *mask, |f, fade| {
+                    if !fade.is_some_and(Fade::mostly) {
+                        *mask &= !(1 << f);
+                    }
+                    let Some(fade) = fade.filter(|&fade| fade != Fade::WHOLE) else { return };
+                    match parts.iter_mut().find(|(same, _)| *same == fade) {
+                        Some((_, frustums)) => *frustums |= 1 << f,
+                        None => parts.push((fade, 1 << f)),
+                    }
+                });
+                if !parts.is_empty() {
+                    self.fading.insert(entity, parts);
+                }
             }
         }
     }
@@ -553,6 +585,7 @@ impl Visible {
         let frustums = &frustums[..frustums.len().min(MAX_FRUSTUMS)];
         self.frustums = frustums.len();
         self.masks.fill(0);
+        self.fading.clear();
         // Which frustums each scene's entities are seen by at all.
         let mut everywhere = 0u64;
         scratch.scenes.clear();
@@ -687,11 +720,11 @@ impl Block for Visibility {
             .flat_map(|world| drawn_entities(world).map(|(entity, root)| (entity, root, frame.layers.of(world, entity))));
         let bounds = io.read(self.bounds);
         visible.compute(&bounds, &frustums, frame.visibility.cull, entities, &mut self.scratch);
-        if let Some(world) = parents.world() {
-            visible.leave_out_of_range(world, &Lenses::new(frame));
-        }
         if frame.visibility.cull && frame.views.iter().any(|v| v.meshes.smallest > 0.0) {
             visible.leave_out_small(&bounds, &Lenses::new(frame));
+        }
+        if let Some(world) = parents.world() {
+            visible.leave_out_of_range(world, &Lenses::new(frame));
         }
     }
 }

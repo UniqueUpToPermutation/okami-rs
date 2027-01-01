@@ -474,9 +474,21 @@ fn fragment_input(compiled: &CompiledMaterial) -> String {
     input
 }
 
+/// Whether the renderer draws `compiled`'s things in part while they come and go
+/// (okami-visual's `fade.wgsl`): not the ground, nor what covers the picture.
+fn fades(compiled: &CompiledMaterial) -> bool {
+    !kind(compiled).fullscreen() && kind(compiled) != ShaderKind::Terrain
+}
+
+/// The first line of what's drawn in part: leave out the pixels that aren't there.
+const FADE: &str = "    okami_fade(in.clip, in.entity);\n";
+
 fn fragment(compiled: &CompiledMaterial) -> String {
     let input = fragment_input(compiled);
     let mut out = format!("\n@fragment\nfn fs_main({input}) -> @location(0) vec4<f32> {{\n");
+    if fades(compiled) {
+        out.push_str(FADE);
+    }
     if kind(compiled) == ShaderKind::Terrain {
         out.push_str(SURFACE);
     }
@@ -544,9 +556,11 @@ fn variants(compiled: &CompiledMaterial) -> String {
         let _ = writeln!(body, "    if {opacity} < okami_cutoff {{\n        discard;\n    }}");
     }
     let input = fragment_input(compiled);
-    let coverage = without_unused_instance(format!("\n@fragment\nfn fs_coverage({input}) {{\n{body}}}\n"));
+    // (A click is on one thing: the one there's more of.)
+    let (fade, whole) = if fades(compiled) { (FADE, "    okami_fade_whole(in.entity);\n") } else { ("", "") };
+    let coverage = without_unused_instance(format!("\n@fragment\nfn fs_coverage({input}) {{\n{fade}{body}}}\n"));
     let id = without_unused_instance(format!(
-        "\n@fragment\nfn fs_id({input}) -> @location(0) u32 {{\n{body}    return in.entity;\n}}\n"
+        "\n@fragment\nfn fs_id({input}) -> @location(0) u32 {{\n{whole}{body}    return okami_entity(in.entity);\n}}\n"
     ));
     format!(
         "\n// The opacity below which the variants leave a fragment out (set per pipeline).\noverride okami_cutoff: f32 = 0.0;\n{coverage}{id}"

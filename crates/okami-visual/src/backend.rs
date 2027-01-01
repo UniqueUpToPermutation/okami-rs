@@ -55,6 +55,10 @@ pub struct ShaderBackend {
     pub(crate) variants: bool,
     /// It reads the time: what it draws changes by itself.
     pub(crate) reads_time: bool,
+    /// It calls `okami_fade`: it can be drawn in part.
+    pub(crate) fades: bool,
+    /// Its pipelines draw in part what's [`Fade`](crate::Fade)d ([`Pipelines::fading`]).
+    pub(crate) fading: bool,
 }
 
 impl ShaderBackend {
@@ -209,6 +213,8 @@ pub struct Pipelines {
     /// The picture's: main (but [`main`](Self::main), for one sample a
     /// pixel) and wire, by how many samples a pixel has (MSAA).
     picture: [BySamples<OnceLock<Option<wgpu::RenderPipeline>>>; 2],
+    /// The same for what's drawn in part, made when something first is.
+    fading: OnceLock<Option<Arc<Pipelines>>>,
 }
 
 impl Pipelines {
@@ -219,7 +225,32 @@ impl Pipelines {
         blend: BlendMode,
         double_sided: bool,
     ) -> Self {
-        Self { main, context, shader, blend, double_sided, variants: Default::default(), picture: Default::default() }
+        let (variants, picture, fading) = Default::default();
+        Self { main, context, shader, blend, double_sided, variants, picture, fading }
+    }
+
+    /// Those leaving out the pixels an instance's [`Fade`](crate::Fade) says. Apart, since
+    /// a shader that can `discard` keeps the GPU from skipping what's hidden
+    /// before shading it. (These, if they can't be made.)
+    pub(crate) fn fading(self: &Arc<Self>) -> &Arc<Self> {
+        let fading = self.fading.get_or_init(|| {
+            let shader = ShaderBackend { fading: true, ..self.shader.clone() };
+            let main = crate::shader::pipeline(&self.context, &shader, self.blend, self.double_sided, Variant::Main, 1)
+                .inspect_err(|e| log::error!("render: {e}"))
+                .ok()?;
+            Some(Arc::new(Self::new(main, self.context.clone(), shader, self.blend, self.double_sided)))
+        });
+        fading.as_ref().unwrap_or(self)
+    }
+
+    /// Whether its shader can be drawn in part: the material compiler's can.
+    pub(crate) fn fades(&self) -> bool {
+        self.shader.fades
+    }
+
+    /// Those drawing a batch: `fading`, or as they are.
+    pub(crate) fn of(self: &Arc<Self>, fading: bool) -> &Arc<Self> {
+        if fading { self.fading() } else { self }
     }
 
     /// Drawn by the transparent pass, not the colour pass. (The sky and

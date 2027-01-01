@@ -7,7 +7,7 @@ use okami_ecs::Assets;
 
 use super::Vertex;
 use crate::{
-    MaterialBackend, MeshBackend, MeshQuery, SortOffsetQuery, VISIBLE, Visible,
+    Fade, MaterialBackend, MeshBackend, MeshQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, MESH_DRAWS},
     frame::{FRAME, FrameInfo},
     levels::Lenses,
@@ -119,7 +119,7 @@ impl Block for MeshPrep {
         let wanted = frame.all_frustums();
         let lenses = Lenses::new(frame);
         for (entity, (draw, transform, values)) in draws.view().iter() {
-            let seen = visible.mask(entity) & wanted;
+            let seen = visible.any(entity) & wanted;
             if seen == 0 {
                 continue;
             }
@@ -135,10 +135,19 @@ impl Block for MeshPrep {
                 param_slot: 0, // assigned in upload
                 entity: crate::draws::entity_id(entity),
             };
-            // Once for each level of detail its frustums want: nearly always one.
-            lenses.choose(mesh, world, seen, |level, frustums| {
-                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: (mesh_key, level) };
-                instances.push(key, at, instance, frustums, |out| material.pack_instance(values, out));
+            // Once for each fade and level of detail its frustums want: nearly always one.
+            visible.drawn(entity, wanted, material.pipelines.fades(), |fade, seen| {
+                let instance = InstanceRaw { entity: crate::draws::faded_id(entity, fade), ..instance };
+                lenses.choose(mesh, world, seen, |level, frustums| {
+                    let key = BatchKey {
+                        blended: material.blended(),
+                        shader: material.shader,
+                        material: material_key,
+                        fading: fade != Fade::WHOLE,
+                        mesh: (mesh_key, level),
+                    };
+                    instances.push(key, at, instance, frustums, |out| material.pack_instance(values, out));
+                });
             });
         }
         instances.upload(frame);
@@ -156,8 +165,8 @@ impl Block for MeshPrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| c.material != key.material) {
-                list.pipeline(&material.pipelines);
+            if current.is_none_or(|c| (c.material, c.fading) != (key.material, key.fading)) {
+                list.pipeline(material.pipelines.of(key.fading));
                 list.bind_group(1, &material.bind_group);
             }
             if current.is_none_or(|c| c.mesh.0 != key.mesh.0) {

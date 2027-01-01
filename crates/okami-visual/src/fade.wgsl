@@ -1,0 +1,44 @@
+
+// ---- drawing in part (`VisibleRange`'s `fade`; `Fade` in Rust) ----
+//
+// An instance's `entity` is two things: its low 24 bits the entity's index + 1, its
+// high byte how much of it is drawn. 0: all of it. Else a step, 1 to 127, of the
+// 128 it comes in, or, with 128 added, goes in.
+
+// Set in the pipelines of what's fading: the others have no `discard`.
+override okami_fading: bool = false;
+
+// Which entity that is: what the ID pass writes.
+fn okami_entity(entity: u32) -> u32 {
+    return entity & 0xffffffu;
+}
+
+// Whether `step` of 128 (from 0) is one of those drawn.
+fn okami_step_drawn(entity: u32, step: u32) -> bool {
+    let fade = entity >> 24u;
+    if fade == 0u {
+        return true;
+    }
+    return (step < (fade & 127u)) != (fade >= 128u);
+}
+
+// Leave out the pixel at `position` (a fragment's `@builtin(position)`), if it isn't
+// one of those drawn. The pattern is Jimenez's interleaved gradient noise:
+// any few pixels beside each other have steps spread evenly, without the
+// grid of an ordered one. Something coming and something going at the same
+// step share the pixels out between them.
+fn okami_fade(position: vec4<f32>, entity: u32) {
+    if okami_fading {
+        let noise = fract(52.9829189 * fract(dot(floor(position.xy), vec2<f32>(0.06711056, 0.00583715))));
+        if !okami_step_drawn(entity, min(u32(noise * 128.0), 127u)) {
+            discard;
+        }
+    }
+}
+
+// Leave out what's half gone: for the ID pass, where a click is on one thing.
+fn okami_fade_whole(entity: u32) {
+    if !okami_step_drawn(entity, 63u) {
+        discard;
+    }
+}

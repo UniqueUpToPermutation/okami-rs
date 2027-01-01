@@ -6,7 +6,7 @@ use okami_asset::mesh::{MAX_LEVELS, MeshLevel};
 use okami_ecs::{Entity, World};
 use okami_geometry::Aabb;
 
-use crate::{MAX_FRUSTUMS, MeshBackend, VisibleRange, frame::FrameInfo};
+use crate::{Fade, MAX_FRUSTUMS, MeshBackend, VisibleRange, frame::FrameInfo};
 
 /// How every mesh is drawn: `[meshes]` in the project's
 /// `config/render.toml`, or a profile's.
@@ -122,19 +122,25 @@ impl<'a> Lenses<'a> {
         by_level.into_iter().enumerate().filter(|&(_, frustums)| frustums != 0).for_each(|(level, frustums)| each(level as u8, frustums));
     }
 
-    /// Those of `seen` in which `entity` is as far away as it's to be seen
-    /// from: its [`VisibleRange`], and those above it.
-    pub(crate) fn in_range(&self, world: &World, entity: Entity, seen: u64) -> u64 {
-        world.all_marked_by::<VisibleRange>(entity).fold(seen, |left, ranged| {
-            let Some(range) = world.get::<VisibleRange>(ranged) else { return left };
-            let (at, scale) = VisibleRange::measured_from(world, ranged);
-            let holds = |f: &usize| {
-                let detail = self.frame.views[self.frame.frustums[*f].view].meshes.detail;
-                let away = self.of[self.camera(*f, seen)].distance_to(at) / (scale * detail);
-                range.holds(if detail <= 0.0 { 0.0 } else { away })
-            };
-            bits(left).filter(holds).fold(0, |mask, f| mask | 1 << f)
-        })
+    /// How much each of the frustums `seen` sees of `entity`, by its
+    /// [`VisibleRange`] and those above it: `each(frustum, how much)`, `None` nothing.
+    /// Not called at all without any range.
+    pub(crate) fn in_range(&self, world: &World, entity: Entity, seen: u64, mut each: impl FnMut(usize, Option<Fade>)) {
+        // (Nearly nothing has one: then no frustum is looked at.)
+        if world.all_marked_by::<VisibleRange>(entity).next().is_none() {
+            return;
+        }
+        for f in bits(seen) {
+            let detail = self.frame.views[self.frame.frustums[f].view].meshes.detail;
+            let lens = &self.of[self.camera(f, seen)];
+            let fade = world.all_marked_by::<VisibleRange>(entity).try_fold(Fade::WHOLE, |least, ranged| {
+                let Some(range) = world.get::<VisibleRange>(ranged) else { return Some(least) };
+                let (at, scale) = VisibleRange::measured_from(world, ranged);
+                let away = if detail <= 0.0 { 0.0 } else { lens.distance_to(at) / (scale * detail) };
+                Some(least.least(range.seen_from(away)?))
+            });
+            each(f, fade);
+        }
     }
 
     /// Those of `seen` in which something in `bounds` is big enough to be drawn.
@@ -149,7 +155,7 @@ impl<'a> Lenses<'a> {
 }
 
 /// The places of `mask`'s bits, lowest first.
-fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
+pub(crate) fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         let next = mask.trailing_zeros() as usize;
         mask &= mask.wrapping_sub(1);

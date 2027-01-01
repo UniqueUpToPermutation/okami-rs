@@ -7,7 +7,7 @@ use okami_ecs::Assets;
 
 use super::SpriteDraw;
 use crate::{
-    MaterialBackend, SortOffsetQuery, SpriteQuery,
+    Fade, MaterialBackend, SortOffsetQuery, SpriteQuery,
     draws::{DrawList, SPRITE_DRAWS},
     frame::{FRAME, FrameInfo},
     visibility::{VISIBLE, Visible},
@@ -121,7 +121,7 @@ impl Block for SpritePrep {
         let offsets = offsets.view();
         for (entity, (draw, transform, values)) in draws.view().iter() {
             // Sprites are drawn by the cameras' passes only.
-            let seen = visible.mask(entity) & frame.camera_frustums();
+            let seen = visible.any(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
@@ -130,11 +130,13 @@ impl Block for SpritePrep {
                 continue;
             };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: () };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
-            let instance = SpriteRaw::new(&draw, world, crate::draws::entity_id(entity));
             let at = SortPoint { center: draw.world_bounds(world).center(), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
-            instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            visible.drawn(entity, seen, material.pipelines.fades(), |fade, seen| {
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, fading: fade != Fade::WHOLE, mesh: () };
+                let instance = SpriteRaw::new(&draw, world, crate::draws::faded_id(entity, fade));
+                instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            });
         }
         instances.upload(frame);
         if instances.batches().is_empty() {
@@ -149,8 +151,8 @@ impl Block for SpritePrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| c.material != key.material) {
-                list.pipeline(&material.pipelines);
+            if current.is_none_or(|c| (c.material, c.fading) != (key.material, key.fading)) {
+                list.pipeline(material.pipelines.of(key.fading));
                 list.bind_group(1, &material.bind_group);
             }
             current = Some(key);

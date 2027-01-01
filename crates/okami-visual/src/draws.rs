@@ -21,12 +21,19 @@ use okami_ecs::Entity;
 use wgpu::util::RenderEncoder;
 
 use crate::antialiasing::BySamples;
-use crate::{RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
+use crate::{Fade, RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
-/// its index + 1, so 0 is nothing. Generations stay out of shaders.
+/// its index + 1, so 0 is nothing. Generations stay out of shaders. 24 bits
+/// of it: the high byte is for how much of it is drawn ([`faded_id`]).
 pub(crate) fn entity_id(entity: Entity) -> u32 {
-    entity.index().wrapping_add(1)
+    entity.index().wrapping_add(1) & 0xff_ffff
+}
+
+/// [`entity_id`], drawn only as much as `fade` says (by a material's
+/// [`fading`](Pipelines::fading) pipelines).
+pub(crate) fn faded_id(entity: Entity, fade: Fade) -> u32 {
+    entity_id(entity) | u32::from(fade.bits()) << 24
 }
 
 /// The tags of the prep blocks' outputs, in draw order: the passes

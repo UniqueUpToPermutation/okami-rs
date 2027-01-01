@@ -166,6 +166,8 @@ fn okami_shadow(position: vec3<f32>) -> f32 {
 
 /// The material WGSL contract, included in every shader (`@group(1)`).
 pub(crate) const MATERIAL_WGSL: &str = include_str!("material.wgsl");
+/// Drawing in part ([`Fade`](crate::Fade)): in every kind's that's made of instances.
+pub(crate) const FADE_WGSL: &str = include_str!("fade.wgsl");
 
 /// `GLOBALS_WGSL` + each of `parts` + the user's source.
 pub(crate) fn compose(parts: &[&str], user_source: &str) -> String {
@@ -283,7 +285,7 @@ pub fn compose_shader(kind: ShaderKind, source: &str) -> String {
                 _ => (text::PRELUDE, text::DEFAULT_VERTEX),
             };
             let parts: &[&str] =
-                if mentions(source, "vs_main") { &[MATERIAL_WGSL, prelude] } else { &[MATERIAL_WGSL, prelude, vertex] };
+                if mentions(source, "vs_main") { &[MATERIAL_WGSL, FADE_WGSL, prelude] } else { &[MATERIAL_WGSL, FADE_WGSL, prelude, vertex] };
             compose_with_structs(parts, source, &["Material", "Instance"])
         }
     }
@@ -323,6 +325,8 @@ pub(crate) fn build_shader(
         discards: mentions(source, "discard"),
         variants: mentions(source, "fs_coverage") && mentions(source, "fs_id"),
         reads_time: reads_time(source),
+        fades: mentions(source, "okami_fade"),
+        fading: false,
     };
     pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main, 1)?;
     Ok(backend)
@@ -446,9 +450,16 @@ pub(crate) fn pipeline(
         ),
     };
     let wire = variant == Variant::Wire;
-    let constants = cutoff.map(|blend| [("okami_cutoff", if blend == BlendMode::Opaque { 0.0 } else { BLENDED_CUTOFF })]);
+    let mut constants = Vec::new();
+    if let Some(blend) = cutoff {
+        constants.push(("okami_cutoff", if blend == BlendMode::Opaque { 0.0 } else { BLENDED_CUTOFF }));
+    }
+    // (A wireframe's module is its own: all of its edges.)
+    if shader.fading && !wire {
+        constants.push(("okami_fading", 1.0));
+    }
     let fragment_options = wgpu::PipelineCompilationOptions {
-        constants: constants.as_ref().map_or(&[], |c| &c[..]),
+        constants: &constants,
         ..Default::default()
     };
     capture_errors(device, label, || {

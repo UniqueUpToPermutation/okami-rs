@@ -5685,3 +5685,12 @@ Owner: "make it possible for generators to call single function rust files in th
   sniper's scope sees leaves, not cards.
 - **No end is `to = 0`**, not infinity: Properties then shows a number that can be typed over.
 - **A plain switch, no fade**: first to be looked at (lod.md O4).
+
+## 2027-01-01: Visible ranges fade
+
+- **Owner** chose a fade before merging ([lod](../design/lod.md) §6), over the plain switch.
+- **By distance, not time**: no memory, so a picture still depends on its frame alone, and the editor shows what the game does. Standing
+  still in the middle of a swap shows the pattern; a tenth of the distance is short enough to walk through.
+- **`fade` is a part of the distance**, not metres: one default fits a cup at 5 m and a wood at 600, and the two sides of a swap agree without thinking.
+- **In `entity`'s high byte**, not a new field of each kind's instances: five layouts and two compute shaders stay as they are. It costs IDs past 16.7 million entities.
+- **CI's golden images let a few hundred pixels by** (`OKAMI_CI`), so a wood's fading trees passed as they were before. `visible_range.fading` is close up for that.

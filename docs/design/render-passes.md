@@ -55,7 +55,7 @@ P5. **Every kind is a block with a sub-block per pass it takes part in**
   - **The cut-off is a pipeline constant**, `override okami_cutoff`: the
     shader doesn't know its material's blend, the pipeline does (0.5
     blended, 0 opaque).
-  - **`entity` is the entity's index + 1**, not an index into a table of
+  - **`entity` is the entity's index + 1** (its low 24 bits; the high byte says how much is drawn while it fades, lod.md §6), not an index into a table of
     the frame's drawn entities: the prep blocks run side by side and
     would need one shared table, while the render world mirrors the sim's
     ids (one id space), so the ID pass maps an index back through it

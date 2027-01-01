@@ -82,6 +82,8 @@ pub(crate) struct BatchKey<S, M> {
     pub blended: bool,
     pub shader: S,
     pub material: AssetKey,
+    /// Drawn in part, by the material's other pipelines ([`Pipelines::fading`](crate::backend::Pipelines::fading)).
+    pub fading: bool,
     pub mesh: M,
 }
 
