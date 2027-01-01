@@ -75,6 +75,7 @@ mod messages;
 mod module;
 mod multiplayer;
 mod navigation;
+mod near;
 mod players;
 pub mod play;
 mod remote;

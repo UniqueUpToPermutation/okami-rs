@@ -228,7 +228,9 @@ impl SettingsView {
                     ui.label(RichText::new(name).strong());
                 });
                 ui.indent(("profile", name), |ui| {
-                    for (i, section) in self.sections.iter().enumerate() {
+                    // (How corrections are eased is the project's alone: okami-visual's `RenderOptions`.)
+                    let sections = self.sections.iter().enumerate().filter(|(_, s)| s.path != ["corrections"]);
+                    for (i, section) in sections {
                         ui.label(&section.title);
                         let (project, its) = (section_table(&self.doc, section), profile_section(section, name));
                         let own = section_table(&self.doc, &its);

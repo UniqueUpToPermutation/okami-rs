@@ -48,7 +48,9 @@
 //! 1. **Each body alone**, against the collision world without any body in
 //!    it: carried by what it stood on, out of what it's in, slid along what
 //!    it meets, stepped up ledges, snapped down to the ground. A body of
-//!    infinite mass moves exactly by its velocity instead.
+//!    infinite mass moves exactly by its velocity instead. What carries goes
+//!    first, so a rider moves by what it does in this very step: on somebody
+//!    who jumps, it stays on their head.
 //! 2. **The contact solve**: overlaps between bodies (where each is this
 //!    step), and with the level, shared by inverse mass, a few rounds (a
 //!    crate against a wall weighs as much as the wall), each round from the
@@ -57,6 +59,11 @@
 //! 3. **Ground and crushing**: the ground under each body (the level, or
 //!    another body: it will carry it next step), and whether it's caught
 //!    between things of infinite mass (crushed: the game decides).
+//!
+//! **On a client** a body that's as the host says ([`World::is_followed`]) is a
+//! wall: what it does isn't stepped here, so it stands still, and gives way to
+//! nobody until the host says so. (Another *player's* near one's own is stepped here
+//! too: [`near`](crate::near).)
 //!
 //! It never writes the collision world: that changes between steps, as
 //! everywhere.
@@ -311,8 +318,9 @@ pub struct BodyInput {
     /// for impulses.
     pub was_grounded: bool,
     pub was_velocity: Vec3,
-    /// What it stood on moved this much since (it rides along).
-    pub carried: Vec3,
+    /// The body it stood on after its last step ([`id`](Self::id)): it rides along with what that
+    /// one does in **this** step.
+    pub on: Option<u64>,
     /// A 2D body ([`Collider2D`](crate::Collider2D)): it never moves along
     /// world z, whatever it meets.
     pub planar: bool,
@@ -348,14 +356,16 @@ pub fn move_bodies<'w>(world: impl Into<Within<'w>>, bodies: &[BodyInput], ignor
     let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
     let mut cx = QueryContext::default();
     cx.ignore.clone_from(ignore);
-    let mut moving: Vec<Moving> = bodies
-        .iter()
-        .map(|b| {
-            let m = move_alone(world, b, &mut cx, dt);
-            Moving { offset: b.in_plane(m.offset), motion: KinematicMotion { velocity: b.in_plane(m.motion.velocity), ..m.motion } }
-        })
-        .collect();
-    solve_contacts(world, bodies, &mut moving, &mut cx);
+    let on = carriers(bodies);
+    let order = carriers_first(&on);
+    let mut moving: Vec<Moving> = bodies.iter().map(|_| Moving::default()).collect();
+    for &i in &order {
+        let b = &bodies[i];
+        let carried = on[i].map_or(Vec3::ZERO, |under| moving[under].offset);
+        let m = move_alone(world, b, carried, &mut cx, dt);
+        moving[i] = Moving { offset: b.in_plane(m.offset), motion: KinematicMotion { velocity: b.in_plane(m.motion.velocity), ..m.motion } };
+    }
+    solve_contacts(world, bodies, &on, &order, &mut moving, &mut cx);
     for i in 0..bodies.len() {
         if bodies[i].body.inverse_mass() > 0.0 {
             settle(world, bodies, &mut moving, i, &mut cx);
@@ -368,7 +378,30 @@ pub fn move_bodies<'w>(world: impl Into<Within<'w>>, bodies: &[BodyInput], ignor
         .collect()
 }
 
+/// By body, the one it stands on ([`BodyInput::on`]), if that's among them.
+fn carriers(bodies: &[BodyInput]) -> Vec<Option<usize>> {
+    let index: HashMap<u64, usize> = bodies.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+    bodies.iter().enumerate().map(|(i, b)| index.get(b.on.as_ref()?).copied().filter(|&under| under != i)).collect()
+}
+
+/// Every body, each after the one it stands on. (Two that stand on each other: as they come.)
+fn carriers_first(on: &[Option<usize>]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(on.len());
+    let mut seen = vec![false; on.len()];
+    let mut stack = Vec::new();
+    for i in 0..on.len() {
+        let mut at = Some(i);
+        while let Some(i) = at.filter(|&i| !std::mem::replace(&mut seen[i], true)) {
+            stack.push(i);
+            at = on[i];
+        }
+        order.extend(stack.drain(..).rev());
+    }
+    order
+}
+
 /// A body during its step: where it's got to, and its motion so far.
+#[derive(Default)]
 struct Moving {
     offset: Vec3,
     motion: KinematicMotion,
@@ -405,8 +438,8 @@ fn note(contacts: &mut Vec<KinematicContact>, other: u64, normal: Vec3, impulse:
     }
 }
 
-/// Part 1: one body against the level (the world without bodies).
-fn move_alone(world: Within<'_>, b: &BodyInput, cx: &mut QueryContext, dt: f32) -> Moving {
+/// Part 1: one body against the level (the world without bodies), `carried` by what it stands on.
+fn move_alone(world: Within<'_>, b: &BodyInput, carried: Vec3, cx: &mut QueryContext, dt: f32) -> Moving {
     cx.filter = filter(b);
     let desired = if b.body.velocity.is_finite() { b.in_plane(b.body.velocity) } else { Vec3::ZERO };
     let w = b.body.inverse_mass();
@@ -418,7 +451,7 @@ fn move_alone(world: Within<'_>, b: &BodyInput, cx: &mut QueryContext, dt: f32) 
     let solver = Solver::new(world, b);
     let up = solver.up;
     let skin = solver.skin;
-    let carried = if b.carried.is_finite() { b.carried } else { Vec3::ZERO };
+    let carried = if carried.is_finite() { carried } else { Vec3::ZERO };
 
     // Out of anything it's in (a step behind, something may have moved into it).
     let start = solver.push_out(carried, cx);
@@ -515,14 +548,25 @@ fn step_onto(world: Within<'_>, bodies: &[BodyInput], moving: &[Moving], i: usiz
 }
 
 /// Part 2: overlaps between bodies and with the level, shared by inverse
-/// mass, in rounds; then each body of finite mass out of the level.
-fn solve_contacts(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving], cx: &mut QueryContext) {
+/// mass, in rounds; then each body of finite mass out of the level. What shoves a body across
+/// takes along what stands on it (`on`, `order`: [`carriers`]).
+fn solve_contacts(
+    world: Within<'_>,
+    bodies: &[BodyInput],
+    on: &[Option<usize>],
+    order: &[usize],
+    moving: &mut [Moving],
+    cx: &mut QueryContext,
+) {
     let n = bodies.len();
     let w: Vec<f32> = bodies.iter().map(|b| b.body.inverse_mass()).collect();
     let mut met: HashSet<(usize, usize)> = HashSet::new();
     let mut correction = vec![Vec3::ZERO; n];
+    // Of those, what didn't come from a body it stands on, or that stands on it.
+    let mut shoved = vec![Vec3::ZERO; n];
     for _ in 0..SOLVE_ROUNDS {
         correction.fill(Vec3::ZERO);
+        shoved.fill(Vec3::ZERO);
         let mut any = false;
         for i in 0..n {
             for j in i + 1..n {
@@ -545,11 +589,13 @@ fn solve_contacts(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving]
                     // is in the way: a crate against a wall) the other takes.
                     let (di, dj) = (push * (w[i] / total), -push * (w[j] / total));
                     let (ri, rj) = (room(world, bodies, moving, i, di, cx), room(world, bodies, moving, j, dj, cx));
-                    if w[i] > 0.0 {
-                        correction[i] += di * ri - dj * (1.0 - rj);
-                    }
-                    if w[j] > 0.0 {
-                        correction[j] += dj * rj - di * (1.0 - ri);
+                    let (by_i, by_j) = (di * ri - dj * (1.0 - rj), dj * rj - di * (1.0 - ri));
+                    let riding = on[i] == Some(j) || on[j] == Some(i);
+                    for (k, by) in [(i, by_i), (j, by_j)].into_iter().filter(|&(k, _)| w[k] > 0.0) {
+                        correction[k] += by;
+                        if !riding {
+                            shoved[k] += by;
+                        }
                     }
                 }
                 if met.insert((i, j)) {
@@ -570,6 +616,15 @@ fn solve_contacts(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving]
         }
         if !any {
             break;
+        }
+        for &i in order.iter().filter(|&&i| w[i] > 0.0) {
+            let Some(under) = on[i] else { continue };
+            // (Up or down, the two sort it out by themselves.)
+            let up = Solver::new(world, &bodies[i]).up;
+            let along = shoved[under] - up * shoved[under].dot(up);
+            let along = along * room(world, bodies, moving, i, along, cx);
+            correction[i] += along;
+            shoved[i] += along;
         }
         for ((m, c), b) in moving.iter_mut().zip(&correction).zip(bodies) {
             m.offset += b.in_plane(*c);
@@ -963,7 +1018,6 @@ impl Block for MoveKinematicBodies {
         let view = bodies.view();
         let mut inputs = Vec::new();
         let mut entities = Vec::new();
-        let mut lasts = Vec::new();
         let mut ignore = HashSet::new();
         for (entity, (body, collider, transform, world, parent, last, flat)) in view.iter() {
             let collider = effective_collider(collider, flat);
@@ -1001,32 +1055,27 @@ impl Block for MoveKinematicBodies {
                     stack.extend_from_slice(kids.as_slice());
                 }
             }
+            let followed = view.world().is_some_and(|w| w.is_followed(entity));
             let was_velocity = match last {
-                Some(m) if dt > 0.0 => m.moved / dt,
+                Some(m) if dt > 0.0 && !followed => m.moved / dt,
                 _ => Vec3::ZERO,
+            };
+            let body_now = match followed {
+                true => KinematicBody { velocity: Vec3::ZERO, mass: f32::INFINITY, ..*body },
+                false => KinematicBody { velocity, ..*body },
             };
             inputs.push(BodyInput {
                 id: entity.to_bits(),
                 shape,
                 layers: collider.layers.bits(),
                 mask: collider.hits().bits(),
-                body: KinematicBody { velocity, ..*body },
+                body: body_now,
                 was_grounded: last.is_some_and(|m| m.grounded),
                 was_velocity,
-                carried: Vec3::ZERO,
+                on: last.and_then(|m| m.ground).map(Entity::to_bits),
                 planar,
             });
-            entities.push((entity, transform, parent, last.and_then(|m| m.ground), *body));
-            lasts.push(last.map_or(Vec3::ZERO, |m| m.moved));
-        }
-
-        // Riding: what a body stood on last step carries it by that body's
-        // move (exact for infinite mass, else its last step's).
-        let index: HashMap<Entity, usize> = entities.iter().enumerate().map(|(i, e)| (e.0, i)).collect();
-        for i in 0..inputs.len() {
-            let Some(&g) = entities[i].3.as_ref().and_then(|g| index.get(g)) else { continue };
-            let under = &inputs[g].body;
-            inputs[i].carried = if under.inverse_mass() == 0.0 { under.velocity * dt } else { lasts[g] };
+            entities.push((entity, transform, parent, *body));
         }
 
         // Each scene's bodies on their own, against their own scene
@@ -1056,7 +1105,7 @@ impl Block for MoveKinematicBodies {
                 moved[i] = motion;
             }
         }
-        for ((entity, transform, parent, _, body), motion) in entities.into_iter().zip(moved) {
+        for ((entity, transform, parent, body), motion) in entities.into_iter().zip(moved) {
             // The record: what it goes at now, what blocked it taken out.
             if motion.velocity != body.velocity && motion.velocity.is_finite() {
                 velocities.set(entity, KinematicBody { velocity: motion.velocity, ..body });
@@ -1143,7 +1192,7 @@ mod tests {
             body,
             was_grounded: was.grounded,
             was_velocity: was.moved / DT,
-            carried: Vec3::ZERO,
+            on: was.ground.map(Entity::to_bits),
             planar: false,
         }
     }
@@ -1200,14 +1249,7 @@ mod tests {
         let inputs: Vec<BodyInput> = things
             .iter()
             .enumerate()
-            .map(|(i, t)| {
-                let mut b = input(t.shape.placed(Mat4::from_translation(t.at)).unwrap(), t.body, &t.motion, Thing::id(i));
-                if let Some(g) = t.motion.ground {
-                    let under = &things[(g.to_bits() - 100) as usize];
-                    b.carried = if under.body.inverse_mass() == 0.0 { under.body.velocity * DT } else { under.motion.moved };
-                }
-                b
-            })
+            .map(|(i, t)| input(t.shape.placed(Mat4::from_translation(t.at)).unwrap(), t.body, &t.motion, Thing::id(i)))
             .collect();
         for (t, m) in things.iter_mut().zip(move_bodies(world, &inputs, &ignore, DT)) {
             t.at += m.moved;
@@ -1426,6 +1468,51 @@ mod tests {
         // A step behind it (0.075): the first, before it knew what it stood on.
         assert!((rider.z - lift.z).abs() < 0.08 && (rider.x - lift.x).abs() < 1e-3, "rode along: {rider} on {lift}");
         assert!(things[1].motion.grounded && things[1].motion.ground == Some(Entity::from_bits(Thing::id(0))));
+    }
+
+    /// Somebody on another's head stays there: as that one jumps and lands, runs, and is run into.
+    #[test]
+    fn what_stands_on_a_body_goes_where_it_goes() {
+        let world = level(20.0, 0.2);
+        for rider_first in [true, false] {
+            let (rider, under, other) = if rider_first { (0, 1, 2) } else { (2, 1, 0) };
+            let one = |at, walk| Thing::new(CAPSULE, at, 80.0, walk, true);
+            let feet = Vec3::new(-3.0, 0.81, -5.0);
+            let mut things = [(); 3].map(|()| one(feet, Vec3::ZERO));
+            things[rider] = one(feet + Vec3::Y * 1.62, Vec3::ZERO);
+            things[other] = one(feet + Vec3::X * 4.0, Vec3::ZERO);
+            let on_it = |things: &[Thing; 3], what: &str| {
+                let (up, down) = (&things[rider], &things[under]);
+                assert_eq!(up.motion.ground, Some(Entity::from_bits(Thing::id(under))), "{what}: {:?}", up.motion);
+                let gap = up.at - down.at;
+                assert!((gap.y - 1.61).abs() < 0.03 && gap.x.abs() < 0.02, "{what}: {gap} apart");
+            };
+            (0..5).for_each(|_| tick(&world, &mut things));
+            on_it(&things, "standing");
+            // A jump: up at 5, until it's on the ground again.
+            things[under].motion = KinematicMotion { velocity: Vec3::Y * 5.0, ..KinematicMotion::default() };
+            let mut highest = 0.0f32;
+            for i in 0..30 {
+                tick(&world, &mut things);
+                on_it(&things, &format!("jumping, step {i}"));
+                highest = highest.max(things[under].at.y);
+            }
+            assert!(highest > 1.7 && things[under].motion.grounded, "it did jump: {highest}");
+            things[under].walk = Vec3::NEG_X * 3.0;
+            for i in 0..10 {
+                tick(&world, &mut things);
+                on_it(&things, &format!("running, step {i}"));
+            }
+            // Run into from behind: shoved, and the rider with it.
+            things[under].walk = Vec3::ZERO;
+            things[other].walk = Vec3::NEG_X * 4.0;
+            let from = things[under].at.x;
+            for i in 0..40 {
+                tick(&world, &mut things);
+                on_it(&things, &format!("shoved, step {i}"));
+            }
+            assert!(things[under].at.x < from - 0.5, "it was: {} from {from}", things[under].at.x);
+        }
     }
 
     #[test]

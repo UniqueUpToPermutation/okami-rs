@@ -194,6 +194,9 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
       fields that change at once (`at_once`: a parameter's `smooth = false`). Lights'
       own colours aren't blended yet. Debug drawing is the newest
       tick's, a little ahead of the scene.
+    - **What a game's host puts right is eased** (`[corrections]` in `config/render.toml`, `RenderSettings::corrections`,
+      design/multiplayer.md §6): `AwaitDeltas` says with `time` how long it is since the last frame, and the world does it
+      (okami-ecs `correction.rs`) as `Shown<WorldTransform>` is read.
     - `AwaitDeltas` waits for a delta mailed to `FRAME_DELTA`, **with no
       timeout: the thread parks until one comes** (owner, 2026-12-01: no
       redrawing unchanged frames; a resize shows the last frame until the

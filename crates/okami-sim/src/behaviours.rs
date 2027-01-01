@@ -284,6 +284,13 @@ impl<'a> View<'a> {
         self.behaviours.world().is_some_and(|w| signal.enters(w))
     }
 
+    /// Whether what it's for doesn't hear it: that isn't stepped now, or it's another player stepped ahead here
+    /// too, told something by a local entity. The host never hears of that, so it doesn't happen.
+    fn is_unheard(&self, signal: &Delivered) -> bool {
+        let says = |w: &okami_ecs::World| signal.from.is_some_and(|from| w.is_local(from)) && w.is_predicted(signal.to) && !w.is_own(signal.to);
+        self.left_alone(signal.to) || self.behaviours.world().is_some_and(says)
+    }
+
     /// (An entity with no place of its own is at the world's origin.)
     pub(crate) fn nav_graph(&self, entity: Entity) -> Option<(&'a NavIndex, Mat4)> {
         let (graph,) = self.nav_graphs.get(entity)?;
@@ -600,7 +607,7 @@ fn waves<'s>(
         entering.iter().filter(|s| s.wave == wave).for_each(|s| hear(&working, &mut pending, s.clone()));
         enters.iter().for_each(|s: &Delivered| hear(&working, &mut pending, s.clone()));
         entered.extend(enters.drain(..));
-        sent.drain(..).filter(|s| !world.left_alone(s.to)).for_each(|s| hear(&working, &mut pending, s));
+        sent.drain(..).filter(|s| !world.is_unheard(s)).for_each(|s| hear(&working, &mut pending, s));
     }
     Waves { effects, working, dropped: pending.0.len(), entered }
 }
@@ -759,7 +766,7 @@ impl Block for RunBehaviours {
         let now = input.0.iter().filter(|s| s.wave == 0).chain(&entered).chain(&sent);
         let mut to_grids = io.write(self.to_grids);
         to_grids.clear();
-        for signal in now.filter(|s| !world.left_alone(s.to)) {
+        for signal in now.filter(|s| !world.is_unheard(s)) {
             to_grids.hear(signal);
             hear(&world, &BTreeMap::new(), &mut first, signal.clone());
         }

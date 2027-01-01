@@ -444,6 +444,8 @@ pub type RenderSet = (
     Light,
     Ambient,
     okami_ecs::Jump,
+    // What the host put right, to ease.
+    okami_ecs::Corrections,
     ParticleEmitter,
     SortOffset,
     Layer,

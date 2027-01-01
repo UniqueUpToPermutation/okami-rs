@@ -778,7 +778,7 @@ impl SimBegin {
         self.collect(io);
         // More than usual came back after a stall.
         self.pool.truncate(MOST_SPARE);
-        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut());
+        let (follow, renumbered) = self.follow.begin(&mut self.ecs.world_mut(), period);
         let held = self.follow.held();
         if held != self.said_held {
             self.said_held = held;

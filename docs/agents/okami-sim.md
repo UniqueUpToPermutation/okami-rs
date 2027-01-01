@@ -199,6 +199,11 @@ begins and steps again from there (design/multiplayer.md §6):
   for: `STEP_AGAIN`. A block that mails something each step does it in these too.
 - **`Lead`** makes the next tick due sooner or later (`next_in`), or jumps, by `INPUT_SPARE`.
 - **`Prediction`** on the scene's root: how far ahead, how often wrong, by how much; logged every 600 states.
+- **`Corrections`** on the scene's root, for the renderer to ease: `begin` keeps where all that's predicted was shown, and `compare`
+  lists what's elsewhere once the world is at that tick again (the last few ticks' entries, as the renderer may take several at once).
+- **Other players near one's own are predicted too** (`near.rs`, design/multiplayer.md §6, "Players who touch"): `Near::look` says who,
+  only as a host's state is taken, before going back to it. Who's let go of is named to `StateReader::release`, which puts it right once more.
+  A new rule about "one's own player" asks `World::is_own`, not `is_predicted`.
 - `ScenePlay` on the root says which play it is, so a state of the one before isn't taken for this
   one's, and `in_step` once its ticks are the host's. Nothing is told the host before.
 - **`SimStep::time`** is the scene's own (`SceneTime`) while played together: the same in every program.
@@ -385,7 +390,7 @@ the same step; `velocity` is the solver's record, written back each step
 gathers the bodies (one with no `WorldTransform` yet waits a step), leaves
 every body and its descendants out of world queries
 (`QueryContext::ignore`), works out riding (what each stood on last step
-carries it) and runs `move_bodies`: each body alone against the level,
+carries it: what it stands on moves first, and its move of this step is added) and runs `move_bodies`: each body alone against the level,
 then the contact solve (overlaps shared by inverse mass, 8 Jacobi rounds,
 what the level won't let one take going to the other), then ground and
 crushing. It writes each `Transform` (the solver's: don't write it from the

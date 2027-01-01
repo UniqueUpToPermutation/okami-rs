@@ -107,9 +107,9 @@ pub(crate) struct Delivered {
 }
 
 impl Delivered {
-    /// Whether it enters what's predicted from a local entity.
+    /// Whether it enters what's predicted (and nobody else's) from a local entity.
     pub fn enters(&self, world: &World) -> bool {
-        self.from.is_some_and(|from| world.is_local(from)) && world.is_predicted(self.to)
+        self.from.is_some_and(|from| world.is_local(from)) && world.is_own(self.to)
     }
 }
 
@@ -254,7 +254,7 @@ impl Block for PlayerInput {
                     // (Another host's players, or none.)
                     _ => self.others = Others::default(),
                 }
-                let signals: Vec<Delivered> = input.0.iter().filter(|s| world.is_predicted(s.to)).cloned().collect();
+                let signals: Vec<Delivered> = input.0.iter().filter(|s| world.is_own(s.to)).cloned().collect();
                 self.tell(io, world, frame, &signals);
                 self.record.add(EnteredIn { frame, signals });
             }

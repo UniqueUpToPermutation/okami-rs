@@ -5329,3 +5329,22 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: What the host puts right is eased in the picture
+
+- **Owner:** a correction should not be applied in the renderer at once, but added "to a correction variable that every frame has a fraction
+  of itself applied". Built so, per entity, moved and turned (multiplayer.md §6); the sim is still right at once.
+- **The fraction goes by the time passed** (a half-life, 0.1 s), not a fixed share a frame, which would be over sooner on a faster display.
+- **In the renderer's world, where a `Shown<WorldTransform>` is read**, not in each kind of drawing: so a new kind has it, and a
+  name over a head or the camera keeps to what it belongs to.
+- **The sim says what was wrong; the renderer doesn't guess it** from a jump in what it's sent: it couldn't tell a correction from a fast move.
+
+## 2027-01-01: Players who touch are predicted together
+
+- **Owner:** "Any time two players interact with other, everything glitches out." On a client, one's own player was some 200 ms ahead of the others, and
+  collided with where they'd been.
+- **Others near one's own are predicted too, while they are**: a refinement of multiplayer.md's decision 11 ("only its own player is
+  predicted"). Not everybody: who's far off is smooth and right as the host has them, and a guess would only make them wrong.
+- **Not drawing one's own later instead**, which would be right as well: the player would feel the network in each key.
+- **Riders move with what they stand on in the same step**: it was the one after, which made a rider fall and land as the other jumped, alone on
+  one computer too.

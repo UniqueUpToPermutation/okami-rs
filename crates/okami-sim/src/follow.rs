@@ -2,16 +2,16 @@
 //! takes ([`Lead`]), and put right by each state the host sends ([`FollowHost`]).
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::Arc,
     time::Duration,
 };
 
 use okami_block::Tag;
 use okami_core::Instant;
-use okami_ecs::{Component, Corrected, Entity, Role, Snapshot, StateReader, World};
+use okami_ecs::{Children, Component, Corrected, Correction, Corrections, Entity, PutRight, Role, Snapshot, StateReader, World, WorldTransform};
 
-use crate::{ScenePlay, SceneState, StateHeld};
+use crate::{ScenePlay, SceneState, StateHeld, near::Near};
 
 /// How early a client's input came to the host ([`INPUT_SPARE`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +156,9 @@ pub enum Follow {
 ///   ([`held`](Self::held)).
 /// - **Too slow** to step so many again each tick ([`MOST_TIME`]): every other tick only.
 /// - **How far ahead** is [`Lead`]'s to say, up to [`MOST_AHEAD`].
+/// - **Other players near its own** go ahead with it ([`Near`]).
+/// - **What was wrong is right at once**, here. How far off each thing was is said to the renderer
+///   ([`Corrections`], on the scene's root), which eases it.
 ///
 /// Part of the sim's Begin ([`SimBegin`](crate::SimBegin)): it changes the world between steps.
 #[derive(Default)]
@@ -176,7 +179,24 @@ pub struct FollowHost {
     /// The last tick took nearly all the time there is: this one doesn't go back.
     rests: bool,
     lead: Lead,
+    near: Near,
     prediction: Prediction,
+    /// The tick last shown, and where it had everything stepped here: to compare once that's
+    /// stepped again.
+    shown: Option<(u64, HashMap<Entity, WorldTransform>)>,
+}
+
+/// Where everything in the scene on `root` is that goes with what's stepped here: that itself, and what's
+/// under it.
+fn places(world: &World, root: Entity, places: &mut HashMap<Entity, WorldTransform>) {
+    let mut stack = vec![(root, false)];
+    while let Some((entity, under)) = stack.pop() {
+        let goes_along = world.is_predicted(entity) || (under && !world.is_followed(entity));
+        if goes_along && let Some(&place) = world.get::<WorldTransform>(entity) {
+            places.insert(entity, place);
+        }
+        stack.extend(world.get::<Children>(entity).into_iter().flat_map(|c| c.iter()).map(|c| (c, goes_along)));
+    }
 }
 
 impl FollowHost {
@@ -204,8 +224,8 @@ impl FollowHost {
     }
 
     /// A step begins: which is it? The world is put right by the host's next state if it's
-    /// a new tick. `true` beside it: the frames are others now, the host's.
-    pub fn begin(&mut self, world: &mut World) -> (Follow, bool) {
+    /// a new tick, `period` long. `true` beside it: the frames are others now, the host's.
+    pub fn begin(&mut self, world: &mut World, period: Duration) -> (Follow, bool) {
         // (Not in a scene of its own, from before it joined.)
         let playing = world.storage::<ScenePlay>().and_then(|s| s.iter().find(|(_, p)| p.from_host).map(|(e, p)| (e, p.number)));
         let playing = playing.filter(|_| matches!(world.role(), Role::Client { .. }));
@@ -222,6 +242,7 @@ impl FollowHost {
             self.in_step = None;
             self.since.clear();
             self.to = None;
+            self.shown = None;
             self.prediction = Prediction::default();
         }
         self.reader.follow(world, root);
@@ -231,6 +252,7 @@ impl FollowHost {
             self.since.push_back(world.snapshot());
         }
         if let Some(to) = self.to {
+            self.compare(world, root, frame, to);
             return (self.towards(frame, to), false);
         }
 
@@ -247,6 +269,19 @@ impl FollowHost {
         let to = if begins { state + FIRST_LEAD } else { frame + 1 + self.lead.jump() };
         // (Behind the host: the network was still for long.)
         let to = to.clamp(state + 1, state + MOST_AHEAD);
+        // Who's near goes ahead too, from the host's state on.
+        let ahead = (to - state) as f32 * period.as_secs_f32();
+        let near = if begins { Default::default() } else { self.near.look(world, root, ahead) };
+        let others = near != *world.predicted_players();
+        let mut shown = HashMap::new();
+        places(world, root, &mut shown);
+        if others {
+            let stepped: Vec<Entity> = world.entities().filter(|&e| world.is_predicted(e)).collect();
+            world.predict_players(near);
+            self.reader.release(stepped.into_iter().filter(|&e| !world.is_predicted(e)));
+            places(world, root, &mut shown);
+        }
+        self.shown = (!begins).then_some((frame, shown));
         if let Some(snapshot) = self.since.iter().find(|snapshot| snapshot.frame() == Some(state)) {
             world.load_snapshot(snapshot);
         }
@@ -254,7 +289,8 @@ impl FollowHost {
         // Local entities are stepped once a tick, the last time.
         world.resume_frames(state, to - 1);
         match self.reader.read(world, root, &bytes) {
-            Some(corrected) => self.count(world, root, to - state, corrected, begins),
+            // (Who's as of another moment since now isn't wrong for that.)
+            Some(corrected) => self.count(world, root, to - state, corrected, begins || others),
             None => log::warn!("sim: the host's state can't be read"),
         }
         if begins {
@@ -263,7 +299,25 @@ impl FollowHost {
                 play.in_step = true;
             }
         }
+        self.compare(world, root, state, to);
         (self.towards(state, to), begins)
+    }
+
+    /// The world is at `frame` again, on the way to `to`: if that's the one last shown, what isn't where it
+    /// was shown has been put right, by that much.
+    fn compare(&mut self, world: &mut World, root: Entity, frame: u64, to: u64) {
+        let Some((_, shown)) = self.shown.take_if(|(at, _)| *at <= frame).filter(|(at, _)| *at == frame) else { return };
+        let put_right = shown.iter().filter_map(|(&entity, was)| {
+            let correction = Correction::between(was, world.get::<WorldTransform>(entity)?);
+            (!correction.is_over()).then_some(PutRight { tick: to, entity, correction })
+        });
+        let put_right: Vec<PutRight> = put_right.collect();
+        if !put_right.is_empty() {
+            // (The root is local, so that this doesn't go back.)
+            let mut said = world.get::<Corrections>(root).cloned().unwrap_or_default();
+            said.add(to, put_right);
+            world.insert(root, said);
+        }
     }
 
     /// The next step, from `frame`, on the way to the tick `to`.
@@ -273,11 +327,11 @@ impl FollowHost {
         if again { Follow::Again } else { Follow::Tick }
     }
 
-    fn count(&mut self, world: &mut World, root: Entity, ahead: u64, corrected: Corrected, begins: bool) {
+    fn count(&mut self, world: &mut World, root: Entity, ahead: u64, corrected: Corrected, anew: bool) {
         let p = &mut self.prediction;
         p.ahead = ahead;
         // (The first says where everything is.)
-        if !begins {
+        if !anew {
             p.states += 1;
             p.wrong += u64::from(corrected.components > 0);
             p.furthest = p.furthest.max(corrected.furthest);

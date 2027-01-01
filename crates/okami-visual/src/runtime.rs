@@ -23,6 +23,10 @@
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
 //!
+//! [corrections]                # playing together: what the host puts right is drawn there bit by bit
+//! half_life = 0.1              # seconds until half of it is made up for; 0: at once
+//! furthest = 4.0               # further off than this, it's there at once
+//!
 //! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
 //! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
 //! ```
@@ -108,7 +112,7 @@ use std::{collections::{BTreeMap, VecDeque}, time::Duration};
 use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
 use okami_core::Instant;
-use okami_ecs::{Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
+use okami_ecs::{Easing, Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
 use okami_engine::{
     Configure, Module, ModuleError, Registry, Schedule, Stage,
     window::{WINDOW, WindowPort},
@@ -174,6 +178,8 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
+    /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
+    pub corrections: Easing,
     /// Other settings scenes can ask for (`[profiles]`).
     pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
@@ -190,6 +196,7 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            corrections: Easing::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
             visibility: VisibilitySettings::default(),
@@ -205,6 +212,7 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
+    corrections: Easing,
     profiles: BTreeMap<String, toml::Table>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
@@ -212,8 +220,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, corrections, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -234,8 +242,13 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
         }
+        let Easing { half_life, furthest } = file.corrections;
+        // (`inf` is fine: nothing's too far to ease.)
+        if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
+            return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
+        }
         let RenderOptions { shadows, terrain } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, profiles, stack, ..Self::default() })
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, corrections: file.corrections, profiles, stack, ..Self::default() })
     }
 }
 
@@ -383,6 +396,8 @@ pub struct AwaitDeltas {
     /// Has stepped once (a rebuild doesn't draw an extra frame).
     #[state]
     started: bool,
+    /// How what the host puts right is eased.
+    easing: Easing,
 }
 
 #[okami_block::block]
@@ -413,7 +428,8 @@ impl Block for AwaitDeltas {
                             self.let_in(io, delta);
                         }
                         // Drawn as it is from now on, not on its way there.
-                        *io.write(self.time) = WorldTime { between: Some(1.0), unnumbered: true, ..WorldTime::default() };
+                        let eased = Some((self.easing, 0.0)); // none any more
+                        *io.write(self.time) = WorldTime { between: Some(1.0), unnumbered: true, eased, ..WorldTime::default() };
                     }
                     self.let_in(io, received);
                 }
@@ -426,13 +442,20 @@ impl Block for AwaitDeltas {
             playback.let_in(&tick);
             self.let_in(io, delta);
         }
-        *io.write(self.time) = WorldTime { between: Some(playback.between()), ..WorldTime::default() };
+        let passed = self.last_frame.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32());
+        *io.write(self.time) = WorldTime { between: Some(playback.between()), eased: Some((self.easing, passed)), ..WorldTime::default() };
         self.last_frame = Some(now);
         self.playback = Some(playback);
     }
 }
 
 impl AwaitDeltas {
+    /// Easing what the host puts right so.
+    pub fn with_easing(mut self, easing: Easing) -> Self {
+        self.easing = easing;
+        self
+    }
+
     /// With fixed ticks the display sets the pace: the next picture to draw
     /// into comes when it's ready for one ([`AwaitDisplay`]). Without a display that
     /// does (`vsync` off, a window minimised), [`SHORTEST_FRAME`].
@@ -489,6 +512,7 @@ impl AwaitDeltas {
 #[derive(okami_block::BlockDoc)]
 pub struct RenderBegin {
     parts: Option<Target>,
+    easing: Easing,
     pub display: Child<AwaitDisplay>,
     pub deltas: Child<AwaitDeltas>,
     /// The newest debug drawing (design/debug-draw.md).
@@ -501,12 +525,19 @@ impl RenderBegin {
     pub fn new(target: Target) -> Self {
         Self {
             parts: Some(target),
+            easing: Easing::default(),
             display: Child::default(),
             deltas: Child::default(),
             debug: Child::default(),
             target: Child::default(),
             uploader: Child::default(),
         }
+    }
+
+    /// Easing what the host puts right so (`[corrections]` in `config/render.toml`).
+    pub fn with_easing(mut self, easing: Easing) -> Self {
+        self.easing = easing;
+        self
     }
 }
 
@@ -524,7 +555,7 @@ impl Block for RenderBegin {
         // Registered once per build; a rebuild brings a fresh one.
         let Some(target) = self.parts.take() else { return };
         self.display = r.child("await display", AwaitDisplay::default());
-        self.deltas = r.child("await deltas", AwaitDeltas::default());
+        self.deltas = r.child("await deltas", AwaitDeltas::default().with_easing(self.easing));
         self.debug = r.child("await debug drawing", AwaitDebugDraw::default());
         self.target = r.child("acquire target", target);
         self.uploader = r.child("gpu uploader", GpuUploader::default());
@@ -800,7 +831,7 @@ pub fn root_with_end<E: Block>(
         world.keep_history::<MaterialValues>(1);
         world.keep_history::<Jump>(1);
     }
-    okami_ecs::phased(scene, RenderBegin::new(target), RenderParallel::with_settings(passes, settings), end)
+    okami_ecs::phased(scene, RenderBegin::new(target).with_easing(settings.corrections), RenderParallel::with_settings(passes, settings), end)
         .named(Phase::Begin, "prepare frame")
         .named(Phase::Parallel, "draw frame")
 }
@@ -843,6 +874,11 @@ mod tests {
         assert_eq!(empty.shadows, ShadowSettings::DEFAULT);
         assert!(toml::from_str::<RenderSettings>("[shadows]\nradius = 3.0\n").is_err(), "a misspelt setting is an error");
         assert!(toml::from_str::<RenderSettings>("vsnyc = false\n").is_err());
+        let corrections = |text: &str| toml::from_str::<RenderSettings>(&format!("[corrections]\n{text}")).map(|s| s.corrections);
+        assert_eq!(corrections("half_life = 0.2").unwrap(), Easing { half_life: 0.2, ..Easing::default() });
+        assert_eq!(corrections("half_life = 0").unwrap().left(1.0), 0.0);
+        assert!(corrections("furthest = inf").is_ok());
+        assert!(corrections("half_life = -1.0").is_err() && corrections("furthest = nan").is_err());
     }
 
     /// The stack is the project's, checked as it's read; left out, it's the default.

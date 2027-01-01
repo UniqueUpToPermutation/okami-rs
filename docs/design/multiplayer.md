@@ -49,7 +49,7 @@ platformer.
 11. **On a client, only its own player is predicted, and only it hears the controllers**
     (this replaces "other players are predicted too"). Others are as the newest snapshot
     has them. Two players bumping into each other is the hard case, and is tested from
-    the start (§6).
+    the start (§6). *(Refined, 2027-01-01: others **near one's own** are predicted while they are, §6, "Players who touch".)*
 12. **A scene has its players in it, by number**; those nobody plays yet are disabled.
     Whoever joins when all are taken spectates (§3, "Players").
 
@@ -495,13 +495,38 @@ the two players ran into each other. Once both let go, all is the same in both t
 
 **A wrong guess** puts things somewhere else at once: another player turned round,
 and is now half a metre from where they were drawn. The sim takes the server's word
-immediately. To come: the renderer hides the jump by drawing the difference and letting it
-shrink away over a few frames. Only what's drawn is eased, never the sim's state.
+immediately. **The picture takes it bit by bit** (built; owner, 2027-01-01: "add it to a correction variable that
+every frame has a fraction of itself applied to the renderers state"):
 
-**Two players bumping into each other** is where guesses go wrong most: each client
-knows its own input at once and the other's a round trip late, so each sees the
-bump differently until the server decides. It's a test from the first version on:
-two runners sent at each other, with delay and loss. Once input stops, both clients
+- **The sim says what was put right.** Once it has stepped again to the tick last shown, what's now elsewhere than it
+  was shown is listed with by how much: `Corrections`, on the scene's root, sent to the renderer with the tick.
+- **The renderer's world keeps a correction per entity** (`okami_ecs::Correction`: moved, and turned): a new one is
+  added to what's left of those before. Every frame takes a fraction of it away, by the time that passed, so it goes
+  as fast at 60 frames a second as at 144. What's left is added as a `WorldTransform` is read to be drawn (`Shown`), so
+  drawing, shadows, culling and the camera all have it, and none knows.
+- **Never the sim's state.** What collides and what's sent is right at once.
+- **`[corrections]` in `config/render.toml`:** `half_life` (0.1 s), and `furthest` (4 units): from further off it's there at
+  once. So is what jumped (`Jump`).
+
+**Players who touch** (built, 2027-01-01). One's own player is ahead of the host's last word, and the others are as of it: some
+200 ms apart over the internet. Two who touched were bodies of two moments in one collision. Who jumped
+with somebody on their head hit them where they'd stood long ago, and who was pushed was where they'd been before it. Now:
+
+- **Others who may reach one's own player before the host says more are predicted too** (`near.rs`,
+  `World::predict_players`), as if they went on doing what they do: near each other, all are of the same moment. By how they
+  move and how far ahead this client is; through others too (a third on the second's head). Each is the host's again
+  after half a second out of reach.
+- **Their input is still theirs** (`World::is_own`): no key here reaches them, nor a signal of a local entity's. What they do next
+  is known a trip late, and put right then.
+- **Going ahead and coming back move them in the picture by what they do in that time**: eased, as any correction.
+- **Somebody who still follows the host is a wall** to what's stepped here: they can't be pushed here, so they don't give way.
+- **Who stands on somebody goes where they go, in the same step** (collision.md §11). It was the step after, so a rider left the
+  ground at each jump of the one below, at the host too.
+
+**Measured** (okami-demos' `app/tests/network_players.rs`, a 100–120 ms round trip, 2% lost each way): in the window of the one who
+joined, one runner on another's head was drawn up to 0.4 off it as they ran and up to 0.3 as they jumped; now 0.02 at most.
+
+Two runners sent at each other, with delay and loss, are a test from the first version on. Once input stops, both clients
 must come to exactly the server's state. How far each correction moved a player is
 measured, to see whether a change made it better or worse.
 
@@ -629,7 +654,7 @@ host, by the tick and wave it entered in, the entities by their shared names.
 - **Known:** whoever is gone with a key held down never lets go of it. Their runner is off, but if
   they join again it runs until they press a key.
 
-**Next:** a jump pad and the spikes (§3), what the host sends once (a hit), a correction eased.
+**Next:** a jump pad and the spikes (§3), what the host sends once (a hit).
 
 ## Steps
 
@@ -653,7 +678,7 @@ host, by the tick and wave it entered in, the entities by their shared names.
 
 ## Open questions
 
-1. How fast a correction is eased, and past what distance it just jumps.
+1. How fast a correction is eased, and past what distance it just jumps. *(Settings, §6: half in 0.1 s, 4 units.)*
 2. Matching what a client spawned ahead of the server with the server's own (§3). *(By `SpawnedBy`: who made it, and when, §8.
    Timelines have it; a game's spawns may.)*
 3. **Two times in one place:** a predicted runner meets an enemy where the snapshot has
@@ -663,4 +688,4 @@ host, by the tick and wave it entered in, the entities by their shared names.
    are in too, and a server may have others. Where the order matters (sums, who's pushed
    first) both must sort by the entities' shared names.
 5. Whether an entity can become predicted while playing (a ball someone is about to
-   reach). The mark is a component, so nothing stops it.
+   reach). The mark is a component, so nothing stops it. *(Other players do, near one's own: §6.)*

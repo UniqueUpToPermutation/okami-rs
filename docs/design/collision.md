@@ -637,9 +637,13 @@ give a constraint for the velocity of a kinematic body".
 - **Ground and riding** (`settle`): the ground under each body where it
   ended: the level, or another body (a cast against its shape this step).
   On another body, `ground` names it, and next step the body is first
-  **carried** by that body's move: exact for infinite mass (`velocity·dt`),
-  else its last step's. A rider trails a sideways platform by one step
+  **carried** by that body's move **of that step** (since 2027-01-01; it was its last one's, so a rider lost its
+  ground whenever the one below jumped or turned round): bodies move in order, the one below first
+  (`carriers_first`). What the contact solve then shoves the one below by, sideways, its riders get too, as far as
+  there's room. A rider trails a sideways platform by one step
   (its first, before it knew what it stood on), and the gap doesn't grow.
+- **On a client, a body that's as the host says** (`World::is_followed`) has infinite mass and no velocity here:
+  it can't give way, as its move would be dropped (multiplayer.md §6).
 - **Crushed**: still inside the level or a body of infinite mass by more
   than `max(4·skin, 0.02)` after the solve: an elevator pressing it into a
   ceiling. Nothing can resolve it; `crushed` is set and those contacts are

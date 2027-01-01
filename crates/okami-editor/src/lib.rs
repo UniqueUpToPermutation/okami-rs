@@ -1047,14 +1047,19 @@ pub fn live_settings() -> Vec<okami_protocol::scene::SettingsSection> {
     let terrain = infer_properties(&okami_visual::TerrainSettings::default())
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let corrections = infer_properties(&okami_ecs::Easing::default())
+        .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
+        .doc("furthest", "Further off than this, in world units, it's there at once.")
+        .editor("half_life", PropertyEditor::Float { min: Some(0.0), max: Some(1.0) })
+        .editor("furthest", PropertyEditor::Float { min: Some(0.0), max: Some(100.0) });
     let section = |path: &str, title: &str, properties| okami_protocol::scene::SettingsSection {
         file: okami_engine::RENDER_CONFIG.to_owned(),
         path: vec![path.to_owned()],
         title: title.to_owned(),
         properties,
     };
-    // (Each is also what a render profile can set: `RenderOptions`' tables.)
-    vec![section("shadows", "Shadows", shadows), section("terrain", "Terrain", terrain)]
+    // (The first two are also what a render profile can set: `RenderOptions`' tables.)
+    vec![section("shadows", "Shadows", shadows), section("terrain", "Terrain", terrain), section("corrections", "Corrections", corrections)]
 }
 
 /// The render settings `text` (`config/render.toml`, as edited) gives.
