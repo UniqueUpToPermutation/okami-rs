@@ -288,6 +288,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   override (the file's, `BrushMade` too): its components as the world has
   them (the brush's and the file's), `made_components { entity,
   components }`, said when it's selected and whenever they change.
+- `hover` (`HoverBlock`): the Scene panel's row under the pointer
+  (`hover { entity }`, or `{ made, group }`; nothing: none) as a `Hovered`
+  mark on what it is, found again whenever it's made again; `group`: all
+  a cell's brush or a chunk's generator made. Not while playing.
 - `hear timeline` (`HearTimeline`, timeline.md §9; only with the project's `audio` module, whose `PREVIEW` it mails):
   the scene's sounds at the playhead. `time { playing: true }`: each voice is said to play half a second
   on from the last `time` (a Timeline closed goes quiet by itself), started again only if it's 0.1 s from where the
@@ -310,7 +314,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
 - `outline` (`Outline`, on top, 3 px): a box round each selected entity,
-  the active one brighter: one mesh's bounds, sprite's quad (its anchor and
+  the active one brighter, and round what's `Hovered` (blue, selected or not): one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
   glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
