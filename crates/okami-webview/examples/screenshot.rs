@@ -7,8 +7,8 @@
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png
 //! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
-//! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
-//! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
+//! cargo run -p okami-webview --example screenshot -- properties message.json shot.png [height=<pixels>] [x,y clicks…]
+//! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>] [scenes]
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…] [size=1100,420] [scale=2]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
@@ -16,6 +16,8 @@
 //!
 //! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
 //! behaviours) zooms in on that point before the clicks. `right=x,y` is a right-click.
+//! `hover=x,y`: where the pointer goes after the clicks.
+//! `theme=light`, with any view: as in a light VS Code theme.
 //!
 //! `material` takes what `okami-content-builder --inspect` prints; `graph`
 //! an `EngineGraph` as JSON (what the extension's snapshot carries);
@@ -23,7 +25,7 @@
 //! "model":{…}}`, what the extension sends it), or a list of them, in a
 //! narrower window; `content` the content browser's messages (`content`,
 //! `thumbnails`, `bytes`: what contentPanel.js sends), shown in a folder or
-//! inside a scene; `timeline` a scene file, shown as the Timeline shows it
+//! inside a scene (`scenes`: as the Scenes view); `timeline` a scene file, shown as the Timeline shows it
 //! (playhead at 0.5 s), in a short wide window (`sounds=`: a list of the
 //! messages about its sounds, `waveforms` and `audio`); `machines` a scene file,
 //! shown as the State Machines view shows it; `behaviours` a scene file,
@@ -51,6 +53,8 @@ struct Shot {
     asked: bool,
     /// Points to click (logical pixels), one every few frames before the shot.
     clicks: Vec<(egui::Pos2, egui::PointerButton)>,
+    /// Where the pointer goes after them.
+    hover: Option<egui::Pos2>,
     /// Zoom in by this much about this point first.
     zoom: Option<(f32, egui::Pos2)>,
 }
@@ -68,7 +72,12 @@ impl eframe::App for Shot {
         // Click k: moved there at frame 10 + 10k, pressed the next, let go the one after.
         let Some(k) = self.frames.checked_sub(10) else { return };
         let (click, step) = ((k / 10) as usize, k % 10);
-        let Some(&(pos, with)) = self.clicks.get(click) else { return };
+        let Some(&(pos, with)) = self.clicks.get(click) else {
+            if let Some(pos) = self.hover.filter(|_| step == 0 && click == self.clicks.len()) {
+                input.events.push(egui::Event::PointerMoved(pos));
+            }
+            return;
+        };
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: with,
@@ -100,7 +109,9 @@ impl eframe::App for Shot {
         let ctx = ui.ctx().clone();
         // Let the layout settle (sizes as drawn, the fit), then take a
         // screenshot of the next frame; the callback saves it and closes.
-        if self.frames == 30 + 10 * self.clicks.len() as u32 && !self.asked {
+        // (A tooltip takes half a second to come.)
+        let hovering = if self.hover.is_some() { 40 } else { 0 };
+        if self.frames == 30 + hovering + 10 * self.clicks.len() as u32 && !self.asked {
             self.asked = true;
             let out = self.out.clone();
             let close = ctx.clone();
@@ -147,7 +158,7 @@ fn main() {
             View::Material(Box::new(app))
         }
         "content" => {
-            let mut app = ContentBrowser::new();
+            let mut app = if rest.iter().any(|a| a == "scenes") { ContentBrowser::scenes() } else { ContentBrowser::new() };
             let messages: Vec<serde_json::Value> = serde_json::from_str(&json).expect("a list of messages");
             messages.iter().for_each(|m| app.receive(&m.to_string()));
             for arg in rest {
@@ -212,7 +223,8 @@ fn main() {
         }
     };
     let size = match kind.as_str() {
-        "properties" => [420.0, 520.0],
+        // `height=<pixels>`: a taller one.
+        "properties" => [420.0, rest.iter().find_map(|a| a.strip_prefix("height=")?.parse().ok()).unwrap_or(520.0)],
         "timeline" => [1100.0, 260.0],
         "machines" | "behaviours" => [1100.0, 360.0],
         _ => [1400.0, 800.0],
@@ -235,7 +247,7 @@ fn main() {
     });
     let clicks = rest
         .iter()
-        .filter(|a| !["zoom=", "size=", "scale="].iter().any(|name| a.starts_with(name)))
+        .filter(|a| !["zoom=", "size=", "scale=", "theme=", "hover="].iter().any(|name| a.starts_with(name)))
         .filter_map(|a| {
             let (at, with) = match a.strip_prefix("right=") {
                 Some(at) => (at, egui::PointerButton::Secondary),
@@ -245,8 +257,16 @@ fn main() {
             Some((egui::pos2(x.parse().expect("x"), y.parse().expect("y")), with))
         })
         .collect();
-    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
+    let hover = rest.iter().find_map(|a| a.strip_prefix("hover=")).map(|at| {
+        let (x, y) = at.split_once(',').expect("hover=x,y");
+        egui::pos2(x.parse().expect("x"), y.parse().expect("y"))
+    });
+    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, hover, zoom };
+    let light = rest.iter().any(|a| a == "theme=light");
     eframe::run_native("screenshot", options, Box::new(move |cx| {
+        if light {
+            cx.egui_ctx.set_theme(egui::Theme::Light);
+        }
         cx.egui_ctx.set_zoom_factor(scale);
         Ok(Box::new(shot))
     })).expect("runs");

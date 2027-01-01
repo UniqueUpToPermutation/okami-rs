@@ -89,8 +89,9 @@ impl Hello {
             }
         };
         // (The layers offered are still those being drawn.)
-        let choices = crate::choices(&self.render, &self.configs);
-        let choices = (choices != crate::choices(&self.render, &before)).then_some(SceneEvent::Choices { choices });
+        let offered = |configs| (crate::choices(&self.render, configs), crate::choice_icons(configs));
+        let now = offered(&self.configs);
+        let choices = (now != offered(&before)).then_some(now).map(|(choices, choice_icons)| SceneEvent::Choices { choices, choice_icons });
         Ok((choices, settings))
     }
 }
@@ -104,6 +105,7 @@ impl Block for Hello {
             events.push(SceneEvent::Ready {
                 components: crate::components(),
                 choices: crate::choices(&self.render, &self.configs),
+                choice_icons: crate::choice_icons(&self.configs),
                 defaults: crate::defaults(),
                 tool_fields: crate::tool_fields(),
                 field_marks: crate::field_marks(),

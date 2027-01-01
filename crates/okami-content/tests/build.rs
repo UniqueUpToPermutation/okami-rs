@@ -294,6 +294,26 @@ fn a_function_written_in_wgsl_is_read_and_changing_it_rebuilds_what_calls_it() {
 }
 
 #[test]
+fn a_function_written_in_rust_is_read_and_changing_it_rebuilds_what_calls_it() {
+    let root = scratch("rust_function");
+    let (content, out) = (root.join("content"), root.join("out"));
+    let half = |k: &str| format!("fn half(a: f32) -> f32 {{\n    a * {k}\n}}\n");
+    write(&content.join("functions/half.rs"), &half("0.5"));
+    write(
+        &content.join("lib.gen.toml"),
+        "[generators.a]\nsize = 4\n[generators.a.nodes]\nh = { op = \"functions/half\", a = \"uv.x\" }\n\n[generators.a.outputs.gradient]\nvalue = { op = \"vec3\", x = \"h\", y = 0.0, z = 0.0 }\n",
+    );
+    let first = run(&content, &out);
+    assert!(first.failed.is_empty() && first.warnings.is_empty(), "{first:?}");
+    assert_eq!(first.compiled.len(), 1, "the function itself builds nothing: {first:?}");
+    assert!(run(&content, &out).compiled.is_empty(), "nothing changed");
+    write(&content.join("functions/half.rs"), &half("0.25"));
+    assert_eq!(run(&content, &out).compiled.len(), 1, "what it's called by is built again");
+    write(&content.join("functions/half.rs"), &half("b"));
+    assert!(format!("{:?}", run(&content, &out).failed).contains("line 2: no `b`"));
+}
+
+#[test]
 fn kinds_made_in_code_pass_through_the_content_workstream() {
     let (_, out) = project("made_in_code");
     let registry = Registry::new();

@@ -27,7 +27,8 @@ meshes, skeletons, textures, fonts, material functions) plus a module of
 **Every material is a graph** (materials.md step 7): no WGSL. Where
 materials of a project share a graph it is a project function
 (`lights`: `functions/ridged`, `sprites`: `functions/sprite`, `text`:
-`functions/glow_text`); the materials share one shader per function, since
+`functions/glow_text`; `static_mesh`'s cobblestones are painted by one in
+Rust, `functions/cobble.rs`); the materials share one shader per function, since
 an input a material leaves to its default is a slot (materials.md M18). Each graph computes what its hand-written shader
 did, so the golden images didn't change. They replaced okami-visual's six scene examples
 (2026-12-03), which now has only one example per pass block.

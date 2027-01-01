@@ -11,6 +11,8 @@ license.workspace = true
 proc-macro = true
 
 [dependencies]
+# Reads the functions and writes their WGSL; a project's own files go through it too.
+okami-material-rust.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true

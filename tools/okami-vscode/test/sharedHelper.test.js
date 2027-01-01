@@ -62,14 +62,14 @@ test("tabs of one project share a helper; commands name their tab, events reach 
   // A third tab after `ready`: opened, and told the kept `ready`
   // (layers as last said) once the caller has its handle.
   made[0].say({ type: "collision_layers", collision_layers: ["level"] });
-  made[0].say({ type: "choices", choices: { RenderProfile: { name: ["low"] } } });
+  made[0].say({ type: "choices", choices: { RenderProfile: { name: ["low"] } }, choice_icons: { Sound: { bus: { music: "music" } } } });
   /** @type {any[]} */
   const c = [];
   const three = shared.attach({ key: "/p", run: {}, path: "scenes/c.scene.toml", onEvent: (e) => c.push(e), start });
   assert.deepStrictEqual(made[0].sent.at(-1), { type: "open", path: "scenes/c.scene.toml", tab: three.id });
   assert.deepStrictEqual(c, []);
   await tick();
-  assert.deepStrictEqual(c, [{ type: "ready", collision_layers: ["level"], choices: { RenderProfile: { name: ["low"] } } }]);
+  assert.deepStrictEqual(c, [{ type: "ready", collision_layers: ["level"], choices: { RenderProfile: { name: ["low"] } }, choice_icons: { Sound: { bus: { music: "music" } } } }]);
 
   // Another project: a helper of its own.
   shared.attach({ key: "/q", run: {}, path: "scenes/a.scene.toml", onEvent: () => {}, start });

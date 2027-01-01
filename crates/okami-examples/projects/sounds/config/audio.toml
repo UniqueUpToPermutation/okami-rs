@@ -3,6 +3,7 @@ device = "default"
 # Sounds in the world: heard from where the camera's Listener3D is, with
 # a little echo.
 [buses.world]
+icon = "globe"
 filters = [
     { kind = "listener_3d" },
     { kind = "delay", time = 0.3, feedback = 0.35, mix = 0.2 },
@@ -10,6 +11,7 @@ filters = [
 
 # Music: the same wherever you are, and muffled.
 [buses.music]
+icon = "music"
 volume_db = -18.0
 filters = [{ kind = "low_pass", cutoff = 900.0, resonance = 0.1 }]
 

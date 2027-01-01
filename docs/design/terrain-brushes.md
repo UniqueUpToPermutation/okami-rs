@@ -248,7 +248,7 @@ it's measured.
 
 ## 7. In VS Code
 
-B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants, then the prefabs placed on it and a tile to add one; *Plant* makes more of one grow, or less with Ctrl/Cmd, *Place* puts the prefab chosen under the tip, or takes it away. A prefab's spacing, sizes, lean and steepest slope are in Properties, on the terrain's `PointBrushes`; what's placed is listed in the Scene panel under the terrain, and Delete takes one away. The tip is drawn on the ground. *Add
+B on a selected terrain, as on a grid. The bar at the bottom: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants, then the prefabs placed on it and a tile to add one; *Plant* makes more of one grow, or less with Ctrl/Cmd, *Place* puts the prefab chosen under the tip, or takes it away. A prefab's spacing, sizes, lean and steepest slope are in Properties, on the terrain's `PointBrushes`; what's placed is listed in the Scene panel under the terrain, and Delete takes one away. The tip is drawn on the ground. *Add
 Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a running helper doesn't see a file new in the content folder.
 
 ## 8. Steps

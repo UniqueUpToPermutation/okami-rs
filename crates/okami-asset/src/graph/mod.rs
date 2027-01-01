@@ -59,6 +59,7 @@ mod types;
 mod variable;
 mod view;
 mod wgsl;
+mod interpret;
 mod wgsl_function;
 
 use std::fmt;
@@ -83,7 +84,7 @@ pub use generator::{
 };
 pub use library::{
     ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
-    Library, WGSL_EXTENSION, function_files,
+    FunctionKind, Library, function_files,
 };
 pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh, plan_prefab};
 pub use prefab::Entities;

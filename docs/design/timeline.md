@@ -209,11 +209,11 @@ every one at that time.
 - **The Timeline view** (`okami.timeline`, a webview in a tab of its own
   in the bottom panel, beside Content's; the WebAssembly app `timeline` in okami-webview): one
   animation of the active scene editor at a time, picked in its bar, where
-  it's also added, renamed (its tracks follow), deleted (with its tracks),
-  and its length (auto: its last key), loop and autoplay set; the scene's
-  frame rate and **Snap** (on by default). Its tracks a row each, under their
+  it's also added and looped, beside **Snap** (on by default); renamed (its tracks follow),
+  its length (auto: its last key), autoplay and the scene's frame rate set, and
+  deleted (with its tracks), behind the bar's gear. Its tracks a row each, under their
   component's row and that under its entity's: a click on either closes or opens it
-  (all start open; closed, its lane shows where its tracks have keys) (a `Transform` row lists its parts), keys as diamonds, a line
+  (all start open; closed, its lane shows where its tracks have keys) (a `Transform` row lists its parts), keys as diamonds, on a soft bar from the first to the last, a line
   between keys when `linear`, a bar when `constant`, a time ruler (seconds, frames when zoomed in; frame ticks when there's room, shaded
   past the length) with the playhead (drag to scrub), play/pause (Space;
   round again at the length when looping, else stopping there; ←/→ a

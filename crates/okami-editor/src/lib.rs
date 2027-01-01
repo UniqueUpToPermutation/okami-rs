@@ -374,12 +374,12 @@ pub fn components() -> Vec<String> {
 /// For each component scene files can use, the words its enum fields take
 /// (`okami_ecs::field_choices`); components with none left out. Where a
 /// field names one of the project's render layers, those of `render`, or a
-/// profile, those of `configs`.
+/// profile, or audio buses, those of `configs`.
 pub fn choices(render: &RenderSettings, configs: &EditorConfigs) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
     let layers = render.stack.layers().to_vec();
-    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", configs.profiles("render")), ("AudioProfile", "name", configs.profiles("audio"))] {
+    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", configs.profiles("render")), ("AudioProfile", "name", configs.profiles("audio")), ("Sound", "bus", configs.buses().into_keys().collect())] {
         // (None: a field to type in, not an empty drop-down.)
         if !words.is_empty() && let Some(fields) = choices.get_mut(component) {
             fields.insert(field.to_owned(), words);
@@ -387,6 +387,15 @@ pub fn choices(render: &RenderSettings, configs: &EditorConfigs) -> BTreeMap<Str
     }
     choices.retain(|_, fields| !fields.is_empty());
     choices
+}
+
+/// The icons of the words in [`choices`] that have one: the project's buses.
+pub fn choice_icons(configs: &EditorConfigs) -> okami_protocol::scene::ChoiceIcons {
+    let icons: BTreeMap<String, String> = configs.buses().into_iter().filter_map(|(bus, icon)| Some((bus, icon?))).collect();
+    if icons.is_empty() {
+        return BTreeMap::new();
+    }
+    BTreeMap::from([("Sound".into(), BTreeMap::from([("bus".into(), icons)]))])
 }
 
 /// For each component scene files can use that has them, its fields'
@@ -876,6 +885,13 @@ impl Session {
         self.command(SceneCommand::CsgEdit { mode, xray });
     }
 
+    /// A tool used on the elements selected: what it said (`reshaped`, one per
+    /// mesh, or `tool_refused`).
+    pub fn mesh_tool(&mut self, tool: okami_protocol::scene::MeshTool) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::MeshTool { tool });
+        said.into_iter().filter(|e| matches!(e, SceneEvent::Reshaped { .. } | SceneEvent::ToolRefused { .. })).collect()
+    }
+
     /// What's selected transformed by keys (G, R, S), as they say now: what
     /// the gizmo said of it, as [`pointer`](Self::pointer)'s.
     pub fn transform(&mut self, keys: okami_protocol::scene::KeyTransform) -> Vec<SceneEvent> {
@@ -1118,6 +1134,21 @@ impl EditorConfigs {
     /// `kind`'s profiles, sorted.
     fn profiles(&self, kind: &str) -> Vec<String> {
         self.files.get(kind).into_iter().flat_map(|files| files.profiles.keys().cloned()).collect()
+    }
+
+    /// The buses a sound can name, each with its icon if it's given one: the
+    /// project's, and those a profile adds. None without an audio module.
+    fn buses(&self) -> BTreeMap<String, Option<String>> {
+        let Some(files) = self.files.get("audio") else { return BTreeMap::new() };
+        let mut buses = BTreeMap::from([(okami_audio::MASTER.to_owned(), None)]);
+        for table in files.profiles.values().chain([&files.settings]) {
+            for (name, bus) in table.get("buses").and_then(toml::Value::as_table).into_iter().flatten() {
+                let icon = bus.get("icon").and_then(toml::Value::as_str).map(str::to_owned);
+                let known = buses.entry(name.clone()).or_default();
+                *known = icon.or(known.take()); // the project's own, last
+            }
+        }
+        buses
     }
 }
 

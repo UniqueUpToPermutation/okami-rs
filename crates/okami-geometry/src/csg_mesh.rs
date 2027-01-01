@@ -124,9 +124,27 @@ impl MeshShape {
         };
         let leaving: Vec<Vec<Vec3>> = outline.iter().map(leaving).collect();
         let straight = leaving.iter().flatten().any(|way| way.abs_diff_eq(normal, 1e-3));
-        let moves = outline.iter().zip(leaving).map(|(&corner, ways)| {
-            let way = if let ([way], false) = (&ways[..], straight) { *way } else { normal };
-            (corner as usize, self.vertices[corner as usize] + way * distance)
+        let at = |i: usize| self.vertices[outline[i % outline.len()] as usize];
+        let way = |i: usize| match (&leaving[i % outline.len()][..], straight) {
+            ([way], false) => *way,
+            _ => normal,
+        };
+        let moves = (0..outline.len()).map(|i| {
+            let n = outline.len();
+            let mut way_here = way(i);
+            // A point on a side, not a corner: with the corners it's between.
+            let on_side = |k: usize| {
+                let (into, out) = (at(k) - at(k + n - 1), at(k + 1) - at(k));
+                leaving[k % n].is_empty() && into.normalize_or_zero().dot(out.normalize_or_zero()) > 1.0 - 1e-6
+            };
+            if !straight && on_side(i) {
+                let (before, after) = ((1..n).find(|k| !on_side(i + n - k)), (1..n).find(|k| !on_side(i + k)));
+                if let (Some(before), Some(after)) = (before.map(|k| i + n - k), after.map(|k| i + k)) {
+                    let (from, to) = (at(i).distance(at(before)), at(i).distance(at(after)));
+                    way_here = way(before).lerp(way(after), from / (from + to));
+                }
+            }
+            (outline[i] as usize, at(i) + way_here * distance)
         });
         Some(moves.collect())
     }

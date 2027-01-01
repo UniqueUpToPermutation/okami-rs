@@ -283,6 +283,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let marks = okami_editor::field_marks();
     assert_eq!(marks["Light"]["color"], FieldMark::Color);
     assert_eq!(marks["SpriteDraw"]["anchor"], FieldMark::Range { min: 0.0, max: 1.0 });
+    assert_eq!(marks["Sound"]["volume_db"], FieldMark::Range { min: -60.0, max: 12.0 });
     every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
@@ -510,6 +511,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_geometry_edit_picks_elements(&mut session);
     transformed_by_keys(&mut session);
     points_edges_and_faces_are_edited(&mut session);
+    mesh_tools_cut_and_extrude(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
@@ -1357,6 +1359,115 @@ fn points_edges_and_faces_are_edited(session: &mut Session) {
     assert_eq!(click(session, corners[1]), []);
     session.set_csg_edit(CsgMode::Object, false);
     session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// The tools on what's selected, alike on a CSG object's piece and on a mesh
+/// of its own: two edges subdivided cut the face between them, and one of the
+/// two halves moved (dragged, or by the gizmo) is extruded; undone, whole again.
+fn mesh_tools_cut_and_extrude(session: &mut Session) {
+    use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, KeyTransform, MeshTool, TransformAxis, TransformPhase};
+    use okami_visual::glam::Vec3;
+    let floor = piece(slab(6.0, 1.0), CsgOp::Union, 5);
+    let bare = &floor[floor.find("[entity.Points]").unwrap()..];
+    let camera = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n";
+    let low = "[entity.Transform]\ntranslation = [0, -0.5, 0]\n";
+    let object = format!("{camera}[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n[[entity]]\nname = \"floor\"\nparent = \"room\"\n{low}{floor}");
+    let mesh = format!("{camera}[[entity]]\nname = \"floor\"\n{low}{bare}");
+    fn settle(session: &mut Session) {
+        for _ in 0..6 {
+            session.render().unwrap();
+        }
+    }
+    let at = |session: &Session, p: Vec3| {
+        let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32) * p.extend(1.0);
+        Vec2::new((clip.x / clip.w + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y / clip.w) * 0.5 * HEIGHT as f32)
+    };
+    let reshaped = |said: &[SceneEvent], entity: usize| match said.last() {
+        Some(SceneEvent::Reshaped { entity: of, components, more: false }) if *of == entity => mesh_of(components),
+        _ => panic!("{said:?}"),
+    };
+    let now = |session: &Session, entity: usize| {
+        let (world, entity) = (session.world(), session.entity(entity).unwrap());
+        let faces = world.get::<okami_geometry::FaceTopology>(entity).unwrap();
+        (faces.len(), world.get::<okami_geometry::Points>(entity).unwrap().positions.len())
+    };
+    for (scene, entity, mode) in [(object, 2, CsgMode::Vertex), (mesh, 1, CsgMode::Edge)] {
+        assert_eq!(session.scene(&scene), Ok(entity + 1));
+        session.select(None);
+        session.home();
+        session.set_brush(true);
+        session.select(Some(entity));
+        session.set_csg_edit(mode, true);
+        settle(session);
+        let why = session.mesh_tool(MeshTool::Subdivide);
+        assert_eq!(why, [SceneEvent::ToolRefused { message: "Subdivide: select an edge first".into() }]);
+        // The top's front edge, and its back one.
+        let element = |part| CsgElement { entity, part };
+        session.picked_elements.clear();
+        for (z, ctrl) in [(3.0, false), (-3.0, true)] {
+            let edge = at(session, Vec3::new(-1.5, 0.0, z));
+            session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, edge) });
+            session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, edge) });
+            settle(session);
+        }
+        let sides = [[6, 7], [2, 3]].map(|ends| element(ElementPart::Edge(ends)));
+        assert_eq!(session.picked_elements.last().unwrap()[..], sides);
+        let cut = reshaped(&session.mesh_tool(MeshTool::Subdivide), entity);
+        assert_eq!((cut.faces.len(), cut.points.positions.len()), (7, 10));
+        assert_eq!(cut.faces.channels.get::<u32>(okami_geometry::BRUSH).unwrap().iter().filter(|b| **b == 5).count(), 2, "its brush on both halves");
+        settle(session);
+        assert_eq!(session.picked_elements.last().unwrap()[..], [element(ElementPart::Edge([8, 9]))], "the cut is selected");
+
+        // A half dragged up: the other stays, a wall between them.
+        session.set_csg_edit(CsgMode::Face, false);
+        session.set_snap(Snap { on: false, ..Snap::default() });
+        settle(session);
+        let half = at(session, Vec3::new(1.5, 0.0, 1.0));
+        session.pointer(pointer(PointerKind::Down, half));
+        session.pointer(pointer(PointerKind::Move, half - Vec2::new(0.0, 12.0)));
+        session.pointer(pointer(PointerKind::Move, half - Vec2::new(0.0, 25.0)));
+        let made = reshaped(&session.pointer(pointer(PointerKind::Up, half - Vec2::new(0.0, 25.0))), entity);
+        settle(session);
+        assert_eq!((made.faces.len(), made.points.positions.len()), (8, 12), "extruded");
+        let image = session.render().unwrap();
+        let png = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone()).unwrap();
+        png.save(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extruded_{entity}.png"))).unwrap();
+        let left = made.points.positions.iter().filter(|p| p.x < 0.0).map(|p| p.y).fold(f32::MIN, f32::max);
+        let right = made.points.positions.iter().filter(|p| p.x > 0.0).map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!(left == 0.5 && right > 0.8, "{left}, {right}");
+
+        // Undone; the same half by the gizmo's keys, G Y 1; cancelled, as it was.
+        session.queue(okami_protocol::scene::SceneCommand::Undo);
+        settle(session);
+        assert_eq!(now(session, entity), (7, 10));
+        let up = KeyTransform { mode: GizmoMode::Translate, axis: Some(TransformAxis::Y), amount: Some(1.0), ..KeyTransform::default() };
+        session.transform(up);
+        settle(session);
+        assert_eq!(now(session, entity), (8, 12), "extruded as it's held");
+        session.transform(KeyTransform { phase: TransformPhase::Cancel, ..up });
+        settle(session);
+        assert_eq!(now(session, entity), (7, 10));
+        session.transform(up);
+        let made = reshaped(&session.transform(KeyTransform { phase: TransformPhase::Done, ..up }), entity);
+        assert_eq!(made.points.positions.iter().filter(|p| p.y == 1.5).count(), 4);
+        settle(session);
+        // Inset what's selected, still that face.
+        let inset = reshaped(&session.mesh_tool(MeshTool::Inset), entity);
+        assert_eq!(inset.faces.len(), 12);
+        for faces in [8, 7, 6] {
+            settle(session);
+            session.queue(okami_protocol::scene::SceneCommand::Undo);
+            settle(session);
+            assert_eq!(now(session, entity).0, faces);
+        }
+        session.set_csg_edit(CsgMode::Object, false);
+        session.set_brush(false);
+        session.select(None);
+    }
+    session.set_snap(Snap::default());
     session.picks.clear();
     session.picked_faces.clear();
     session.picked_elements.clear();

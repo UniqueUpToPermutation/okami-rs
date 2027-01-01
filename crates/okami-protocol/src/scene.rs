@@ -228,6 +228,12 @@ pub enum SceneCommand {
         #[serde(default = "yes")]
         xray: bool,
     },
+    /// A tool used on the vertices, edges or faces selected in brush mode
+    /// ([`CsgEdit`](Self::CsgEdit)), a CSG object's and a mesh's alike: said
+    /// as a drag of them is ([`SceneEvent::Reshaped`]), and what it made
+    /// selected (`picked { elements }`). If it can't,
+    /// [`SceneEvent::ToolRefused`] says why.
+    MeshTool { tool: MeshTool },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -696,6 +702,9 @@ impl CollisionLayersInfo {
     }
 }
 
+/// By component, then field, then word: the word's icon, a Codicon's name.
+pub type ChoiceIcons = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
+
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -709,6 +718,10 @@ pub enum SceneEvent {
         components: Vec<String>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        /// The icons of those words that have one (the project's buses, by
+        /// component and field): Codicon names.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
         /// Properties shows for a field the file doesn't write. An empty
@@ -777,8 +790,12 @@ pub enum SceneEvent {
     /// Properties offers now.
     CollisionLayers { collision_layers: CollisionLayersInfo },
     /// `ready`'s `choices` changed with the project's config (its render
-    /// profiles): all of them, as they are now.
-    Choices { choices: BTreeMap<String, BTreeMap<String, Vec<String>>> },
+    /// profiles, its audio buses): all of them, as they are now.
+    Choices {
+        choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
+    },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its
@@ -856,6 +873,8 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
+    /// A [`SceneCommand::MeshTool`] did nothing: why, for the user.
+    ToolRefused { message: String },
     /// Whether a transform by keys goes on ([`SceneCommand::Transform`]):
     /// said when it ends unasked, or can't begin (nothing selected it can
     /// move).
@@ -1133,6 +1152,39 @@ fn yes() -> bool {
     true
 }
 
+/// What a [`SceneCommand::MeshTool`] does to what's selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshTool {
+    /// Edges cut in their middles, and the faces between two or more of
+    /// them; a face, into four (or as many as it has sides).
+    Subdivide,
+    /// An edge, and all those across four-sided faces from it, cut.
+    LoopCut,
+    /// Faces cut from one selected point to another.
+    Connect,
+    /// A smaller face inside each.
+    Inset,
+    /// Points made one, in their middle.
+    Merge,
+    /// Edges between faces in one plane taken away, and points on a straight way.
+    Dissolve,
+}
+
+impl MeshTool {
+    /// Its name, for the user.
+    pub fn title(self) -> &'static str {
+        match self {
+            MeshTool::Subdivide => "Subdivide",
+            MeshTool::LoopCut => "Loop cut",
+            MeshTool::Connect => "Connect",
+            MeshTool::Inset => "Inset",
+            MeshTool::Merge => "Merge",
+            MeshTool::Dissolve => "Dissolve",
+        }
+    }
+}
+
 /// Geometry editing's modes ([`SceneCommand::CsgEdit`]): a CSG object's
 /// are object, face and vertex; a mesh of its own's object, point, edge and face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -1301,6 +1353,8 @@ mod tests {
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
         let sculpt: SceneCommand = serde_json::from_str(r#"{"type":"sculpt","kind":"smooth","radius":3}"#).unwrap();
         assert_eq!(sculpt, SceneCommand::Sculpt(SculptTip { kind: SculptKind::Smooth, radius: 3.0, ..SculptTip::default() }));
+        let tool: SceneCommand = serde_json::from_str(r#"{"type":"mesh_tool","tool":"loop_cut"}"#).unwrap();
+        assert_eq!(tool, SceneCommand::MeshTool { tool: MeshTool::LoopCut });
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: true }, "X-ray on unless said");
     }

@@ -102,7 +102,20 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(looks().at(-1), { type: "view", side: "top", split: true, wireframe: true });
   assert.ok(page.byId("pane-names").classList.contains("on") && !page.byId("side-top").classList.contains("on"));
   const playing = (on) => page.fire("window", "message", { data: { type: "event", event: { type: "playing", on } } });
+  // A bar's menu: one open at a time; a row picked, Escape or Play closes it.
+  const open = () => ["view-pop", "snap-pop", "more-pop"].filter((id) => page.byId(id).classList.contains("on"));
+  page.fire("view-menu", "click", {});
+  page.fire("snap-more", "click", {});
+  assert.deepStrictEqual(open(), ["snap-pop"]);
+  const escape = { key: "Escape", preventDefault() {}, stopImmediatePropagation() {} };
+  page.fire("window", "keydown", escape);
+  assert.deepStrictEqual(open(), []);
+  page.fire("more", "click", {});
+  page.fire("more-pop", "click", {});
+  assert.deepStrictEqual(open(), []);
+  page.fire("view-menu", "click", {});
   playing(true);
+  assert.deepStrictEqual(open(), []);
   assert.ok(!page.byId("pane-names").classList.contains("on") && page.byId("sides").classList.contains("locked"), "a play: one view");
   playing(false);
   assert.ok(page.byId("pane-names").classList.contains("on"), "four again");
@@ -221,7 +234,32 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(edits(), ["edge", "object", "point"], "Tab passes faces by");
   mesh("object", "point");
   assert.deepStrictEqual(disabled(), ["edge", "face"], "points alone");
+  // The tools on what's selected: those the mode has something for, by their
+  // button or key; why one did nothing, said.
+  const ALL = ["subdivide", "loop_cut", "connect", "inset", "merge", "dissolve"];
+  const shown = () => (page.byId("element-tools").classList.contains("on") ? ALL.filter((t) => !page.byId(`tool-${t}`).classList.contains("none")) : []);
+  const used = () => page.sent.splice(0).filter((m) => m.command && m.command.type === "mesh_tool").map((m) => m.command.tool);
+  assert.deepStrictEqual(shown(), ["connect", "merge", "dissolve"], "points");
+  mesh("object", "point", "edge", "face");
+  page.fire("window", "keydown", { ...tab, key: "3" });
+  assert.deepStrictEqual(shown(), ["subdivide", "inset"], "faces");
+  page.fire("window", "keydown", { ...tab, key: "i" });
+  page.fire("window", "keydown", { ...tab, key: "l" });
+  assert.deepStrictEqual(used(), ["inset"], "no loop cut of a face");
+  page.fire("window", "keydown", { ...tab, key: "2" });
+  assert.deepStrictEqual(shown(), ["subdivide", "loop_cut", "merge", "dissolve"], "edges");
+  page.fire("window", "keydown", { ...tab, key: "D" });
+  page.fire("window", "keydown", { ...tab, key: "D", shiftKey: true });
+  page.fire("window", "keydown", { ...tab, key: "d", ctrlKey: true });
+  page.fire("tool-loop_cut", "click", {});
+  assert.deepStrictEqual(used(), ["subdivide", "dissolve", "loop_cut"], "D (Caps Lock or not), Shift+D, the button; Ctrl+D is duplicate");
+  page.fire("window", "message", { data: { type: "event", event: { type: "tool_refused", message: "Loop cut: select an edge first" } } });
+  assert.ok(page.byId("tool-note").classList.contains("on"));
+  assert.strictEqual(page.byId("tool-note").textContent, "Loop cut: select an edge first");
+  page.fire("tool-merge", "click", {});
+  assert.ok(!page.byId("tool-note").classList.contains("on"), "another tool: gone");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "csg" } });
+  assert.deepStrictEqual(shown(), [], "object mode: none");
   assert.deepStrictEqual(edits(), ["object"], "a CSG object: its own mode, as it was left");
   page.sent.length = 0;
   page.fire("window", "keydown", tab);
@@ -238,6 +276,7 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "vertex", xray: true }], "Tab again: vertex mode, X-ray on");
   assert.ok(!page.byId("csg-xray").classList.contains("none"), "vertex mode: X-ray");
   assert.ok(page.byId("csg-xray").classList.contains("on"), "X-ray on to start");
+  assert.deepStrictEqual(shown(), ["subdivide", "loop_cut", "connect", "merge", "dissolve"], "a CSG object's vertices and edges: the same tools");
   page.fire("csg-xray", "click", {});
   assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: false }, "X-ray off");
   page.fire("csg-xray", "click", {});

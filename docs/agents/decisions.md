@@ -5532,6 +5532,69 @@ entity it's about, its state its own fields instead of a component beside it.
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
 
+## 2027-01-01: A project's functions in Rust, a file each
+
+Owner: "make it possible for generators to call single function rust files in the content folder". ([materials](../design/materials.md)
+§2.7.) The engine's were in Rust already, a project's own had to be a graph to be baked into a texture.
+
+- **Interpreted, not compiled.** Content is built by programs compiled before the file is written (the builder, the editor's helper
+  with its live preview, a page in the browser). Running rustc and loading a library would take seconds an edit, need `unsafe`, and not
+  work in a browser. Slower per texel: fine for what's baked once.
+- **The same small part of Rust as `#[material_functions]`**, by the same code, now a crate of its own (okami-material-rust: a macro's
+  crate can export only macros). So a file works in shaders as well, and can move into the engine unchanged.
+- **What runs is the WGSL made of it, as naga typed it**, not the Rust's own tree: naga has worked out every type, and a texture and a
+  shader can't come to differ over what the code means. The price: naga checks the types, so its errors speak of WGSL, and
+  a few things rustc would refuse pass.
+- **Checked against rustc**: every function of the engine's, read from its text and interpreted, gives what the compiled one does.
+
+## 2027-01-02: Settings pages: less text, two columns
+
+- **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
+  the audio page first.
+- **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Described sections no longer fold**: a heading and space, as the rest of the page.
+- **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.
+
+## 2027-01-02: Components are deleted from a right-click
+
+- **Owner:** "remove the "x" button and change deletion to right click on component -> delete". Behaviours an entity runs go the same way.
+- **Properties has the settings pages' look** ([design/settings-look.md](../design/settings-look.md)): cards, and the same two columns all down.
+
+## 2027-01-02: A bus has an icon, and sounds choose theirs from a list
+
+- **Owner:** "Bus should be a drop down menu, and I would like it if we could have icons for each bus."
+- **`icon` is in `config/audio.toml`** with the rest of the bus, which the audio engine reads and ignores: whoever opens the project sees the same.
+- **A profile can't change it** for one of the project's buses: a profile is about how things sound.
+
+## 2027-01-02: Properties' controls suit what they hold
+
+- **Owner:** "Yes, build all four": axis colours, a wide colour swatch, sliders for fields with a range, units
+  ([design/settings-look.md](../design/settings-look.md)).
+- **Units by the field's name**, not a mark of their own: `_degrees` and `_db` say it already, in files too. `Camera.fov_y` (radians) has none.
+- **The picker's numbers are linear**, 0 to 1, not egui's 0 to 255: with the boxes gone, it's where one reads what the file says.
+
+## 2027-01-02: The Timeline, quieter
+
+- **Owner:** "can you also work on making the timeline prettier too?"
+- **One ground, and a faint grid at the ruler's numbers**, for stripes over rows of two shades: a plaid that fought the keys.
+- **One bar**; an animation's name, length, autoplay, the frame rate and deleting it are behind a gear: set once, and the name was there twice.
+- **Names as in Properties** (`Intensity`, its unit left off), with the value at the playhead beside them.
+- **A track with neither a curve nor a gradient is a soft bar** from its first key to its last: it looked empty.
+
+## 2027-01-01: The node graphs' look
+
+- **Owner:** "Yup. Go ahead", to nodes as solid cards, softer wires, a Start mark, and one calm toolbar ([design/settings-look.md](../design/settings-look.md)).
+- **Done in the canvas**, so every graph view changes at once; a view only chooses a heading's colour.
+- **The wires on the node under the pointer stand out**, as the selection's do: which goes where is seen without clicking.
+- **States can be dragged**: the design said so, but the view never let its nodes move.
+
+## 2027-01-01: Menus as VS Code's
+
+- **Owner:** "the styling on all of the drop down menus looks kinda weak compared to vscode."
+- **By egui's style providers** (its `experimental` feature, in the workspace's `egui`): they're told where a button is, so a button in a menu is
+  drawn as a row without each menu saying so. An ordinary style can't: its hover colour would be every button's.
+- **VS Code's default colours, fixed**: the panels don't follow the editor's theme in anything else either, only dark or light.
+
 ## 2027-01-01: Trees and boulders are points of the terrain
 
 - **Owner:** "I think that this should show up as point data on the entity it is painted onto." So nothing new holds them: the
@@ -5564,6 +5627,41 @@ entity it's about, its state its own fields instead of a component beside it.
   answered nobody, and the editor waited out its `RENDER_TIMEOUT`.
 - **`Target` takes all its mail that has come**, as `AwaitDebugDraw` does (a wait of zero), until there's none: a wait
   raises what a step may take only once it has taken what was there when it began.
+
+## 2027-01-01: Mesh tools, and extruding half of a cut face
+
+- **Owner** asked for a subdivide tool (two edges selected, the face between them cut), for moving one of the two halves to be an
+  extrusion, in the CSG editor and the mesh editor alike, and for "a few other tools that could be useful". "The implementation of these
+  tools will be shared between both": functions of `MeshData` (okami-geometry `mesh_edit.rs`), one block (`elements`), one toolbar group.
+  Only what's checked after differs: a CSG piece must be a solid.
+- **Loops of points while editing, not half-edges in place**: topologies are made whole (data-and-brushes.md §2), and a loop is easy to
+  cut. `MeshData::from_loops` finds the edges again.
+- **Extrusion is told from the geometry** (a face beside it in its plane), not remembered from the cut: it's the same after saving,
+  undoing, or for faces made by hand. Only when it leaves the plane: sliding a cut along stays possible.
+- **The corners' ways**: along the plane of the face across the side and of the wall, so neither bends and no needless triangles appear.
+- **Positions are written to a millionth** (a ten-thousandth before): a slanted face of four corners or more read back rounded was further
+  off its plane than a face may be, and the next edit split it into triangles.
+- **Shift+D, not Ctrl+X, dissolves**, and D subdivides: Ctrl/Cmd keys are VS Code's.
+
+## 2027-01-01: The content browser's files as cards, folders as rows
+
+- **Owner** picked it from a picture of six changes ([settings-look](../design/settings-look.md), "The content browser"). Folders filled the view with black
+  squares, and every file said its kind in words.
+- **Kinds are told by an icon and its colour**, the same as the file icons the extension gives VS Code. Names have less room so; the path is on hover.
+- **Empty sections aren't shown** inside a scene: each said which tab makes what's missing, but four of them hid what was there.
+
+## 2027-01-01: The generator inspector's look
+
+- **Owner** asked for the generator graphs to have the other graphs' look: their toolbar and tabs had three lines, and the graph a frame of its own
+  ([settings-look](../design/settings-look.md), "The generator inspector").
+- **A graph stays fitted until it's moved**: it was fitted once, in the small view VS Code opens with, and stayed tiny in the one it grew to.
+- **A vector parameter is a colour** in a material or texture; in an effect only if its name says so: gravity had a green swatch.
+
+## 2027-01-01: The scene editor's toolbar as bars
+
+- **Owner** picked all six changes from a picture ([settings-look](../design/settings-look.md), "The scene editor's bars"), and asked for text that can be read.
+- **Seeing the scene from a side and changing a snap step take two clicks** now, in exchange for the room. Snapping on and off is still one.
+- **The bars are the theme's editor widget colours, the text brighter than the theme's**: it's read over a picture, not over the editor.
 
 ## 2027-01-01: Levels of detail: simpler versions of every mesh, made by the build
 
