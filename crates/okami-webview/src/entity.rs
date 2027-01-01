@@ -1156,7 +1156,7 @@ fn choice(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
         None => RichText::new(&field.text).weak(),
     };
     let mut picked = None;
-    egui::ComboBox::from_id_salt("choice").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+    okami_ui::drop_down("choice").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
         for word in &field.choices {
             if ui.selectable_label(current == Some(word.as_str()), label(word)).clicked() && current != Some(word.as_str()) {
                 picked = Some(Value::String(word.clone()));

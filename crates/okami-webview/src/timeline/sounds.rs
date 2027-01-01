@@ -321,7 +321,7 @@ impl TimelineApp {
         let known = self.sounds.buses.is_empty() || self.sounds.buses.contains(&cue.bus);
         let name = if known { RichText::new(&cue.bus) } else { RichText::new(format!("{} {}", icons::WARNING, cue.bus)).color(ui.visuals().warn_fg_color) };
         let mut picked = None;
-        let buses = egui::ComboBox::from_id_salt("sound bus").selected_text(name).show_ui(ui, |ui| {
+        let buses = okami_ui::drop_down("sound bus").selected_text(name).show_ui(ui, |ui| {
             let master = [BUS.to_owned()];
             for bus in if self.sounds.buses.is_empty() { &master[..] } else { &self.sounds.buses } {
                 if ui.selectable_label(*bus == cue.bus, bus).clicked() && *bus != cue.bus {
@@ -988,7 +988,7 @@ impl TimelineApp {
             self.change_sounds(&sound, done, |cue| cue.keys_mut(part)[k].value = Some(TrackValue::number(value)));
         }
         let mut picked = None;
-        egui::ComboBox::from_id_salt("sound key interpolation").selected_text(key.interpolation.word()).show_ui(ui, |ui| {
+        okami_ui::drop_down("sound key interpolation").selected_text(key.interpolation.word()).show_ui(ui, |ui| {
             for way in Interpolation::ALL {
                 if ui.selectable_label(way == key.interpolation, way.word()).clicked() && way != key.interpolation {
                     picked = Some(way);

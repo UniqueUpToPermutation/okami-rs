@@ -2,7 +2,7 @@
 //! Behaviours views), like the Timeline's: which is shown, a + for another, and
 //! behind a gear what's seldom changed, its name and deleting it.
 
-use egui::{Align, ComboBox, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, TextEdit, Ui, vec2};
+use egui::{Align, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, TextEdit, Ui, vec2};
 use okami_ui::icons;
 
 use crate::settings_ui::icon_button;
@@ -35,7 +35,7 @@ pub(crate) fn graph_bar(ui: &mut Ui, kind: &Kind, shown: Option<&str>, names: &[
         Some(name) => RichText::new(name).strong(),
         None => RichText::new(format!("No {}", kind.name)).weak(),
     };
-    ComboBox::from_id_salt(kind.name).selected_text(text).show_ui(ui, |ui| {
+    okami_ui::drop_down(kind.name).selected_text(text).show_ui(ui, |ui| {
         for name in names {
             if ui.selectable_label(shown == Some(name), name).clicked() && shown != Some(name) {
                 action = Some(BarAction::Pick(name.clone()));
@@ -49,6 +49,7 @@ pub(crate) fn graph_bar(ui: &mut Ui, kind: &Kind, shown: Option<&str>, names: &[
     let gear = icon_button(ui, icons::by_name("gear").unwrap_or('⚙'), None).on_hover_text(format!("This {}: rename or delete it", kind.name));
     let menu = Popup::menu(&gear).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.horizontal(|ui| {
+            ui.add_space(8.0);
             ui.label("Name");
             let mut name = typed.clone().unwrap_or_else(|| shown.to_owned());
             let field = ui.add(TextEdit::singleline(&mut name).desired_width(150.0));

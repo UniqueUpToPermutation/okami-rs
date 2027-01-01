@@ -279,7 +279,7 @@ fn editor(ui: &mut Ui, property: &Property<'_>) -> Option<PropertyValue> {
             };
             let mut picked = None;
             let width = ui.available_width();
-            egui::ComboBox::from_id_salt("choice").width(width).selected_text(text(current)).show_ui(ui, |ui| {
+            crate::menus::drop_down("choice").width(width).selected_text(text(current)).show_ui(ui, |ui| {
                 for option in options {
                     if ui.selectable_label(option == current, text(option)).clicked() && option != current {
                         picked = Some(option.clone());

@@ -22,9 +22,11 @@ use egui::{
 /// The font file (`third_party/codicons/codicon.ttf`).
 pub const CODICON_TTF: &[u8] = include_bytes!("../../../third_party/codicons/codicon.ttf");
 
-/// Make the icons below drawable. Cheap to call every frame: egui ignores a
-/// font it already has.
+/// Make the icons below drawable, and menus and drop-downs look like VS
+/// Code's (`menus.rs`). Cheap to call every frame: egui ignores a font it
+/// already has.
 pub fn install(ctx: &Context) {
+    crate::menus::install(ctx);
     let fallback = |family| InsertFontFamily { family, priority: FontPriority::Lowest };
     ctx.add_font(FontInsert {
         name: "codicon".to_owned(),

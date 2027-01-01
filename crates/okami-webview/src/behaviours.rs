@@ -1620,13 +1620,14 @@ impl CanvasViewer for Viewer<'_> {
         for group in groups {
             if group == "Variables" {
                 // Each variable's get and set nodes.
-                ui.menu_button(group, |ui| {
+                okami_ui::submenu(ui, group, |ui| {
                     if ui.button(format!("{} New variable", icons::ADD)).on_hover_text("A node reading a new variable (name it and give it a starting value in Properties)").clicked() {
                         self.actions.push(Action::NewVariable(at));
                         ui.close();
                     }
                     for var in self.variables {
                         ui.horizontal(|ui| {
+                            ui.add_space(8.0);
                             ui.label(RichText::new(var).monospace());
                             if ui.button("Get").on_hover_text(format!("A node reading {var}")).clicked() {
                                 self.actions.push(Action::Variable(var.clone(), false, at));
@@ -1641,7 +1642,7 @@ impl CanvasViewer for Viewer<'_> {
                 });
                 continue;
             }
-            ui.menu_button(group, |ui| {
+            okami_ui::submenu(ui, group, |ui| {
                 for op in all.iter().copied().filter(|o| o.group == group && o.op != "set_var") {
                     if ui.button(op.label()).on_hover_text(op.doc).clicked() {
                         self.actions.push(Action::Add(op, at));

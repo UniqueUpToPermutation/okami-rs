@@ -56,3 +56,13 @@ One canvas draws them all (`okami_ui::canvas`), so the Behaviours, State Machine
 - **Wires are quiet**, but for those on the selected node or the one under the pointer.
 - **A machine's first state has a tab, *Start***; the one a preview is in is green.
 - **One bar** (`graph_bar.rs`), as the Timeline's: the name once, renaming and deleting behind a gear, how to use the graph in an ⓘ.
+
+## Menus and drop-downs
+
+The owner: the drop-downs look "kinda weak compared to vscode". Every one in the panels is drawn by `okami_ui`'s `menus.rs`, in the colours of VS
+Code's own themes (Dark Modern, Light Modern; another theme's aren't read).
+
+- **A drop-down is a field** with a thin chevron, its edge blue while it's open. Made by `okami_ui::drop_down`, never `egui::ComboBox` itself.
+- **A menu's rows light up whole, in blue**, under the pointer. The current choice is grey, so that only one row is blue.
+- **A row opening another menu** ends in a chevron: `okami_ui::submenu`.
+- **Nothing else to ask for**: any button in a menu is a row, one beside another a small button, a text field a field.

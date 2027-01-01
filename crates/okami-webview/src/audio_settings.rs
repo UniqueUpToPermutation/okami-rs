@@ -3,7 +3,7 @@
 //! from `config/audio.toml`'s text and edited in it. Or a profile's
 //! (`config/profiles/audio/<name>.toml`): the same, with what it changes over them.
 
-use egui::{Align, ComboBox, Label, Layout, RichText, Ui, collapsing_header::CollapsingState};
+use egui::{Align, Label, Layout, RichText, Ui, collapsing_header::CollapsingState};
 use okami_ui::{NumberLook, humanize, icons, modify_toggle};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
@@ -635,7 +635,7 @@ fn output_ui(ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Chang
         let width = ui.available_width();
         let icon = |name: &str| shown.audio.buses.iter().find(|b| b.name == name).and_then(|b| b.icon.as_deref());
         let label = |name: &str| bus_label(name, icon(name));
-        ComboBox::from_id_salt(("bus output", name)).selected_text(label(output)).width(width).show_ui(ui, |ui| {
+        okami_ui::drop_down(("bus output", name)).selected_text(label(output)).width(width).show_ui(ui, |ui| {
             // Not one it's in itself: sound would go round.
             for to in shown.audio.buses.iter().filter(|to| !shown.audio.reaches(&to.name, name)) {
                 if ui.selectable_label(to.name == output, label(&to.name)).clicked() && to.name != output {

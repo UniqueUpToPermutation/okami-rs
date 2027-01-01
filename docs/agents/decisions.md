@@ -5518,3 +5518,10 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Done in the canvas**, so every graph view changes at once; a view only chooses a heading's colour.
 - **The wires on the node under the pointer stand out**, as the selection's do: which goes where is seen without clicking.
 - **States can be dragged**: the design said so, but the view never let its nodes move.
+
+## 2027-01-01: Menus as VS Code's
+
+- **Owner:** "the styling on all of the drop down menus looks kinda weak compared to vscode."
+- **By egui's style providers** (its `experimental` feature, in the workspace's `egui`): they're told where a button is, so a button in a menu is
+  drawn as a row without each menu saying so. An ordinary style can't: its hover colour would be every button's.
+- **VS Code's default colours, fixed**: the panels don't follow the editor's theme in anything else either, only dark or light.

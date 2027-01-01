@@ -793,7 +793,7 @@ impl Viewer<'_> {
 
     /// A submenu of states a transition from `from` can go to.
     fn targets_menu(&mut self, from: &str, ui: &mut Ui) {
-        ui.menu_button("Add transition to", |ui| {
+        okami_ui::submenu(ui, "Add transition to", |ui| {
             for to in self.states {
                 if ui.button(to).clicked() {
                     self.actions.push(Action::AddTransition { from: from.to_owned(), to: to.clone() });
@@ -925,7 +925,7 @@ impl CanvasViewer for Viewer<'_> {
         }
         let leaving = self.leaving[node].clone();
         if !leaving.is_empty() {
-            ui.menu_button("Delete transition", |ui| {
+            okami_ui::submenu(ui, "Delete transition", |ui| {
                 for i in leaving {
                     if ui.button(format!("{}  →  {}", self.label(i), self.transitions[i].to)).clicked() {
                         self.actions.push(Action::DeleteTransition(i));

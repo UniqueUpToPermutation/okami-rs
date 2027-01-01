@@ -87,7 +87,7 @@ pub fn layers_field(ui: &mut Ui, value: Option<&Value>, options: &LayerOptions, 
         }
     };
     let mut picked = None;
-    let combo = egui::ComboBox::from_id_salt("layers")
+    let combo = okami_ui::drop_down("layers")
         .selected_text(shown)
         .width(ui.available_width())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);

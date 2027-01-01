@@ -16,6 +16,7 @@
 //!
 //! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
 //! behaviours) zooms in on that point before the clicks. `right=x,y` is a right-click.
+//! `hover=x,y`: where the pointer goes after the clicks.
 //! `theme=light`, with any view: as in a light VS Code theme.
 //!
 //! `material` takes what `okami-content-builder --inspect` prints; `graph`
@@ -52,6 +53,8 @@ struct Shot {
     asked: bool,
     /// Points to click (logical pixels), one every few frames before the shot.
     clicks: Vec<(egui::Pos2, egui::PointerButton)>,
+    /// Where the pointer goes after them.
+    hover: Option<egui::Pos2>,
     /// Zoom in by this much about this point first.
     zoom: Option<(f32, egui::Pos2)>,
 }
@@ -69,7 +72,12 @@ impl eframe::App for Shot {
         // Click k: moved there at frame 10 + 10k, pressed the next, let go the one after.
         let Some(k) = self.frames.checked_sub(10) else { return };
         let (click, step) = ((k / 10) as usize, k % 10);
-        let Some(&(pos, with)) = self.clicks.get(click) else { return };
+        let Some(&(pos, with)) = self.clicks.get(click) else {
+            if let (Some(pos), 0) = (self.hover, step) {
+                input.events.push(egui::Event::PointerMoved(pos));
+            }
+            return;
+        };
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: with,
@@ -237,7 +245,7 @@ fn main() {
     });
     let clicks = rest
         .iter()
-        .filter(|a| !["zoom=", "size=", "scale=", "theme="].iter().any(|name| a.starts_with(name)))
+        .filter(|a| !["zoom=", "size=", "scale=", "theme=", "hover="].iter().any(|name| a.starts_with(name)))
         .filter_map(|a| {
             let (at, with) = match a.strip_prefix("right=") {
                 Some(at) => (at, egui::PointerButton::Secondary),
@@ -247,7 +255,11 @@ fn main() {
             Some((egui::pos2(x.parse().expect("x"), y.parse().expect("y")), with))
         })
         .collect();
-    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
+    let hover = rest.iter().find_map(|a| a.strip_prefix("hover=")).map(|at| {
+        let (x, y) = at.split_once(',').expect("hover=x,y");
+        egui::pos2(x.parse().expect("x"), y.parse().expect("y"))
+    });
+    let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, hover, zoom };
     let light = rest.iter().any(|a| a == "theme=light");
     eframe::run_native("screenshot", options, Box::new(move |cx| {
         if light {

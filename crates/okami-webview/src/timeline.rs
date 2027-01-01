@@ -1247,7 +1247,7 @@ impl TimelineApp {
             self.playhead_controls(ui);
             ui.separator();
             let mut picked = None;
-            egui::ComboBox::from_id_salt("animation").selected_text(RichText::new(&self.animation).strong()).show_ui(ui, |ui| {
+            okami_ui::drop_down("animation").selected_text(RichText::new(&self.animation).strong()).show_ui(ui, |ui| {
                 for clip in &self.clips {
                     let name = &clip.animation.name;
                     let text = format!("{name}  ·  {}{}", seconds(clip.length), if clip.animation.looping { " ↻" } else { "" });
@@ -1529,7 +1529,7 @@ impl TimelineApp {
         // True or false only holds: nothing to choose.
         let switch = key.value.is_some_and(|v| v.as_bool().is_some());
         let mut picked = None;
-        ui.add_enabled_ui(!switch, |ui| egui::ComboBox::from_id_salt("interpolation").selected_text(if switch { Interpolation::Constant } else { key.interpolation }.word()).show_ui(ui, |ui| {
+        ui.add_enabled_ui(!switch, |ui| okami_ui::drop_down("interpolation").selected_text(if switch { Interpolation::Constant } else { key.interpolation }.word()).show_ui(ui, |ui| {
             for way in Interpolation::ALL {
                 if ui.selectable_label(way == key.interpolation, way.word()).clicked() && way != key.interpolation {
                     picked = Some(way);

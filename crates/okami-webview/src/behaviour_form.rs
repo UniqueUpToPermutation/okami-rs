@@ -114,7 +114,7 @@ impl BehaviourForm {
                     // This node another variable's instead.
                     let others: Vec<String> = item.variables.iter().filter(|v| **v != variable.name).cloned().collect();
                     if !others.is_empty() {
-                        ui.menu_button("▾", |ui| {
+                        ui.menu_button(okami_ui::icons::CHEVRON_DOWN.to_string(), |ui| {
                             for name in others {
                                 if ui.button(&name).clicked() {
                                     self.set("var", name);
@@ -203,7 +203,7 @@ fn choose(ui: &mut Ui, id: impl egui::AsIdSalt, pin: &ItemPin) -> Option<String>
         None => RichText::new(&pin.value).color(ui.visuals().error_fg_color),
     };
     let mut picked = None;
-    let combo = egui::ComboBox::from_id_salt(id).selected_text(shown).width(160.0).show_ui(ui, |ui| {
+    let combo = okami_ui::drop_down(id).selected_text(shown).width(160.0).show_ui(ui, |ui| {
         if pin.optional && ui.selectable_label(pin.value.is_empty(), "none").clicked() && !pin.value.is_empty() {
             picked = Some(String::new());
         }
