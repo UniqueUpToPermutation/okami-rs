@@ -4,18 +4,18 @@ use okami_block::{Block, In, Inbox, Io, Out, Outbox, Ports, SHOULD_LOOP};
 use okami_ecs::Ecs;
 use okami_sim::play::{PLAY, PlayFrame, PlayMail};
 use okami_visual::{
-    DEBUG_DRAW, DebugDraw, PICK, PickRequest, RenderDelta, TARGETS, TargetMail,
+    DEBUG_DRAW, DEPTH, DebugDraw, DepthRequest, PICK, PickRequest, RenderDelta, TARGETS, TargetMail,
     runtime::{DRAWN, FRAME_DELTA},
 };
 
-use super::{DUMP_PLAY, FRAME_DRAW, FRAME_DUE, FRAME_TABS, PANES, Panes, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
+use super::{DEPTH_REQUEST, DUMP_PLAY, FRAME_DRAW, FRAME_DUE, FRAME_TABS, PANES, Panes, PICK_REQUEST, PLAY_PHASE, PLAY_VIEW, PLAYED_FRAMES, Play, PlayPhase, STEP_PLAY};
 use okami_sim::play::EditorView;
 
 /// Emptied deltas kept to be filled again, at most.
 const POOL: usize = 8;
 
 /// When a frame is due, mails the renderer the step's debug drawing (not
-/// while playing: the play mails its own), a pick if one is asked (both
+/// while playing: the play mails its own), a pick or a depth if one is asked (all
 /// first: the renderer's step for the delta takes them), and what changed
 /// since the last frame: the editor's steps' deltas (database store's),
 /// and the play's steps' (none is skipped). Deltas the renderer is done
@@ -55,6 +55,8 @@ pub struct PublishFrame {
     pub played: In<Vec<PlayFrame>>,
     #[input(take, requests = PICK_REQUEST)]
     pub pick_request: In<Vec<PickRequest>>,
+    #[input(take, requests = DEPTH_REQUEST)]
+    pub depth_request: In<Vec<DepthRequest>>,
     #[input(take, requests = FRAME_DRAW)]
     pub frame_draw: In<DebugDraw>,
     #[inbox(provides = DRAWN)]
@@ -66,6 +68,8 @@ pub struct PublishFrame {
     pub targets: Outbox<TargetMail>,
     #[outbox(requests = PICK)]
     pub pick: Outbox<PickRequest>,
+    #[outbox(requests = DEPTH)]
+    pub depth: Outbox<DepthRequest>,
     #[outbox(requests = DEBUG_DRAW)]
     pub debug: Outbox<DebugDraw>,
     /// To the play workstream (the sim's, paused until Play).
@@ -92,11 +96,13 @@ impl PublishFrame {
             play_view: In::default(),
             played: In::default(),
             pick_request: In::default(),
+            depth_request: In::default(),
             frame_draw: In::default(),
             returned: Inbox::default(),
             delta: Outbox::default(),
             targets: Outbox::default(),
             pick: Outbox::default(),
+            depth: Outbox::default(),
             debug: Outbox::default(),
             play: Outbox::default(),
             should_loop: Out::default(),
@@ -138,7 +144,7 @@ impl Block for PublishFrame {
             io.send(self.play, PlayMail::Dump);
         }
         let draw = io.take(self.frame_draw);
-        let pick = io.take(self.pick_request);
+        let (pick, depth) = (io.take(self.pick_request), io.take(self.depth_request));
         if !*io.read(self.frame_due) {
             return;
         }
@@ -151,11 +157,15 @@ impl Block for PublishFrame {
         let targets = |tab: &String| panes.get(tab).copied().unwrap_or_default().targets(tab);
         let mut names: Vec<String> = io.read(self.frame_tabs).iter().flat_map(targets).collect();
         names.extend(pick.iter().filter_map(|pick| pick.target.clone()));
+        names.extend(depth.iter().filter_map(|depth| depth.target.clone()));
         io.send(self.targets, TargetMail::Draw { names });
         // Before the delta: the renderer's step this delta wakes takes it
         // if it came before that step began, else the next one does.
         for pick in pick {
             io.send(self.pick, pick);
+        }
+        for depth in depth {
+            io.send(self.depth, depth);
         }
         let empty = self.pool.pop().unwrap_or_default();
         io.send(self.delta, std::mem::replace(&mut self.pending, empty));

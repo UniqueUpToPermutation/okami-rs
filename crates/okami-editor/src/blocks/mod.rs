@@ -69,6 +69,7 @@ use std::collections::HashMap;
 
 mod await_editor;
 mod elements;
+mod focus;
 mod gizmo;
 mod hear_timeline;
 mod hello;
@@ -187,6 +188,8 @@ pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::e
 /// What a click picked (the file's entity, whether it toggles), for the
 /// selection, each tab's.
 pub const PICKED_FILE: Tag<PerTab<PickedFile>> = Tag::named("okami_editor::picked_file");
+/// How far away what's drawn is, asked with this frame's delta (the view's).
+pub const DEPTH_REQUEST: Tag<Vec<okami_visual::DepthRequest>> = Tag::named("okami_editor::depth_request");
 /// The pick requests to mail with this frame's delta (each naming its tab's target).
 pub const PICK_REQUEST: Tag<Vec<PickRequest>> = Tag::named("okami_editor::pick_request");
 /// The view, from `view` to `play view` as the play starts (mail).

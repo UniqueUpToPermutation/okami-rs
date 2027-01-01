@@ -227,8 +227,15 @@ pub enum SceneCommand {
         repeat: bool,
     },
     /// The mouse moved this far (in the page's pixels, y down) while the
-    /// played game has the cursor ([`SceneEvent::Capture`]).
+    /// played game has the cursor ([`SceneEvent::Capture`]), or while the
+    /// view flies ([`Flight`]): it looks around.
     Motion { dx: f32, dy: f32 },
+    /// What moving the free view by hand does: turning around a point, or
+    /// flying. The view stays where it is. Orbit to start.
+    Controller { controller: CameraController },
+    /// The view flies, or stops ([`CameraController::Fly`]: with the
+    /// other one it's ignored, as in a flat view and while playing).
+    Fly(Flight),
     /// Draw frames this size (pixels).
     Resize { width: u32, height: u32 },
     /// The last frame was shown: send the next.
@@ -434,6 +441,40 @@ pub struct Snap {
 impl Default for Snap {
     fn default() -> Self {
         Self { on: true, translate: 0.25, rotate_degrees: 15.0, scale: 0.1 }
+    }
+}
+
+/// How the free view is moved by hand ([`SceneCommand::Controller`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraController {
+    /// A drag turns the view around a point ahead of it, which stays.
+    #[default]
+    Orbit,
+    /// A drag looks around from the eye, which stays; [`Flight`] moves it.
+    Fly,
+}
+
+/// The view flying: which way it goes until the next one says otherwise,
+/// each from -1 to 1, and how fast. All 0: it looks around from where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Flight {
+    /// `false`: it has stopped.
+    pub on: bool,
+    pub right: f32,
+    /// Along the world's Y, however the view is pitched.
+    pub up: f32,
+    /// Where the view looks.
+    pub forward: f32,
+    /// World units per second.
+    pub speed: f32,
+}
+
+impl Flight {
+    /// Whether it goes anywhere (or only looks around).
+    pub fn moves(&self) -> bool {
+        self.on && self.speed > 0.0 && (self.right, self.up, self.forward) != (0.0, 0.0, 0.0)
     }
 }
 
@@ -737,7 +778,14 @@ pub enum SceneEvent {
         available: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         entity: Option<usize>,
+        /// The free view is flat (a 2D scene's): it can't fly.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flat: bool,
     },
+    /// How fast the view had better fly from where it is (world units per
+    /// second: what it looks at about a second away), said once it's
+    /// flown by hand ([`CameraController::Fly`]) and the scene is loaded.
+    FlySpeed { speed: f32 },
     /// Whether the scene is playing, said when it changes (or why it
     /// couldn't: `error` then too).
     Playing { on: bool },
@@ -1213,12 +1261,16 @@ mod tests {
         assert_eq!(through, SceneCommand::Through { on: true, entity: Some(3) });
         let view: SceneCommand = serde_json::from_str(r#"{"type":"view","side":"top","wireframe":true}"#).unwrap();
         assert_eq!(view, SceneCommand::View { side: ViewSide::Top, split: false, wireframe: true });
+        let controller: SceneCommand = serde_json::from_str(r#"{"type":"controller","controller":"fly"}"#).unwrap();
+        assert_eq!(controller, SceneCommand::Controller { controller: CameraController::Fly });
+        let fly: SceneCommand = serde_json::from_str(r#"{"type":"fly","on":true,"forward":1,"speed":8}"#).unwrap();
+        assert_eq!(fly, SceneCommand::Fly(Flight { on: true, forward: 1.0, speed: 8.0, ..Flight::default() }));
         let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
         assert_eq!(visible, SceneCommand::Visible { on: false });
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();
         assert_eq!(play, SceneCommand::Play { on: true });
         assert_eq!(serde_json::to_string(&SceneEvent::Playing { on: false }).unwrap(), r#"{"type":"playing","on":false}"#);
-        let camera = SceneEvent::Camera { through: false, available: true, entity: None };
+        let camera = SceneEvent::Camera { through: false, available: true, entity: None, flat: false };
         assert_eq!(serde_json::to_string(&camera).unwrap(), r#"{"type":"camera","through":false,"available":true}"#);
     }
 }

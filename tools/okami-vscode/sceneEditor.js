@@ -988,6 +988,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         }
         vscode.commands.executeCommand("okami.sceneRun");
         return;
+      case "camera-controller":
+        context.globalState.update(CONTROLLER_KEY, { controller: message.controller === "fly" ? "fly" : "orbit" });
+        return;
       case "show_properties":
         editor.showProperties();
         return;
@@ -1097,7 +1100,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       }
     }
   });
-  panel.webview.html = pageHtml(panel.webview, media);
+  panel.webview.html = pageHtml(panel.webview, media, context.globalState.get(CONTROLLER_KEY) || {});
 }
 
 /**
@@ -1189,6 +1192,8 @@ const sideIcon = (/** @type {string} */ face) =>
 const SPLIT_ICON = `<svg viewBox="0 0 16 16"><path d="M2 2.5h12v11H2zM8 2.5v11M2 8h12"/></svg>`;
 /** The wireframe button's: a ball of triangles, as its edges (thinner than the other icons' lines: there are many). */
 const WIREFRAME_ICON = `<svg viewBox="0 0 16 16"><path d="M8 1.2l5.9 3.4v6.8L8 14.8l-5.9-3.4V4.6zM8 4.8l3.2 5.4H4.8zM8 1.2v3.6M13.9 4.6L8 4.8 2.1 4.6l2.7 5.6-2.7 1.2M13.9 4.6l-2.7 5.6 2.7 1.2M4.8 10.2L8 14.8l3.2-4.6" stroke-width=".9"/></svg>`;
+/** The fly camera's: a paper plane. */
+const FLY_ICON = `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L1.5 7l4.5 2.4L8.6 14.5zM14.5 1.5L6 9.4"/></svg>`;
 /** The look-through button's icon: a film camera. */
 const CAMERA_ICON = `<svg viewBox="0 0 16 16"><rect x="1.5" y="5.5" width="9" height="7" rx="1"/><path d="M10.5 8l4-2.5v6l-4-2.5"/><circle cx="4" cy="3.5" r="1.5"/><circle cx="8" cy="3.5" r="1.5"/></svg>`;
 /** The Play button's icons: a triangle, and (playing) a square to stop. */
@@ -1199,6 +1204,7 @@ const WINDOW_ICON = `<svg viewBox="0 0 16 16"><path d="M8 3.5H1.5v11h11V8M10 1.5
 /** The dump button's icon: an arrow down into a tray. */
 const DUMP_ICON = `<svg viewBox="0 0 16 16"><path d="M8 1.5v8.5M4.5 6.5L8 10l3.5-3.5M1.5 10.5v4h13v-4"/></svg>`;
 /** The Home button's icon: a house. */
+const HELP_ICON = `<svg viewBox="0 0 16 16"><path d="M5 5.6a3 3 0 1 1 4.6 2.6c-1 .6-1.6 1.1-1.6 2.3M8 13.4v.1" stroke-width="1.6"/></svg>`;
 const HOME_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 7.5L8 1.8l6.5 5.7M3.5 6v8.5h3.5v-4h2v4h3.5V6"/></svg>`;
 
 /**
@@ -1223,7 +1229,10 @@ function withChoices(model, choices) {
   return { ...model, components };
 }
 
-function pageHtml(webview, media) {
+/** Where the last camera controller used is kept (`{ controller }`), for new tabs. */
+const CONTROLLER_KEY = "okami.cameraController";
+
+function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera) {
   const nonce = crypto.randomBytes(16).toString("base64");
   const script = webview.asWebviewUri(vscode.Uri.joinPath(media, "sceneView.js"));
   const csp = [
@@ -1306,6 +1315,24 @@ function pageHtml(webview, media) {
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #spinner { animation-duration: 2.4s; } }
   #restart { display: none; }
+  /* Every shortcut (? or its button), under the toolbar, scrolling where the view is short. */
+  #help-panel { display: none; position: absolute; z-index: 15; top: 38px; right: 6px; width: 400px; max-width: calc(100% - 12px);
+                max-height: calc(100% - 44px); box-sizing: border-box; flex-direction: column; border-radius: 5px; font-size: 12px;
+                background: var(--vscode-editorWidget-background, #252526); color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+                border: 1px solid var(--vscode-widget-border, transparent); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
+  #help-panel.on { display: flex; }
+  #help-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 12px; font-weight: 600; font-size: 13px; }
+  #help-head button { background: none; color: inherit; }
+  #help-head button:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.3)); }
+  #help-list { overflow-y: auto; padding: 0 12px 10px; }
+  #help-list h3 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; }
+  #help-list small { font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
+  #help-list dl { display: grid; grid-template-columns: 165px 1fr; gap: 4px 10px; margin: 0; align-items: baseline; }
+  #help-list dt { display: flex; flex-wrap: wrap; gap: 3px; }
+  #help-list dd { margin: 0; }
+  #help-list kbd { font: inherit; font-size: 11px; padding: 0 5px; border-radius: 3px; white-space: nowrap;
+                   background: var(--vscode-keybindingLabel-background, rgba(128, 128, 128, 0.17)); color: var(--vscode-keybindingLabel-foreground, inherit);
+                   border: 1px solid var(--vscode-keybindingLabel-border, rgba(128, 128, 128, 0.4)); }
   /* The viewport's menu (a right click): VS Code's menu colours. */
   #context-menu { display: none; position: fixed; z-index: 20; min-width: 150px; padding: 4px 0; border-radius: 5px;
                   background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
@@ -1337,11 +1364,12 @@ function pageHtml(webview, media) {
 <body>
 <div id="viewport"><img id="view" alt=""></div>
 <div id="pane-names">${SIDES.map(([, name]) => `<span>${name}</span>`).join("")}</div>
-<div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><div id="mesh-tools"><button id="mesh-object" title="Object mode (Tab cycles the modes): click entities to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="mesh-point" title="Points (1; Tab cycles the modes): click a point to select it, Ctrl/Cmd-click for more; drag a box to select the points in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Points">${MESH_POINT_ICON}</button><button id="mesh-edge" title="Edges, if it has any (2; Tab cycles the modes): click an edge to select it, Ctrl/Cmd-click for more; drag a box to select the edges in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Edges">${MESH_EDGE_ICON}</button><button id="mesh-face" title="Faces, if it has any (3; Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners" aria-label="Faces">${CSG_FACE_ICON}</button><button id="mesh-xray" class="none" title="X-ray (X): every point and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button><button id="fly" title="Fly camera (C): hold the right button to look around and fly with W A S D, E up, Q down, Shift faster, the wheel for the speed. Off: a drag turns the view around what's ahead" aria-label="Fly camera" data-controller="${camera.controller === "fly" ? "fly" : "orbit"}">${FLY_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><div id="mesh-tools"><button id="mesh-object" title="Object mode (Tab cycles the modes): click entities to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="mesh-point" title="Points (1; Tab cycles the modes): click a point to select it, Ctrl/Cmd-click for more; drag a box to select the points in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Points">${MESH_POINT_ICON}</button><button id="mesh-edge" title="Edges, if it has any (2; Tab cycles the modes): click an edge to select it, Ctrl/Cmd-click for more; drag a box to select the edges in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Edges">${MESH_EDGE_ICON}</button><button id="mesh-face" title="Faces, if it has any (3; Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners" aria-label="Faces">${CSG_FACE_ICON}</button><button id="mesh-xray" class="none" title="X-ray (X): every point and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button><button id="help" title="Keyboard and mouse shortcuts (?)" aria-label="Shortcuts" aria-expanded="false" aria-controls="help-panel">${HELP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
 <div id="transform-mode"></div>
+<div id="help-panel" role="dialog" aria-label="Shortcuts"><div id="help-head"><span>Shortcuts</span><button id="help-close" title="Close (Escape)" aria-label="Close">✕</button></div><div id="help-list"></div></div>
 <div id="context-menu" role="menu"></div>
 <div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>

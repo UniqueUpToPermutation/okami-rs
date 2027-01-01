@@ -788,15 +788,21 @@ impl Session {
     /// and [`placed`](Self::placed)).
     pub fn render(&mut self) -> Result<Image, String> {
         self.step(true);
-        {
-            let mut engine = self.engine();
-            engine.workstream_mut(self.render).ok_or("the render workstream was taken out of the engine")?.step();
-            engine.collect_garbage();
-        }
+        self.render_step();
         self.step(false);
         // The tab's: its picture names it (none for the default).
         let tab = (!self.tab.is_empty()).then(|| self.tab.clone());
         self.frames.drain().filter(|frame| frame.target == tab).last().ok_or_else(|| "no frame came back (see the log)".to_string())
+    }
+
+    /// A step of the renderer alone: after a [`step`](Self::step) with a
+    /// frame due, whose delta it draws, and before the one that takes its answers.
+    pub fn render_step(&mut self) {
+        let mut engine = self.engine();
+        if let Some(render) = engine.workstream_mut(self.render) {
+            render.step();
+        }
+        engine.collect_garbage();
     }
 
     /// Draw `text` (a scene file): the number of its entities, or why not.
@@ -1007,6 +1013,11 @@ impl Session {
 
     pub fn orbit(&self) -> OrbitCamera {
         self.tab_state::<blocks::ViewState>().orbit()
+    }
+
+    /// What moving the free view by hand does.
+    pub fn controller(&self) -> okami_protocol::scene::CameraController {
+        self.tab_state::<blocks::ViewState>().controller()
     }
 
     /// The camera drawn through.

@@ -9,6 +9,7 @@ const { pathToFileURL } = require("url");
 /** A page of fake elements: listeners by target and type, messages sent kept. */
 function fakePage() {
   const listeners = new Map();
+  const locks = { on: 0 };
   const on = (target) => (type, fn) => {
     const key = `${target}:${type}`;
     if (!listeners.has(key)) listeners.set(key, []);
@@ -44,6 +45,9 @@ function fakePage() {
     setAttribute() {},
     replaceChildren() {},
     setPointerCapture() {},
+    requestPointerLock() {
+      locks.on++;
+    },
     hasPointerCapture: () => false,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
     querySelector: () => null,
@@ -76,7 +80,7 @@ function fakePage() {
   globalThis.ResizeObserver = class {
     observe() {}
   };
-  return { fire, sent, byId, focus };
+  return { fire, sent, byId, focus, locks };
 }
 
 test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said again, the badge says erase", async () => {
@@ -127,6 +131,72 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.ok(!page.byId("paint-tools").classList.contains("on"), "a CSG object: no painting tools");
   assert.ok(page.byId("csg-tools").classList.contains("on"), "a CSG object: its modes");
   assert.ok(page.byId("csg-object").classList.contains("on"), "object mode to start");
+  // The fly camera: only the right button held flies, from a drag or a key on; its keys are shortcuts otherwise.
+  {
+    const commands = () => page.sent.splice(0).filter((m) => m.type === "command").map((m) => m.command);
+    const at = (x, y, buttons = 0) => ({ clientX: x, clientY: y, button: 2, buttons, pointerId: 1, movementX: 6, movementY: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false });
+    const key = (code, k, more = {}) => ({ type: "keydown", code, key: k, repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: {}, preventDefault() {}, stopImmediatePropagation() {}, ...more });
+    const press = (code, k) => page.fire("window", "keydown", key(code, k));
+    const release = (code, k) => page.fire("window", "keyup", key(code, k, { type: "keyup" }));
+    commands();
+    page.fire("viewport", "pointerdown", at(50, 50, 2));
+    page.fire("viewport", "pointerup", at(50, 50));
+    assert.ok(commands().some((c) => c.type === "pointer" && c.kind === "down"), "orbiting: the helper's");
+    press("KeyC", "c");
+    assert.deepStrictEqual(page.sent.filter((m) => m.type === "camera-controller").map((m) => m.controller), ["fly"], "for the next tab");
+    assert.deepStrictEqual(commands(), [{ type: "controller", controller: "fly" }]);
+    assert.ok(page.byId("fly").classList.contains("on"));
+    // Its speed: the helper's, by what's ahead, once; then the wheel's.
+    const says = (speed) => page.fire("window", "message", { data: { type: "event", event: { type: "fly_speed", speed } } });
+    says(8);
+    says(50);
+    // A right click that doesn't drag: the menu, no flight.
+    page.fire("viewport", "pointerdown", at(50, 50, 2));
+    page.fire("viewport", "pointermove", at(52, 50, 2));
+    page.fire("viewport", "pointerup", at(52, 50));
+    assert.ok(page.sent.some((m) => m.type === "context_menu"));
+    assert.ok(commands().every((c) => c.type === "pointer" && c.kind === "move"));
+    // A key with the button held: off it goes, until let go.
+    page.fire("viewport", "pointerdown", at(50, 50, 2));
+    commands();
+    press("KeyW", "w");
+    press("ShiftLeft", "Shift");
+    release("ShiftLeft", "Shift");
+    press("KeyD", "d");
+    release("KeyW", "w");
+    const way = (right, forward, speed) => ({ type: "fly", on: true, right, up: 0, forward, speed });
+    assert.deepStrictEqual(commands().filter((c) => c.type === "fly"), [way(0, 1, 8), way(0, 1, 32), way(0, 1, 8), way(1, 1, 8), way(1, 0, 8)]);
+    assert.strictEqual(page.locks.on, 1, "the cursor taken");
+    page.fire("viewport", "wheel", { ...at(50, 50, 2), deltaMode: 1, deltaY: -1, preventDefault() {} });
+    assert.ok(commands()[0].speed > 8, "the wheel: faster, no zoom");
+    page.fire("viewport", "pointermove", at(50, 50, 2));
+    page.fire("viewport", "pointerup", at(50, 50));
+    assert.deepStrictEqual(commands(), [{ type: "motion", dx: 6, dy: 0 }, { type: "fly", on: false }]);
+    assert.strictEqual(page.sent.length, 0, "no menu after a flight");
+    // Losing the window ends it too; from a side the right button is the helper's.
+    page.fire("viewport", "pointerdown", at(50, 50, 2));
+    page.fire("viewport", "pointermove", at(70, 50, 2));
+    commands();
+    page.fire("window", "blur", {});
+    assert.ok(commands().some((c) => c.type === "fly" && !c.on));
+    page.fire("viewport", "pointerup", at(70, 50));
+    page.fire("side-top", "click", {});
+    commands();
+    page.fire("viewport", "pointerdown", at(50, 50, 2));
+    assert.ok(commands().some((c) => c.type === "pointer" && c.kind === "down"));
+    page.fire("viewport", "pointerup", at(50, 50));
+    page.fire("side-free", "click", {});
+    // A 2D scene: nothing to fly.
+    const camera = (flat) => page.fire("window", "message", { data: { type: "event", event: { type: "camera", through: false, available: true, flat } } });
+    camera(true);
+    assert.ok(page.byId("fly").disabled && !page.byId("fly").classList.contains("on"));
+    camera(false);
+    assert.ok(!page.byId("fly").disabled && page.byId("fly").classList.contains("on"));
+    commands();
+    page.fire("fly", "click", {});
+    assert.deepStrictEqual(commands(), [{ type: "controller", controller: "orbit" }]);
+  }
+  page.sent.length = 0;
   const tab = { key: "Tab", repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: {}, preventDefault() {} };
   // A mesh of its own: points, edges and faces apart, only those it has.
   const edits = () => page.sent.splice(0).filter((m) => m.command && m.command.type === "csg_edit").map((m) => m.command.mode);
@@ -399,4 +469,31 @@ test("a game that asks has the cursor after a click: the mouse as how far it mov
 
   event({ type: "playing", on: false });
   assert.strictEqual(document.pointerLockElement, null, "given back when the play stops");
+});
+
+test("? or its button lists the shortcuts, and it stays until it's closed; playing, ? is the game's", async () => {
+  const page = fakePage();
+  await import(`${pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href}?help`);
+  const shown = () => page.byId("help-panel").classList.contains("on");
+  const press = (key) =>
+    page.fire("window", "keydown", { key, code: key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: key === "?", repeat: false, target: {}, preventDefault() {}, stopImmediatePropagation() {} });
+  const list = page.byId("help-list").innerHTML;
+  assert.ok(list.includes("<kbd>⌘ D</kbd>") && list.includes("Fly camera"), "as a Mac's keys are called");
+  assert.ok(!shown());
+  press("?");
+  assert.ok(shown());
+  press("w");
+  page.fire("viewport", "pointerdown", { clientX: 5, clientY: 5, button: 0, pointerId: 1 });
+  assert.ok(shown(), "still there while working");
+  press("Escape");
+  assert.ok(!shown());
+  page.fire("help", "click", {});
+  assert.ok(shown());
+  page.fire("help-close", "click", {});
+  assert.ok(!shown());
+  page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  press("?");
+  assert.ok(!shown());
+  const { shortcutsHtml } = await import(pathToFileURL(path.join(__dirname, "..", "media", "shortcuts.js")).href);
+  assert.ok(shortcutsHtml(false).includes("<kbd>Ctrl Shift Z</kbd>"));
 });

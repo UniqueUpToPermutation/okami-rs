@@ -1503,6 +1503,18 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `SkinnedDraw` (nothing there: a message). This scene's own outputs are
   written `#gen.out`. A new entity is selected. Textures and fonts
   aren't droppable yet.
+- **The fly camera** (owner, 2027-01-01; `media/sceneView.js`, "flying the
+  view"): `#fly` or C sends `controller`. Flying, a right press over the free view
+  isn't sent as `pointer`: a drag past 4 px, or a movement key, begins the
+  flight (`fly`, then `motion`; Pointer Lock as Play takes it, `takeCursor`), so a click
+  still opens the menu. While the button's held, its key listener is the
+  page's first and lets no shortcut see them. Let go, Escape, blur or a hidden page
+  end it. The tab's choice and speed are in `getState`; the last controller used in
+  `globalState` (`okami.cameraController`), for new tabs.
+- **Help** (owner, 2027-01-01): `#help` or ? lists every key and gesture
+  (`media/shortcuts.js`, `SHORTCUTS`: a shortcut changed in `sceneView.js` is
+  changed there too), named as on this system; it stays open while one works. ?
+  while playing is the game's.
 - **The viewport's menu** (owner, 2026-12-22; `media/sceneView.js` →
   `sceneEditor.js` → `sceneMenu.js`, `sceneEdits.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while

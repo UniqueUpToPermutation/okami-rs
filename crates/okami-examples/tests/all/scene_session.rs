@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use okami_animation::{SoundCue, edit::SoundEdit};
 use okami_ecs::{Entity, Name, Parent, WorldTransform};
 use okami_editor::{Session, scene::file};
-use okami_protocol::scene::{ComponentText, EditChange, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
+use okami_protocol::scene::{CameraController, ComponentText, EditChange, Flight, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
 use okami_visual::{Light, Transform, glam::{Vec2, Vec3}, static_mesh::MeshDraw};
 
 const SCENE: &str = r##"# Kept.
@@ -323,6 +323,22 @@ fn a_camera_is_flown(s: &mut Opened) {
     assert!(s.session.view().eye.distance(at_one) < 1e-3, "and seen");
     s.send(SceneCommand::Time { seconds: 0.0, animation: None, playing: false });
     assert!(s.session.view().eye.distance(there) < 1e-3, "it follows the playhead");
+
+    // Flown through the scene: one flight, however it goes, is one key and one step to undo.
+    let (written, place) = (keys(s), s.place(CAMERA));
+    s.send(SceneCommand::Controller { controller: CameraController::Fly });
+    s.send(SceneCommand::Fly(Flight { on: true, forward: 1.0, speed: 4.0, ..Flight::default() }));
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        s.send(SceneCommand::Motion { dx: 15.0, dy: 0.0 });
+    }
+    assert_eq!(keys(s), written, "flying: not written yet");
+    s.send(SceneCommand::Fly(Flight::default()));
+    assert_ne!(keys(s)[0], written[0]);
+    assert!(s.place(CAMERA).distance(place) > 0.1);
+    s.send(SceneCommand::Undo);
+    assert_eq!(keys(s), written, "the flight undone at once");
+    s.send(SceneCommand::Controller { controller: CameraController::Orbit });
 
     // Let go: the view where it was, and moving it moves no camera.
     s.session.look_through(None);

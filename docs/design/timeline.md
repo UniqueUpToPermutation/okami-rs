@@ -266,6 +266,7 @@ every one at that time.
   has none. Nothing is written until the drag ends (the wheel: one step
   to undo for turns close together). Off, or another view chosen, the orbit
   camera is where it was. Unlike looking through the scene's camera (above), which the first turn leaves.
+  With the fly camera (scene-editor.md) it's flown through the scene, one flight a key.
   Drag with the right or middle button as ever; an orthographic camera isn't
   zoomed by the wheel (its `height` isn't where it is).
 - **Keying from Properties**: every animatable field of the selected

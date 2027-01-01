@@ -138,31 +138,9 @@ impl Outline {
         let mut boxes = Vec::new();
         let mut stack = vec![root];
         while let Some(entity) = stack.pop() {
-            // Its mesh's bounds, once loaded.
-            let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
             if let Some((world, mesh, skinned, sprite, text, string, terrain)) = drawn.get(entity) {
-                let world = world.matrix();
-                if let Some(sprite) = sprite.filter(|_| !icons.contains(&entity)) {
-                    boxes.push(sprite_box(sprite, world));
-                }
-                if let (Some(text), Some(string)) = (text, string)
-                    && let Some(bounds) = text.local_bounds(string.as_str())
-                {
-                    boxes.push(world * unit_cube_round(bounds.min, bounds.max));
-                }
-                if let Some(terrain) = terrain {
-                    // As high as it could be: the heightmap needn't use it all.
-                    let half = Vec3::new(terrain.size.x, 0.0, terrain.size.y) / 2.0;
-                    boxes.push(world * unit_cube_round(-half, half + Vec3::Y * terrain.height));
-                }
-                let mesh = match (mesh, skinned) {
-                    (Some(draw), _) => draw.mesh.get().and_then(bounds),
-                    (None, Some(draw)) => draw.mesh.get().and_then(bounds),
-                    (None, None) => None,
-                };
-                if let Some((min, max)) = mesh {
-                    boxes.push(world * unit_cube_round(min, max));
-                }
+                let sprite = sprite.filter(|_| !icons.contains(&entity));
+                boxes.extend(own_boxes(world.matrix(), mesh, skinned, sprite, text, string, terrain));
             }
             if let Some((kids,)) = children.get(entity) {
                 stack.extend(kids.iter());
@@ -287,6 +265,35 @@ impl Block for Outline {
             }
         }
     }
+}
+
+/// The boxes of what one entity draws, placed by `world`, each as what
+/// places a unit cube (−0.5..0.5) round it (a mesh's once it's loaded).
+pub(super) fn own_boxes(
+    world: Mat4,
+    mesh: Option<&MeshDraw>,
+    skinned: Option<&SkinnedDraw>,
+    sprite: Option<&SpriteDraw>,
+    text: Option<&TextDraw>,
+    string: Option<&TextString>,
+    terrain: Option<&Terrain>,
+) -> impl Iterator<Item = Mat4> {
+    let bounds = |mesh: &Mesh| (mesh.vertices > 0).then_some((mesh.min, mesh.max));
+    let sprite = sprite.map(|sprite| sprite_box(sprite, world));
+    let text = text.zip(string).and_then(|(text, string)| text.local_bounds(string.as_str()));
+    let text = text.map(|bounds| world * unit_cube_round(bounds.min, bounds.max));
+    let terrain = terrain.map(|terrain| {
+        // As high as it could be: the heightmap needn't use it all.
+        let half = Vec3::new(terrain.size.x, 0.0, terrain.size.y) / 2.0;
+        world * unit_cube_round(-half, half + Vec3::Y * terrain.height)
+    });
+    let mesh = match (mesh, skinned) {
+        (Some(draw), _) => draw.mesh.get().and_then(bounds),
+        (None, Some(draw)) => draw.mesh.get().and_then(bounds),
+        (None, None) => None,
+    };
+    let mesh = mesh.map(|(min, max)| world * unit_cube_round(min, max));
+    [sprite, text, terrain, mesh].into_iter().flatten()
 }
 
 /// What places a unit cube (−0.5..0.5) round `min..max`.

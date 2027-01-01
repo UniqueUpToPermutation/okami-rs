@@ -372,7 +372,26 @@ as the orbit camera would go, keeping its roll) instead of leaving it. The
 pose is written as the gizmo's is (`moved { look }`, `tools.rs` keys it in the
 animation shown, even with no track yet) when the drag ends, or 0.6 s after
 the wheel's last turn; `look` numbers the gesture, so one is one step to undo.
-Play, and a view from a side, stop it. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
+Play, and a view from a side, stop it. **Controllers** (`controller { orbit | fly }`, `CameraController`;
+owner, 2027-01-01): what moving the free view does. Both move the one
+`OrbitCamera`, so switching never moves the picture: `fly` turns about the eye
+(`look`; the target goes) and the wheel goes on past the target
+(`OrbitCamera::apply`, `move_camera`); back to `orbit`, the target is put as
+far ahead as what the view looks at: the surface drawn in the middle of the
+picture (`Measure`: a `DepthRequest` with the next frame due, its answer a step
+later, icons left out), and until then, or with nothing there, by boxes (`blocks/focus.rs`: the nearest thing in the
+middle of the picture, a box's middle, a CSG face or the ground; else the nearest
+object in the picture; else the ground below; what the camera is inside the
+box of doesn't count). To `fly`, `fly_speed` says how fast by the same distance (a
+second away, 1 to 200 units/s), once the scene's meshes are loaded; the page takes
+it as it's switched to and in a new tab, until the wheel sets another. `fly { on, right, up, forward, speed }`
+(`Flight`) says which way until the next one: `view` goes on by the
+time since its last step (`ViewState::flown`, at most 0.1 s), `motion` looks
+around, and `await editor` keeps the tab at full rate (`TabPace::flying`: a key held
+says nothing more). Stopped by `fly { on: false }`, `home`, `through`,
+another controller, a hidden tab, a side, a 2D scene, Play. Through a camera of the
+file's, a flight moves it and is one gesture (one key, one step to undo).
+Flat views and Play's own view orbit, whichever it is. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
 `Edited::is_2d`): the orbit camera is flat (`OrbitCamera::flat`: its eye
 500 in front of the target along +Z, orthographic, as tall as a
 perspective view `distance` away would be (`half_height`), so panning and

@@ -546,6 +546,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     assert!(session.through());
     session.set_through(false);
     views_and_panes(&mut session);
+    the_view_flies(&mut session);
     two_tabs(&mut session);
     session.stop();
 }
@@ -2332,6 +2333,168 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
         world.get::<okami_editor::blocks::Selected>(e).is_some()
     });
     assert_eq!(marked.count(), 0);
+}
+
+/// The free view moved by another controller: the same picture when it's
+/// switched, then it looks around from where it is and flies, until told to
+/// stop (or it can't: playing, hidden, from a side).
+fn the_view_flies(session: &mut Session) {
+    use okami_protocol::scene::{CameraController, Flight, ViewSide};
+    use okami_visual::glam::Vec3;
+    let controller = |session: &mut Session, controller| session.command(SceneCommand::Controller { controller });
+    let fly = |session: &mut Session, flight: Flight| session.command(SceneCommand::Fly(flight));
+    let on = Flight { on: true, speed: 5.0, ..Flight::default() };
+    let wait = || thread::sleep(Duration::from_millis(30));
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    session.select(None);
+    render_until_drawn(session);
+    let start = session.view();
+    assert_eq!(session.controller(), CameraController::Orbit);
+    // Orbiting, it doesn't fly.
+    fly(session, Flight { forward: 1.0, ..on });
+    wait();
+    session.step(false);
+    assert_eq!(session.view(), start);
+    controller(session, CameraController::Fly);
+    assert_eq!((session.controller(), session.view()), (CameraController::Fly, start), "switching moves nothing");
+
+    // Looking around: the eye stays.
+    fly(session, on);
+    session.command(SceneCommand::Motion { dx: 60.0, dy: 0.0 });
+    let looked = session.view();
+    assert!(looked.eye.distance(start.eye) < 1e-4);
+    assert!(looked.forward().dot(start.rotation * Vec3::X) > 0.1, "to the right: {}", looked.forward());
+
+    // Forward, step after step with nothing more said; by the time, not the steps.
+    let (from, began) = (session.view().eye, std::time::Instant::now());
+    fly(session, Flight { forward: 1.0, ..on });
+    for _ in 0..4 {
+        wait();
+        session.step(false);
+    }
+    let (gone, most) = (session.view().eye - from, 5.0 * began.elapsed().as_secs_f32() + 1e-3);
+    assert!(gone.length() > 0.5 && gone.length() <= most, "{} of at most {most}", gone.length());
+    assert!(gone.normalize().abs_diff_eq(looked.forward(), 1e-3));
+
+    // Let go: it stays, and the mouse no longer turns it.
+    fly(session, Flight::default());
+    let stopped = session.view();
+    wait();
+    session.command(SceneCommand::Motion { dx: 60.0, dy: 0.0 });
+    assert_eq!(session.view(), stopped);
+
+    // Hidden, or seen from a side: it stops, and doesn't go on after.
+    for (away, back) in [
+        (SceneCommand::Visible { on: false }, SceneCommand::Visible { on: true }),
+        (
+            SceneCommand::View { side: ViewSide::Top, split: false, wireframe: false },
+            SceneCommand::View { side: ViewSide::Free, split: false, wireframe: false },
+        ),
+    ] {
+        fly(session, Flight { up: 1.0, ..on });
+        session.command(away.clone());
+        session.command(back);
+        let there = session.view_from(ViewSide::Free);
+        wait();
+        session.step(false);
+        assert_eq!(session.view_from(ViewSide::Free), there, "{away:?}");
+    }
+    // Playing too; the controller is the one it was.
+    fly(session, Flight { up: 1.0, ..on });
+    assert!(session.play());
+    session.stop_play();
+    session.step(false);
+    let there = session.view();
+    wait();
+    session.step(false);
+    assert_eq!((session.view(), session.controller()), (there, CameraController::Fly));
+
+    // Orbiting again: the same view, around what's ahead of it.
+    session.command(SceneCommand::Through { on: false, entity: None });
+    let flown = session.view();
+    controller(session, CameraController::Orbit);
+    let (now, orbit) = (session.view(), session.orbit());
+    assert!(now.eye.distance(flown.eye) < 1e-3 && now.forward().abs_diff_eq(flown.forward(), 1e-3));
+    assert!(orbit.target.distance(orbit.eye()) > 0.05);
+
+    // Looking at the cube from wherever, its near side is the pivot, and about
+    // a second away: where it's drawn, known a frame after it's asked.
+    session.home();
+    session.step(false);
+    let speed = |said: &[SceneEvent]| said.iter().find_map(|e| if let SceneEvent::FlySpeed { speed } = e { Some(*speed) } else { None });
+    // Flying from now on, or orbiting, and what it said once it was drawn.
+    let switch = |session: &mut Session, to| {
+        let mut said = controller(session, to);
+        said.extend(session.step(true));
+        session.render_step();
+        said.extend(session.step(false));
+        said
+    };
+    // From the cube's middle to a side of it or a corner, a little more or less.
+    let near = |on: f32, middle: f32| (0.3..=0.9).contains(&(middle - on));
+    let said = switch(session, CameraController::Fly);
+    let first = speed(&said).unwrap_or_else(|| panic!("how fast: {said:?}"));
+    assert!(near(first, session.view().eye.length()), "{first}: the cube is {} away", session.view().eye.length());
+    // Behind the scene's camera: its icon is the editor's own, not what's
+    // looked at.
+    fly(session, Flight { forward: -1.0, speed: 50.0, ..on });
+    wait();
+    fly(session, Flight::default());
+    switch(session, CameraController::Orbit);
+    assert!(session.orbit().target.length() < 0.1, "not the icon: {}", session.orbit().target);
+    session.home();
+    session.step(false);
+    let home = session.view().eye.length();
+    controller(session, CameraController::Fly);
+    fly(session, Flight { forward: 1.0, speed: 10.0, ..on });
+    wait();
+    fly(session, Flight::default());
+    let away = session.view().eye.length();
+    assert!(away < home - 0.2, "nearer: {away}, not {home}");
+    let before = session.view();
+    controller(session, CameraController::Orbit);
+    assert!(session.orbit().target.length() < 0.1, "at once, the middle of its box: {}", session.orbit().target);
+    session.render().unwrap();
+    assert!(near(session.orbit().distance, away), "then its near side: {}", session.orbit().target);
+    assert!(session.view().eye.distance(before.eye) < 1e-3 && session.view().forward().abs_diff_eq(before.forward(), 1e-3), "the same picture");
+    let again = speed(&switch(session, CameraController::Fly)).unwrap();
+    assert!(near(again, away), "{again}: {away} away");
+    controller(session, CameraController::Orbit);
+    // Split: in the free view's pane.
+    session.command(SceneCommand::View { side: ViewSide::Free, split: true, wireframe: false });
+    let split = speed(&switch(session, CameraController::Fly)).expect("how fast, split");
+    assert!(near(split, away), "{split}: {away} away");
+    session.command(SceneCommand::View { side: ViewSide::Free, split: false, wireframe: false });
+    switch(session, CameraController::Orbit);
+
+    // Over ground: what's in the middle of the picture, on it.
+    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
+                [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 60, 0]\nrotation_degrees = [-60, 0, 0]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(land), Ok(2));
+    session.home();
+    render_until_drawn(session);
+    controller(session, CameraController::Fly);
+    switch(session, CameraController::Orbit);
+    let target = session.orbit().target;
+    assert!((0.0..=10.0).contains(&target.y) && target.z < -20.0, "on the ground: {target}");
+
+    // In a room cut out of a CSG object: its wall, not the box of its mesh.
+    let room = "[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n[[entity]]\nname = \"block\"\nparent = \"room\"\n[entity.Transform]\n".to_owned()
+        + &piece(slab(12.0, 12.0), CsgOp::Union, 0)
+        + "\n[[entity]]\nname = \"inside\"\nparent = \"room\"\n[entity.Transform]\n"
+        + &piece(slab(10.0, 10.0), CsgOp::Subtract, 0)
+        + "\n[[entity]]\nname = \"camera\"\n[entity.Transform]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
+    assert_eq!(session.scene(&room), Ok(4));
+    session.home();
+    render_until_drawn(session);
+    controller(session, CameraController::Fly);
+    switch(session, CameraController::Orbit);
+    assert!(session.orbit().target.distance(Vec3::NEG_Z * 5.0) < 0.05, "the wall: {}", session.orbit().target);
+
+    assert_eq!(session.scene(SCENE), Ok(2));
+    session.home();
+    render_until_drawn(session);
 }
 
 /// A 2D scene (a `Scene2D` in the file): the view is flat (orthographic,

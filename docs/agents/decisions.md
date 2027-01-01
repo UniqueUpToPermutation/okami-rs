@@ -5461,3 +5461,19 @@ entity it's about, its state its own fields instead of a component beside it.
 
 - **Owner:** "I don't think it should be" an option there. The menu has what any scene may need, and the project's own prefabs; the
   character is one kind of game's. It's placed by its prefab, as in the examples.
+
+## 2027-01-01: A fly camera in the scene editor
+
+- **Owner** asked for an FPS camera beside the orbit one, and a way to switch. Agreed: the right button held flies (W, E, T, S, G and B
+  stay shortcuts otherwise), a button and C switch, a new tab starts with the last used.
+- **One camera, two controllers** (`CameraController`, an enum: two, known here): both move the `OrbitCamera`, so nothing is converted
+  and the picture never jumps.
+- **`fly` says a direction, not steps**: the helper moves by elapsed time, so the speed isn't the key repeat's or the frame rate's.
+- The perspective view sees at least 1000 units (it was 100 close up), orbiting too: else switching back would cut the view off.
+- **The pivot and the speed come from what's nearest** (owner: "we should set the pivot based on the nearest object to the camera",
+  "when entering we should set speed accordingly"). What's in the middle of the picture wins over what's only nearer: over a floor or
+  terrain the nearest thing is always the ground, and the pivot has to be straight ahead or the picture would jump.
+- **Depth queries** (owner: "a useful feature", for later work too; "we may want to render a depth buffer for a subset of objects"):
+  requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
+  is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
+  only where nothing is drawn.

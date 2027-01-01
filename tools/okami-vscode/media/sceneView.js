@@ -7,6 +7,7 @@
 "use strict";
 import { ICONS } from "./menuIcons.js";
 import { ScreenPoints } from "./screenPoints.js";
+import { shortcutsHtml } from "./shortcuts.js";
 
 // @ts-ignore: given by VS Code to webviews
 const vscode = acquireVsCodeApi();
@@ -74,6 +75,7 @@ window.addEventListener("message", (e) => {
       setKinds(event.voxel_kinds);
       setMode(mode);
       setSnap(snap);
+      setController(flying.controller, false);
       setLook(look);
       return;
     case "frame":
@@ -89,6 +91,7 @@ window.addEventListener("message", (e) => {
     // "loaded" and "error": the extension's (errors are notifications).
     case "playing":
       if (!event.on) setCapture(false);
+      endFlight();
       showPlaying(!!event.on);
       return;
     case "camera":
@@ -97,11 +100,20 @@ window.addEventListener("message", (e) => {
       // (`entity`: the camera the Timeline put it through, moved with the view.)
       through.classList.toggle("on", !!event.through || Number.isInteger(event.entity));
       through.disabled = !event.available;
+      flatView = !!event.flat;
+      if (flatView) endFlight();
+      showController();
       through.title = Number.isInteger(event.entity)
         ? "The view is through a camera, from the Timeline: moving the view moves it, a key where the playhead is. Click to go back to the editor's own view"
         : event.available
         ? "Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)"
         : "The scene has no camera to look through";
+      return;
+    case "fly_speed":
+      if (!takesSpeed || !(event.speed > 0)) return;
+      takesSpeed = false;
+      setFlying({ speed: event.speed }, false);
+      if (inFlight) sendFlight();
       return;
     case "transforming":
       // It's over, or there was nothing to transform (the helper told too: it may be over only here).
@@ -109,6 +121,7 @@ window.addEventListener("message", (e) => {
       return;
     case "stopped":
       keyed = null;
+      endFlight();
       showKeyed();
       setCapture(false);
       showPlaying(false);
@@ -186,6 +199,16 @@ function setCapture(on) {
   showCaptureHint();
 }
 document.addEventListener("pointerlockchange", showCaptureHint);
+/**
+ * Take the cursor (the browser's Pointer Lock). The mouse's own movement,
+ * not the pointer's sped up by the system; or that, where there's no other.
+ * Refused, just after Escape: the next time may not be.
+ */
+function takeCursor() {
+  Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
+    .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
+    .catch(() => {});
+}
 /** How far the mouse moved since it was last sent. */
 let motion = { dx: 0, dy: 0 };
 let motionDue = false;
@@ -201,6 +224,146 @@ function moveCaptured(e) {
   });
 }
 
+// ---- flying the view ------------------------------------------------------------------
+//
+// With the fly camera (the button, or C), the right button held flies the
+// free view: the mouse looks around, W A S D go, E and Q up and down, Shift
+// faster, the wheel sets the speed. Only while it's held: the keys are the
+// editor's shortcuts otherwise. It begins at a drag or one of its keys, so a
+// right click still opens the menu. The helper moves the view (`fly`: which
+// way, until the next one; `motion`).
+
+const flyButton = /** @type {HTMLButtonElement} */ (document.getElementById("fly"));
+/** What moves the free view (`orbit` or `fly`: the tab's, else the last one used), and how fast it flies. */
+let flying = {
+  controller: flyButton.dataset.controller === "fly" ? "fly" : "orbit",
+  speed: 8,
+  ...((vscode.getState() || {}).flying || {}),
+};
+/**
+ * The helper's `fly_speed` (by how far what's looked at is) is taken: as it's
+ * switched to, or in a new tab. Not by a page or a helper started again, which
+ * keeps the speed the wheel set.
+ */
+let takesSpeed = !(vscode.getState() || {}).flying;
+/** The view is flat (a 2D scene's): no flying. */
+let flatView = false;
+/** The right button is held to fly: where it went down. @type {{ x: number, y: number } | null} */
+let flyPress = null;
+/** It flies (moved or a key pressed since). */
+let inFlight = false;
+/** The cursor was captured for this flight. */
+let flightCaptured = false;
+/** Its keys held, by their place on the keyboard. @type {Set<string>} */
+const flyHeld = new Set();
+const FLY_KEYS = /** @type {Record<string, [string, number]>} */ ({
+  KeyW: ["forward", 1], KeyS: ["forward", -1], KeyD: ["right", 1], KeyA: ["right", -1], KeyE: ["up", 1], KeyQ: ["up", -1],
+});
+const FLY_FASTER = 4;
+const flyBadge = /** @type {HTMLElement} */ (document.getElementById("transform-mode"));
+
+function sendFlight() {
+  const way = /** @type {Record<string, number>} */ ({ right: 0, up: 0, forward: 0 });
+  for (const key of flyHeld) if (FLY_KEYS[key]) way[FLY_KEYS[key][0]] += FLY_KEYS[key][1];
+  const faster = flyHeld.has("ShiftLeft") || flyHeld.has("ShiftRight") ? FLY_FASTER : 1;
+  send({ type: "fly", on: true, ...way, speed: flying.speed * faster });
+  flyBadge.textContent = `Fly: ${Number((flying.speed * faster).toPrecision(2))} units/s  ·  wheel: speed  ·  ⇧ faster`;
+}
+/** @param {{ controller?: string, speed?: number }} next @param {boolean} [chosen] by hand: new tabs start with it */
+function setFlying(next, chosen = true) {
+  flying = { ...flying, ...next };
+  vscode.setState({ ...(vscode.getState() || {}), flying });
+  if (chosen) vscode.postMessage({ type: "camera-controller", controller: flying.controller });
+}
+function showController() {
+  flyButton.classList.toggle("on", flying.controller === "fly" && !flatView);
+  flyButton.disabled = flatView;
+}
+/** @param {string} controller @param {boolean} [chosen] */
+function setController(controller, chosen = true) {
+  endFlight();
+  takesSpeed ||= chosen;
+  setFlying({ controller }, chosen);
+  showController();
+  send({ type: "controller", controller });
+}
+const toggleController = () => setController(flying.controller === "fly" ? "orbit" : "fly");
+/** Whether the right button pressed at `e` is for flying: over the free view. @param {PointerEvent} e */
+function canFly(e) {
+  if (flying.controller !== "fly" || flatView || play.classList.contains("on")) return false;
+  if (!look.split) return look.side === "free";
+  const { x, y } = at(e);
+  return x < frame.width / 2 && y < frame.height / 2;
+}
+function beginFlight() {
+  if (inFlight) return;
+  inFlight = true;
+  flightCaptured = false;
+  rightPress = undefined; // not a click: no menu
+  takeCursor();
+  flyBadge.classList.toggle("on", true);
+  sendFlight();
+}
+function endFlight() {
+  flyPress = null;
+  flyHeld.clear();
+  if (!inFlight) return;
+  inFlight = false;
+  // (What the mouse last did, first.)
+  if (motion.dx || motion.dy) send({ type: "motion", ...motion });
+  motion = { dx: 0, dy: 0 };
+  send({ type: "fly", on: false });
+  flyBadge.classList.toggle("on", false);
+  if (captured()) document.exitPointerLock();
+}
+/** The mouse moved with the right button held to fly. @param {PointerEvent} e */
+function flyMove(e) {
+  // (Another button held too: no release comes for the right one alone.)
+  if (!(e.buttons & 2)) return endFlight();
+  if (!inFlight) {
+    if (!flyPress || Math.hypot(e.clientX - flyPress.x, e.clientY - flyPress.y) <= CLICK_SLOP) return;
+    beginFlight();
+  }
+  moveCaptured(e);
+}
+document.addEventListener("pointerlockchange", () => {
+  if (captured()) {
+    // (Given after it was let go: given back.)
+    if (inFlight) flightCaptured = true;
+    else if (!wantsCursor) document.exitPointerLock();
+  } else if (inFlight && flightCaptured) endFlight(); // Escape
+});
+document.addEventListener("visibilitychange", endFlight);
+window.addEventListener("blur", endFlight);
+// First of the page's keys: while the button is held, none is a shortcut.
+/** @param {KeyboardEvent} e */
+function flyKey(e) {
+  if (!flyPress) return;
+  const pressed = e.type === "keydown";
+  if (pressed && (e.metaKey || e.ctrlKey || e.altKey) && !["Control", "Alt", "Meta"].includes(e.key)) return endFlight(); // VS Code's
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (pressed && e.key === "Escape") return endFlight();
+  if (!FLY_KEYS[e.code] && !e.code.startsWith("Shift")) return;
+  // (A repeat of one held since before the button was: it counts now.)
+  if (flyHeld.has(e.code) === pressed) return;
+  if (pressed) flyHeld.add(e.code);
+  else flyHeld.delete(e.code);
+  if (inFlight) sendFlight();
+  else if (pressed && FLY_KEYS[e.code]) beginFlight();
+}
+window.addEventListener("keydown", flyKey, true);
+window.addEventListener("keyup", flyKey, true);
+// C: the other controller.
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "c" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
+  if (e.target instanceof HTMLInputElement || flatView || play.classList.contains("on")) return;
+  e.preventDefault();
+  toggleController();
+});
+flyButton.addEventListener("click", toggleController);
+setController(flying.controller, false);
+
 /** A move waiting for the next animation frame (moves come faster than frames). */
 /** @type {PointerEvent | undefined} */
 let pendingMove;
@@ -215,13 +378,8 @@ let focusedAt = -Infinity;
 const FOCUS_CLICK_MS = 150;
 viewport.addEventListener("pointerdown", (e) => {
   if (wantsCursor && !captured() && e.button === 0) {
-    // This click only takes the cursor: it's not the game's. (Refused, just
-    // after Escape: the next click may.)
-    // The mouse's own movement, not the pointer's sped up by the system; or that, where
-    // there's no other.
-    Promise.resolve(viewport.requestPointerLock({ unadjustedMovement: true }))
-      .catch((err) => (err && err.name === "NotSupportedError" ? viewport.requestPointerLock() : undefined))
-      .catch(() => {});
+    // This click only takes the cursor: it's not the game's.
+    takeCursor();
     return;
   }
   // (Held, the pointer has no place to capture.)
@@ -229,6 +387,13 @@ viewport.addEventListener("pointerdown", (e) => {
   const gettingFocus = !document.hasFocus() || performance.now() - focusedAt < FOCUS_CLICK_MS;
   if (paintingNow() && e.button === 0 && gettingFocus) {
     focusPress = true;
+    return;
+  }
+  if (e.button === 2 && canFly(e)) {
+    // (Where it is, first: the pane's the view's.)
+    pendingMove = undefined;
+    pointer("move", e);
+    flyPress = { x: e.clientX, y: e.clientY };
     return;
   }
   pointer("down", e);
@@ -248,6 +413,7 @@ viewport.addEventListener("dblclick", (e) => {
 const unfocused = () => paintingNow() && !document.hasFocus();
 let leftUnfocused = false;
 viewport.addEventListener("pointermove", (e) => {
+  if (flyPress) return flyMove(e);
   if (captured()) return moveCaptured(e);
   if (focusPress) return;
   if (unfocused()) {
@@ -265,6 +431,7 @@ viewport.addEventListener("pointermove", (e) => {
   pendingMove = e;
 });
 viewport.addEventListener("pointerup", (e) => {
+  if (flyPress) return endFlight();
   if (focusPress && e.button === 0) {
     focusPress = false;
     pointer("move", e);
@@ -275,7 +442,7 @@ viewport.addEventListener("pointerup", (e) => {
   pointer("up", e);
 });
 viewport.addEventListener("pointerleave", (e) => {
-  if (!viewport.hasPointerCapture(e.pointerId)) pointer("leave", e);
+  if (!flyPress && !viewport.hasPointerCapture(e.pointerId)) pointer("leave", e);
   over = undefined;
 });
 
@@ -332,6 +499,12 @@ viewport.addEventListener(
     e.preventDefault();
     // In lines: pixels (most mice and trackpads) as about 100 a line.
     const lines = e.deltaMode === 1 ? e.deltaY : e.deltaY / 100;
+    if (flyPress) {
+      takesSpeed = false; // the hand's, from now on
+      setFlying({ speed: Math.min(1000, Math.max(0.1, flying.speed * 1.15 ** -lines)) }, false);
+      if (inFlight) sendFlight();
+      return;
+    }
     pointer("wheel", e, { delta: lines });
   },
   { passive: false },
@@ -892,6 +1065,32 @@ run.addEventListener("click", () => vscode.postMessage({ type: "run" }));
 restart.addEventListener("click", () => vscode.postMessage({ type: "restart" }));
 
 vscode.postMessage({ type: "ready" });
+
+// ---- help ------------------------------------------------------------------------------
+//
+// ?, or its button: every shortcut (shortcuts.js). It stays while one works, to
+// try them with it there; ? again, its cross or Escape closes it.
+
+const help = /** @type {HTMLButtonElement} */ (document.getElementById("help"));
+const helpPanel = /** @type {HTMLElement} */ (document.getElementById("help-panel"));
+/** @type {HTMLElement} */ (document.getElementById("help-list")).innerHTML = shortcutsHtml(/Mac/.test(navigator.platform));
+/** @param {boolean} on */
+function showHelp(on) {
+  helpPanel.classList.toggle("on", on);
+  help.classList.toggle("on", on);
+  help.setAttribute("aria-expanded", String(on));
+}
+const toggleHelp = () => showHelp(!helpPanel.classList.contains("on"));
+help.addEventListener("click", toggleHelp);
+document.getElementById("help-close")?.addEventListener("click", () => showHelp(false));
+window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement || play.classList.contains("on") || e.repeat) return;
+  const closes = e.key === "Escape" && helpPanel.classList.contains("on") && !menu.classList.contains("on");
+  if (e.key !== "?" && !closes) return;
+  e.preventDefault();
+  if (closes) showHelp(false);
+  else toggleHelp();
+});
 
 // ---- the viewport's menu ---------------------------------------------------------------
 //

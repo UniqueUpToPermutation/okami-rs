@@ -257,6 +257,20 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     // Not playing: the pointer is the editor's.
     shown.say(serde_json::json!({"type": "pointer", "kind": "move", "x": 1, "y": 1}));
 
+    // Flying, frames keep coming though nothing more is said (a key held
+    // says nothing): past when they'd be one every half a second.
+    shown.say(serde_json::json!({"type": "controller", "controller": "fly"}));
+    shown.say(serde_json::json!({"type": "fly", "on": true, "up": 1, "speed": 0.01}));
+    let began = Instant::now();
+    let frames = || output.lines().iter().filter(|l| is(l, "frame")).count();
+    output.wait_for(shown, "a while", |_| began.elapsed() > Duration::from_millis(2500));
+    let before = frames();
+    output.wait_for(shown, "frames while it flies", |_| began.elapsed() > Duration::from_millis(3300));
+    assert!(frames() >= before + 5, "{} frames in 0.8 s", frames() - before);
+    shown.say(serde_json::json!({"type": "fly", "on": false}));
+    shown.say(serde_json::json!({"type": "controller", "controller": "orbit"}));
+    shown.say(serde_json::json!({"type": "home"}));
+
     // Play: the scene runs on its own (frames keep coming), then stops.
     shown.say(serde_json::json!({"type": "play", "on": true}));
     output.wait_for(shown, "playing", |l| is(l, "playing") && l["on"] == true);
