@@ -391,8 +391,7 @@ impl TimelineApp {
             let (rect, _) = ui.allocate_exact_size(vec2(width, if lane == last { ROW } else { LANE }), Sense::hover());
             let area = Rect::from_min_max(pos2(lanes_left, rect.top()), pos2(lanes_left + lanes_width, rect.bottom()));
             let painter = ui.painter_at(area);
-            painter.rect_filled(area, 0.0, visuals.extreme_bg_color.gamma_multiply(if lane.is_multiple_of(2) { 1.0 } else { 0.8 }));
-            self.draw_bands(&painter, area, &visuals);
+            self.draw_lane(&painter, area, &visuals);
             self.shade_past_end(&painter, area, &visuals);
             if lane < last {
                 let here: Vec<(usize, &SoundCue)> = cues.iter().filter(|(_, cue)| cue.lane.min(last) == lane).map(|(i, cue)| (*i, cue)).collect();
@@ -419,6 +418,7 @@ impl TimelineApp {
         let response = ui.interact(names, ui.make_persistent_id("sounds"), Sense::click());
         let visuals = ui.visuals().clone();
         let closed = self.sounds.closed;
+        heading_band(ui, rect);
         let painter = ui.painter_at(names);
         let (left, y, color) = (rect.left(), rect.center().y, visuals.strong_text_color());
         let chevron = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
@@ -456,7 +456,7 @@ impl TimelineApp {
         let length = self.sounds.length(cue);
         let x = self.window.x(area, time);
         let right = x.max(self.window.x(area, time + length.unwrap_or(UNKNOWN))).max(x + 4.0);
-        let block = Rect::from_min_max(pos2(x, area.top() + 2.0), pos2(right, area.bottom() - 2.0));
+        let block = Rect::from_min_max(pos2(x, area.top() + 2.0), pos2(right, area.bottom() - 3.0));
         self.sounds.blocks.push((i, block));
         let shown = block.intersect(area);
         if !shown.is_positive() && drag.is_none() {
@@ -530,10 +530,10 @@ impl TimelineApp {
         let color = visuals.hyperlink_color;
         let fill = color.gamma_multiply(if on { 0.35 } else { 0.2 });
         let edge = if on { Stroke::new(1.5, SELECTED_KEY) } else { Stroke::new(1.0, color.gamma_multiply(if response.hovered() { 1.0 } else { 0.6 })) };
-        painter.rect(block, 3.0, fill, edge, egui::StrokeKind::Inside);
+        painter.rect(block, 5.0, fill, edge, egui::StrokeKind::Inside);
         if let Some(look) = self.sounds.looks.get(&cue.clip) {
             let heard = self.as_dragged(i, cue);
-            self.draw_waveform(&painter, block.shrink2(vec2(0.0, 2.0)), area, (time, &heard), look, color);
+            self.draw_waveform(&painter, block.shrink2(vec2(0.0, 2.0)), area, (time, &heard), look, color.gamma_multiply(0.75));
         }
         // Its name, at its start, or where that's in sight.
         let inside = ui.painter_at(shown.shrink2(vec2(4.0, 0.0)));
@@ -541,7 +541,7 @@ impl TimelineApp {
         let text = painter.layout_no_wrap(name.to_owned(), FontId::proportional(11.0), visuals.strong_text_color());
         let at = pos2(shown.left() + 18.0, block.top() + 1.0);
         let behind = Rect::from_min_max(pos2(shown.left(), at.y), at + text.size() + vec2(2.0, 0.0));
-        inside.rect_filled(behind, 2.0, visuals.extreme_bg_color.gamma_multiply(0.6));
+        inside.rect_filled(behind, 4.0, visuals.panel_fill.gamma_multiply(0.75));
         let glyph = if self.sounds.open.contains(&lane) { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
         let lit = if opens.hovered() { visuals.strong_text_color() } else { visuals.text_color() };
         inside.text(chevron.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(11.0), lit);
@@ -572,7 +572,7 @@ impl TimelineApp {
             let loud = keyed.map_or(steady, gain);
             let y = |peak: f32| middle - (peak * loud).clamp(-1.0, 1.0) * half;
             // (Silence is a thin line.)
-            Some((x, y(high) - 0.5, y(low) + 0.5, color))
+            Some((x, y(high) - 0.5, y(low) + 0.5, [color; 2]))
         });
         let mut mesh = egui::Mesh::default();
         strip(&mut mesh, columns);
@@ -729,8 +729,7 @@ impl TimelineApp {
         }
 
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 0.0, visuals.extreme_bg_color.gamma_multiply(0.6));
-        self.draw_bands(&painter, area, visuals);
+        self.draw_lane(&painter, area, visuals);
         self.shade_past_end(&painter, area, visuals);
         let (min, max) = match part {
             SoundPart::Volume => (SILENT, if here.iter().any(|(_, cue)| loudest(cue) > LOUD) { LOUDEST } else { LOUD }),
@@ -801,7 +800,7 @@ impl TimelineApp {
         // Filled to the bottom, a pan to the middle.
         let floor = if part == SoundPart::Pan { zero } else { area.bottom() };
         let mut fill = egui::Mesh::default();
-        strip(&mut fill, line.iter().map(|p| (p.x, p.y.min(floor), p.y.max(floor), color.gamma_multiply(0.18))));
+        strip(&mut fill, line.iter().map(|p| (p.x, p.y.min(floor), p.y.max(floor), [color.gamma_multiply(0.2); 2])));
         painter.add(fill);
         // (Without keys it's fainter: one number, the bar's.)
         painter.add(Shape::line(line, Stroke::new(1.5, if track.is_some() { color } else { color.gamma_multiply(0.6) })));

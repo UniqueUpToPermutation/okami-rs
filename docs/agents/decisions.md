@@ -5503,3 +5503,11 @@ entity it's about, its state its own fields instead of a component beside it.
   ([design/settings-look.md](../design/settings-look.md)).
 - **Units by the field's name**, not a mark of their own: `_degrees` and `_db` say it already, in files too. `Camera.fov_y` (radians) has none.
 - **The picker's numbers are linear**, 0 to 1, not egui's 0 to 255: with the boxes gone, it's where one reads what the file says.
+
+## 2027-01-02: The Timeline, quieter
+
+- **Owner:** "can you also work on making the timeline prettier too?"
+- **One ground, and a faint grid at the ruler's numbers**, for stripes over rows of two shades: a plaid that fought the keys.
+- **One bar**; an animation's name, length, autoplay, the frame rate and deleting it are behind a gear: set once, and the name was there twice.
+- **Names as in Properties** (`Intensity`, its unit left off), with the value at the playhead beside them.
+- **A track with neither a curve nor a gradient is a soft bar** from its first key to its last: it looked empty.

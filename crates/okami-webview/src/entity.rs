@@ -1259,7 +1259,7 @@ const DEGREES: &str = "°";
 
 /// `key` without the unit it ends with, and that unit as it's written after a
 /// number: `rotation_degrees` is a rotation, in °.
-fn unit_of(key: &str) -> (&str, &'static str) {
+pub(crate) fn unit_of(key: &str) -> (&str, &'static str) {
     const UNITS: [(&str, &str); 4] = [("_degrees", DEGREES), ("_db", " dB"), ("_hz", " Hz"), ("_seconds", " s")];
     let found = UNITS.iter().find_map(|(end, unit)| Some((key.strip_suffix(end).filter(|name| !name.is_empty())?, *unit)));
     found.unwrap_or((key, ""))
