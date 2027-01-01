@@ -465,6 +465,7 @@ fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), oka
     if let Ok(defaults) = okami_audio::scene::SOUND_DEFAULTS.parse::<toml::Table>() {
         registry.set_defaults("Sound", defaults)?;
     }
+    registry.set_range("Sound", "volume_db", -60.0..=12.0)?; // as a bus's
     registry.add_with_defaults::<Listener2D>("Listener2D")?;
     registry.add_with_defaults::<Listener3D>("Listener3D")?;
     registry.add_with_defaults::<AudioProfile>("AudioProfile")

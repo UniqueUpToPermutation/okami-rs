@@ -5496,3 +5496,10 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Owner:** "Bus should be a drop down menu, and I would like it if we could have icons for each bus."
 - **`icon` is in `config/audio.toml`** with the rest of the bus, which the audio engine reads and ignores: whoever opens the project sees the same.
 - **A profile can't change it** for one of the project's buses: a profile is about how things sound.
+
+## 2027-01-02: Properties' controls suit what they hold
+
+- **Owner:** "Yes, build all four": axis colours, a wide colour swatch, sliders for fields with a range, units
+  ([design/settings-look.md](../design/settings-look.md)).
+- **Units by the field's name**, not a mark of their own: `_degrees` and `_db` say it already, in files too. `Camera.fov_y` (radians) has none.
+- **The picker's numbers are linear**, 0 to 1, not egui's 0 to 255: with the boxes gone, it's where one reads what the file says.

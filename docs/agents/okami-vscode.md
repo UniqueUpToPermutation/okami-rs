@@ -1849,7 +1849,7 @@ entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the
   `Graph::Gradient`), `draw_graph` samples it every other pixel and just
   before and at each key (a constant key's jump). `marks` is the helper's
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
-  colours as `Field::color` (`sceneModel.withColors`). While a key is
+  colours as `Field::color` and the ranges as `Field::range` (`sceneModel.withMarks`). While a key is
   dragged the track drawn is `dragged(…)`. A number's key dragged up or down
   (`KeyDrag { upright, by, raise }`) changes its value: `graph` still reads the row's own
   keys, so the scale holds; let go, `move_keys` asks for a `set_key` per number, then `move_keys` if

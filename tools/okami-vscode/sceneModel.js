@@ -271,17 +271,28 @@ function withSpriteLooks(model) {
  */
 
 /**
- * `model` with each field marked a colour saying so (`color`), for a swatch.
+ * `model` with each field marked a colour saying so (`color`), for a swatch,
+ * and each with a range saying it (`range`), for a slider.
  * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
  * @param {M} model @param {FieldMarks} marks @returns {M}
  */
-function withColors(model, marks) {
+function withMarks(model, marks) {
   const components = model.components.map((component) => {
     const marked = marks[component.name];
     if (!marked) return component;
-    return { ...component, fields: component.fields.map((f) => (marked[f.key]?.kind === "color" ? { ...f, color: true } : f)) };
+    return { ...component, fields: component.fields.map((f) => markedField(f, marked[f.key])) };
   });
   return { ...model, components };
+}
+
+/**
+ * @template {{ key: string }} F
+ * @param {F} field @param {FieldMarks[string][string] | undefined} mark @returns {F}
+ */
+function markedField(field, mark) {
+  if (mark?.kind === "color") return { ...field, color: true };
+  if (mark?.kind === "range" && Number.isFinite(mark.min) && Number.isFinite(mark.max)) return { ...field, range: [mark.min, mark.max] };
+  return field;
 }
 
 /**
@@ -663,7 +674,7 @@ module.exports = {
   entityIcons,
   cameraNames,
   withoutToolFields,
-  withColors,
+  withMarks,
   withNotes,
   layersInfo,
   withLayers,

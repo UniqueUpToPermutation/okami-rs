@@ -154,7 +154,7 @@ impl ComponentModel {
 }
 
 /// One value of a component.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Field {
     pub key: String,
     /// The value, when it's one the editors hold (a bool, number, string,
@@ -167,6 +167,9 @@ pub struct Field {
     /// Marked a colour (`ComponentRegistry::set_color`): a swatch, whatever its name.
     #[serde(default)]
     pub color: bool,
+    /// What it's normally between (`ComponentRegistry::set_range`): a slider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
     /// The words it may take (an enum's, from the helper): a drop-down.
     #[serde(default)]
     pub choices: Vec<String>,
@@ -806,6 +809,7 @@ impl EntityView {
                             // A number is written like the graph's (2.0, not 2).
                             text: own.filter(|v| !v.is_number()).map_or_else(|| variable.text.clone(), |v| v.to_string()),
                             color: false,
+                            range: None,
                             choices: Vec::new(),
                             choice_icons: BTreeMap::new(),
                             animated: false,
@@ -992,7 +996,7 @@ fn field_name(ui: &mut Ui, field: &Field, kind: FieldType, hovered: bool, tips: 
         false
     };
     type_icon(ui, kind);
-    let name = humanize(field.label.as_deref().unwrap_or(&field.key));
+    let name = humanize(field.label.as_deref().unwrap_or(unit_of(&field.key).0));
     let text = match (&field.warning, field.default) {
         (Some(_), _) => RichText::new(format!("{} {name}", icons::WARNING)).color(ui.visuals().warn_fg_color),
         (None, true) => RichText::new(&name).weak(),
@@ -1075,18 +1079,30 @@ fn editor(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
     if !field.choices.is_empty() {
         return choice(ui, component, field);
     }
+    let unit = unit_of(&field.key).1;
     match &field.value {
         Some(Value::Bool(on)) => {
             let mut on = *on;
             ui.checkbox(&mut on, "").changed().then_some(Value::Bool(on))
         }
+        Some(Value::Number(n)) if field.range.is_some() => {
+            let [low, high] = field.range?;
+            // Written whole, it may be a whole number's field, which reads
+            // no other; but not one with next to none in its range.
+            let whole = n.is_i64() && !written_as_float(&field.text) && high - low > 2.0;
+            let digits = if whole { 0 } else if high - low > 10.0 { 2 } else { 3 };
+            let mut v = n.as_f64().unwrap_or(0.0);
+            let look = okami_ui::NumberLook { ratios: false, digits, unit };
+            let moved = okami_ui::number_slider(ui, &mut v, low..=high, look);
+            moved.changed.then(|| if whole { Value::from(v as i64) } else { number(v) })
+        }
         Some(Value::Number(n)) if n.is_i64() && !written_as_float(&field.text) => {
             let mut v = n.as_i64().unwrap_or(0);
-            number_box(ui, egui::DragValue::new(&mut v).speed(0.25), 1).changed().then(|| Value::from(v))
+            number_box(ui, egui::DragValue::new(&mut v).speed(0.25).suffix(unit), 1).changed().then(|| Value::from(v))
         }
         Some(Value::Number(n)) => {
             let mut v = n.as_f64().unwrap_or(0.0);
-            number_box(ui, float_drag(&mut v), 1).changed().then(|| number(v))
+            number_box(ui, float_drag(&mut v, unit), 1).changed().then(|| number(v))
         }
         Some(Value::String(text)) => {
             let mut text = text.clone();
@@ -1096,15 +1112,32 @@ fn editor(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
         Some(Value::Array(items)) if (1..=4).contains(&items.len()) && items.iter().all(Value::is_number) => {
             let mut values: Vec<f64> = items.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
             let mut changed = false;
-            ui.horizontal(|ui| {
-                let color = (field.color || is_color(&field.key)) && values.len() >= 3;
-                if color {
-                    changed |= color_button(ui, &mut values);
+            let count = values.len();
+            if (field.color || is_color(&field.key)) && count >= 3 {
+                // One swatch as wide as the column; its numbers are in the picker,
+                // as files write them (linear, 0 to 1) until the person has it otherwise.
+                let told = egui::Id::unique("linear-colours");
+                if ui.data(|d| d.get_temp::<bool>(told)).is_none() {
+                    ui.data_mut(|d| d.insert_temp(told, true));
+                    ui.ctx().all_styles_mut(|style| style.visuals.numeric_color_space = egui::style::NumericColorSpace::Linear);
                 }
-                let count = values.len();
+                ui.scope(|ui| {
+                    ui.spacing_mut().interact_size.x = ui.available_width();
+                    changed = color_button(ui, &mut values);
+                });
+                return changed.then(|| Value::Array(values.into_iter().map(number).collect()));
+            }
+            ui.horizontal(|ui| {
                 for (i, v) in values.iter_mut().enumerate() {
-                    let drag = if color { channel_drag(v) } else { float_drag(v) };
-                    changed |= number_box(ui, drag, count - i).changed();
+                    let mut drag = float_drag(v, unit);
+                    if let Some([low, high]) = field.range {
+                        drag = drag.range(low..=high).clamp_existing_to_range(false);
+                    }
+                    let shown = number_box(ui, drag, count - i);
+                    changed |= shown.changed();
+                    if (2..=3).contains(&count) {
+                        axis_edge(ui, &shown, i);
+                    }
                 }
             });
             changed.then(|| Value::Array(values.into_iter().map(number).collect()))
@@ -1124,14 +1157,31 @@ fn number_box(ui: &mut Ui, drag: egui::DragValue<'_>, left: usize) -> egui::Resp
     ui.add_sized([width, ui.spacing().interact_size.y], drag)
 }
 
-fn float_drag(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value).speed(0.01).max_decimals(4)
+fn float_drag<'a>(value: &'a mut f64, unit: &str) -> egui::DragValue<'a> {
+    // (A hundredth of a degree a point would take all day.)
+    let speed = if unit == DEGREES { 0.5 } else { 0.01 };
+    egui::DragValue::new(value).speed(speed).max_decimals(4).suffix(unit)
 }
 
-/// A colour's channel: 0 to 1. A value outside that in the file is shown
-/// as it is (drawing changes nothing) and comes into range once edited.
-fn channel_drag(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value).speed(0.005).max_decimals(3).range(0.0..=1.0).clamp_existing_to_range(false)
+const DEGREES: &str = "°";
+
+/// `key` without the unit it ends with, and that unit as it's written after a
+/// number: `rotation_degrees` is a rotation, in °.
+fn unit_of(key: &str) -> (&str, &'static str) {
+    const UNITS: [(&str, &str); 4] = [("_degrees", DEGREES), ("_db", " dB"), ("_hz", " Hz"), ("_seconds", " s")];
+    let found = UNITS.iter().find_map(|(end, unit)| Some((key.strip_suffix(end).filter(|name| !name.is_empty())?, *unit)));
+    found.unwrap_or((key, ""))
+}
+
+/// A line down the left edge of `shown`, a vector's box: red for x, green for
+/// y, blue for z, as the gizmo's arrows are (okami-editor's `gizmo.rs`).
+fn axis_edge(ui: &Ui, shown: &egui::Response, axis: usize) {
+    const COLORS: [egui::Color32; 3] =
+        [egui::Color32::from_rgb(230, 70, 70), egui::Color32::from_rgb(100, 205, 85), egui::Color32::from_rgb(80, 130, 245)];
+    let edge = egui::Rect::from_min_size(shown.rect.min, egui::vec2(3.0, shown.rect.height()));
+    let round = ui.visuals().widgets.inactive.corner_radius;
+    let round = egui::CornerRadius { ne: 0, se: 0, ..round };
+    ui.painter().rect_filled(edge, round, COLORS[axis]);
 }
 
 /// A float as JSON (a whole one stays a float: `1.0`).
@@ -1390,13 +1440,6 @@ mod tests {
         let mut view = EntityView::new(Some(model));
         draw(&mut view, None);
         assert_eq!(view.take_changes(), None);
-        let mut v = 1.5;
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.add(channel_drag(&mut v));
-        });
-        output.textures_delta.clear();
-        assert_eq!(v, 1.5, "not clamped by being shown");
     }
 
     /// The scene's graphs and the game's behaviours in Rust are offered as one list; each is
@@ -1524,13 +1567,12 @@ mod tests {
     }
 
     /// What `view` changed by a right-click at `at`, then a click on the menu's Delete.
-    fn deleted(mut view: EntityView, at: Pos2) -> Vec<EntityChange> {
-        let ctx = egui::Context::default();
+    fn deleted(view: EntityView, at: Pos2) -> Vec<EntityChange> {
         let button = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
         let (right, left) = (egui::PointerButton::Secondary, egui::PointerButton::Primary);
         // (The menu opens where it was clicked.)
         let item = at + egui::vec2(20.0, 16.0);
-        let steps = [
+        let steps = vec![
             vec![],
             vec![egui::Event::PointerMoved(at)],
             vec![button(at, right, true)],
@@ -1542,6 +1584,12 @@ mod tests {
             vec![button(item, left, false)],
             vec![],
         ];
+        changed_by(view, steps)
+    }
+
+    /// What `view` changed as these events came, a frame each.
+    fn changed_by(mut view: EntityView, steps: Vec<Vec<egui::Event>>) -> Vec<EntityChange> {
+        let ctx = egui::Context::default();
         let (listing, mut previews) = (listing(), Previews::default());
         for events in steps {
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 800.0)));
@@ -1552,6 +1600,49 @@ mod tests {
             output.textures_delta.clear();
         }
         view.take_changes().map_or(Vec::new(), |(_, changes)| changes)
+    }
+
+    /// A component of one field, with a range.
+    fn ranged(value: Value, text: &str, range: [f64; 2]) -> EntityView {
+        let field = Field { key: "volume_db".into(), value: Some(value), text: text.into(), range: Some(range), ..Field::default() };
+        let components = vec![ComponentModel { name: "Sound".into(), fields: vec![field], note: None }];
+        EntityView::new(Some(EntityModel { components, ..EntityModel::default() }))
+    }
+
+    /// What clicking down the middle of a field's column (its slider) sets it to.
+    fn slid(view: impl Fn() -> EntityView) -> Vec<Value> {
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let click = |at| vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(at, true)], vec![button(at, false)], vec![]];
+        let all = (40..200).step_by(6).flat_map(|y| changed_by(view(), click(egui::pos2(230.0, y as f32))));
+        all.filter_map(|c| if let EntityChange::Set { value, .. } = c { Some(value) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_field_with_a_range_is_a_slider() {
+        let set = slid(|| ranged(serde_json::json!(-6.0), "-6.0", [-60.0, 12.0]));
+        assert!(!set.is_empty() && set.iter().all(|v| v.is_f64() && (-60.0..=12.0).contains(&v.as_f64().unwrap())), "{set:?}");
+        // Written whole, it stays whole: it may be a whole number's field.
+        let set = slid(|| ranged(serde_json::json!(2), "2", [0.0, 8.0]));
+        assert!(!set.is_empty() && set.iter().all(Value::is_i64), "{set:?}");
+        // (But 0 to 1 has nothing between its ends, whole.)
+        let set = slid(|| ranged(serde_json::json!(1), "1", [0.0, 1.0]));
+        assert!(!set.is_empty() && set.iter().all(Value::is_f64), "{set:?}");
+    }
+
+    #[test]
+    fn a_value_outside_its_range_stays_until_its_edited() {
+        for value in [-90.0, 40.0] {
+            let view = ranged(serde_json::json!(value), &format!("{value:?}"), [-60.0, 12.0]);
+            assert_eq!(changed_by(view, vec![vec![]; 4]), []);
+        }
+    }
+
+    #[test]
+    fn a_unit_is_told_by_the_end_of_a_name() {
+        assert_eq!(unit_of("rotation_degrees"), ("rotation", "°"));
+        assert_eq!(unit_of("volume_db"), ("volume", " dB"));
+        assert_eq!(unit_of("color"), ("color", ""));
+        assert_eq!(unit_of("_db"), ("_db", ""));
     }
 
     /// Anywhere on a component's card: its heading, or a field's name.

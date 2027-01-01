@@ -350,9 +350,11 @@ pub fn number_slider(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusi
     let NumberLook { ratios, digits, unit } = look;
     let (low, high) = (*range.start(), *range.end());
     ui.spacing_mut().slider_width = (ui.available_width() - NUMBER - ui.spacing().item_spacing.x).max(40.0);
-    let slider = ui.add(egui::Slider::new(value, range.clone()).logarithmic(ratios).show_value(false).trailing_fill(true));
+    // (A value the file has outside the range stays until it's edited: drawing it changes nothing.)
+    let slider = egui::Slider::new(value, range.clone()).logarithmic(ratios).show_value(false).trailing_fill(true);
+    let slider = ui.add(slider.clamping(egui::SliderClamping::Edits));
     let speed = if ratios { value.abs().max(low) * 0.01 } else { (high - low) * 0.005 };
-    let typed = egui::DragValue::new(value).range(range).speed(speed).max_decimals(digits).suffix(unit).update_while_editing(false);
+    let typed = egui::DragValue::new(value).range(range).clamp_existing_to_range(false).speed(speed).max_decimals(digits).suffix(unit).update_while_editing(false);
     let typed = ui.add_sized([NUMBER, ui.spacing().interact_size.y], typed);
     let changed = slider.changed() || typed.changed();
     if changed {

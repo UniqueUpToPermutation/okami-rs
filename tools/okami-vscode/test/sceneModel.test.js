@@ -157,9 +157,10 @@ test("fields of collision layers are given the project's; those a tool writes ar
 
   // One the helper says is a colour is told so; a range changes nothing here.
   const lamp = model.entityModel(scene([["lamp", null, { Lamp: "glow = [1, 0, 0]\npower = 2" }]]), 0);
-  const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
+  const marked = model.withMarks(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
   assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
-  assert.deepEqual(model.withColors(lamp, {}), lamp);
+  assert.deepEqual(marked.components[0].fields.map((f) => f.range), [undefined, [0, 5]]);
+  assert.deepEqual(model.withMarks(lamp, {}), lamp);
 });
 
 test("a sprite shows both its texture and its material, the one it hasn't got empty", () => {

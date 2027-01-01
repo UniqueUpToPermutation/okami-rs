@@ -37,5 +37,9 @@ component -> delete".
 - **A component is a card**; its name folds it. Right-clicked anywhere but on a control, it offers **Delete**; there's no ×. So does a behaviour it runs.
 - **One pair of columns** for the whole window, controls up to the right edge (`number_box`: a vector's boxes share it evenly).
 - **The key's diamond** shows on hovering its row, and always on an animated field. The types' icons are fainter.
-- **Ideas not built:** axis colours on vectors, one wide colour swatch, sliders for fields with a range, units in the box, tinted icons, a folded
-  component's summary, folding away defaults, bigger previews.
+- **A vector of two or three** has a red, green and blue edge on its boxes (`axis_edge`), the gizmo's colours.
+- **A colour** is one swatch as wide as the column; its numbers are in the picker, linear, as files write them.
+- **A number with a range** (`ComponentRegistry::set_range`, a behaviour's `#[range]`) is a slider; in a vector, its boxes drag within it.
+  A value outside it in the file stays until it's edited. Written whole (`3`), it goes by whole steps.
+- **Units** are told by the end of a field's name (`unit_of`: `_degrees`, `_db`, `_hz`, `_seconds`), which is left off it. Files are as they were.
+- **Ideas not built:** tinted icons, a folded component's summary, folding away defaults, bigger previews.
