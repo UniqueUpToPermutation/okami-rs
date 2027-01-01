@@ -299,6 +299,8 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   particles only on the GPU, moved by a compute shader and drawn as sprites; no scrubbing, sorting or collisions
 - [design/terrain.md](docs/design/terrain.md): **terrain** (steps 1–3 built, 2027-01-01): ground on a heightmap drawn in patches, chosen on the
   CPU by a quadtree and culled per view, laid on the heightmap by the vertex shader (wgpu has no tessellation), casting shadows, picked, and solid (`HeightField`); sculpting next
+- [design/terrain-brushes.md](docs/design/terrain-brushes.md): **terrain brushes** (draft, 2027-01-01): `TextureCollection` as brush data (sections of 32 × 32 cells),
+  the terrain brush, sculpting by compute shaders, four layers a section, foliage
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,

@@ -1,0 +1,185 @@
+# Terrain brushes: sculpting, painting, foliage
+
+Draft, 2027-01-01. Nothing here is built. Step 4 of [terrain](terrain.md), on the brush model of
+[data-and-brushes](data-and-brushes.md). What's still the owner's to decide: §9.
+
+## Owner's brief (2027-01-01)
+
+- A new data type for brushes, **`TextureCollection`**. Its textures can be marked with metadata (that one is a heightmap, say), and
+  be on the GPU, on the CPU, or both, by circumstance (both in the editor).
+- A new type of brush, the **terrain brush**: it takes a `TextureCollection` and turns it into something else. It can be run again for
+  a small section only. For a terrain, running it again means sending the right edits to the GPU.
+- The sub-materials of a terrain's material are brushes to paint with, one each. Up to **four materials on any section**.
+- Sculpting is done on the GPU by compute shaders, and read back.
+- Foliage: a texture too, or something better?
+
+## 1. How it fits the model
+
+| | Grids, faces | Terrain |
+|---|---|---|
+| Data component | `VoxelGrid`, `FaceTopology` | `TextureCollection` |
+| Item | a cell, a face | a **section**: 32 × 32 cells of ground, a patch of the finest level |
+| Brush numbers | one an item (`brush`) | up to **four** an item, and how much of each at every sample |
+| What numbers mean | `BrushSets` on the entity | the same |
+| Set brushes | `wall`, `lamp`, `material` | the material's **layers**: `grass`, `rock`, ... |
+| Global brushes | chunk generators, the CSG collider | the **terrain brush**, the **foliage brush** |
+| A change runs again | changed items and their `reach` | the same: sections changed, and those beside them (slopes look a sample across) |
+
+So `TextureCollection` is one more `Data`, kept by the same keeper, and keys, `Keep` and overrides are as they are.
+
+Words: a **brush** is what it is in okami, something that makes things from data. The round thing dragged over the ground is a **tool**
+(raise, smooth, paint) with a **tip** (size, strength, softness).
+
+## 2. `TextureCollection`
+
+```toml
+[entity.TextureCollection]
+textures.height  = { file = "terrain/hills.heightmap.png", use = "height" }
+textures.weights = { file = "terrain/hills.weights.png",   use = "weights", numbers = "terrain/hills.numbers.png" }
+textures.plants  = { file = "terrain/hills.plants.png",    use = "density", numbers = "terrain/hills.plant-numbers.png" }
+
+[entity.Terrain]                 # the terrain brush's settings; `heightmap` is gone from it
+material = "#ground.material"
+size = [512.0, 512.0]
+height = 90.0
+
+[entity.BrushSets]
+palette = { 1 = { type = "layer", name = "grass" }, 2 = { type = "layer", name = "rock" } }
+```
+
+- **`use` is one word, not flags** (`is_heightmap`, ...): a texture is never both a height and a weight, and the word settles everything that
+  depends on it: its format, which tools work on it, how its smaller levels are made (heights picked, weights averaged), whether it has slopes.
+  Values: `height`, `weights`, `density`, `data` (anything else: a game's own).
+- **It stays plain data**: names, `use`s and `Resource`s, as scene components must be. No GPU handle is in it.
+- **In memory a texture is tiles**, an `Arc` a section. A change copies one section (2 KB of heights), not the map; a snapshot shares
+  all of them; what changed is found by comparing pointers. `HeightField` and `HeightTree` read the same tiles, where today a change means
+  making all of both again.
+- **Files are pictures**, which other programs can open, and a map shared by two scenes stays one file.
+
+### Where a texture is
+
+Not written in the file: it follows from **who asks**.
+
+| | Game | Editor |
+|---|---|---|
+| Height | both: drawn, stood on | both |
+| Weights | GPU; the CPU too if something asks (footsteps) | both |
+| Density | GPU; the CPU too for plants that are entities (§6) | both |
+
+One side has the **newest** of each texture, and each section a revision that says which version it is.
+
+- **A game: the CPU.** A change (a crater) is made to the tiles, and the terrain brush sends those sections up. Everybody playing must have exactly
+  the same ground, which two GPUs' arithmetic doesn't promise.
+- **The editor, during a stroke: the GPU.** Its results come back as tiles; the brush, seeing where they came from, doesn't send them up again.
+
+## 3. The terrain brush
+
+`(the collection, which sections) → what's made`. For a section that changed it makes:
+
+1. **what's drawn**: the section's heights at each level of detail, slopes, weights and numbers, on the GPU;
+2. **what's known of it on the CPU**: the lowest and highest point in `HeightTree` (culling), and the collider, which reads the same tiles.
+
+It makes no entities. What's registered is a brush type like any other (`Over::Section`), so a game can have its own over the same data: a
+river following the low ground, snow that lies where it's flat.
+
+## 4. Sculpting, on the GPU
+
+```text
+editor                            render                                 editor
+`terrain tool` ── TextureEdit ──▶ `texture edits` ── sections ────────▶ `take sections` ─▶ tiles, undo
+  ray on the CPU's tiles            1 the tool's shader                   the first time a stroke brings a section:
+  tip, tool, strength, number       2 levels, slopes of what it touched   the tile there is the one before it
+                                    3 copied back, not waited for       ─▶ the keeper ─▶ collider, boxes, foliage
+```
+
+- **The shaders work in buffers, not textures.** `R16Uint` (heights) and `Rg16Float` (slopes) can't be written by a compute shader in WebGPU. A
+  buffer can, copying from it into those textures is allowed everywhere, and reading back is the same copy. The buffer holds `f32`s, so a light touch isn't rounded
+  away; at the end of a stroke it's rounded to 16 bits, so what's seen, saved and undone is the same.
+- **Edits are mailed in order with the scene's deltas**, and never dropped, as deltas aren't.
+- **The CPU is a frame or two behind** during a stroke. The ray under the pointer and the patches' boxes use what it has; the boxes of sections being
+  raised are made taller by what the stroke could add, so they aren't culled by mistake.
+- **Tools**: raise, lower (Ctrl), smooth, flatten (to the height where the stroke began), noise; paint and erase for weights and density.
+- **Undo**: a stroke is one step of the scene's list, holding the tiles it replaced. Undo swaps them back, by the CPU's way in (§2), after any sections still on
+  their way have come. Oldest steps are dropped past a set size.
+- **Save** waits for the same, and writes the pictures with the scene. One open scene at a time may edit a file.
+
+## 5. Painting: four materials a section
+
+**A terrain's material has layers**, each a set of textures, any number of them:
+
+```toml
+[generators.ground.layers.grass]
+color = "grass.color"            # textures: pictures, or baked by the graph as any
+normal = "grass.normal"
+surface = "grass.surface"        # roughness, occlusion, and a height to blend by
+scale = 2.0                      # metres a repeat
+[generators.ground.layers.rock]
+# ...
+
+[generators.ground.nodes]
+ground = { op = "layers" }       # those painted here, blended: .color .normal .roughness .occlusion
+lit    = { op = "engine:functions/cook_torrance", base_color = "ground.color", ... }
+```
+
+- **Layers are texture arrays**, not pieces of shader: all colours in one array, all normals in another, so they share a size and format. A pixel's cost then doesn't grow with
+  how many layers there are. Everything after `layers` is still a graph: rock on cliffs whatever is painted, snow, fog. A layer made by arithmetic is baked first.
+- **Each layer is a brush** in the Brush Palette, as a CSG object's `material brushes` are. The palette gives it its number when it's first painted with, so
+  layers can be reordered or added without changing what's painted.
+- **Each section has four numbers** (`numbers`, a pixel a section) **and each sample four weights** (`weights`, a pixel a sample). A pixel drawn reads its section's numbers and
+  blends at most four layers, whatever is painted beside it.
+
+**No seams between sections.** Two neighbours may have different fours, so they can't share a border sample: its four weights would mean two things. On the GPU each
+section has its own 33 × 33 samples, border included. One rule keeps them alike: **a layer with any weight on a border is in the four of both sections**. The file
+needs no second copy: a border's weights are put down by their numbers when it's loaded.
+
+**A fifth layer** takes the place of the section's weakest, whose weight goes to the others, on the border too, so next door it fades out over one cell. The
+tool outlines a section already at four, so this doesn't come as a surprise.
+
+Against two numbers a sample (256 layers, two at any point, blended by hand): that needs up to eight layers read a pixel, and three can't mix at one point. Sections of 32 cells are small enough that
+four is rarely felt.
+
+## 6. Foliage
+
+**The density is a texture; the plants aren't.** A texture is right for what's painted: how much grows here. Where each plant stands, how it's turned and how big it is
+is worked out from that, always the same way: a plant a cell of a fine grid, moved about by a hash of its place, there if the hash is under the density, standing on the
+heightmap. So nothing is stored per plant, and ground that's sculpted takes its plants along.
+
+`density` is painted like weights: four kinds a section, how much of each a sample, but they needn't add up to one. **A layer can also grow something by itself**
+(`layers.grass.grows = "meadow"`), and the painted density adds to it or takes away: most grass is then never painted.
+
+Two kinds of plant, because they differ in all but where they grow:
+
+| | Ground cover: grass, flowers, pebbles | Trees, bushes, boulders |
+|---|---|---|
+| How many | very many, near the eye only | few, seen from afar |
+| Collides, chosen, moved | no | yes |
+| Made by | the renderer: a compute shader for the sections near each camera, drawn by an indirect call | the **foliage brush**: an entity each, from a prefab |
+| On the CPU | nothing | entities, as a grid's brushes make |
+| Moved by hand | no | yes: a `BrushOverride`, kept when the section is made again |
+
+- Ground cover is like particles: only a picture, which the game can't read.
+- A tree's key is its section and its cell of the grid, so painting beside it leaves it alone.
+- A wood of many thousands of trees will need something lighter than an entity each (instances and colliders a section). Not before it's measured.
+
+## 7. In VS Code
+
+B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants. The tip is drawn on the ground. *Add
+Entity ▸ Terrain* makes flat ground and its pictures.
+
+## 8. Steps
+
+1. **`TextureCollection`**, with heights only: tiles, `use`, the keeper, the terrain brush, a changed section sent up alone; `Terrain.heightmap` replaced, both projects converted. *Done when:* the golden images are
+   unchanged, and a crater made by a test is drawn and stood on, with only its sections sent.
+2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. *Done when:* a stroke undone gives the file back byte for byte.
+3. **Layers and painting.** Texture arrays, the `layers` node, numbers and weights. *Done when:* sections with different fours side by side show no seam.
+4. **Ground cover**, from `grows` and painted density.
+5. **Trees**: the foliage brush, overrides.
+
+## 9. Open
+
+- **O1. A fifth layer**: replaces the weakest (above), or isn't painted there?
+- **O2. Layers as texture sets** (above), or whole graphs each? Graphs can do more, but a pixel then runs up to four of them, and their textures count against one shader's limit.
+- **O3. Does a layer grow its grass by itself**, or is all of it painted?
+- **O4. Weights finer than the heights** (two samples a cell), for paths narrower than a metre or two.
+- **O5. Far away**, one colour texture for the whole terrain, baked from the layers, would be cheaper and hide repeats.
+- **O6. Changes while playing, with others**: sending changed sections to who's joined ([multiplayer](multiplayer.md) §8).
