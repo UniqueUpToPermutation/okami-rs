@@ -46,7 +46,7 @@ pub use skeleton::{SkeletonImporter, SkeletonParams};
 pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
 pub use unsaved::{Unsaved, UnsavedFolder};
-pub use weights::{WeightsImporter, WeightsParams};
+pub use weights::{WeightsImporter, WeightsParams, read_weights, write_weights};
 
 /// Anything that can go wrong compiling or loading content.
 #[derive(Debug, thiserror::Error)]

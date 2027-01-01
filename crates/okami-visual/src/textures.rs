@@ -60,7 +60,7 @@ pub struct HeightTexture {
 /// A terrain's paint:
 ///
 /// ```toml
-/// textures.weights = { file = "terrain/hills.weights.png", use = "weights", layers = ["grass", "rock"] }
+/// textures.weights = { file = "terrain/hills.weights.ktx2", use = "weights", layers = ["grass", "rock"] }
 /// ```
 ///
 /// It has a sample for each of the heights'. One of another size isn't drawn.

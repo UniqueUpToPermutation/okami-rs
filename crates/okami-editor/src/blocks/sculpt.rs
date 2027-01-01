@@ -377,7 +377,7 @@ impl Sculpt {
                 let stem = heights.strip_suffix(".heightmap.png").filter(|_| !heights.contains(['#', ':'])).ok_or("The terrain's heights aren't in a .heightmap.png")?;
                 // One nobody has: not on disk, nor about to be.
                 let elsewhere = |file: &str| scenes.iter().any(|(&other, said)| other != tab && said.scene.pictures.contains_key(file));
-                let names = std::iter::once(format!("{stem}.weights.png")).chain((2..).map(|n| format!("{stem}_{n}.weights.png")));
+                let names = std::iter::once(format!("{stem}.weights.ktx2")).chain((2..).map(|n| format!("{stem}_{n}.weights.ktx2")));
                 let file = names.into_iter().find(|file| !self.content.join(file).exists() && !elsewhere(file)).unwrap_or_default();
                 let blank = Weights::new(samples).ok_or("The terrain is too big to paint")?;
                 let resource = crate::pictures::unsaved(&file, blank);

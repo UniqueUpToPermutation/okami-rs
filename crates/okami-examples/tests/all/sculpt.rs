@@ -258,7 +258,7 @@ fn a_terrain_is_painted_undone_and_saved() {
     crate::copy(&okami_examples::project_dir("terrain"), &project);
     let scene = SCENE.replace("ground.material.toml#ground.material", "field.material.toml#field.material");
     std::fs::write(project.join("content/terrain/field.material.toml"), LAYERED).unwrap();
-    let (file, made) = (project.join("content/scenes/small.scene.toml"), project.join("content/terrain/hills.weights.png"));
+    let (file, made) = (project.join("content/scenes/small.scene.toml"), project.join("content/terrain/hills.weights.ktx2"));
     std::fs::write(&file, &scene).unwrap();
     let out = tmp.join("content").join("paint_ground");
     _ = std::fs::remove_dir_all(&out);
@@ -335,7 +335,7 @@ fn a_terrain_is_painted_undone_and_saved() {
 
     assert!(saved(&s.command(SceneCommand::Save { file: None })));
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.contains("hills.weights.png") && text.contains(r#""snow""#), "{text}");
+    assert!(text.contains("hills.weights.ktx2") && text.contains(r#""snow""#), "{text}");
     drop(s);
 
     // Opened again, from its files; and sculpting it leaves its paint.

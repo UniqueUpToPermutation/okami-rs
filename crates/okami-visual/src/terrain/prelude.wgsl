@@ -35,9 +35,9 @@ struct OkamiTerrain {
 @group(2) @binding(1) var okami_heights: texture_2d<u32>;  // a level of detail per mip
 @group(2) @binding(2) var okami_slopes: texture_2d<f32>;   // the height's change per cell, across and down
 @group(2) @binding(3) var okami_slope_sampler: sampler;
-// The layers painted (docs/design/terrain-brushes.md): each section of 32 x
-// 32 cells has four, `okami_numbers` says which (a texel a section), and
-// `okami_weights` how much of each: 33 x 33 samples a section, its own.
+// The layers painted (docs/design/terrain-brushes.md): each section of 8 x 8
+// cells has four, `okami_numbers` says which (a texel a section), and
+// `okami_weights` how much of each: 9 x 9 samples a section, its own.
 @group(2) @binding(4) var okami_numbers: texture_2d<u32>;
 @group(2) @binding(5) var okami_weights: texture_2d<f32>;
 @group(2) @binding(6) var okami_layer_sampler: sampler;
@@ -130,10 +130,10 @@ fn okami_ground(uv: vec2<f32>, normal: vec3<f32>, contrast: f32) -> OkamiGround 
     let metres = cells * okami_terrain.cell;
     let across = dpdx(metres);
     let down = dpdy(metres);
-    let section = min(vec2<u32>(max(cells, vec2<f32>(0.0)) / 32.0), textureDimensions(okami_numbers) - 1u);
+    let section = min(vec2<u32>(max(cells, vec2<f32>(0.0)) / 8.0), textureDimensions(okami_numbers) - 1u);
     let numbers = textureLoad(okami_numbers, section, 0);
     let corner = vec2<f32>(section);
-    let at = (corner * 33.0 + 0.5 + cells - corner * 32.0) / vec2<f32>(textureDimensions(okami_weights));
+    let at = (corner * 9.0 + 0.5 + cells - corner * 8.0) / vec2<f32>(textureDimensions(okami_weights));
     let weights = textureSampleLevel(okami_weights, okami_slope_sampler, at, 0.0);
 
     var surfaces: array<vec4<f32>, 4>;

@@ -5375,3 +5375,11 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Each section has its own border samples**: shared ones would mean two things where fours differ. Tested: the picture is that of sections with the same four.
 - **Textures copied into arrays on the GPU**, twice the memory while both are held, rather than baked as arrays: a layer stays an ordinary texture, that other materials can use and the preview draws.
 - **Ctrl paints the first layer** instead of fading the chosen one: ground that's all one layer has nothing to fade to.
+
+## 2027-01-01: Paint is a KTX2 texture, in sections of 8 × 8 cells
+
+- **Owner:** the layers' numbers needn't be at the weights' resolution. Sections went from 32 to 8 cells: the limit of four layers is then a few metres' matter,
+  for 27% more samples and the same work a pixel. Two numbers a sample, blended by hand, would read up to eight layers a pixel.
+- **KTX2, not PNG** (owner): four channels are kept as they are, and the numbers have a place of their own. No old paint was to be kept, so PNGs of paint aren't read.
+- **Compressed by zlib**, which the format allows: mostly one layer, it packs well. `flate2` was compiled already (for PNGs), and is pure Rust, unlike zstd. Built textures stay uncompressed, to load fast.
+- **Heightmaps stay 16-bit PNGs**: other programs make and edit those, and they're compiled to our own format anyway.

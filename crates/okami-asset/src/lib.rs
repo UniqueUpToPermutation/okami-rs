@@ -34,7 +34,7 @@
 //! | [`Shader`]: its [`ShaderKind`] | [`ShaderData`]: WGSL | generated from a material's graph (`@shaders/<key>`, [`import::ShaderImporter`]) |
 //! | [`Mesh`]: counts, bounds | [`MeshGeometry`] | a generator's mesh output (`.gen.toml`, [`import::GeneratorImporter`]) → binary `@meshes/<key>.mesh` ([`import::MeshImporter`]), or code ([`Mesh::insert`]) |
 //! | [`Heightmap`]: its heights | [`HeightmapData`]: levels of detail, slopes, a quadtree | `.heightmap.png` ([`import::HeightmapImporter`]), or code ([`Heightmap::insert`]) |
-//! | [`Weights`]: how much of which layer is where on a terrain | `()` | `.weights.png` ([`import::WeightsImporter`]), or code ([`Weights::insert`]) |
+//! | [`Weights`]: how much of which layer is where on a terrain | `()` | `.weights.ktx2` ([`import::WeightsImporter`]), or code ([`Weights::insert`]) |
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |

@@ -139,23 +139,13 @@ pub(crate) struct Paint {
 impl Paint {
     /// `None`: too big for this GPU.
     pub fn new(gpu: &Gpu, now: &Weights, places: Vec<u8>) -> Option<Self> {
-        let (sections, side) = (now.sections(), WEIGHTS_SIDE as usize);
+        let sections = now.sections();
         let size = sections * WEIGHTS_SIDE;
         if size.max_element() > gpu.device.limits().max_texture_dimension_2d {
             return None;
         }
-        let mut texels = vec![[0u8; 4]; size.element_product() as usize];
-        for y in 0..sections.y {
-            for x in 0..sections.x {
-                let from = (y as usize * side) * size.x as usize + x as usize * side;
-                for (row, weights) in now.section(UVec2::new(x, y)).weights.chunks(side).enumerate() {
-                    let at = from + row * size.x as usize;
-                    texels[at..at + side].copy_from_slice(weights);
-                }
-            }
-        }
-        let numbers: Vec<[u8; 4]> =
-            (0..sections.y).flat_map(|y| (0..sections.x).map(move |x| UVec2::new(x, y))).map(|at| resolved(now, at, &places)).collect();
+        let texels = now.texels(UVec2::ZERO, sections);
+        let numbers: Vec<[u8; 4]> = now.numbers().map(|four| resolved(four, &places)).collect();
         let (numbers, weights) = (
             texture(gpu, "ground numbers", sections, wgpu::TextureFormat::Rgba8Uint, &numbers),
             texture(gpu, "ground weights", size, wgpu::TextureFormat::Rgba8Unorm, &texels),
@@ -176,28 +166,28 @@ impl Paint {
     /// Sends the sections that aren't as they were: how many. `None`: it's another size, to be made anew.
     pub fn follow(&mut self, gpu: &Gpu, now: &Weights, places: Vec<u8>) -> Option<usize> {
         let changed = now.changed(&self.now)?;
-        for &at in &changed {
-            write(gpu, &self.weights, at * WEIGHTS_SIDE, UVec2::splat(WEIGHTS_SIDE), &now.section(at).weights);
+        // Those beside each other at once: a stroke touches many, each small.
+        for run in changed.chunk_by(|a, b| a.y == b.y && a.x + 1 == b.x) {
+            let (from, size) = (run[0], UVec2::new(run.len() as u32, 1));
+            write(gpu, &self.weights, from * WEIGHTS_SIDE, size * WEIGHTS_SIDE, &now.texels(from, size));
+            if self.places == places {
+                let numbers: Vec<[u8; 4]> = run.iter().map(|&at| resolved(now.section(at).numbers, &places)).collect();
+                write(gpu, &self.numbers, from, size, &numbers);
+            }
         }
         if self.places != places {
-            let sections = now.sections();
-            for at in (0..sections.y).flat_map(|y| (0..sections.x).map(move |x| UVec2::new(x, y))) {
-                write(gpu, &self.numbers, at, UVec2::ONE, &[resolved(now, at, &places)]);
-            }
+            let numbers: Vec<[u8; 4]> = now.numbers().map(|four| resolved(four, &places)).collect();
+            write(gpu, &self.numbers, UVec2::ZERO, now.sections(), &numbers);
             self.places = places;
-        } else {
-            for &at in &changed {
-                write(gpu, &self.numbers, at, UVec2::ONE, &[resolved(now, at, &self.places)]);
-            }
         }
         self.now = now.clone();
         Some(changed.len())
     }
 }
 
-/// Which of the material's layers section `at`'s four are.
-fn resolved(weights: &Weights, at: UVec2, places: &[u8]) -> [u8; 4] {
-    weights.section(at).numbers.map(|n| places.get(usize::from(n)).copied().unwrap_or(0))
+/// Which of the material's layers a section's `four` are.
+fn resolved(four: [u8; 4], places: &[u8]) -> [u8; 4] {
+    four.map(|n| places.get(usize::from(n)).copied().unwrap_or(0))
 }
 
 fn texture(gpu: &Gpu, label: &str, size: UVec2, format: wgpu::TextureFormat, texels: &[[u8; 4]]) -> wgpu::Texture {

@@ -35,7 +35,7 @@ Words: a **brush** is what it is in okami, something that makes things from data
 ```toml
 [entity.TextureCollection]
 textures.height  = { file = "terrain/hills.heightmap.png", use = "height" }
-textures.weights = { file = "terrain/hills.weights.png",   use = "weights", layers = ["grass", "rock"] }
+textures.weights = { file = "terrain/hills.weights.ktx2",   use = "weights", layers = ["grass", "rock"] }
 textures.plants  = { file = "terrain/hills.plants.png",    use = "density", ... }   # step 4
 
 [entity.Terrain]                 # the terrain brush's settings; `heightmap` is gone from it
@@ -118,6 +118,8 @@ editor                                render                                  ed
 
 ## 5. Painting: four materials a section
 
+(A section of *paint* is 8 × 8 cells; a heightmap's are 32 × 32.)
+
 Built (step 3). **A terrain's material has layers**, each a set of textures, up to 32 of them, in order: the first is the ground nobody has painted.
 
 ```toml
@@ -141,14 +143,16 @@ lit    = { op = "engine:functions/cook_torrance", base_color = "ground.color", n
   the material's can be reordered or added to. The list is on the texture, not in `BrushSets`: the renderer reads it, and okami-sim's components are out of its reach.
 - **Each section has four numbers and each sample four weights** (`Weights`, okami-asset), together 255. A pixel drawn reads its section's numbers and
   blends at most four layers, whatever is painted beside it. Where layers meet, the higher (`surface`'s blue) shows first.
-- **One picture** (`<name>.weights.png`): a pixel a sample with three weights (the fourth is the rest), then rows holding the sections' numbers. Not two files: an importer is given
-  one, and the two mean nothing apart. So it's not for other programs to paint in.
+- **Sections are small**, 8 × 8 cells, so that four is rarely felt: what's painted metres away doesn't matter. Which layers there are is kept coarsely, how much of each at every sample (owner,
+  2027-01-01). Smaller costs samples: borders are kept twice, 27% more at 8 cells, 56% at 4, where most samples are on a border and sections have to agree with their neighbours about them.
+- **The file is a KTX2 texture** (`<name>.weights.ktx2`, zlib-compressed: Git keeps every version): all sections' samples beside each other as the GPU has them, four channels, and the numbers and the terrain's size as
+  the format's key/value data (`okami.numbers`, `okami.samples`). Only the editor writes it. Heightmaps stay PNGs: other programs make and edit those.
 
 **No seams between sections.** Two neighbours may have different fours, so they can't share a border sample: its four weights would mean two things. Each
-section has its own 33 × 33 samples, border included, on the CPU and the GPU. One rule keeps them alike: **a layer with any weight on a border is in the four of all sections that share it**. `Weights::paint` keeps
-it so. The file has a border once.
+section has its own 9 × 9 samples, border included, on the CPU and the GPU. One rule keeps them alike: **a layer with any weight on a border is in the four of all sections that share it**. `Weights::paint` keeps
+it so. So does the file; one changed elsewhere is made alike when it's read.
 
-**The CPU paints**, not a compute shader as sculpting: weights are small (4 KB a section), there are no levels or slopes to make after, and a section's four have to agree with its neighbours'
+**The CPU paints**, not a compute shader as sculpting: weights are small (324 bytes a section), there are no levels or slopes to make after, and a section's four have to agree with its neighbours'
 before anything is written. Only sections changed are sent.
 
 **A fifth layer** takes the place of the one there's least of, whose weight goes to the others, on the border too. If none of the four can go without a seam, that
@@ -157,7 +161,7 @@ bit isn't painted and the editor says so.
 **In the editor** it's the `sculpt` block's fifth tool (`SculptKind::Paint`, with the layer's name). Ctrl/Cmd paints the material's first layer. A stroke is one edit: the picture, and the `TextureCollection` if it has
 something new to say. Ground never painted gets its `textures.weights` with the first stroke, and its file when the scene is saved.
 
-Against two numbers a sample (256 layers, two at any point, blended by hand): that needs up to eight layers read a pixel, and three can't mix at one point. Sections of 32 cells are small enough that
+Against two numbers a sample (256 layers, two at any point, blended by hand): that needs up to eight layers read a pixel, and three can't mix at one point. Sections of 8 cells are small enough that
 four is rarely felt.
 
 ## 6. Foliage

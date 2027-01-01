@@ -5,20 +5,23 @@ use std::sync::Arc;
 
 use glam::{UVec2, Vec2};
 use okami_block::Tag;
-use okami_geometry::SECTION;
 
 use crate::{Asset, ContentPort, LoadRequest, Loaded, Registry, Release, Resource};
 
+/// Cells of ground a section of [`Weights`] has across and down: fewer than a
+/// heightmap's, as each can have four layers only. (Smaller still, and most of its samples would
+/// be on a border, where its neighbours have to have the same layers.)
+pub const WEIGHTS_SECTION: u32 = 8;
 /// Samples a section has across and down, its borders included: those it
 /// shares with the next section are in both.
-pub const WEIGHTS_SIDE: u32 = SECTION + 1;
+pub const WEIGHTS_SIDE: u32 = WEIGHTS_SECTION + 1;
 /// All of a sample's weight.
 const ALL: u32 = 255;
 
 /// How much of each layer there is at each sample of a terrain, as painted.
 ///
 /// A layer is a **number** (1 to 255; what it means, the terrain's list of
-/// layers says; 0: none). Each section of 32 × 32 cells has four of them, and each of its
+/// layers says; 0: none). Each section of 8 × 8 cells has four of them, and each of its
 /// samples a weight for each of the four, together 255.
 ///
 /// **No seams.** A section has its own copy of the samples on its borders, since its four may be others
@@ -94,7 +97,7 @@ impl Weights {
         if samples.min_element() < 2 || samples.max_element() > 1 << 15 {
             return None;
         }
-        let sections = (samples - 1).map(|n| n.div_ceil(SECTION));
+        let sections = (samples - 1).map(|n| n.div_ceil(WEIGHTS_SECTION));
         let side = WEIGHTS_SIDE as usize;
         let tile = Arc::new(WeightSection { numbers: [1, 0, 0, 0], weights: vec![[255, 0, 0, 0]; side * side].into() });
         Some(Self { samples, sections, tiles: vec![tile; sections.element_product() as usize] })
@@ -116,14 +119,14 @@ impl Weights {
     /// The sections that share sample `at`, and where it is in each.
     fn holders(&self, at: UVec2) -> impl Iterator<Item = (usize, usize)> + use<> {
         let sections = self.sections;
-        let along = |at: u32, count: u32| [at / SECTION, (at / SECTION).wrapping_sub(u32::from(at.is_multiple_of(SECTION)))].map(|s| (s, s < count));
+        let along = |at: u32, count: u32| [at / WEIGHTS_SECTION, (at / WEIGHTS_SECTION).wrapping_sub(u32::from(at.is_multiple_of(WEIGHTS_SECTION)))].map(|s| (s, s < count));
         let (xs, ys) = (along(at.x, sections.x), along(at.y, sections.y));
         let (two_x, two_y) = (xs[0].0 != xs[1].0, ys[0].0 != ys[1].0);
         (0..4usize).filter_map(move |i| {
             let ((x, in_x), (y, in_y)) = (xs[i & 1], ys[i >> 1]);
             let again = (i & 1 == 1 && !two_x) || (i >> 1 == 1 && !two_y);
             (in_x && in_y && !again).then(|| {
-                let local = at - UVec2::new(x, y) * SECTION;
+                let local = at - UVec2::new(x, y) * WEIGHTS_SECTION;
                 ((y * sections.x + x) as usize, (local.y * WEIGHTS_SIDE + local.x) as usize)
             })
         })
@@ -131,7 +134,7 @@ impl Weights {
 
     /// The samples of section `tile`, each where it is in the whole.
     fn samples_of(&self, tile: usize) -> impl Iterator<Item = UVec2> + use<> {
-        let from = UVec2::new(tile as u32 % self.sections.x, tile as u32 / self.sections.x) * SECTION;
+        let from = UVec2::new(tile as u32 % self.sections.x, tile as u32 / self.sections.x) * WEIGHTS_SECTION;
         let to = (from + WEIGHTS_SIDE).min(self.samples);
         (from.y..to.y).flat_map(move |y| (from.x..to.x).map(move |x| UVec2::new(x, y)))
     }
@@ -290,58 +293,54 @@ impl Weights {
         })
     }
 
-    /// Its size as a picture, and its pixels (RGB, 8 bits each): a pixel a sample, its
-    /// first three weights (the fourth is what's left); then, on rows of their own
-    /// under those, the sections' numbers, one after the other.
-    pub fn to_picture(&self) -> (UVec2, Vec<u8>) {
-        let size = UVec2::new(self.samples.x, picture_height(self.samples));
-        let mut pixels = Vec::with_capacity(size.element_product() as usize * 3);
-        for y in 0..self.samples.y {
-            for x in 0..self.samples.x {
-                let (tile, i) = self.holders(UVec2::new(x, y)).next().expect("a sample");
-                pixels.extend(&self.tiles[tile].weights[i][..3]);
+    /// Every section's samples beside each other as in the terrain, its borders' too: `sections` of them
+    /// from `from`, [`WEIGHTS_SIDE`] texels across and down each.
+    pub fn texels(&self, from: UVec2, sections: UVec2) -> Vec<[u8; 4]> {
+        let side = WEIGHTS_SIDE as usize;
+        let mut texels = Vec::with_capacity(sections.element_product() as usize * side * side);
+        for y in from.y..from.y + sections.y {
+            for row in 0..side {
+                for x in from.x..from.x + sections.x {
+                    texels.extend(&self.section(UVec2::new(x, y)).weights[row * side..][..side]);
+                }
             }
         }
-        pixels.extend(self.tiles.iter().flat_map(|tile| tile.numbers));
-        pixels.resize(size.element_product() as usize * 3, 0);
-        (size, pixels)
+        texels
     }
 
-    /// From a picture [`to_picture`](Self::to_picture) made. What sections that share a
-    /// border say differently of it (a file changed elsewhere) is made the same.
-    pub fn from_picture(size: UVec2, pixels: &[u8]) -> Result<Self, String> {
-        let wrong = || format!("{} × {} pixels aren't a terrain's weights (the scene editor makes them, painting)", size.x, size.y);
-        // (Taller, more rows of numbers: one height at most is this picture's.)
-        let (mut low, mut high) = (2, size.y.max(2));
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if picture_height(UVec2::new(size.x, middle)) < size.y { low = middle + 1 } else { high = middle }
-        }
-        let samples = UVec2::new(size.x, low);
-        let mut made = Self::new(samples).filter(|_| picture_height(samples) == size.y).ok_or_else(wrong)?;
-        if pixels.len() != size.element_product() as usize * 3 {
-            return Err(wrong());
-        }
-        let (weights, numbers) = pixels.split_at(samples.element_product() as usize * 3);
-        for (tile, numbers) in made.tiles.iter_mut().zip(numbers.as_chunks().0) {
-            Arc::make_mut(tile).numbers = *numbers;
-        }
-        for (i, sample) in weights.as_chunks::<3>().0.iter().enumerate() {
-            let at = UVec2::new(i as u32 % samples.x, i as u32 / samples.x);
-            let Some((tile, _)) = made.holders(at).next() else { continue };
-            let numbers = made.tiles[tile].numbers;
-            let [a, b, c] = sample.map(u32::from);
-            let mix = [a, b, c, ALL.saturating_sub(a + b + c)];
-            made.set(at, std::array::from_fn(|slot| (numbers[slot], if numbers[slot] == 0 { 0 } else { mix[slot] })));
-        }
-        Ok(made)
+    /// Every section's four, in rows.
+    pub fn numbers(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        self.tiles.iter().map(|tile| tile.numbers)
     }
-}
 
-/// How high the picture of weights for `samples` is: its rows of samples, and of numbers.
-fn picture_height(samples: UVec2) -> u32 {
-    let sections = (samples.max(UVec2::splat(2)) - 1).map(|n| n.div_ceil(SECTION));
-    samples.y + (sections.element_product() * 4).div_ceil(3).div_ceil(samples.x.max(1))
+    /// From what [`texels`](Self::texels) (of all the sections) and [`numbers`](Self::numbers) gave. What sections that share a
+    /// border say differently of it (a file changed elsewhere) is made the same, if they have a layer in common. `None`:
+    /// they aren't those of so many samples.
+    pub fn from_texels(samples: UVec2, texels: &[[u8; 4]], numbers: &[[u8; 4]]) -> Option<Self> {
+        let mut made = Self::new(samples)?;
+        let side = WEIGHTS_SIDE as usize;
+        let across = made.sections.x as usize;
+        if numbers.len() != made.tiles.len() || texels.len() != numbers.len() * side * side {
+            return None;
+        }
+        let blank = made.tiles[0].clone();
+        for (i, tile) in made.tiles.iter_mut().enumerate() {
+            let corner = (i / across * side * across + i % across) * side;
+            let rows = (0..side).flat_map(|row| &texels[corner + row * side * across..][..side]);
+            let here = WeightSection { numbers: numbers[i], weights: rows.copied().collect() };
+            // (Most ground is one layer: one section, shared.)
+            *tile = if here == *blank { blank.clone() } else { Arc::new(here) };
+        }
+        for at in (0..samples.y).flat_map(|y| (0..samples.x).map(move |x| UVec2::new(x, y))) {
+            // What all there have; all of another they have, if they've nothing in common there.
+            let mut mix = made.mix(at).map(|(number, weight)| (number, if number != 0 && made.all_have(at, number) { weight } else { 0 }));
+            if mix.iter().all(|(_, weight)| *weight == 0) && let Some(shared) = mix.iter_mut().find(|(n, _)| *n != 0 && made.all_have(at, *n)) {
+                shared.1 = ALL;
+            }
+            made.set(at, mix);
+        }
+        Some(made)
+    }
 }
 
 impl PartialEq for Weights {
@@ -398,15 +397,15 @@ mod tests {
     fn a_layer_is_painted_over_what_was_there() {
         let mut weights = Weights::new(UVec2::new(65, 65)).unwrap();
         let bare = weights.clone();
-        assert!(weights.paint(&tip(10.0, 10.0, 5.0), 2, 1.0));
+        assert!(weights.paint(&tip(12.0, 12.0, 3.0), 2, 1.0));
         check(&weights);
-        assert_eq!((weights.weight(UVec2::new(10, 10), 2), weights.weight(UVec2::new(16, 10), 2)), (1.0, 0.0));
-        assert_eq!(weights.changed(&bare).unwrap(), [UVec2::ZERO], "only its section");
+        assert_eq!((weights.weight(UVec2::new(12, 12), 2), weights.weight(UVec2::new(16, 12), 2)), (1.0, 0.0));
+        assert_eq!(weights.changed(&bare).unwrap(), [UVec2::ONE], "only its section");
         // In the middle of four sections: in all of them.
         assert!(weights.paint(&tip(32.0, 32.0, 6.0), 3, 0.5));
         check(&weights);
         assert!((weights.weight(UVec2::new(32, 32), 3) - 0.5).abs() < 0.01);
-        assert_eq!(weights.changed(&bare).unwrap().len(), 4);
+        assert_eq!(weights.changed(&bare).unwrap().len(), 5);
         // And away again: to what's beside it.
         for _ in 0..40 {
             weights.paint(&tip(32.0, 32.0, 8.0), 3, -0.5);
@@ -419,17 +418,18 @@ mod tests {
 
     #[test]
     fn a_fifth_layer_takes_the_place_of_the_least() {
-        let mut weights = Weights::new(UVec2::new(97, 33)).unwrap();
-        for (number, x) in [(2, 34.0), (3, 46.0), (4, 58.0)] {
-            assert!(weights.paint(&tip(x, 16.0, number as f32 + 3.0), number, 1.0));
+        let mut weights = Weights::new(UVec2::new(25, 9)).unwrap();
+        // (Two, on the border to the first section; the least of them.)
+        for (number, x, y, radius) in [(2, 8.0, 4.0, 1.2), (3, 12.0, 2.0, 2.0), (4, 12.0, 6.0, 2.0)] {
+            assert!(weights.paint(&tip(x, y, radius), number, 1.0));
         }
         check(&weights);
-        assert!(weights.weight(UVec2::new(32, 16), 2) > 0.0, "on the border to the first section");
-        assert!(weights.paint(&tip(48.0, 5.0, 3.0), 5, 1.0));
+        assert_eq!((weights.weight(UVec2::new(8, 4), 2), weights.weight(UVec2::new(7, 4), 2) > 0.0), (1.0, true));
+        assert!(weights.paint(&tip(14.0, 4.0, 1.2), 5, 1.0));
         check(&weights);
         assert_eq!(weights.section(UVec2::new(1, 0)).numbers, [1, 5, 3, 4]);
-        assert_eq!(weights.weight(UVec2::new(32, 16), 2), 0.0);
-        assert!(weights.weight(UVec2::new(30, 16), 2) > 0.0, "next door it stays, but on the border");
+        assert_eq!(weights.weight(UVec2::new(8, 4), 2), 0.0);
+        assert!(weights.weight(UVec2::new(7, 4), 2) > 0.0, "next door it stays, but on the border");
     }
 
     /// Any painting at all keeps every sample whole and every border the same.
@@ -450,32 +450,24 @@ mod tests {
             }
             check(&weights);
             assert!(refused < 100, "{refused} of 400 refused");
-            let (size, picture) = weights.to_picture();
-            let again = Weights::from_picture(size, &picture).unwrap();
-            check(&again);
-            assert_eq!((again.samples(), again.to_picture()), (samples, (size, picture)));
-            for y in 0..samples.y {
-                for x in 0..samples.x {
-                    for number in 1..=9 {
-                        let at = UVec2::new(x, y);
-                        assert_eq!(again.weight(at, number), weights.weight(at, number), "{at} {number}");
-                    }
-                }
-            }
+            let (texels, numbers) = (weights.texels(UVec2::ZERO, weights.sections()), weights.numbers().collect::<Vec<_>>());
+            assert!(Weights::from_texels(samples, &texels, &numbers).unwrap() == weights);
+            // Spoilt: whole again, and without seams, all sections having layer 1.
+            let spoilt: Vec<[u8; 4]> = texels.iter().enumerate().map(|(i, t)| if i % 5 == 0 { [9, t[0], 0, 255] } else { *t }).collect();
+            let numbers: Vec<[u8; 4]> = numbers.iter().enumerate().map(|(i, n)| if n.contains(&1) { *n } else { [1, i as u8, 0, 7] }).collect();
+            check(&Weights::from_texels(samples, &spoilt, &numbers).unwrap());
         }
     }
 
     #[test]
-    fn a_picture_that_isnt_weights_is_refused() {
-        let (size, pixels) = Weights::new(UVec2::new(40, 40)).unwrap().to_picture();
-        assert_eq!(size, UVec2::new(40, 41), "four sections' numbers fit a row");
-        assert!(Weights::from_picture(size, &pixels[3..]).is_err());
-        assert!(Weights::from_picture(UVec2::new(40, 1), &[0; 120]).is_err());
-        assert!(Weights::from_picture(UVec2::new(0, 0), &[]).is_err());
+    fn what_isnt_a_terrains_is_refused() {
+        let weights = Weights::new(UVec2::new(40, 20)).unwrap();
+        assert_eq!(weights.sections(), UVec2::new(5, 3));
+        let (texels, numbers) = (weights.texels(UVec2::ZERO, weights.sections()), weights.numbers().collect::<Vec<_>>());
+        assert!(Weights::from_texels(UVec2::new(40, 20), &texels, &numbers).is_some());
+        assert!(Weights::from_texels(UVec2::new(42, 20), &texels, &numbers).is_none());
+        assert!(Weights::from_texels(UVec2::new(40, 20), &texels[1..], &numbers).is_none());
+        assert!(Weights::from_texels(UVec2::new(40, 20), &texels, &numbers[1..]).is_none());
         assert!(Weights::new(UVec2::new(1, 9)).is_none());
-        // 33 rows of 2 samples: a section, a row or so of numbers. 34: two, and a row more. None are this high.
-        let height = |rows| picture_height(UVec2::new(2, rows));
-        assert_eq!((height(33), height(34)), (34, 36));
-        assert!(Weights::from_picture(UVec2::new(2, 35), &[0; 210]).is_err());
     }
 }

@@ -106,20 +106,23 @@ mod tests {
         crate::common::assert_golden::<TerrainPaint>();
     }
 
-    /// Flat ground seen from above, four sections meeting in the middle of the picture, with paint across
-    /// the borders. If `SAME`, all four have the same four layers; else each section also has,
-    /// far from the borders, layers only it has, so that the fours differ, and are in another order.
+    /// Flat ground seen from above, many sections meeting in the picture, with paint across
+    /// their borders. If `SAME`, all begin with the same four layers; else each had others before, all
+    /// painted over again, so that the fours differ, and are in another order.
     struct Meeting<const SAME: bool>;
 
     fn meeting(same: bool) -> Weights {
         let mut weights = Weights::new(UVec2::splat(65)).unwrap();
         if !same {
-            // Out of the picture, near the corners; first, so that what's painted over the borders next finds other places.
-            for (x, y, layers) in [(3.0, 3.0, ["snow", "moss"]), (61.0, 3.0, ["moss", "rock"]), (3.0, 61.0, ["rock", "snow"]), (61.0, 61.0, ["snow", "rock"])] {
-                for (i, layer) in layers.into_iter().enumerate() {
-                    weights.paint(&Tip { middle: Vec2::new(x, y + i as f32 * 3.0), radius: Vec2::splat(1.5), softness: 0.0 }, number(layer), 1.0);
+            for i in 0..64 {
+                let middle = Vec2::new((i % 8) as f32, (i / 8) as f32) * 8.0 + 4.0;
+                for turn in 0..3 {
+                    // (Beside each other: one wholly painted over would give up its place.)
+                    let middle = middle + Vec2::X * (turn as f32 - 1.0) * 2.0;
+                    weights.paint(&Tip { middle, radius: Vec2::splat(0.9), softness: 0.0 }, 2 + ((i + i / 8 + turn) % 5) as u8, 1.0);
                 }
             }
+            weights.paint(&Tip { middle: Vec2::splat(32.0), radius: Vec2::splat(99.0), softness: 0.0 }, number("grass"), 1.0);
         }
         stroke(&mut weights, "dirt", Vec2::new(25.0, 29.0), Vec2::new(40.0, 36.0), 5.0, 1.0);
         stroke(&mut weights, "sand", Vec2::new(38.0, 26.0), Vec2::new(28.0, 39.0), 4.0, 0.8);
@@ -153,9 +156,10 @@ mod tests {
     #[test]
     fn sections_of_other_layers_meet_without_a_seam() {
         let (same, other) = (meeting(true), meeting(false));
-        let fours: Vec<[u8; 4]> = (0..4).map(|i| other.section(UVec2::new(i % 2, i / 2)).numbers).collect();
-        assert!((1..4).all(|i| fours[i] != fours[0]), "{fours:?}");
-        assert!((20..45).all(|y| (20..45).all(|x| (1..=6).all(|n| same.weight(UVec2::new(x, y), n) == other.weight(UVec2::new(x, y), n)))));
+        // Those the paint is over, each beside the next.
+        let fours: Vec<[u8; 4]> = (2..6).map(|x| other.section(UVec2::new(x, 4)).numbers).collect();
+        assert!(fours.windows(2).all(|f| f[0] != f[1]), "{fours:?}");
+        assert!((0..65).all(|y| (0..65).all(|x| (1..=6).all(|n| same.weight(UVec2::new(x, y), n) == other.weight(UVec2::new(x, y), n)))));
         let (same, other) = (Headless::<Meeting<true>>::new(), Headless::<Meeting<false>>::new());
         let (same, other) = (same.image(), other.image());
         let most = same.pixels().zip(other.pixels()).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]))).max();
@@ -210,8 +214,12 @@ mod tests {
     #[test]
     fn what_is_painted_is_sent_and_no_more() {
         let (late, there) = (Headless::<Late<true>>::new(), Headless::<Late<false>>::new());
-        // Three across and two down, but for the corner the round tip misses.
-        assert_eq!((late.painted_sent(), there.painted_sent()), (5, 0));
+        let bare = Weights::new(UVec2::new(129, 97)).unwrap();
+        let mut painted = bare.clone();
+        Late::<true>::paint(&mut painted);
+        let changed = painted.changed(&bare).unwrap().len();
+        assert!((12..30).contains(&changed), "{changed} of 192");
+        assert_eq!((late.painted_sent(), there.painted_sent()), (changed, 0));
         assert!(late.image() == there.image());
     }
 }

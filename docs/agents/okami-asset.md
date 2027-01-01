@@ -468,6 +468,7 @@ depend on this crate and find each other by its tags.
   `@shaders/<key>.shader` files = kind and source as TOML, which
   `compiled_file` writes; `compile` refuses).
   - `ktx.rs`: KTX2 for 8-bit RGBA (`Rgba8`: width, height, srgb, levels).
+  `write_compressed`: by zlib, for files kept in a project (paint); both are read.
   Reading, header/level-index serialisation and the data format
   descriptor (`dfd::Basic::from_format`) come from the `ktx2` crate; it
   has no whole-file writer, so `write` lays out header, level index, DFD
@@ -499,10 +500,10 @@ depend on this crate and find each other by its tags.
   mips (`Rg16Float`, each level from the one above as stored, so a part made again
   is the same), and the `HeightPyramid`, which makes both again where sections changed
   (`update`), with the `HeightTree` (lowest and highest per patch).
-  - `weights.rs`: `WeightsImporter` (`weights.png`, config `weights.toml`, nothing to
+  - `weights.rs`: `WeightsImporter` (`weights.ktx2`, config `weights.toml`, nothing to
   set; design/terrain-brushes.md §5): a terrain's paint, `Weights` (`src/weights.rs`:
-  sections of 33 × 33 samples, four layers' numbers each; `paint`, `changed`,
-  `to_picture`/`from_picture`), compiled as the picture's pixels. The layers
+  sections of 9 × 9 samples, four layers' numbers each; `paint`, `changed`,
+  `texels`/`from_texels`), written by `write_weights` and compiled as it is. The layers
   themselves are the material's: `[[layers]]` of a generator with a `terrain`
   material (`Material::layers`, `GroundLayer`), read by `engine:functions/layers`.
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars

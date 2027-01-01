@@ -26,7 +26,7 @@ impl Importers {
         Self { list: Vec::new() }
     }
 
-    /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), terrains' weights (`weights.png`), fonts (`ttf`,
+    /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), terrains' weights (`weights.ktx2`), fonts (`ttf`,
     /// `otf`), sounds (`wav`, `ogg`, `mp3`, `flac`), shaders (no sources: the registry's, `@shaders/`), materials
     /// (`material.toml`, graphs), meshes, brush sets and particles (generators' outputs),
     /// (`mesh.toml`), skeletons (`skeleton.toml`), scenes

@@ -1,5 +1,5 @@
-//! Heightmaps and paint as the scene editor changes them
-//! (docs/design/terrain-brushes.md §4, §5): read from their pictures in the
+//! Heightmaps (PNGs) and paint (KTX2) as the scene editor changes them
+//! (docs/design/terrain-brushes.md §4, §5): read from their files in the
 //! content folder, and written back there; kept beside a scene's backup.
 
 use std::{
@@ -8,14 +8,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use image::{ImageBuffer, ImageFormat, Luma, RgbImage};
+use image::{ImageBuffer, ImageFormat, Luma};
 use okami_geometry::Heights;
 use okami_visual::{
     CollectionTexture, TextureCollection,
-    okami_asset::{ContentPort, Resource, Weights, registry},
+    okami_asset::{
+        ContentPort, Resource, Weights,
+        import::{read_weights, write_weights},
+        registry,
+    },
 };
 
-/// What a picture is of, by its name (`hills.heightmap.png`, `hills.weights.png`).
+/// What a picture is of, by its name (`hills.heightmap.png`, `hills.weights.ktx2`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Picture {
     Heights(Heights),
@@ -23,7 +27,7 @@ pub enum Picture {
 }
 
 /// What paint's pictures' names end in.
-const WEIGHTS: &str = ".weights.png";
+const WEIGHTS: &str = ".weights.ktx2";
 
 impl Picture {
     /// The same, sharing every section.
@@ -79,31 +83,27 @@ fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// What the picture `file` is, as its importer reads it.
 fn decode(file: &str, bytes: &[u8]) -> Result<Picture, String> {
+    if file.ends_with(WEIGHTS) {
+        return read_weights(bytes).map(Picture::Weights).map_err(|err| format!("{file}: {err}"));
+    }
     let image = image::load_from_memory(bytes).map_err(|err| format!("{file}: {err}"))?;
     let size = (image.width(), image.height());
-    if file.ends_with(WEIGHTS) {
-        return Weights::from_picture(size.into(), image.into_rgb8().as_raw()).map(Picture::Weights).map_err(|err| format!("{file}: {err}"));
-    }
     let heights = Heights::new(size.0, size.1, image.into_luma16().as_raw());
     heights.map(Picture::Heights).ok_or_else(|| format!("{file}: a picture with nothing in it"))
 }
 
-/// Heights as a grey picture, 16 bits a pixel; paint as [`Weights::to_picture`].
+/// Heights as a grey picture, 16 bits a pixel; paint as [`write_weights`].
 fn encode(picture: &Picture) -> Result<Vec<u8>, String> {
-    let mut bytes = Cursor::new(Vec::new());
-    let written = match picture {
+    match picture {
         Picture::Heights(heights) => {
             let size = heights.size();
             let image = ImageBuffer::<Luma<u16>, _>::from_raw(size.x, size.y, heights.iter().collect::<Vec<u16>>()).ok_or("too big a picture")?;
-            image.write_to(&mut bytes, ImageFormat::Png)
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, ImageFormat::Png).map_err(|err| err.to_string())?;
+            Ok(bytes.into_inner())
         }
-        Picture::Weights(weights) => {
-            let (size, pixels) = weights.to_picture();
-            RgbImage::from_raw(size.x, size.y, pixels).ok_or("too big a picture")?.write_to(&mut bytes, ImageFormat::Png)
-        }
-    };
-    written.map_err(|err| err.to_string())?;
-    Ok(bytes.into_inner())
+        Picture::Weights(weights) => write_weights(weights).map_err(|err| err.to_string()),
+    }
 }
 
 /// What's in `file` in `content`: its bytes too, unless it isn't there yet (paint
@@ -240,19 +240,19 @@ mod tests {
         let (blank, painted) = (Picture::Weights(blank), Picture::Weights(painted));
         std::fs::write(dir.join("a.heightmap.png"), encode(&old).unwrap()).unwrap();
         let backup = dir.join("backup").to_string_lossy().into_owned();
-        back_up(&backup, &Pictures::from([("a.heightmap.png".into(), new.clone()), ("new/a.weights.png".into(), painted.clone())])).unwrap();
+        back_up(&backup, &Pictures::from([("a.heightmap.png".into(), new.clone()), ("new/a.weights.ktx2".into(), painted.clone())])).unwrap();
         let (there, changed) = restore(&dir, &backup).unwrap();
         assert_eq!((&there["a.heightmap.png"], &changed["a.heightmap.png"]), (&old, &new));
-        assert_eq!((&there["new/a.weights.png"], &changed["new/a.weights.png"]), (&blank, &painted));
+        assert_eq!((&there["new/a.weights.ktx2"], &changed["new/a.weights.ktx2"]), (&blank, &painted));
         // Saved: the file is made once there's something in it, and what's undone is written over it.
         let mut saved = SavedPictures::new(dir.clone());
-        let file = dir.join("new/a.weights.png");
+        let file = dir.join("new/a.weights.ktx2");
         saved.save(&there).unwrap();
         assert!(!file.exists() && saved.written().is_empty());
         saved.save(&changed).unwrap();
-        assert_eq!(decode("a.weights.png", &read(&file).unwrap()).unwrap(), painted);
+        assert_eq!(decode("a.weights.ktx2", &read(&file).unwrap()).unwrap(), painted);
         saved.save(&there).unwrap();
-        assert_eq!(decode("a.weights.png", &read(&file).unwrap()).unwrap(), blank);
+        assert_eq!(decode("a.weights.ktx2", &read(&file).unwrap()).unwrap(), blank);
         std::fs::write(beside(&backup), b"cut").unwrap();
         assert!(restore(&dir, &backup).unwrap().1.is_empty());
         back_up(&backup, &Pictures::new()).unwrap();
