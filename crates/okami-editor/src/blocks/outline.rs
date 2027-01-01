@@ -1,4 +1,4 @@
-//! [`Outline`]: boxes round what's selected.
+//! [`Outline`]: boxes round what's selected, and what's hovered in the Scene panel.
 
 use std::collections::HashSet;
 
@@ -17,11 +17,13 @@ use okami_visual::{
     text::TextDraw,
 };
 
-use super::{EDITED, Edited, ICONS, PerTab, Selected};
+use super::{EDITED, Edited, Hovered, ICONS, PerTab, Selected};
 
 /// The boxes round what's selected: the active entity's, the others'.
 const SELECTED_ACTIVE: Vec4 = Vec4::new(1.0, 0.8, 0.25, 1.0);
 const SELECTED: Vec4 = Vec4::new(1.0, 0.5, 0.1, 0.8);
+/// What the pointer is over in the Scene panel, selected or not.
+const HOVERED: Vec4 = Vec4::new(0.05, 0.55, 1.0, 1.0);
 /// The box round a selected entity that draws nothing (world units).
 const MARKER: f32 = 0.3;
 /// Their lines' width (pixels): wider than debug drawing's, to be seen.
@@ -37,6 +39,8 @@ const FACE_EDGE: Vec4 = Vec4::new(1.0, 0.95, 0.6, 1.0);
 
 /// What's selected: where, and its sprite (an icon's box is its sprite's).
 type SelectedQuery = Query<(Selected, Option<WorldTransform>, Option<SpriteDraw>)>;
+/// What's hovered in the Scene panel: as [`SelectedQuery`].
+type HoveredQuery = Query<(Hovered, Option<Selected>, Option<WorldTransform>, Option<SpriteDraw>)>;
 /// Mesh data (CSG primitives', and any other): drawn by their edges; where
 /// they are, how they join their object, which that is.
 type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, Option<Parent>)>;
@@ -55,7 +59,8 @@ type Drawn = Query<(
     Option<Terrain>,
 )>;
 
-/// A box round each selected entity, on top (the active one brighter):
+/// A box round each selected entity, on top (the active one brighter), and
+/// round what's hovered in the Scene panel (in its own colour):
 /// one mesh's, sprite's, text's or terrain's own (turned with it), the box holding all it draws (a group,
 /// a nested scene); for a trigger, or a collider on what draws nothing, the collider's shape; or a small one where it is (nothing drawn), as big as
 /// its icon if it has one (a light, a camera, an `EditorIcon`). Drawn
@@ -67,6 +72,8 @@ pub struct Outline {
     layers: Layers,
     #[input]
     pub selected: In<SelectedQuery>,
+    #[input]
+    pub hovered: In<HoveredQuery>,
     #[input]
     pub drawn: In<Drawn>,
     /// Whose sprites are icons: not what the scene draws.
@@ -169,7 +176,13 @@ impl Block for Outline {
         let layer_cameras = io.read(self.layer_cameras);
         let world_of = parents.world();
         let layer_of = |entity| world_of.map_or("", |world| self.layers.name_of(world, entity));
-        let selected = io.read(self.selected);
+        let (selected, hovered) = (io.read(self.selected), io.read(self.hovered));
+        let (selected, hovered) = (selected.view(), hovered.view());
+        // What's selected, then what's only hovered (drawn over it).
+        let outlined = selected
+            .iter()
+            .map(|(entity, (selected, world, sprite))| (entity, Some(selected), world, sprite))
+            .chain(hovered.iter().filter_map(|(entity, (_, selected, world, sprite))| selected.is_none().then_some((entity, None, world, sprite))));
         let (meshes, objects) = (io.read(self.meshes), io.read(self.csg_objects));
         let (meshes, objects) = (meshes.view(), objects.view());
         let pointed = io.read(self.pointed);
@@ -178,11 +191,17 @@ impl Block for Outline {
         let mut draw = io.write(self.draw);
         // CSG objects with something of theirs selected: (object, its scene).
         let mut csg = Vec::new();
-        for (entity, (selected, world, sprite)) in selected.view().iter() {
+        for (entity, selected, world, sprite) in outlined {
             let root = parents.scene_of(entity);
             let Some(&(_, view, geometry)) = tabs.iter().find(|(r, ..)| *r == root) else { continue };
             let layer = &mut draw.layer(root, layer_of(entity)).on_top;
-            let color = if selected.active { SELECTED_ACTIVE } else { SELECTED };
+            let pointed_at = hovered.get(entity).is_some();
+            let active = selected.is_some_and(|s| s.active);
+            let color = match (pointed_at, active) {
+                (true, _) => HOVERED,
+                (false, true) => SELECTED_ACTIVE,
+                (false, false) => SELECTED,
+            };
             let composed = objects.get(entity).is_some_and(|(_, _, composite, _)| composite.is_some());
             // Mesh data (a CSG primitive's): its edges. An object's are what
             // it makes: that has a box, as other meshes drawn do.
@@ -191,22 +210,24 @@ impl Block for Outline {
                 for (a, b) in mesh_edges(points, edges, world) {
                     layer.line_width(a, b, OUTLINE_WIDTH, color);
                 }
-                if let (Some(face), Some(parent)) = (selected.face, parent) {
+                if let (Some(face), Some(parent)) = (selected.and_then(|s| s.face), parent) {
                     self.draw_face(io, parent.get(), entity, face, layer);
                 }
-                csg.extend(parent.map(|p| (p.get(), root)));
+                csg.extend(parent.filter(|_| selected.is_some()).map(|p| (p.get(), root)));
                 continue;
             }
             if composed {
-                csg.push((entity, root));
-                if geometry {
+                if selected.is_some() {
+                    csg.push((entity, root));
+                }
+                if geometry && !pointed_at {
                     continue;
                 }
             }
             let boxes = self.drawn_boxes(io, entity);
             // A point set whose points are being edited: `elements` draws them.
             let points = pointed.view().get(entity).is_some_and(|(points, ..)| !points.positions.is_empty());
-            if geometry && selected.active && points && boxes.is_empty() {
+            if geometry && active && !pointed_at && points && boxes.is_empty() {
                 continue;
             }
             // Its collider: a trigger's always, as nothing else says how far it reaches.

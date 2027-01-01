@@ -5477,3 +5477,12 @@ entity it's about, its state its own fields instead of a component beside it.
   requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
+
+## 2027-01-01: Hovering in the Scene panel outlines in the viewport
+
+- **Owner:** "when I hover over an item in the scene panel, it highlights the object in the scene view".
+- **The panel is a webview now**: VS Code's tree views have no hover event. `resolveTreeItem` was the only other way: called once an item,
+  after the tooltip's delay, and never told when the pointer leaves. The page does by hand what the tree view gave (folding, keys,
+  dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
+- **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
+  among several selected. Hovering never selects nor moves the view.

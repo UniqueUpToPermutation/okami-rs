@@ -29,11 +29,12 @@
 //!                             where clicked or dragged → the grid; `voxels_painted`
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
+//!             hover           `hover` (the Scene panel's row under the pointer) → `Hovered`
 //!             playhead        tracks at the playhead, or a state machine's preview
 //!             hear timeline   the sounds at the playhead, played or dragged ──▶ audio scene
 //!             waveforms       how the scene's sounds look, for the Timeline
 //!             icons           sprites for EditorIcons, lights and cameras
-//!             outline         boxes round what's selected
+//!             outline         boxes round what's selected and hovered
 //!             visualize       nav graphs and colliders (VS Code's Debugging tab)
 //!             frame drawing   the step's debug drawing, for the frame
 //!             collect events  the blocks' events, for `say`
@@ -74,6 +75,7 @@ mod gizmo;
 mod hear_timeline;
 mod hello;
 mod hide_made;
+mod hover;
 mod icons;
 mod outline;
 mod panes;
@@ -114,6 +116,7 @@ pub use hear_timeline::HearTimeline;
 pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
+pub use hover::{HoverBlock, HoverState};
 pub use outline::Outline;
 pub use effects::{EffectSettings, EffectSettingsState};
 pub use made_list::{MadeList, MadeListState};
@@ -476,6 +479,13 @@ pub struct Selected {
 
 impl Component for Selected {}
 
+/// On what the pointer is over in the Scene panel (outlined). Written by
+/// [`HoverBlock`]; the editor's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hovered;
+
+impl Component for Hovered {}
+
 /// What the editor's Parallel phase is made with.
 pub struct EditorParts {
     pub load: LoadContext,
@@ -517,6 +527,7 @@ pub struct EditorParallel {
     pub effects: Child<EffectSettings>,
     pub pick: Child<Pick>,
     pub selection: Child<SelectionBlock>,
+    pub hover: Child<HoverBlock>,
     pub elements: Child<Elements>,
     pub playhead: Child<Playhead>,
     pub waveforms: Child<Waveforms>,
@@ -548,6 +559,7 @@ impl EditorParallel {
             effects: Child::default(),
             pick: Child::default(),
             selection: Child::default(),
+            hover: Child::default(),
             elements: Child::default(),
             playhead: Child::default(),
             waveforms: Child::default(),
@@ -592,6 +604,7 @@ impl Block for EditorParallel {
         self.pick = r.child("pick", Pick::default());
         self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
+        self.hover = r.child("hover", HoverBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
         self.waveforms = r.child("waveforms", Waveforms::default());
         if parts.sounds {
