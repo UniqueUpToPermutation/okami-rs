@@ -33,6 +33,7 @@ translation = [0, 1.65, 0]
 [entity.FirstPersonEyes]
 [entity.Camera]
 near = 0.05        # closer than the capsule's side: walls aren't cut open
+far = 1000.0       # open land (docs/design/terrain.md) to its edge; how finely depth is told apart is `near`'s doing
 
 # What the others see, turned with the view; its own player doesn't see it.
 # Put a model of your own here.

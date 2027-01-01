@@ -5338,3 +5338,4 @@ entity it's about, its state its own fields instead of a component beside it.
   1025 × 1025 heightmap would be two million triangles and their BVH.
 - **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
   gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
+- **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
