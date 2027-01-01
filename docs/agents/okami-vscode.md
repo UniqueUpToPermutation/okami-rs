@@ -849,7 +849,7 @@ in a project. Builds go to `target/<rel>` of the okami folder
   no preview): **an entity's behaviours** (`EntityView::behaviours`: the
   `Behaviour` component as a list, from `entityModel`'s `runs`
   (`sceneModel.behaviourRuns`, either form) and `behaviours`
-  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph, ✕, its variables (own values, ↺; the graph's
+  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph (right-click: Delete), its variables (own values, ↺; the graph's
   dimmed), one to add; a change is `behaviours { runs }`, written by
   `sceneEdits.js` as one `run = [...]` (numbers like the
   graph's); *Add component* offers `Behaviour` when the scene has some;

@@ -89,7 +89,7 @@ pub fn layers_field(ui: &mut Ui, value: Option<&Value>, options: &LayerOptions, 
     let mut picked = None;
     let combo = egui::ComboBox::from_id_salt("layers")
         .selected_text(shown)
-        .width(ui.available_width().min(240.0))
+        .width(ui.available_width())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     combo.show_ui(ui, |ui| {
         if names.is_empty() {

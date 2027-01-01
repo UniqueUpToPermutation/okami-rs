@@ -429,11 +429,20 @@ pub const PART_ROW: f32 = 28.0;
 /// and `none` (its label) when it may be unset. Returns what was chosen:
 /// `Some(Some(name))`, or `Some(None)` for none.
 pub fn part_field(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, kind: PartKind, value: Option<&str>, names: &[String], none: Option<&str>) -> Option<Option<String>> {
-    part_field_opening(ui, salt, kind, value, names, none, None).0
+    part_field_opening(ui, salt, kind, value, names, none, None).chosen
+}
+
+/// What was done to a [`part_field_opening`].
+pub struct PartField {
+    pub response: Response,
+    /// The part picked, or none.
+    pub chosen: Option<Option<String>>,
+    /// Its open button was clicked.
+    pub open: bool,
 }
 
 /// A [`part_field`] with an open button after the part's name (if the scene has it), `open` its tip:
-/// what was chosen, and whether the button was clicked.
+/// and what was done to it.
 pub fn part_field_opening(
     ui: &mut Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
@@ -442,7 +451,7 @@ pub fn part_field_opening(
     names: &[String],
     none: Option<&str>,
     open: Option<&str>,
-) -> (Option<Option<String>>, bool) {
+) -> PartField {
     let height = 30.0;
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -516,7 +525,7 @@ pub fn part_field_opening(
     if chosen.is_some() {
         egui::Popup::close_id(ui.ctx(), popup_id);
     }
-    (chosen.filter(|c| c.as_deref() != value), opened)
+    PartField { response, chosen: chosen.filter(|c| c.as_deref() != value), open: opened }
 }
 
 /// A button `width` wide that opens a list of things to add: `glyph`, `label`, a chevron.
@@ -775,6 +784,9 @@ pub fn file_field(
     field(ui, value, Some(kind), "", listing, previews, reads, None)
 }
 
+/// How tall an asset's field is.
+pub(crate) const ASSET_FIELD: f32 = 40.0;
+
 #[allow(clippy::too_many_arguments)]
 fn field(
     ui: &mut Ui,
@@ -786,7 +798,7 @@ fn field(
     reads: &mut Vec<String>,
     drag_hover: Option<egui::Pos2>,
 ) -> AssetField {
-    let height = 40.0;
+    let height = ASSET_FIELD;
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let drop_here = drag_hover.is_some_and(|p| rect.contains(p));

@@ -28,3 +28,14 @@ All done.
 1. The pieces, and **Audio Settings** with its profiles.
 2. **Renderer Settings**: the layers a table with its headings once; the described sections (every module's, and profiles') in the same columns.
 3. **Project Settings**: the simulation in rows, the collision layers' table.
+
+## The Properties window
+
+The same pieces (branch `feat/properties-look`; `entity.rs`). The owner asked for the basics, and "remove the x button and change deletion to right click on
+component -> delete".
+
+- **A component is a card**; its name folds it. Right-clicked anywhere but on a control, it offers **Delete**; there's no ×. So does a behaviour it runs.
+- **One pair of columns** for the whole window, controls up to the right edge (`number_box`: a vector's boxes share it evenly).
+- **The key's diamond** shows on hovering its row, and always on an animated field. The types' icons are fainter.
+- **Ideas not built:** axis colours on vectors, one wide colour swatch, sliders for fields with a range, units in the box, tinted icons, a folded
+  component's summary, folding away defaults, bigger previews.

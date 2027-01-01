@@ -469,7 +469,7 @@ impl AudioPage {
         }
         let remove = || Some(Change::RemoveBus(name.clone()));
         ui.horizontal(|ui| {
-            chevron(ui, open.is_open());
+            settings_ui::chevron(ui, open.is_open());
             let text = RichText::new(name).strong();
             ui.add(Label::new(if bus.muted { text.weak() } else { text }).selectable(false));
             if name == MASTER {
@@ -538,9 +538,9 @@ impl AudioPage {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_space(INDENT);
                 if params.is_empty() {
-                    ui.add_space(CHEVRON + 6.0);
+                    ui.add_space(settings_ui::CHEVRON + 6.0);
                 } else {
-                    chevron(ui, open.is_open());
+                    settings_ui::chevron(ui, open.is_open());
                 }
                 match kind {
                     Some(kind) => settings_ui::name(ui, kind.title, kind.doc, !on),
@@ -590,15 +590,6 @@ impl AudioPage {
         let look = NumberLook { ratios, digits: if ratios { 0 } else { 2 }, unit: param.unit };
         self.dragged.number(ui, id, now, param.range.clone(), look)
     }
-}
-
-/// How wide a [`chevron`] is.
-const CHEVRON: f32 = 14.0;
-
-/// Whether what's below a heading is shown.
-fn chevron(ui: &mut Ui, open: bool) {
-    let icon = RichText::new(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }).weak();
-    ui.add_sized([CHEVRON, CHEVRON], Label::new(icon).selectable(false));
 }
 
 /// A row for something a profile can set: its pencil and name (with what

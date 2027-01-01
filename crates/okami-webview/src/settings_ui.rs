@@ -74,6 +74,24 @@ pub(crate) fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// A [`card`] that can be clicked wherever no control of its takes the click;
+/// labels don't, so it's the whole of it that has a right-click menu.
+pub(crate) fn clickable_card<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    ui.scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
+        ui.style_mut().interaction.selectable_labels = false;
+        card(ui, contents)
+    })
+}
+
+/// How wide a [`chevron`] is.
+pub(crate) const CHEVRON: f32 = 14.0;
+
+/// Whether what's below a heading is shown.
+pub(crate) fn chevron(ui: &mut Ui, open: bool) {
+    let icon = RichText::new(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }).weak();
+    ui.add_sized([CHEVRON, CHEVRON], Label::new(icon).selectable(false));
+}
+
 /// A button that's only its icon.
 pub(crate) fn icon_button(ui: &mut Ui, icon: char, color: Option<Color32>) -> Response {
     let text = RichText::new(icon).color(color.unwrap_or(ui.visuals().text_color()));
@@ -131,7 +149,12 @@ pub(crate) struct Form {
 impl Form {
     /// For what's drawn in `ui` from here.
     pub fn new(ui: &Ui) -> Self {
-        Self { controls: ui.cursor().left() + (ui.available_width() * 0.36).clamp(90.0, 180.0) }
+        Self::share(ui, 0.36)
+    }
+
+    /// With names that have this share of the width.
+    pub fn share(ui: &Ui, names: f32) -> Self {
+        Self { controls: ui.cursor().left() + (ui.available_width() * names).clamp(90.0, 180.0) }
     }
 
     /// How wide the names' column is in `ui`.
@@ -141,10 +164,15 @@ impl Form {
 
     /// A row: `name` (`indent` levels in), then `control`, given the rest of the width.
     pub fn row<R>(&self, ui: &mut Ui, indent: f32, name: impl FnOnce(&mut Ui), control: impl FnOnce(&mut Ui) -> R) -> R {
+        self.tall(ui, indent, ui.spacing().interact_size.y, name, control)
+    }
+
+    /// A row whose name is in the middle of `height`, beside a taller control.
+    pub fn tall<R>(&self, ui: &mut Ui, indent: f32, height: f32, name: impl FnOnce(&mut Ui), control: impl FnOnce(&mut Ui) -> R) -> R {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.add_space(indent * INDENT);
-            let size = vec2(self.names(ui), ui.spacing().interact_size.y);
+            let size = vec2(self.names(ui), height);
             let room = Rect::from_min_size(ui.cursor().min, size);
             // (The controls start there however long the name is.)
             name(&mut ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center))));

@@ -5485,3 +5485,8 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
 - **Described sections no longer fold**: a heading and space, as the rest of the page.
 - **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.
+
+## 2027-01-02: Components are deleted from a right-click
+
+- **Owner:** "remove the "x" button and change deletion to right click on component -> delete". Behaviours an entity runs go the same way.
+- **Properties has the settings pages' look** ([design/settings-look.md](../design/settings-look.md)): cards, and the same two columns all down.

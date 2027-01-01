@@ -14,7 +14,8 @@
 //!
 //! A value an animation track can hold (a number, or 1–4 of them) has a
 //! key button before its name (docs/design/timeline.md §5): a diamond,
-//! filled when a track animates the field (`Field::animated`). It keys the
+//! filled when a track animates the field (`Field::animated`), shown on
+//! hovering the row when none does. It keys the
 //! value at the Timeline's playhead ([`EntityChange::Key`]); an animated
 //! field's edits are keyed there too, by the scene editor.
 //!
@@ -36,6 +37,7 @@ use crate::{
     assets::{self, AssetRef, Listing},
     inside::PartKind,
     preview::Previews,
+    settings_ui::{self, Form, Hovered},
 };
 use okami_protocol::scene::RustBehaviour;
 use serde::{Deserialize, Serialize};
@@ -287,8 +289,9 @@ impl FieldType {
 /// A field's icon before its name, as wide whatever it is; hovered, its type.
 fn type_icon(ui: &mut Ui, kind: FieldType) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(TYPE_ICON, ui.spacing().interact_size.y), egui::Sense::hover());
-    let font = egui::FontId::proportional(13.0);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, kind.icon(), font, ui.visuals().weak_text_color());
+    let font = egui::FontId::proportional(12.0);
+    let color = ui.visuals().weak_text_color().gamma_multiply(0.6);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, kind.icon(), font, color);
     response.on_hover_text(kind.look().1);
 }
 
@@ -490,16 +493,17 @@ impl EntityView {
 
     fn fields(&mut self, ui: &mut Ui, model: &EntityModel, assets: &mut AssetsAt<'_>) {
         let model = model.clone();
+        let form = Form::share(ui, NAMES);
         self.title(ui, &model);
-        ui.add_space(3.0);
-        ui.separator();
+        ui.add_space(4.0);
         if model.components.is_empty() {
             ui.weak("No components.");
         }
         for component in &model.components {
-            self.component(ui, component, assets);
+            self.component(ui, form, component, assets);
+            ui.add_space(4.0);
         }
-        ui.add_space(6.0);
+        ui.add_space(2.0);
         // The two side by side; one alone, the whole line.
         let (behaviours, components) = (behaviours_offered(&model), components_offered(&model));
         let both = !behaviours.is_empty() && !components.is_empty();
@@ -512,7 +516,7 @@ impl EntityView {
         });
     }
 
-    /// The entity's icon and name, in line with the components' below. A
+    /// The entity's icon and name. A
     /// title until it's pointed at (an outline) or clicked (a text box).
     fn title(&mut self, ui: &mut Ui, model: &EntityModel) {
         const PADDING: i8 = 4;
@@ -542,7 +546,7 @@ impl EntityView {
         let row = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let gap = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(ui.spacing().indent);
+            ui.add_space(2.0);
             let color = ui.visuals().text_color();
             let layout = |ui: &Ui, text: String, font| ui.painter().layout_no_wrap(text, font, color);
             let icon = layout(ui, icon.to_string(), egui::TextStyle::Body.resolve(ui.style()));
@@ -570,7 +574,7 @@ impl EntityView {
         }
     }
 
-    /// A component's name, its icon before it, and ✕ to remove it.
+    /// A component's name, its icon before it.
     fn component_header(&mut self, ui: &mut Ui, component: &ComponentModel) {
         let rust = self.model.as_ref().and_then(|m| m.rust_behaviours.iter().find(|b| b.name == component.name).cloned());
         if let Some(rust) = &rust {
@@ -593,183 +597,189 @@ impl EntityView {
                 label.on_hover_text(RichText::new(&component.name).monospace()); // as files write it
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let remove = ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this component");
-            if remove.clicked() {
-                self.change(EntityChange::RemoveComponent { component: component.name.clone() });
-            }
-        });
     }
 
-    fn component(&mut self, ui: &mut Ui, component: &ComponentModel, assets: &mut AssetsAt<'_>) {
+    /// A component's card: its name, and, unless it's closed, its fields.
+    /// Right-clicked, it can be deleted.
+    fn component(&mut self, ui: &mut Ui, form: Form, component: &ComponentModel, assets: &mut AssetsAt<'_>) {
         let scene = self.model.as_ref().map(|m| m.scene.clone()).unwrap_or_default();
         // Nothing to open: its name alone, where the others' are.
-        if component.bare() && component.name != "Behaviour" {
+        let bare = component.bare() && component.name != "Behaviour";
+        let id = ui.make_persistent_id(("component", &component.name));
+        let mut open = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        let mut delete = false;
+        let card = settings_ui::clickable_card(ui, ("card", &component.name), |ui| {
+            let header = Hovered::next(ui, "header").row;
+            if header.clicked() && !bare {
+                open.toggle(ui);
+            }
             ui.horizontal(|ui| {
-                ui.add_space(ui.spacing().indent);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if bare {
+                    ui.add_space(settings_ui::CHEVRON + 6.0);
+                } else {
+                    settings_ui::chevron(ui, open.is_open());
+                }
                 self.component_header(ui, component);
             });
-            return;
-        }
-        let id = ui.make_persistent_id(("component", &component.name));
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| self.component_header(ui, component))
-            .body(|ui| {
+            header.context_menu(|ui| delete |= delete_button(ui));
+            if bare {
+                return;
+            }
+            open.show_body_unindented(ui, |ui| {
                 // The behaviours it runs: a section of its own (when the table reads).
                 let runs = self.model.as_ref().and_then(|m| m.runs.clone());
                 if component.name == "Behaviour"
                     && let Some(runs) = runs
                 {
-                    self.behaviours(ui, &runs);
+                    self.behaviours(ui, form, &runs);
                     return;
                 }
                 if component.fields.is_empty() {
                     let unknown = "Nothing set in the file, and its defaults aren't known.";
                     ui.weak(component.note.as_deref().unwrap_or(unknown));
                 }
-                egui::Grid::new(("fields", &component.name)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                    for field in &component.fields {
-                        // A value naming an asset (a file, or a generator's
-                        // output) is a tile opening the picker, never text.
-                        let asset = match (&field.value, assets.listing) {
-                            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, &scene).is_some() || field.asset.is_some() => {
-                                Some((value.clone(), listing))
-                            }
-                            _ => None,
-                        };
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if field.animatable() {
-                                let tip = if field.animated {
-                                    "Animated: its value at the playhead. Click to key it there (edits are keyed there too)"
-                                } else {
-                                    "Key this value at the playhead (a new animation track)"
-                                };
-                                if key_button(ui, field.animated).on_hover_text(tip).clicked()
-                                    && let Some(value) = field.value.clone()
-                                {
-                                    let (component, key) = (component.name.clone(), field.key.clone());
-                                    self.change(EntityChange::Key { component, key, value });
-                                }
-                            } else if field.inherited && !field.default {
-                                if ui.small_button("↺").on_hover_text("Back to the effect's own value").clicked() {
-                                    let (component, key) = (component.name.clone(), field.key.clone());
-                                    self.change(EntityChange::Set { component, key, value: Value::Null });
-                                }
-                            } else if field.inherited {
-                                ui.add_space(KEY_BUTTON + 6.0);
-                            } else {
-                                ui.add_space(KEY_BUTTON + 4.0);
-                            }
-                            type_icon(ui, FieldType::of(field, asset.is_some()));
-                            let label = humanize(field.label.as_deref().unwrap_or(&field.key));
-                            if let Some(warning) = &field.warning {
-                                let color = ui.visuals().warn_fg_color;
-                                ui.label(RichText::new(format!("{} {label}", icons::WARNING)).color(color)).on_hover_text(warning);
-                            } else if field.default {
-                                ui.label(RichText::new(label).weak()).on_hover_ui(|ui| {
-                                    ui.label(RichText::new(&field.key).monospace());
-                                    ui.label(if field.asset.is_some() {
-                                        "Not set. Choosing one takes the other's place: a sprite has a texture or a material."
-                                    } else if field.inherited {
-                                        "The effect's own value. Editing it gives this emitter its own."
-                                    } else {
-                                        "Not in the file: the default. Editing it writes it there."
-                                    });
-                                });
-                            } else {
-                                ui.label(label).on_hover_text(RichText::new(&field.key).monospace());
-                            }
-                        });
-                        ui.push_id(&field.key, |ui| {
-                            // An entity's behaviour: one of the scene's, chosen from tiles.
-                            if component.name == "Behaviour" && field.key == "graph" {
-                                let value = match &field.value {
-                                    Some(Value::String(v)) if !v.is_empty() => Some(v.as_str()),
-                                    _ => None,
-                                };
-                                let names: Vec<String> = self.model.as_ref().map_or(Vec::new(), |m| m.behaviours.iter().map(|b| b.name.clone()).collect());
-                                if let Some(Some(chosen)) = assets::part_field(ui, "behaviour-graph", PartKind::Behaviour, value, &names, None) {
-                                    let (component, key) = (component.name.clone(), field.key.clone());
-                                    self.change(EntityChange::Set { component, key, value: Value::String(chosen) });
-                                }
-                                return;
-                            }
-                            // Brush sets: a row each, to add and take away.
-                            if let Some(options) = &field.brush_sets {
-                                if let Some(value) = crate::brush_sets::sets_field(ui, field.value.as_ref(), options, assets.listing) {
-                                    let (component, key) = (component.name.clone(), field.key.clone());
-                                    self.change(EntityChange::Set { component, key, value });
-                                }
-                                return;
-                            }
-                            // Collision layers: the project's, as checkboxes. A
-                            // mask left out is its layers' row of the matrix.
-                            if let Some(options) = &field.layers {
-                                let value = if field.default { None } else { field.value.as_ref() };
-                                let matrix = crate::layers::layers_of_mask(&field.key).map(|key| {
-                                    let layers = component.fields.iter().find(|f| f.key == key && !f.default);
-                                    options.row(layers.and_then(|f| f.value.as_ref()))
-                                });
-                                if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
-                                    let (component, key) = (component.name.clone(), field.key.clone());
-                                    self.change(EntityChange::Set { component, key, value });
-                                }
-                                return;
-                            }
-                            let changed = if let Some((value, listing)) = asset {
-                                let shown = assets::asset_field(
-                                    ui,
-                                    &value,
-                                    field.asset.as_deref().filter(|_| value.is_empty()),
-                                    &scene,
-                                    listing,
-                                    assets.previews,
-                                    &mut assets.reads,
-                                    self.drag_hover,
-                                );
-                                self.zones.push((shown.response.rect, zone(&component.name, &field.key)));
-                                assets.open = assets.open.take().or(shown.open);
-                                shown.chosen.map(Value::String)
-                            } else {
-                                editor(ui, field)
-                            };
-                            if let Some(value) = changed {
-                                let (component, key) = (component.name.clone(), field.key.clone());
-                                self.change(EntityChange::Set { component, key, value });
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
+                for field in &component.fields {
+                    self.field(ui, form, component, field, &scene, assets);
+                }
             });
+        });
+        card.response.context_menu(|ui| delete |= delete_button(ui));
+        if delete {
+            self.change(EntityChange::RemoveComponent { component: component.name.clone() });
+        }
+    }
+
+    /// A field's row.
+    fn field(&mut self, ui: &mut Ui, form: Form, component: &ComponentModel, field: &Field, scene: &str, assets: &mut AssetsAt<'_>) {
+        // A value naming an asset (a file, or a generator's output) is a tile
+        // opening the picker, never text.
+        let asset = match (&field.value, assets.listing) {
+            (Some(Value::String(value)), Some(listing)) if AssetRef::of(value, listing, scene).is_some() || field.asset.is_some() => {
+                Some((value.clone(), listing))
+            }
+            _ => None,
+        };
+        let tips = NameTips {
+            reset: "Back to the effect's own value",
+            default: if field.asset.is_some() {
+                "Not set. Choosing one takes the other's place: a sprite has a texture or a material."
+            } else if field.inherited {
+                "The effect's own value. Editing it gives this emitter its own."
+            } else {
+                "Not in the file: the default. Editing it writes it there."
+            },
+        };
+        let height = if asset.is_some() { assets::ASSET_FIELD } else { ui.spacing().interact_size.y };
+        let kind = FieldType::of(field, asset.is_some());
+        let mut clicked = false;
+        let hovered = row_hovered(ui, height);
+        let name = |ui: &mut Ui| clicked = field_name(ui, field, kind, hovered, &tips);
+        form.tall(ui, 0.0, height, name, |ui| {
+            ui.push_id(&field.key, |ui| self.field_control(ui, component, field, asset, scene, assets));
+        });
+        if clicked {
+            let (component, key) = (component.name.clone(), field.key.clone());
+            if field.inherited {
+                self.change(EntityChange::Set { component, key, value: Value::Null });
+            } else if let Some(value) = field.value.clone() {
+                self.change(EntityChange::Key { component, key, value });
+            }
+        }
+    }
+
+    /// What edits a field's value.
+    fn field_control(
+        &mut self,
+        ui: &mut Ui,
+        component: &ComponentModel,
+        field: &Field,
+        asset: Option<(String, &Listing)>,
+        scene: &str,
+        assets: &mut AssetsAt<'_>,
+    ) {
+        // An entity's behaviour: one of the scene's, chosen from tiles.
+        if component.name == "Behaviour" && field.key == "graph" {
+            let value = match &field.value {
+                Some(Value::String(v)) if !v.is_empty() => Some(v.as_str()),
+                _ => None,
+            };
+            let names: Vec<String> = self.model.as_ref().map_or(Vec::new(), |m| m.behaviours.iter().map(|b| b.name.clone()).collect());
+            if let Some(Some(chosen)) = assets::part_field(ui, "behaviour-graph", PartKind::Behaviour, value, &names, None) {
+                let (component, key) = (component.name.clone(), field.key.clone());
+                self.change(EntityChange::Set { component, key, value: Value::String(chosen) });
+            }
+            return;
+        }
+        // Brush sets: a row each, to add and take away.
+        if let Some(options) = &field.brush_sets {
+            if let Some(value) = crate::brush_sets::sets_field(ui, field.value.as_ref(), options, assets.listing) {
+                let (component, key) = (component.name.clone(), field.key.clone());
+                self.change(EntityChange::Set { component, key, value });
+            }
+            return;
+        }
+        // Collision layers: the project's, as checkboxes. A
+        // mask left out is its layers' row of the matrix.
+        if let Some(options) = &field.layers {
+            let value = if field.default { None } else { field.value.as_ref() };
+            let matrix = crate::layers::layers_of_mask(&field.key).map(|key| {
+                let layers = component.fields.iter().find(|f| f.key == key && !f.default);
+                options.row(layers.and_then(|f| f.value.as_ref()))
+            });
+            if let Some(value) = crate::layers::layers_field(ui, value, options, matrix.as_deref()) {
+                let (component, key) = (component.name.clone(), field.key.clone());
+                self.change(EntityChange::Set { component, key, value });
+            }
+            return;
+        }
+        let changed = if let Some((value, listing)) = asset {
+            let shown = assets::asset_field(
+                ui,
+                &value,
+                field.asset.as_deref().filter(|_| value.is_empty()),
+                scene,
+                listing,
+                assets.previews,
+                &mut assets.reads,
+                self.drag_hover,
+            );
+            self.zones.push((shown.response.rect, zone(&component.name, &field.key)));
+            assets.open = assets.open.take().or(shown.open);
+            shown.chosen.map(Value::String)
+        } else {
+            editor(ui, field)
+        };
+        if let Some(value) = changed {
+            let (component, key) = (component.name.clone(), field.key.clone());
+            self.change(EntityChange::Set { component, key, value });
+        }
     }
 
     /// The behaviours the entity runs, in order, each a block: its graph
-    /// (chosen from the scene's), ✕ to stop running it, and its variables:
+    /// (chosen from the scene's), right-clicked to stop running it, and its variables:
     /// the graph's starting values dimmed, the entity's own where it has
     /// them (↺ goes back to the graph's).
-    fn behaviours(&mut self, ui: &mut Ui, runs: &[RunModel]) {
+    fn behaviours(&mut self, ui: &mut Ui, form: Form, runs: &[RunModel]) {
         let info = self.model.as_ref().map_or(Vec::new(), |m| m.behaviours.clone());
         let names: Vec<String> = info.iter().map(|b| b.name.clone()).collect();
         let mut next: Option<Vec<RunModel>> = None;
-        // Measured once: what's drawn below mustn't widen the rows after it.
-        let full = ui.available_width().max(150.0);
         for (i, run) in runs.iter().enumerate() {
             ui.push_id(("run", i), |ui| {
-                // ✕ first, at the right edge (under the components' own); the field fills the rest.
-                let row = egui::Layout::right_to_left(egui::Align::Center);
-                ui.allocate_ui_with_layout(egui::vec2(full, 30.0), row, |ui| {
-                    if ui.small_button(icons::CLOSE.to_string()).on_hover_text("Stop running this behaviour").clicked() {
-                        let mut list = runs.to_vec();
-                        list.remove(i);
-                        next = Some(list);
-                    }
+                {
                     let tip = Some("Open its graph in the Behaviours tab");
-                    let (chosen, open) = assets::part_field_opening(ui, ("run", i), PartKind::Behaviour, Some(&run.graph), &names, None, tip);
-                    if open {
+                    let shown = assets::part_field_opening(ui, ("run", i), PartKind::Behaviour, Some(&run.graph), &names, None, tip);
+                    shown.response.context_menu(|ui| {
+                        if delete_button(ui) {
+                            let mut list = runs.to_vec();
+                            list.remove(i);
+                            next = Some(list);
+                        }
+                    });
+                    if shown.open {
                         self.open = Some(OpenBehaviour::Graph(run.graph.clone()));
                     }
+                    let chosen = shown.chosen;
                     if let Some(Some(graph)) = chosen {
                         // Its own values the new graph has too stay.
                         let keep = info.iter().find(|b| b.name == graph).map_or(Vec::new(), |b| b.variables.clone());
@@ -778,12 +788,12 @@ impl EntityView {
                         list[i] = RunModel { graph, values };
                         next = Some(list);
                     }
-                });
+                }
                 let Some(graph) = info.iter().find(|b| b.name == run.graph) else { return };
                 if graph.variables.is_empty() {
                     return; // the next one right under it
                 }
-                egui::Grid::new("variables").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                {
                     for variable in &graph.variables {
                         let own = run.values.get(&variable.key);
                         let field = Field {
@@ -795,43 +805,32 @@ impl EntityView {
                             choices: Vec::new(),
                             animated: false,
                             default: own.is_none(),
-                            inherited: false,
+                            inherited: true,
                             label: None,
                             warning: None,
                             layers: None,
                             brush_sets: None,
                             asset: None,
                         };
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if own.is_some() {
-                                if ui.small_button("↺").on_hover_text(format!("Back to the behaviour's {}", variable.text)).clicked() {
-                                    let mut list = runs.to_vec();
-                                    list[i].values.remove(&variable.key);
-                                    next = Some(list);
-                                }
-                                type_icon(ui, FieldType::of(&field, false));
-                                ui.label(humanize(&variable.key)).on_hover_text(RichText::new(&variable.key).monospace());
-                            } else {
-                                ui.add_space(KEY_BUTTON + 6.0);
-                                type_icon(ui, FieldType::of(&field, false));
-                                ui.label(RichText::new(humanize(&variable.key)).weak()).on_hover_ui(|ui| {
-                                    ui.label(RichText::new(&variable.key).monospace());
-                                    ui.label("The behaviour's starting value. Editing it gives this entity its own.");
-                                });
-                            }
-                        });
-                        ui.push_id(&variable.key, |ui| {
-                            if let Some(value) = editor(ui, &field) {
-                                let mut list = runs.to_vec();
-                                list[i].values.insert(variable.key.clone(), value);
-                                next = Some(list);
-                            }
-                        });
-                        ui.end_row();
+                        let reset = format!("Back to the behaviour's {}", variable.text);
+                        let tips = NameTips { reset: &reset, default: "The behaviour's starting value. Editing it gives this entity its own." };
+                        let mut clicked = false;
+                        let name = |ui: &mut Ui| clicked = field_name(ui, &field, FieldType::of(&field, false), false, &tips);
+                        let value = form.row(ui, 0.0, name, |ui| ui.push_id(&variable.key, |ui| editor(ui, &field)).inner);
+                        if clicked {
+                            let mut list = runs.to_vec();
+                            list[i].values.remove(&variable.key);
+                            next = Some(list);
+                        } else if let Some(value) = value {
+                            let mut list = runs.to_vec();
+                            list[i].values.insert(variable.key.clone(), value);
+                            next = Some(list);
+                        }
                     }
-                });
-                ui.add_space(6.0);
+                }
+                if i + 1 < runs.len() {
+                    ui.add_space(6.0);
+                }
             });
         }
         if runs.is_empty() {
@@ -946,14 +945,78 @@ fn behaviours_offered(model: &EntityModel) -> Vec<Offered> {
     graphs.chain(rust).collect()
 }
 
+/// The names' share of the width.
+const NAMES: f32 = 0.42;
+
+/// What a right-click on what can be deleted offers; whether it was picked.
+fn delete_button(ui: &mut Ui) -> bool {
+    ui.button(format!("{} Delete", icons::TRASH)).clicked()
+}
+
+/// Whether the pointer's on the row about to be drawn.
+fn row_hovered(ui: &Ui, height: f32) -> bool {
+    ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height)))
+}
+
+/// What hovering a field's name says.
+struct NameTips<'a> {
+    /// Of the button that goes back to what it inherits.
+    reset: &'a str,
+    /// Of a value that isn't the file's own.
+    default: &'a str,
+}
+
+/// A field's name: before it, its type, and a button to key it (on the row
+/// `hovered`, or while it's animated) or to go back to what it inherits;
+/// whether that was clicked.
+fn field_name(ui: &mut Ui, field: &Field, kind: FieldType, hovered: bool, tips: &NameTips<'_>) -> bool {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+    let size = egui::Vec2::splat(KEY_BUTTON);
+    let clicked = if field.animatable() {
+        let tip = if field.animated {
+            "Animated: its value at the playhead. Click to key it there (edits are keyed there too)"
+        } else {
+            "Key this value at the playhead (a new animation track)"
+        };
+        key_button(ui, field.animated, hovered).on_hover_text(tip).clicked()
+    } else if field.inherited && !field.default {
+        ui.add_sized(size, egui::Button::new("↺").frame(false)).on_hover_text(tips.reset).clicked()
+    } else {
+        ui.allocate_exact_size(size, egui::Sense::hover());
+        false
+    };
+    type_icon(ui, kind);
+    let name = humanize(field.label.as_deref().unwrap_or(&field.key));
+    let text = match (&field.warning, field.default) {
+        (Some(_), _) => RichText::new(format!("{} {name}", icons::WARNING)).color(ui.visuals().warn_fg_color),
+        (None, true) => RichText::new(&name).weak(),
+        (None, false) => RichText::new(&name),
+    };
+    // (Cut short in a narrow view: the whole of it is in what it says.)
+    ui.add(egui::Label::new(text).truncate().show_tooltip_when_elided(false)).on_hover_ui(|ui| {
+        ui.label(&name);
+        ui.label(RichText::new(&field.key).monospace().weak());
+        if let Some(warning) = &field.warning {
+            ui.label(warning);
+        } else if field.default {
+            ui.label(tips.default);
+        }
+    });
+    clicked
+}
+
 /// The key button's size.
 const KEY_BUTTON: f32 = 12.0;
 /// How wide a field's type icon is.
 const TYPE_ICON: f32 = 16.0;
 
-/// A diamond: filled when the field is animated, an outline when not.
-fn key_button(ui: &mut Ui, animated: bool) -> egui::Response {
+/// A diamond: filled when the field is animated; when not, an outline while its row is `hovered`.
+fn key_button(ui: &mut Ui, animated: bool, hovered: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(KEY_BUTTON), egui::Sense::click());
+    if !animated && !hovered {
+        return response; // (its place is kept)
+    }
     let visuals = ui.visuals();
     let color = if animated {
         visuals.selection.stroke.color
@@ -985,7 +1048,7 @@ fn choice(ui: &mut Ui, field: &Field) -> Option<Value> {
         None => RichText::new(&field.text).weak(),
     };
     let mut picked = None;
-    egui::ComboBox::from_id_salt("choice").selected_text(shown).width(ui.available_width().min(240.0)).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt("choice").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
         for word in &field.choices {
             if ui.selectable_label(current == Some(word.as_str()), label(word)).clicked() && current != Some(word.as_str()) {
                 picked = Some(Value::String(word.clone()));
@@ -1007,11 +1070,11 @@ fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
         }
         Some(Value::Number(n)) if n.is_i64() && !written_as_float(&field.text) => {
             let mut v = n.as_i64().unwrap_or(0);
-            ui.add(egui::DragValue::new(&mut v).speed(0.25)).changed().then(|| Value::from(v))
+            number_box(ui, egui::DragValue::new(&mut v).speed(0.25), 1).changed().then(|| Value::from(v))
         }
         Some(Value::Number(n)) => {
             let mut v = n.as_f64().unwrap_or(0.0);
-            ui.add(float_drag(&mut v)).changed().then(|| number(v))
+            number_box(ui, float_drag(&mut v), 1).changed().then(|| number(v))
         }
         Some(Value::String(text)) => {
             let mut text = text.clone();
@@ -1026,9 +1089,10 @@ fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
                 if color {
                     changed |= color_button(ui, &mut values);
                 }
-                for v in &mut values {
+                let count = values.len();
+                for (i, v) in values.iter_mut().enumerate() {
                     let drag = if color { channel_drag(v) } else { float_drag(v) };
-                    changed |= ui.add(drag).changed();
+                    changed |= number_box(ui, drag, count - i).changed();
                 }
             });
             changed.then(|| Value::Array(values.into_iter().map(number).collect()))
@@ -1039,6 +1103,13 @@ fn editor(ui: &mut Ui, field: &Field) -> Option<Value> {
             None
         }
     }
+}
+
+/// `drag`, as wide as each of the `left` that are still to share the line.
+fn number_box(ui: &mut Ui, drag: egui::DragValue<'_>, left: usize) -> egui::Response {
+    let gaps = ui.spacing().item_spacing.x * (left - 1) as f32;
+    let width = ((ui.available_width() - gaps) / left as f32).max(24.0);
+    ui.add_sized([width, ui.spacing().interact_size.y], drag)
 }
 
 fn float_drag(value: &mut f64) -> egui::DragValue<'_> {
@@ -1438,5 +1509,68 @@ mod tests {
             serde_json::to_value(&change).unwrap(),
             serde_json::json!({ "kind": "behaviours", "runs": [{ "graph": "door", "values": {} }] })
         );
+    }
+
+    /// What `view` changed by a right-click at `at`, then a click on the menu's Delete.
+    fn deleted(mut view: EntityView, at: Pos2) -> Vec<EntityChange> {
+        let ctx = egui::Context::default();
+        let button = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        let (right, left) = (egui::PointerButton::Secondary, egui::PointerButton::Primary);
+        // (The menu opens where it was clicked.)
+        let item = at + egui::vec2(20.0, 16.0);
+        let steps = [
+            vec![],
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(at, right, true)],
+            vec![button(at, right, false)],
+            vec![],
+            vec![],
+            vec![egui::Event::PointerMoved(item)],
+            vec![button(item, left, true)],
+            vec![button(item, left, false)],
+            vec![],
+        ];
+        let (listing, mut previews) = (listing(), Previews::default());
+        for events in steps {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 800.0)));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                icons::install(ui.ctx());
+                view.ui(ui, &mut AssetsAt { listing: Some(&listing), previews: &mut previews, reads: Vec::new(), open: None });
+            });
+            output.textures_delta.clear();
+        }
+        view.take_changes().map_or(Vec::new(), |(_, changes)| changes)
+    }
+
+    /// Anywhere on a component's card: its heading, or a field's name.
+    #[test]
+    fn a_component_is_deleted_by_a_right_click() {
+        let all: Vec<_> = (40..260).step_by(12).flat_map(|y| deleted(EntityView::new(Some(model())), egui::pos2(60.0, y as f32))).collect();
+        for component in ["Transform", "MeshDraw"] {
+            let times = all.iter().filter(|c| **c == EntityChange::RemoveComponent { component: component.into() }).count();
+            assert!(times >= 3, "{component}: {all:?}");
+        }
+        assert!(all.iter().all(|c| matches!(c, EntityChange::RemoveComponent { .. })), "{all:?}");
+        // Not while the scene plays.
+        let playing = EntityModel { playing: true, ..model() };
+        assert!((40..260).step_by(12).all(|y| deleted(EntityView::new(Some(playing.clone())), egui::pos2(60.0, y as f32)).is_empty()));
+    }
+
+    /// A behaviour it runs, by its own field; the component, beside that.
+    #[test]
+    fn a_behaviour_is_deleted_by_a_right_click() {
+        let run = |graph: &str| RunModel { graph: graph.into(), values: Default::default() };
+        let info = |name: &str| BehaviourInfo { name: name.into(), variables: Vec::new() };
+        let model = EntityModel {
+            components: vec![ComponentModel { name: "Behaviour".into(), fields: Vec::new(), note: None }],
+            behaviours: vec![info("spin"), info("glow")],
+            runs: Some(vec![run("spin"), run("glow")]),
+            ..EntityModel::default()
+        };
+        let all: Vec<_> = (40..180).step_by(8).flat_map(|y| deleted(EntityView::new(Some(model.clone())), egui::pos2(200.0, y as f32))).collect();
+        for left in ["glow", "spin"] {
+            assert!(all.contains(&EntityChange::Behaviours { runs: vec![run(left)] }), "{all:?}");
+        }
+        assert!(all.contains(&EntityChange::RemoveComponent { component: "Behaviour".into() }), "{all:?}");
     }
 }

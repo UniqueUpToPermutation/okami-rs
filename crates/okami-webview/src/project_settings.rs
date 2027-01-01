@@ -24,7 +24,7 @@ use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::{
-    assets::file_field,
+    assets::{ASSET_FIELD, file_field},
     audio_settings::{self, AudioPage},
     entity::AssetsAt,
     render_layers::{self, MAX_RENDER_LAYERS, RenderLayerChange, RenderLayers},
@@ -36,8 +36,6 @@ const SERVER_TICK_RATE: f64 = 60.0;
 /// Its `max_players`, and how many that may be.
 const MAX_PLAYERS: i64 = 4;
 const PLAYER_LIMITS: std::ops::RangeInclusive<i64> = 1..=32;
-/// How tall a file's field is.
-const FILE_FIELD: f32 = 40.0;
 /// The most collision layers a project can have.
 const MAX_COLLISION_LAYERS: usize = 32;
 
@@ -288,7 +286,7 @@ impl SettingsView {
         let mut change = None;
         let form = Form::new(ui);
         settings_ui::section(ui, "Simulation", None, |_| {});
-        let row = Hovered::tall(ui, "default scene", FILE_FIELD);
+        let row = Hovered::tall(ui, "default scene", ASSET_FIELD);
         let mut cleared = false;
         let label = |ui: &mut Ui| {
             settings_ui::name(ui, "Default scene", "The scene the game starts with (`scene`). ▶ in the scene editor plays the scene that's open.", false);
