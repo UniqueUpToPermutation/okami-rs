@@ -304,6 +304,9 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
   CPU by a quadtree and culled per view, laid on the heightmap by the vertex shader (wgpu has no tessellation), casting shadows, picked, and solid (`HeightField`); sculpted in the scene editor
 - [design/terrain-brushes.md](docs/design/terrain-brushes.md): **terrain brushes** (draft, 2027-01-01; built: heights, only changed sections sent; sculpting, painting, planting and placing trees and boulders in the scene editor): `TextureCollection` as brush data (sections of 32 × 32 cells),
   the terrain brush, sculpting by compute shaders, four layers a section, ground cover, trees as painted points
+- [design/lod.md](docs/design/lod.md): **levels of detail** (draft, 2027-01-01; nothing built): every mesh's levels made by the
+  content build and chosen per view by their error on the screen (under a pixel); `VisibleRange` to swap things by distance;
+  impostors and lighter woods later
 - [design/tags.md](docs/design/tags.md): **tags** (built, 2026-12-11): the project's collection, hash
   sets of entities in the world, `child { tag }` in behaviours
 - [design/projects.md](docs/design/projects.md): **projects with okami as a submodule** (built,
