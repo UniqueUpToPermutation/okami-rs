@@ -8,7 +8,8 @@ use okami_block::{Block, In, Io, Ports};
 use okami_ecs::{DynamicDelta, Ecs, Entity, Parent, PrefabInstance, Prefab, PrefabBackend};
 use okami_geometry::Ray;
 use okami_sim::{ALL_LAYERS, COLLISION_WORLD, Collider, ColliderShape, Collision, GameBlock, SimParallel, SimSettings};
-use okami_visual::okami_asset::{ContentPort, Registry};
+use okami_visual::okami_asset::{ContentPort, Heightmap, Material, Registry};
+use okami_visual::terrain::Terrain;
 use okami_visual::{Transform, glam::Vec3};
 
 /// Per step: what a ray straight down at x = 2 hit (its height and entity),
@@ -123,6 +124,54 @@ fn a_placed_scene_moves_with_its_root() {
 
 fn seen_now(seen: &Seen) -> Vec<(Option<(f32, Entity)>, bool)> {
     seen.lock().unwrap().clone()
+}
+
+/// The ground stands as its `Terrain` says: once its heightmap has come, and again when it changes.
+#[test]
+fn a_terrains_collider_follows_its_terrain() {
+    let ecs = Ecs::new();
+    let level = scene_root(&ecs, Vec3::ZERO);
+    let registry = Registry::new();
+    // Rising along x, from 0 to 1.
+    let heights = registry.load(&ContentPort::from_fn(|_| {}), "slope.heightmap.png");
+    let material = registry.load::<Material>(&ContentPort::made_in_code(|_| {}), "ground.material.toml");
+    let terrain = Terrain::new(heights.clone(), material, glam::Vec2::new(16.0, 8.0), 4.0);
+    let land = {
+        let mut world = ecs.world_mut();
+        let land = world.spawn();
+        world.insert(land, Parent::new(level));
+        world.insert(land, Transform::from_translation(Vec3::Y));
+        world.insert(land, terrain.clone());
+        world.insert(land, Collider { shape: ColliderShape::Terrain, ..Collider::default() });
+        // Without a terrain beside it: nothing.
+        let bare = world.spawn();
+        world.insert(bare, Parent::new(level));
+        world.insert(bare, Collider { shape: ColliderShape::Terrain, ..Collider::default() });
+        land
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut ws = sim(&ecs, &seen);
+    let mut steps = |n: usize| {
+        (0..n).for_each(|_| ws.step());
+        seen_now(&seen).last().unwrap().0
+    };
+    assert_eq!(steps(4), None, "its heightmap hasn't come");
+    assert!(heights.fulfil(Heightmap::from_fn(33, 17, |at| at.x).unwrap()));
+    // At x 2 of −8 to 8: five eighths of 4, over the entity's 1.
+    let (y, on) = steps(2).expect("the ground");
+    assert!((y - 3.5).abs() < 1e-3 && on == land, "{y}");
+    ecs.world_mut().insert(land, Terrain { height: 8.0, ..terrain });
+    assert!((steps(2).unwrap().0 - 6.0).abs() < 1e-3, "twice as high");
+    ecs.world_mut().remove::<Terrain>(land);
+    assert_eq!(steps(2), None);
+}
+
+/// `shape = "terrain"` in a scene file.
+#[test]
+fn a_terrain_shape_is_a_word() {
+    let collider: Collider = toml::from_str("shape = \"terrain\"").unwrap();
+    assert_eq!(collider.shape, ColliderShape::Terrain);
+    assert!(toml::to_string(&collider).unwrap().contains("shape = \"terrain\""));
 }
 
 /// No scene above it: skipped (with a warning), not an error.

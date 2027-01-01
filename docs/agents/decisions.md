@@ -5329,3 +5329,12 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: Terrain's collider is the `Terrain` beside it
+
+- **Owner:** "add a collider type for terrain". `shape = "terrain"`, with nothing to set: a heightmap and size of its own could differ from
+  the ones drawn.
+- **No tree over a heightmap**: a grid's cells are found by arithmetic, so `HeightField` holds only the shared heights. As a `TriangleMesh`, a
+  1025 × 1025 heightmap would be two million triangles and their BVH.
+- **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
+  gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.

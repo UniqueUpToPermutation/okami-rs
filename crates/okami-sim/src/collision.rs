@@ -21,6 +21,9 @@
 //!   where it was until the next.
 //! - **Only [`CollisionWorldKeeper`] writes the world**, by applying deltas
 //!   between steps; a physics workstream's deltas will be applied there too.
+//! - **The ground: `shape = "terrain"`** is the entity's own [`Terrain`]'s,
+//!   as it's drawn nearby (design/terrain.md §6): set again when that
+//!   changes, and waited for while its heightmap loads.
 //! - **2D: [`Collider2D`]** (owner, 2026-12-22): the same 3D collider (a
 //!   rectangle a box a unit deep, a circle a sphere, a capsule a capsule),
 //!   **flattened onto z = 0** whatever its entity's z (sprites layered by z
@@ -36,9 +39,12 @@ use glam::{Mat4, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports, Tag};
 use okami_ecs::{Changed, Children, Disabled, Entity, Parent, PrefabInstance, Query, QueryView, WorldTransform};
 use okami_geometry::{
-    Convex, CollisionWorld, CollisionWorldDelta, Flow, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
+    Convex, CollisionWorld, CollisionWorldDelta, Flow, HeightField, NodeCollider, Owner, QueryContext, QueryFilter, Ray, Within,
 };
-use okami_visual::okami_asset::{CollisionMesh, Resource};
+use okami_visual::{
+    okami_asset::{CollisionMesh, Heightmap, Resource},
+    terrain::Terrain,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::layers::{CollisionLayers, default_mask};
@@ -80,6 +86,9 @@ pub enum ColliderShape {
     /// same mesh: a CSG object's (design/csg.md), made in code. Not for a
     /// kinematic body (a body is convex).
     Mesh { mesh: Resource<CollisionMesh> },
+    /// The ground: the [`Terrain`] on the same entity, its heightmap, size
+    /// and height (`shape = "terrain"`). Not for a kinematic body.
+    Terrain,
 }
 
 fn one() -> Vec3 {
@@ -200,22 +209,30 @@ fn half() -> f32 {
 }
 
 impl ColliderShape {
-    /// As okami-geometry's primitive (`None`: a size below 0, a NaN, or a
-    /// mesh).
+    /// As okami-geometry's primitive (`None`: a size below 0, a NaN, a mesh
+    /// or a terrain).
     pub fn convex(&self) -> Option<Convex> {
         let convex = match *self {
             ColliderShape::Box { size } => Convex::Cuboid { half_extents: size * 0.5 },
             ColliderShape::Sphere { radius } => Convex::Sphere { radius },
             ColliderShape::Capsule { radius, half_height } => Convex::Capsule { half_height, radius },
-            ColliderShape::Mesh { .. } => return None,
+            ColliderShape::Mesh { .. } | ColliderShape::Terrain => return None,
         };
         convex.is_valid().then_some(convex)
     }
 
     /// What it is in the collision world: a primitive, or a mesh shared by
-    /// everything naming it (`None`: unusable, or a mesh not loaded).
-    pub fn node_collider(&self) -> Option<NodeCollider> {
+    /// everything naming it, or the ground of `terrain`, its entity's
+    /// (`None`: unusable, not loaded, or no terrain there).
+    pub fn node_collider(&self, terrain: Option<&Terrain>) -> Option<NodeCollider> {
         match self {
+            ColliderShape::Terrain => {
+                let terrain = terrain?;
+                let map = terrain.heightmap.get()?;
+                let size = Vec3::new(terrain.size.x, terrain.height, terrain.size.y);
+                let ground = HeightField::new(map.width, map.height, map.shared_heights(), size)?;
+                Some(NodeCollider::Asset(Arc::new(ground)))
+            }
             ColliderShape::Mesh { mesh } => {
                 let mesh: Arc<dyn okami_geometry::Collider> = mesh.get()?.mesh.clone();
                 Some(NodeCollider::Asset(mesh))
@@ -232,7 +249,8 @@ impl ColliderShape {
 ///
 /// ```toml
 /// [entity.Collider]
-/// shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # or { box = { size = [1, 1, 1] } }, { sphere = { radius = 0.5 } }
+/// shape = { capsule = { radius = 0.3, half_height = 0.6 } }   # or { box = { size = [1, 1, 1] } }, { sphere = { radius = 0.5 } },
+///                                                             # or "terrain", beside a Terrain
 /// offset = [0.0, 0.9, 0.0]   # from the entity's origin, in its own space (default 0)
 /// layers = ["player"]        # what it is: the project's layers by name, or "all" (the default)
 /// mask = ["level", "crate"]   # what it meets (default: its layers' row of the project's matrix)
@@ -423,7 +441,31 @@ struct SceneState {
 struct NodeState {
     scene: Entity,
     collider: Collider,
+    /// A terrain's.
+    ground: Option<Ground>,
     placement: Mat4,
+}
+
+/// What a terrain's collider is made from: of its [`Terrain`], all but how
+/// it looks.
+#[derive(Clone, Debug, PartialEq)]
+struct Ground {
+    heightmap: Resource<Heightmap>,
+    size: Vec2,
+    height: f32,
+}
+
+impl Ground {
+    /// `collider`'s, if it's the ground.
+    fn of(collider: &Collider, terrain: Option<&Terrain>) -> Option<Self> {
+        let terrain = terrain.filter(|_| collider.shape == ColliderShape::Terrain)?;
+        Some(Self { heightmap: terrain.heightmap.clone(), size: terrain.size, height: terrain.height })
+    }
+
+    /// Whether its heightmap may still come.
+    fn is_loading(&self) -> bool {
+        !self.heightmap.is_loaded() && !self.heightmap.is_failed()
+    }
 }
 
 /// Moves smaller than this aren't sent (an ancestor's move re-propagates
@@ -435,8 +477,15 @@ const SAME: f32 = 1e-5;
 /// cycles).
 const MAX_DEPTH: usize = 1024;
 
-type ColliderQueryData =
-    (Option<Collider>, Option<WorldTransform>, Option<PrefabInstance>, Option<Parent>, Option<Children>, Option<Collider2D>);
+type ColliderQueryData = (
+    Option<Collider>,
+    Option<WorldTransform>,
+    Option<PrefabInstance>,
+    Option<Parent>,
+    Option<Children>,
+    Option<Collider2D>,
+    Option<Terrain>,
+);
 type ColliderQuery = Query<ColliderQueryData>;
 type View<'a> = QueryView<'a, ColliderQueryData>;
 
@@ -451,6 +500,8 @@ pub struct ColliderChanges {
     pub colliders_changed: In<Changed<Collider>>,
     #[input]
     pub colliders_2d_changed: In<Changed<Collider2D>>,
+    #[input]
+    pub terrains_changed: In<Changed<Terrain>>,
     #[input]
     pub moved: In<Changed<WorldTransform>>,
     #[input]
@@ -470,6 +521,9 @@ pub struct ColliderChanges {
     /// Colliders warned about (no scene above, a bad shape), so once each.
     #[state]
     warned: HashSet<Entity>,
+    /// Terrains whose heightmap is still loading: looked at again each step.
+    #[state]
+    waiting: BTreeSet<Entity>,
 }
 
 #[okami_block::block]
@@ -477,10 +531,11 @@ impl Block for ColliderChanges {
     fn process(&mut self, io: &Io) {
         let entities = io.read(self.entities);
         let view = entities.view();
-        let mut dirty = BTreeSet::new();
+        let mut dirty = std::mem::take(&mut self.waiting);
         for changed in [
             both(&io.read(self.colliders_changed)).collect::<Vec<_>>(),
             both(&io.read(self.colliders_2d_changed)).collect(),
+            both(&io.read(self.terrains_changed)).collect(),
             both(&io.read(self.moved)).collect(),
             both(&io.read(self.prefabs_changed)).collect(),
         ] {
@@ -532,7 +587,7 @@ impl Block for ColliderChanges {
         }
 
         for &e in &dirty {
-            let (collider, world, _, parent, _, flat) = view.get(e).unwrap_or((None, None, None, None, None, None));
+            let (collider, world, _, parent, _, flat, terrain) = view.get(e).unwrap_or_default();
             // What's switched off doesn't collide.
             let off = view.world().is_some_and(|w| w.is_disabled(e));
             let collider = effective_collider(collider, flat).filter(|_| !off);
@@ -558,15 +613,16 @@ impl Block for ColliderChanges {
             }
             // Its collider, in the nearest scene at or above it.
             let scene = if self.scenes.contains_key(&e) { Some(e) } else { parent.and_then(|p| root_at_or_above(&view, p.get())) };
+            let ground = collider.as_ref().and_then(|(c, _)| Ground::of(c, terrain));
             let wanted = collider.and_then(|(c, is_flat)| {
                 let Some(scene) = scene else {
                     self.warn(e, "has a Collider but no scene above it (no PrefabInstance): skipped");
                     return None;
                 };
-                let Some(node) = c.shape.node_collider() else {
-                    self.warn(e, "has a Collider whose shape is unusable (a size below 0, a NaN, a mesh not loaded): skipped");
+                if ground.as_ref().is_some_and(Ground::is_loading) {
+                    self.waiting.insert(e);
                     return None;
-                };
+                }
                 // 2D: where it would be on z = 0, relative to its scene.
                 let placed = if is_flat { flattened(world) } else { world };
                 let placement = if scene == e && !is_flat {
@@ -574,26 +630,40 @@ impl Block for ColliderChanges {
                 } else {
                     world_of(scene).inverse() * placed * c.local()
                 };
+                // Made only if it's new: a terrain's is looked through.
+                let same = |old: &NodeState| old.scene == scene && old.collider == c && old.ground == ground;
+                if self.nodes.get(&e).is_some_and(same) {
+                    return Some((scene, c, None, placement));
+                }
+                let Some(node) = c.shape.node_collider(terrain) else {
+                    let what = match (&c.shape, terrain) {
+                        (ColliderShape::Terrain, None) => "has a Collider of the shape `terrain`, but no Terrain beside it: skipped",
+                        (ColliderShape::Terrain, _) => "has a Collider whose Terrain is unusable (no heightmap, a size that isn't one): skipped",
+                        _ => "has a Collider whose shape is unusable (a size below 0, a NaN, a mesh not loaded): skipped",
+                    };
+                    self.warn(e, what);
+                    return None;
+                };
                 self.warned.remove(&e);
-                Some((scene, c, node, placement))
+                Some((scene, c, Some(node), placement))
             });
             match (wanted, self.nodes.get(&e).cloned()) {
-                (Some((scene, c, _, placement)), Some(old)) if old.scene == scene && old.collider == c => {
+                (Some((_, _, None, placement)), Some(old)) => {
                     if !old.placement.abs_diff_eq(placement, SAME) {
                         delta.move_to(e.to_bits(), placement);
                         self.nodes.insert(e, NodeState { placement, ..old });
                     }
                 }
-                (Some((scene, c, node, placement)), _) => {
+                (Some((scene, c, Some(node), placement)), _) => {
                     let (id, s) = (e.to_bits(), scene.to_bits());
                     delta.set(s, id, node, placement, c.layers.bits(), c.hits().bits(), Owner::Sim);
-                    self.nodes.insert(e, NodeState { scene, collider: c, placement });
+                    self.nodes.insert(e, NodeState { scene, collider: c, ground, placement });
                 }
                 (None, Some(_)) => {
                     delta.remove(e.to_bits());
                     self.nodes.remove(&e);
                 }
-                (None, None) => {}
+                (None | Some(_), None) => {}
             }
         }
     }
@@ -649,7 +719,7 @@ fn descendants(view: &View<'_>, entity: Entity, into: &mut BTreeSet<Entity>) {
         if !into.insert(e) && e != entity {
             continue;
         }
-        if let Some((_, _, _, _, Some(children), _)) = view.get(e) {
+        if let Some((_, _, _, _, Some(children), ..)) = view.get(e) {
             stack.extend(children.iter());
         }
     }

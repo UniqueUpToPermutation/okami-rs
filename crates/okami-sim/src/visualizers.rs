@@ -1,17 +1,17 @@
 //! Debug visualizers: what the sim knows, drawn over the scene when turned
 //! on in VS Code's Debugging tab.
 
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, UVec2, Vec2, Vec3, Vec4};
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, ParentQuery, Query, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::CollisionWorld;
-use okami_visual::{DebugDraw, SceneDraw};
+use okami_visual::{DebugDraw, SceneDraw, terrain::Terrain};
 
 use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavIndex, effective_collider, flattened};
 
 /// Every collider, 3D or 2D, and where its entity is.
-type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>)>;
+type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>)>;
 
 /// Draws the visualizers that are on ([`Visualizers`]): the entities'
 /// navigation graphs ([`draw_nav_graph`]), colliders
@@ -53,12 +53,12 @@ impl Block for DrawVisualizers {
         }
         if self.shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (entity, (collider, flat, placed)) in io.read(self.colliders).view().iter() {
+            for (entity, (collider, flat, placed, terrain)) in io.read(self.colliders).view().iter() {
                 let Some((collider, is_flat)) = effective_collider(collider, flat) else { continue };
                 let placed = placed.map_or(Mat4::IDENTITY, |w| w.matrix());
                 // A 2D collider where the collision world has it: on z = 0.
                 let scene = draw.scene(parents.scene_of(entity));
-                draw_collider(scene, &collider, if is_flat { flattened(placed) } else { placed });
+                draw_collider(scene, &collider, terrain, if is_flat { flattened(placed) } else { placed });
             }
         }
         if self.shown.has(visualizers::COLLISION_TREES) {
@@ -85,8 +85,9 @@ pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavIndex, placed: Mat4) {
 
 /// A collider's shape, its entity at `placed`: a box's edges; a sphere's
 /// three great circles; a capsule's rings and sides (circles at its ends,
-/// lines between, half circles over its caps); a mesh's triangles' edges.
-pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, placed: Mat4) {
+/// lines between, half circles over its caps); a mesh's triangles' edges; the
+/// ground of `terrain`, its entity's, as lines over it ([`GROUND_LINES`]).
+pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, terrain: Option<&Terrain>, placed: Mat4) {
     let color = Vec4::new(0.3, 1.0, 0.4, 0.9);
     let at = placed * collider.local();
     match &collider.shape {
@@ -119,6 +120,37 @@ pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, placed: Mat4) {
                 draw.on_top.polyline(vec![a, b, c, a], color);
             }
         }
+        ColliderShape::Terrain => {
+            if let Some(terrain) = terrain {
+                draw_ground(draw, terrain, at, color);
+            }
+        }
+    }
+}
+
+/// At most this many lines each way show a terrain's collider, at most
+/// [`GROUND_POINTS`] points each: it has a million triangles.
+const GROUND_LINES: u32 = 64;
+const GROUND_POINTS: u32 = 512;
+
+/// A terrain's collider: lines along its cells' edges, hidden by what's
+/// before them (all the hills' at once say nothing).
+fn draw_ground(draw: &mut SceneDraw, terrain: &Terrain, at: Mat4, color: Vec4) {
+    let Some(map) = terrain.heightmap.get() else { return };
+    let cells = map.cells();
+    let point = |cell: UVec2| {
+        let flat = (cell.as_vec2() / cells.as_vec2() - Vec2::splat(0.5)) * terrain.size;
+        // A little over it, to be seen.
+        let height = map.height(cell.as_vec2()) * terrain.height + 0.02;
+        at.transform_point3(Vec3::new(flat.x, height, flat.y))
+    };
+    // Every so many, and the last.
+    let some = |count: u32, most: u32| (0..count).step_by(count.div_ceil(most).max(1) as usize).chain([count]);
+    for z in some(cells.y, GROUND_LINES) {
+        draw.polyline(some(cells.x, GROUND_POINTS).map(|x| point(UVec2::new(x, z))).collect::<Vec<_>>(), color);
+    }
+    for x in some(cells.x, GROUND_LINES) {
+        draw.polyline(some(cells.y, GROUND_POINTS).map(|z| point(UVec2::new(x, z))).collect::<Vec<_>>(), color);
     }
 }
 
@@ -204,14 +236,14 @@ mod tests {
     fn a_collider_is_drawn_as_its_shape() {
         let mut draw = SceneDraw::default();
         let collider = Collider { offset: Vec3::new(1.0, 0.5, 0.5), ..Collider::cuboid(Vec3::new(2.0, 1.0, 1.0)) };
-        draw_collider(&mut draw, &collider, Mat4::from_translation(Vec3::Z));
+        draw_collider(&mut draw, &collider, None, Mat4::from_translation(Vec3::Z));
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
         let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
         assert!(min.abs_diff_eq(Vec3::Z, 1e-5) && max.abs_diff_eq(Vec3::new(2.0, 1.0, 2.0), 1e-5), "{min} {max}");
         // A capsule 2 tall in all, standing at the origin.
         let mut draw = SceneDraw::default();
         let capsule = Collider { shape: ColliderShape::Capsule { radius: 0.5, half_height: 0.5 }, ..Collider::default() };
-        draw_collider(&mut draw, &capsule, Mat4::IDENTITY);
+        draw_collider(&mut draw, &capsule, None, Mat4::IDENTITY);
         let ends: Vec<Vec3> = draw.on_top.line_segments().flat_map(|(a, b, ..)| [a, b]).collect();
         let (min, max) = ends.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)));
         assert!(min.abs_diff_eq(Vec3::new(-0.5, -1.0, -0.5), 1e-5) && max.abs_diff_eq(Vec3::new(0.5, 1.0, 0.5), 1e-5), "{min} {max}");

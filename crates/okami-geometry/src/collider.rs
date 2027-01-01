@@ -112,17 +112,19 @@ pub enum Flow {
     Stop,
 }
 
-/// How deep [`Part`]s go: instances in instances in instances, then a
-/// triangle.
+/// How deep [`Part`]s go: instances in instances in instances.
 pub const MAX_PART_DEPTH: usize = 8;
 
 /// What was hit, as the path of ids down to it: a TLAS adds its instance's
-/// id (in the sim, an entity), a mesh its triangle's index. A primitive adds
-/// nothing. Fixed size: nothing on a query's path allocates.
+/// id (in the sim, an entity). A mesh says which of its triangles, apart from
+/// the ids, so [`last`](Self::last) is always what was hit, whatever its
+/// shape. A primitive adds nothing. Fixed size: nothing on a query's path
+/// allocates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Part {
     ids: [u64; MAX_PART_DEPTH],
     len: u8,
+    triangle: Option<u64>,
 }
 
 impl Part {
@@ -134,6 +136,18 @@ impl Part {
     /// The innermost id, if any.
     pub fn last(&self) -> Option<u64> {
         self.ids().last().copied()
+    }
+
+    /// Which triangle of it, if it's made of them ([`crate::TriangleMesh`],
+    /// [`crate::HeightField`]).
+    pub fn triangle(&self) -> Option<u64> {
+        self.triangle
+    }
+
+    /// This path, at triangle `i` of what it leads to.
+    pub fn on_triangle(mut self, i: u64) -> Self {
+        self.triangle = Some(i);
+        self
     }
 
     /// This path with `id` added at the bottom. Past [`MAX_PART_DEPTH`] the

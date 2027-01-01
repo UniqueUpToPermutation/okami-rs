@@ -1,7 +1,7 @@
 //! [`TriangleMesh`]: triangles in a tree of their own, as a [`Collider`]:
 //! level geometry, anything concave. Each triangle is tested as a
-//! [`Convex::Triangle`] (both faces count), and a hit's [`Part`] ends with
-//! its triangle's index.
+//! [`Convex::Triangle`] (both faces count), and a hit's [`Part`] says
+//! which triangle.
 
 use std::fmt;
 
@@ -125,7 +125,7 @@ impl Collider for TriangleMesh {
             self.tree.query_ray(local, max_t, stack, |_, i| self.convex(i)?.raycast(local, max_t).map(|h| h.t))
         })?;
         let hit = self.convex(i)?.raycast(local, max_t)?;
-        Some(Hit { t, point: ray.at(t), normal: placement.normal_to_query(hit.normal), part: cx.part().with(i as u64) })
+        Some(Hit { t, point: ray.at(t), normal: placement.normal_to_query(hit.normal), part: cx.part().on_triangle(i as u64) })
     }
 
     fn overlap(
@@ -136,7 +136,7 @@ impl Collider for TriangleMesh {
         f: &mut dyn FnMut(Part) -> Flow,
     ) -> Flow {
         self.candidates(placement, query, Vec3::ZERO, cx, |cx, i, triangle| {
-            if intersects(query, &triangle) { f(cx.part().with(i as u64)) } else { Flow::Continue }
+            if intersects(query, &triangle) { f(cx.part().on_triangle(i as u64)) } else { Flow::Continue }
         })
     }
 
@@ -148,7 +148,7 @@ impl Collider for TriangleMesh {
         f: &mut dyn FnMut(Part, Contact) -> Flow,
     ) -> Flow {
         self.candidates(placement, query, Vec3::ZERO, cx, |cx, i, triangle| match contact(query, &triangle) {
-            Some(c) => f(cx.part().with(i as u64), c),
+            Some(c) => f(cx.part().on_triangle(i as u64), c),
             None => Flow::Continue,
         })
     }
@@ -170,7 +170,7 @@ impl Collider for TriangleMesh {
             if let Some(hit) = shape_cast(query, motion, &triangle, reach)
                 && best.is_none_or(|b| hit.t < b.t)
             {
-                best = Some(Hit { t: hit.t, point: hit.point, normal: hit.normal, part: cx.part().with(i as u64) });
+                best = Some(Hit { t: hit.t, point: hit.point, normal: hit.normal, part: cx.part().on_triangle(i as u64) });
             }
             Flow::Continue
         });
@@ -209,10 +209,10 @@ mod tests {
         let mut cx = QueryContext::default();
         let down = mesh.raycast(&Placement::IDENTITY, Ray::new(Vec3::new(-1.0, 4.0, 1.0), Vec3::NEG_Y), 10.0, &mut cx).unwrap();
         assert_eq!((down.t, down.normal), (4.0, Vec3::Y));
-        assert!(matches!(down.part.ids(), [0] | [1]), "{down:?}");
+        assert!(matches!(down.part.triangle(), Some(0 | 1)), "{down:?}");
         let across = mesh.raycast(&Placement::IDENTITY, Ray::new(Vec3::new(0.0, 1.0, 0.0), Vec3::X), 10.0, &mut cx).unwrap();
         assert_eq!((across.t, across.normal), (2.0, Vec3::NEG_X));
-        assert!(matches!(across.part.ids(), [2] | [3]), "{across:?}");
+        assert!(matches!(across.part.triangle(), Some(2 | 3)), "{across:?}");
         assert_eq!(mesh.raycast(&Placement::IDENTITY, Ray::new(Vec3::new(0.0, 1.0, 0.0), Vec3::NEG_X), 10.0, &mut cx), None);
     }
 
@@ -225,7 +225,7 @@ mod tests {
         // Walking at the wall: stops 0.3 short of it.
         let hit = mesh.shape_cast(&Placement::IDENTITY, &capsule(Vec3::new(0.0, 1.0, 0.0)), Vec3::X * 4.0, 1.0, &mut cx).unwrap();
         assert!((hit.t - 1.7 / 4.0).abs() < 1e-4 && (hit.normal - Vec3::NEG_X).length() < 1e-4, "{hit:?}");
-        assert!(matches!(hit.part.ids(), [2] | [3]));
+        assert!(matches!(hit.part.triangle(), Some(2 | 3)));
     }
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
         let sunk = capsule(Vec3::new(1.8, 0.8, 0.0));
         let mut found = Vec::new();
         mesh.contacts(&Placement::IDENTITY, &sunk, &mut cx, &mut |part, c| {
-            found.push((part.last().unwrap(), c));
+            found.push((part.triangle().unwrap(), c));
             Flow::Continue
         });
         // Each surface is two triangles: near their shared diagonal, the one

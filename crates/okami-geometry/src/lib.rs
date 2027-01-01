@@ -22,7 +22,8 @@
 //! - [`Collider`]: what every collision shape answers (a ray's first hit,
 //!   overlaps, contacts, shape casts), given its [`Placement`] and answering
 //!   in the query's space; [`Convex`] is one, [`TriangleMesh`] (triangles in
-//!   a tree of their own) another. A hit names what it hit by a [`Part`]
+//!   a tree of their own) another, [`HeightField`] (ground, a height at each
+//!   corner of a grid) a third. A hit names what it hit by a [`Part`]
 //!   (ids down to it); a [`QueryContext`] carries the filter and reusable
 //!   working memory.
 //! - The collision world: one [`Tlas`] per scene (its nodes in a
@@ -55,6 +56,7 @@ mod csg_faces;
 mod csg_mesh;
 mod frustum;
 mod gjk;
+mod height_field;
 mod mesh;
 mod mesh_data;
 mod ray;
@@ -70,6 +72,7 @@ pub use csg_mesh::{MeshProblem, MeshShape, SplitFaces};
 pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, intersects, shape_cast};
 pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
+pub use height_field::HeightField;
 pub use mesh::{MeshError, TriangleMesh};
 pub use mesh_data::{EdgeTopology, FaceTopology, MeshData, MeshDataProblem, MeshRef, Points};
 pub use ray::{Ray, SurfaceHit};
