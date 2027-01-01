@@ -434,6 +434,7 @@ pub type RenderSet = (
     MaterialValues,
     Camera,
     crate::View,
+    crate::Presented,
     okami_ecs::Disabled,
     okami_ecs::Hidden,
     // A player nobody plays isn't drawn.
@@ -468,7 +469,7 @@ pub type RenderDelta = DatabaseDelta<RenderSet>;
 pub type GlobalsQuery = Query<(Shown<RenderSceneGlobals>, Option<Shown<MaterialValues>>)>;
 /// Scenes' cameras, where their entities are, and which is chosen to look
 /// through ([`looked_through`](crate::looked_through)): not layers' own.
-pub type CameraQuery = Query<EvenDisabled<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, okami_ecs::Without<LayerCamera>)>>;
+pub type CameraQuery = Query<EvenDisabled<(Shown<Camera>, Option<Shown<WorldTransform>>, Option<crate::View>, Option<crate::Presented>, okami_ecs::Without<LayerCamera>)>>;
 /// Layers' own cameras, and where their entities are.
 pub type LayerCameraQuery = Query<EvenDisabled<crate::layers::LayerCameraData>>;
 /// Cameras culled from instead of the scene's (the first is used).

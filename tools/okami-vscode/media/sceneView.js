@@ -93,9 +93,12 @@ window.addEventListener("message", (e) => {
     case "camera":
       // The helper's view: through the scene's camera, or not; and
       // whether the scene has one (else the button can't be pressed).
-      through.classList.toggle("on", !!event.through);
+      // (`entity`: the camera the Timeline put it through, moved with the view.)
+      through.classList.toggle("on", !!event.through || Number.isInteger(event.entity));
       through.disabled = !event.available;
-      through.title = event.available
+      through.title = Number.isInteger(event.entity)
+        ? "The view is through a camera, from the Timeline: moving the view moves it, a key where the playhead is. Click to go back to the editor's own view"
+        : event.available
         ? "Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)"
         : "The scene has no camera to look through";
       return;
@@ -697,11 +700,19 @@ home.addEventListener("click", () => send({ type: "home" }));
 const dump = /** @type {HTMLButtonElement} */ (document.getElementById("dump"));
 dump.addEventListener("click", () => send({ type: "dump" }));
 play.addEventListener("click", () => send({ type: "play", on: !play.classList.contains("on") }));
-through.addEventListener("click", () => {
-  const on = !through.classList.contains("on");
+/**
+ * The view through the scene's camera, or through `entity`'s (or no more).
+ * @param {boolean} on @param {number} [entity]
+ */
+function setThrough(on, entity) {
   // (It's the free view that goes through the camera: from a side, there first.)
   if (on && !look.split && look.side !== "free") setLook({ ...look, side: "free" });
-  send({ type: "through", on });
+  send({ type: "through", on, ...(entity === undefined ? {} : { entity }) });
+}
+through.addEventListener("click", () => setThrough(!through.classList.contains("on")));
+// The Timeline's camera icon.
+window.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "look-through" && Number.isInteger(e.data.entity)) setThrough(!!e.data.on, e.data.entity);
 });
 const run = /** @type {HTMLButtonElement} */ (document.getElementById("run"));
 // (The extension's to do, not the helper's: it works with no helper running.)

@@ -643,7 +643,7 @@ impl Block for CsgCollider {
         let (objects, heard, colliders) = (objects.view(), heard.view(), colliders.view());
         let key = MadeKey::AllFaces { brush: "collider".into() };
         let collider = |csg: &Csg, mesh| {
-            let collider = Collider { shape: ColliderShape::Mesh { mesh }, offset: Vec3::ZERO, layers: csg.collision_layers, mask: csg.collision_mask };
+            let collider = Collider { shape: ColliderShape::Mesh { mesh }, offset: Vec3::ZERO, layers: csg.collision_layers, mask: csg.collision_mask, trigger: false };
             vec![MadeEntity::new("collider").with(Transform::IDENTITY).with(collider)]
         };
         let mut made = io.write(self.made);

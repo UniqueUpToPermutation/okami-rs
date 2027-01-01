@@ -77,7 +77,11 @@ WASD or the arrows go, the mouse looks, Space jumps, Ctrl or C held crouches. C 
 
 The renderer draws cameras with a `View`, else the first camera. `OwnView` puts a `View` on one's own eyes, so
 they're looked through whatever other cameras the scene has. In the scene editor's Play, "through the scene's camera"
-follows it too (`FollowEditorView`).
+follows it too (`FollowEditorView`). A behaviour's `set_camera` (`Presented`) wins over it: a cutscene.
+
+**Held still:** `frozen = true` on `FirstPerson` and its player can't move, turn or jump it (it still falls, and keys let
+go meanwhile are let go). A behaviour sets it: `set { of, component = "FirstPerson", field = "frozen", value = true }`.
+`cargo run -p okami-examples -- cutscene` has both.
 
 ## Not yet
 

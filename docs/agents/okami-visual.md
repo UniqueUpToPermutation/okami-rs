@@ -443,7 +443,8 @@ globals + parts length. Mapping them back to the user file is a known TODO.
 2. **Database load:** both deltas applied; pins refreshed.
 3. **`Frame`:** the active views (`active_views`: every camera with a
    `View` whose scene, its `shows` or its own root, isn't `Disabled`, the
-   first per target; with no `View` anywhere, the first camera, or the
+   first per target (the main one through its scene's `Presented` camera, if it has one:
+   a behaviour's `set_camera`); with no `View` anywhere, the first camera, or the
    default, into `"main"`, seeing everything; a target the frame doesn't
    have (`FrameTargets`: main and `Target::with_named` ones) is skipped).
    Per view, from its scene: time and clear colour from the root's

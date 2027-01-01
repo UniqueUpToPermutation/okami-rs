@@ -5329,3 +5329,19 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: Cameras flown from the Timeline, triggers, a cutscene
+
+- **Owner:** switch the editor's camera to one animated by a timeline, by "a camera icon next to such an entity", moving it then making or
+  changing a keyframe; the presented camera set in behaviour graphs; `OnCollision`; a trigger box that's "just an entity with a
+  BoxCollider and an editor icon"; a scene where walking into one starts a cutscene. ([timeline](../design/timeline.md) §5,
+  [behaviours](../design/behaviours.md) §8, [collision](../design/collision.md) §13.)
+- **The icon is on the Timeline's rows**, for any entity with a `Camera`, a track or not: the first move makes the track.
+- **A key as the drag ends**, not at each move: a scene's file isn't rewritten sixty times a second, and a drag is one undo.
+- **`Presented`, a marker, rather than moving `View`s**: the first person character puts its `View` back on its player's eyes every
+  step; a cutscene shouldn't fight it, and taking the marker away is all that ending one takes.
+- **`trigger` is a field of `Collider`**, not a component of its own: a box is then made, drawn and edited as any. Without it a
+  collider is solid, and the player would stop at the box.
+- **`on_collision` is heard once, as they meet**, by both. Every step they touch would run a cutscene's start again and again.
+- **Hits on meshes named the wrong entity**: a triangle's index was read as one, so the example's floor "was" the player. Fixed for rays and contacts too.
+- **`FirstPerson.frozen`** rather than speed 0: a scene would have to know the speed to give back.

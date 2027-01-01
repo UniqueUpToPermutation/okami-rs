@@ -144,6 +144,7 @@ pub const OPS: &[OpInfo] = &[
     OpInfo { op: "on_mouse_move", kind: NodeKind::Event, inputs: &[], exec_outputs: THEN, outputs: &["origin", "direction"], waits: false, doc: "What the mouse points at may have changed (it moved, or the camera did): the ray from the scene's camera through it. None once it leaves the window, so a raycast misses.", group: "Events" },
     OpInfo { op: "on_key", kind: NodeKind::Event, inputs: &[choice::<Key>("key")], exec_outputs: THEN, outputs: &[], waits: false, doc: "A key pressed (once, however long it's held), by its place on a US keyboard: KeyA is the key left of S's place, whatever the layout prints on it.", group: "Events" },
     OpInfo { op: "on_text", kind: NodeKind::Event, inputs: &[], exec_outputs: THEN, outputs: &["text"], waits: false, doc: "Text typed: what the keys print, whatever the keyboard's layout, a held key's repeats too. Not keys that print nothing (Backspace, Enter): on_key has those.", group: "Events" },
+    OpInfo { op: "on_collision", kind: NodeKind::Event, inputs: &[], exec_outputs: THEN, outputs: &["other"], waits: false, doc: "It began to touch another entity, once each time: a moving body (KinematicBody) met this entity's Collider, or this body met another's; on a trigger (a Collider with `trigger = true`), something moved into it. `other`: who.", group: "Events" },
     action("set", &[maybe("of"), text("component"), text("field"), data("value")], "Set a component's field (of `of`, itself if not given), at the end of the step."),
     action("set_var", &[text("var"), data("value")], "Set one of the behaviour's variables, at the end of the step."),
     action("play", &[text("animation")], "Play one of the scene's animations."),
@@ -151,6 +152,7 @@ pub const OPS: &[OpInfo] = &[
     action("fire", &[text("machine"), text("trigger")], "Fire a trigger in one of the scene's state machines."),
     action("send", &[signal("signal"), data("to"), maybe("value")], "Send a signal to an entity (or `children`): it runs next wave."),
     action("load_scene", &[data("scene")], "Play another scene instead, from its start: its content path (scenes/menu.scene.toml), or a variable holding one. This one goes on until that one has loaded."),
+    action("set_camera", &[maybe("camera")], "Show the game through this entity's Camera from now on, instead of the scene's own (a cutscene's: an animated one is followed). Without one, through the scene's own again. On this program's screen only, when several play."),
     action("host_game", &[], "Let others join this game over the network, and play as player 1. Leaves a game that was joined. The game's steps are timed by the clock from then on, as a client's are."),
     action("join_game", &[data("address")], "Join the game hosted at an address (192.168.0.5, or with a port, 192.168.0.5:7777), asking until it answers. Stops hosting. The host's scene is played from then on."),
     action("leave_game", &[], "Play alone: stop hosting, or leave the game that was joined. The game steps once a frame again, which has the least lag."),
@@ -206,7 +208,7 @@ pub const OPS: &[OpInfo] = &[
 /// The engine's blocks: described here, done by the sim (`okami_sim`'s
 /// `blocks`), not by the interpreter.
 const ENGINE_BLOCKS: &[&str] = &[
-    "mouse_ray", "view_ray", "own_player", "raycast", "find_path", "load_scene", "text", "join_text", "drop_last", "text_length", "multiplayer", "host_game", "join_game",
+    "mouse_ray", "view_ray", "own_player", "raycast", "find_path", "load_scene", "set_camera", "text", "join_text", "drop_last", "text_length", "multiplayer", "host_game", "join_game",
     "leave_game",
 ];
 

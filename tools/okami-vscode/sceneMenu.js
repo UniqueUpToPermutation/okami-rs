@@ -38,6 +38,7 @@ const KINDS = [
     ],
   },
   { what: "camera", label: "Camera" },
+  { what: "trigger_box", label: "Trigger Box" },
   // The engine's prefab: offered where the game has registered it (okami-character).
   { what: "first_person", label: "First Person Character", needs: "FirstPerson" },
   { what: "voxel_grid", label: "Voxel Grid" },

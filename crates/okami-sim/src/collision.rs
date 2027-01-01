@@ -136,6 +136,9 @@ pub struct Collider2D {
     pub layers: CollisionLayers,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mask: Option<CollisionLayers>,
+    /// [`Collider::trigger`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trigger: bool,
 }
 
 /// How deep a [`Collider2D`]'s rectangle is in the collision world (its
@@ -144,7 +147,7 @@ pub const DEPTH_2D: f32 = 1.0;
 
 impl Default for Collider2D {
     fn default() -> Self {
-        Self { shape: ColliderShape2D::Rect { size: Vec2::ONE }, offset: Vec2::ZERO, layers: CollisionLayers::ALL, mask: None }
+        Self { shape: ColliderShape2D::Rect { size: Vec2::ONE }, offset: Vec2::ZERO, layers: CollisionLayers::ALL, mask: None, trigger: false }
     }
 }
 
@@ -173,7 +176,7 @@ impl Collider2D {
             ColliderShape2D::Circle { radius } => ColliderShape::Sphere { radius },
             ColliderShape2D::Capsule { radius, half_height } => ColliderShape::Capsule { radius, half_height },
         };
-        Collider { shape, offset: self.offset.extend(0.0), layers: self.layers, mask: self.mask }
+        Collider { shape, offset: self.offset.extend(0.0), layers: self.layers, mask: self.mask, trigger: self.trigger }
     }
 }
 
@@ -236,6 +239,7 @@ impl ColliderShape {
 /// offset = [0.0, 0.9, 0.0]   # from the entity's origin, in its own space (default 0)
 /// layers = ["player"]        # what it is: the project's layers by name, or "all" (the default)
 /// mask = ["level", "crate"]   # what it meets (default: its layers' row of the project's matrix)
+/// trigger = true              # not solid: only notices what moves into it (default false)
 /// ```
 ///
 /// (`[modules.sim.collision_layers]` in config/engine.toml: [`crate::layers`].)
@@ -247,11 +251,17 @@ pub struct Collider {
     pub layers: CollisionLayers,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mask: Option<CollisionLayers>,
+    /// Not solid: nothing is stopped by it, and no ray or query meets it
+    /// (it isn't in the collision world). Behaviours hear of what moves into
+    /// it, and what moves, of it (`on_collision`: [`crate::collisions`]).
+    /// Not with a mesh for a shape.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trigger: bool,
 }
 
 impl Default for Collider {
     fn default() -> Self {
-        Self { shape: ColliderShape::Box { size: Vec3::ONE }, offset: Vec3::ZERO, layers: CollisionLayers::ALL, mask: None }
+        Self { shape: ColliderShape::Box { size: Vec3::ONE }, offset: Vec3::ZERO, layers: CollisionLayers::ALL, mask: None, trigger: false }
     }
 }
 
@@ -270,6 +280,12 @@ impl Collider {
     /// Hitting what's on `mask` (`None`: what the project's matrix says).
     pub fn with_mask(mut self, mask: Option<CollisionLayers>) -> Self {
         self.mask = mask;
+        self
+    }
+
+    /// Not solid ([`trigger`](Self::trigger)).
+    pub fn as_trigger(mut self) -> Self {
+        self.trigger = true;
         self
     }
 
@@ -380,7 +396,7 @@ impl SceneCollision<'_> {
         }
         let ray = Ray::new(ray.origin, ray.dir / length);
         let hit = self.within.raycast(ray, max_distance, &mut context(layers))?;
-        let entity = Entity::from_bits(hit.part.last()?);
+        let entity = Entity::from_bits(hit.part.instance()?);
         Some(RayHit { entity, distance: hit.t, point: hit.point, normal: hit.normal })
     }
 
@@ -389,7 +405,7 @@ impl SceneCollision<'_> {
     pub fn at_point(&self, point: Vec3, layers: impl Into<CollisionLayers>, mut hit: impl FnMut(Entity)) {
         let Some(probe) = Convex::Sphere { radius: 1e-4 }.placed(Mat4::from_translation(point)) else { return };
         self.within.overlap(&probe, &mut context(layers), |part| {
-            if let Some(id) = part.last() {
+            if let Some(id) = part.instance() {
                 hit(Entity::from_bits(id));
             }
             Flow::Continue
@@ -533,9 +549,9 @@ impl Block for ColliderChanges {
 
         for &e in &dirty {
             let (collider, world, _, parent, _, flat) = view.get(e).unwrap_or((None, None, None, None, None, None));
-            // What's switched off doesn't collide.
+            // What's switched off doesn't collide, nor does a trigger.
             let off = view.world().is_some_and(|w| w.is_disabled(e));
-            let collider = effective_collider(collider, flat).filter(|_| !off);
+            let collider = effective_collider(collider, flat).filter(|(c, _)| !off && !c.trigger);
             let world = world.map_or(Mat4::IDENTITY, |w| w.matrix());
             let world_of = |s: Entity| view.get(s).and_then(|(_, w, ..)| w).map_or(Mat4::IDENTITY, |w| w.matrix());
             // Where the scene `e` is the root of is, in the scene above.

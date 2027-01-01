@@ -119,6 +119,11 @@ fn fence() {
 }
 
 #[test]
+fn cutscene() {
+    assert_golden("cutscene", okami_examples::cutscene::game);
+}
+
+#[test]
 fn first_person() {
     assert_golden("first_person", okami_examples::first_person::game);
 }

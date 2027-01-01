@@ -249,7 +249,16 @@ pub enum SceneCommand {
     /// Look through the scene's camera (`on`; its first, as the playhead
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
-    Through { on: bool },
+    ///
+    /// With an `entity` (its place in the file, one with a `Camera`): through
+    /// that camera instead, as the playhead has it, until told otherwise
+    /// (`on: false`). Turning, panning or zooming then moves the camera, and
+    /// says `moved` with a `look`: a key at the playhead. Not while playing.
+    Through {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+    },
     /// How the viewport shows the scene: seen from `side`; or `split` into
     /// four panes, free, top, front and side, `side` the one shown once it
     /// isn't any more; its meshes as wireframes. Nothing said: free, one
@@ -636,6 +645,12 @@ pub enum SceneEvent {
         /// which. Its transform's written into an override of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<MadeRef>,
+        /// `entity` is the camera looked through (`through { entity }`), moved
+        /// by moving the view: keyed in the animation shown even if nothing
+        /// of it is animated there yet. Those of the same number (a wheel's
+        /// turns) are one step to undo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<u64>,
     },
     /// Geometry edit changed an entity's mesh (csg.md §9: its vertices or
     /// edges moved, a face of it pushed): its mesh data's components now,
@@ -648,9 +663,15 @@ pub enum SceneEvent {
         more: bool,
     },
     /// What the view looks through, said when it changes: the scene's
-    /// camera (`through`) or the orbit camera, and whether the scene has
-    /// a camera at all (`available`).
-    Camera { through: bool, available: bool },
+    /// camera (`through`) or the orbit camera, whether the scene has
+    /// a camera at all (`available`), and the camera the view was put
+    /// through (`through { entity }`), which then wins.
+    Camera {
+        through: bool,
+        available: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+    },
     /// Whether the scene is playing, said when it changes (or why it
     /// couldn't: `error` then too).
     Playing { on: bool },
@@ -1045,7 +1066,7 @@ mod tests {
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();
         assert_eq!(unknown, SceneCommand::Unknown);
         let moved =
-            SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None };
+            SceneEvent::Moved { entity: 2, translation: Some([1.0, 0.0, 0.5]), rotation_degrees: None, scale: None, more: false, made: None, look: None };
         assert_eq!(serde_json::to_string(&moved).unwrap(), r#"{"type":"moved","entity":2,"translation":[1.0,0.0,0.5]}"#);
         let points = ComponentText { name: "Points".into(), text: "positions = [[0.0, 1.0, 0.0]]".into() };
         let reshaped = SceneEvent::Reshaped { entity: 1, components: vec![points], more: false };
@@ -1053,7 +1074,7 @@ mod tests {
             serde_json::to_string(&reshaped).unwrap(),
             r#"{"type":"reshaped","entity":1,"components":[{"name":"Points","text":"positions = [[0.0, 1.0, 0.0]]"}]}"#
         );
-        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None };
+        let first = SceneEvent::Moved { entity: 0, translation: None, rotation_degrees: None, scale: Some([2.0; 3]), more: true, made: None, look: None };
         assert_eq!(serde_json::to_string(&first).unwrap(), r#"{"type":"moved","entity":0,"scale":[2.0,2.0,2.0],"more":true}"#);
         let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None, elements: vec![] };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
@@ -1069,7 +1090,9 @@ mod tests {
         let snap: SceneCommand = serde_json::from_str(r#"{"type":"snap","on":false,"rotate_degrees":5}"#).unwrap();
         assert_eq!(snap, SceneCommand::Snap(Snap { on: false, rotate_degrees: 5.0, ..Snap::default() }));
         let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true}"#).unwrap();
-        assert_eq!(through, SceneCommand::Through { on: true });
+        assert_eq!(through, SceneCommand::Through { on: true, entity: None });
+        let through: SceneCommand = serde_json::from_str(r#"{"type":"through","on":true,"entity":3}"#).unwrap();
+        assert_eq!(through, SceneCommand::Through { on: true, entity: Some(3) });
         let view: SceneCommand = serde_json::from_str(r#"{"type":"view","side":"top","wireframe":true}"#).unwrap();
         assert_eq!(view, SceneCommand::View { side: ViewSide::Top, split: false, wireframe: true });
         let visible: SceneCommand = serde_json::from_str(r#"{"type":"visible","on":false}"#).unwrap();
@@ -1077,7 +1100,7 @@ mod tests {
         let play: SceneCommand = serde_json::from_str(r#"{"type":"play","on":true}"#).unwrap();
         assert_eq!(play, SceneCommand::Play { on: true });
         assert_eq!(serde_json::to_string(&SceneEvent::Playing { on: false }).unwrap(), r#"{"type":"playing","on":false}"#);
-        let camera = SceneEvent::Camera { through: false, available: true };
+        let camera = SceneEvent::Camera { through: false, available: true, entity: None };
         assert_eq!(serde_json::to_string(&camera).unwrap(), r#"{"type":"camera","through":false,"available":true}"#);
     }
 }

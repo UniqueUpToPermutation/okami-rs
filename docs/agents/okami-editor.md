@@ -351,8 +351,15 @@ entity in view. **Looking through** (`through { on }`): the tab's camera
 follows the scene's (the first in the file, else one in a scene nested in
 it), at the playhead; turning, panning or zooming leaves it for the orbit
 camera from there. The orbit camera takes the scene camera's `exposure`,
-`tonemap` and `gamma`. Says `camera { through, available }` when either
-changes. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
+`tonemap` and `gamma`. Says `camera { through, available, entity }` when any
+changes. **Flying a camera** (`through { on, entity }`, timeline.md §5;
+`ViewState::piloted`): seen through that camera of the file's (`entity`, its
+index), and the pointer's turns, pans and wheel move it (`camera::move_camera`,
+as the orbit camera would go, keeping its roll) instead of leaving it. The
+pose is written as the gizmo's is (`moved { look }`, `tools.rs` keys it in the
+animation shown, even with no track yet) when the drag ends, or 0.6 s after
+the wheel's last turn; `look` numbers the gesture, so one is one step to undo.
+Play, and a view from a side, stop it. **A 2D scene** (2d.md step 2: the file has a `Scene2D`,
 `Edited::is_2d`): the orbit camera is flat (`OrbitCamera::flat`: its eye
 500 in front of the target along +Z, orthographic, as tall as a
 perspective view `distance` away would be (`half_height`), so panning and

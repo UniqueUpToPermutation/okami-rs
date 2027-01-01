@@ -1,0 +1,18 @@
+# Walking into a trigger starts a cutscene: another camera, flown by an
+# animation, while a gate opens. All of it behaviours.
+# cargo run -p okami-examples -- cutscene
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "cutscene"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.55, 0.45, 0.5]
+scene = "scenes/main.scene.toml"

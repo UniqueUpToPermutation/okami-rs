@@ -18,10 +18,11 @@ use okami_ecs::{
 };
 use okami_core::{KeyEvent, TextEvent};
 use okami_engine::input::{KEY_INPUT, TEXT_INPUT};
-use okami_visual::{DebugDraw, PlacedCamera, Transform};
+use okami_visual::{Camera, DebugDraw, PlacedCamera, Presented, Transform};
 use rayon::prelude::*;
 
 use crate::brush::{GRID_SIGNALS, GridSignals};
+use crate::collisions::{COLLISIONS, Collisions};
 use crate::{
     BodyCommands, CHANGE_SCENE, CLICKS, COLLISION_WORLD, ChangeScene, Click, Collision, MULTIPLAYER, MULTIPLAYER_REQUESTS, Messages, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove, Multiplayer, MultiplayerRequest, NavIndex, PLAYER_INPUT, PlayerSignals, SIM_STEP, SignalMail, SimStep,
     behaviour_blocks::{BehaviourBlocks, BlockContext, BlockWrites, NewTimeline, TimelineSet},
@@ -79,7 +80,7 @@ impl Component for Started {}
 /// - **Wave 0:** each behaviour with an `on_start` gets `start` the first
 ///   step it's seen; `click`s ([`CLICKS`]) go to each with an
 ///   `on_click`, the mouse's move ([`MOUSE_MOVE`]) to each with an
-///   `on_mouse_move`, a key pressed ([`KEY_INPUT`], not its repeats) to each
+///   `on_mouse_move`, what it began to touch ([`Collisions`]) to each with an `on_collision`, a key pressed ([`KEY_INPUT`], not its repeats) to each
 ///   with an `on_key` for it, the text typed ([`TEXT_INPUT`], all of it together) to each with an `on_text`;
 ///   the signals from other workstreams ([`PLAYER_INPUT`])
 ///   and of the game's blocks ([`Messages`](crate::Messages)) go to whom
@@ -134,6 +135,9 @@ pub struct RunBehaviours {
     pub clicks: In<Vec<Click>>,
     #[input(requests = MOUSE_MOVE)]
     pub mouse_move: In<Option<MouseMove>>,
+    /// Who began to touch whom.
+    #[input(requests = COLLISIONS)]
+    pub collisions: In<Collisions>,
     /// What `mouse_ray` gives.
     #[input(requests = MOUSE_RAY)]
     pub mouse_ray: In<Option<(Vec3, Vec3)>>,
@@ -217,6 +221,13 @@ pub struct RunBehaviours {
     /// The scene a `load_scene` asked for, to `DefaultScene`.
     #[outbox(requests = CHANGE_SCENE)]
     pub change_scene: Outbox<ChangeScene>,
+    /// The cameras `set_camera` chose, and those it can.
+    #[input]
+    pub presented: In<Query<(Presented,)>>,
+    #[input]
+    pub cameras: In<Query<(Camera,)>>,
+    #[output(name = "presented")]
+    pub set_presented: Out<Store<Presented>>,
     /// What the engine's and the game's blocks do.
     pub(crate) blocks: BehaviourBlocks,
     /// The entities that have had `start`.
@@ -693,6 +704,7 @@ impl Block for RunBehaviours {
         // Wave 0: start, clicks, the mouse's move, keys, the signals from outside, tick, then the
         // runs whose timelines ended.
         let clicks = io.read(self.clicks);
+        let collisions = io.read(self.collisions);
         let mouse_move = *io.read(self.mouse_move);
         // (Stepped again: what's pressed meanwhile waits for the next new step.)
         let again = behaviours.world().is_some_and(|w| w.is_again());
@@ -734,6 +746,9 @@ impl Block for RunBehaviours {
                 && world.handles(entity, &Event::MouseMove)
             {
                 hears(Signal::MouseMove { ray });
+            }
+            if world.handles(entity, &Event::Collision) {
+                collisions.of(entity).for_each(|other| hears(Signal::Collision { other }));
             }
             for &key in &keys {
                 if world.handles(entity, &Event::Key(key)) {
@@ -857,6 +872,10 @@ impl Block for RunBehaviours {
                 }
                 Did::Scene(path) => {
                     given.scene = Some(path);
+                    continue;
+                }
+                Did::Camera(camera) => {
+                    given.set_camera(world.scene_of(from), camera);
                     continue;
                 }
                 Did::Multiplayer(asked) => {
@@ -996,6 +1015,23 @@ impl Block for RunBehaviours {
         }
         for (entity, value) in given.components {
             store.set(entity, value);
+        }
+        if !given.cameras.is_empty() {
+            let (presented, cameras) = (io.read(self.presented), io.read(self.cameras));
+            let mut store = io.write(self.set_presented);
+            for (scene, camera) in given.cameras {
+                if camera.is_some_and(|c| cameras.view().get(c).is_none()) {
+                    log::warn!("sim: set_camera was given an entity with no Camera: nothing changes");
+                    continue;
+                }
+                let now: Option<Entity> = camera;
+                for (old, _) in presented.view().in_scene(scene).filter(|(e, _)| Some(*e) != now) {
+                    store.remove(old);
+                }
+                if let Some(camera) = now {
+                    store.set(camera, Presented);
+                }
+            }
         }
         for (entity, held) in done.working.into_iter().flat_map(|(e, w)| w.rust.into_values().map(move |held| (e, held))) {
             held.keep(entity, &mut store);

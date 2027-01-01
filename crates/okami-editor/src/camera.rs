@@ -7,7 +7,7 @@
 use okami_protocol::scene::{Pointer, PointerButton, PointerKind, ViewSide};
 use okami_visual::{
     Camera, PlacedCamera, Projection,
-    glam::{Mat4, Vec2, Vec3},
+    glam::{Mat4, Quat, Vec2, Vec3},
 };
 
 /// A camera turning around `target`, `distance` away, from `yaw` (around
@@ -318,9 +318,76 @@ impl OrbitCamera {
     }
 }
 
+/// Apply a gesture to a scene's camera itself, looked through: turned around
+/// the point `ahead` in front of it, slid with the pointer, or moved closer to
+/// that point or further (`ahead` follows; an orthographic camera stays:
+/// closer looks the same). As [`OrbitCamera::apply`], but it keeps its roll.
+/// Whether it moved.
+pub fn move_camera(camera: &mut PlacedCamera, ahead: &mut f32, looked: Looked, size: Vec2) -> bool {
+    match looked {
+        Looked::Turn(delta) => {
+            let target = camera.eye + camera.forward() * *ahead;
+            let forward = camera.forward();
+            // Level, so its roll stays what it is (straight up or down: its own right).
+            let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(camera.rotation * Vec3::X);
+            let pitch = (-forward.y).clamp(-1.0, 1.0).asin();
+            let pitched = (pitch + delta.y * TURN).clamp(-MAX_PITCH, MAX_PITCH) - pitch;
+            let turn = Quat::from_rotation_y(-delta.x * TURN) * Quat::from_axis_angle(right, -pitched);
+            camera.rotation = (turn * camera.rotation).normalize();
+            camera.eye = target - camera.forward() * *ahead;
+        }
+        Looked::Pan(delta) => {
+            let scale = camera.camera.world_per_pixel(*ahead, size);
+            camera.eye += camera.rotation * Vec3::new(-delta.x, delta.y, 0.0) * scale;
+        }
+        Looked::Zoom { lines, .. } => {
+            if camera.camera.projection == Projection::Orthographic {
+                return false;
+            }
+            let now = (*ahead * ZOOM.powf(lines)).clamp(0.01, 10_000.0);
+            camera.eye += camera.forward() * (*ahead - now);
+            *ahead = now;
+        }
+        Looked::Nothing | Looked::Click { .. } => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A camera looked through moves as the orbit camera there would, and
+    /// keeps its roll.
+    #[test]
+    fn a_camera_moves_as_the_orbit_camera_does() {
+        let target = Vec3::new(0.5, 0.5, 0.0);
+        let upright = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 5.0), target);
+        let size = Vec2::new(400.0, 200.0);
+        let rolled = PlacedCamera { rotation: upright.rotation * Quat::from_rotation_z(0.4), ..upright };
+        for looked in [
+            Looked::Turn(Vec2::new(30.0, 20.0)),
+            Looked::Turn(Vec2::new(-10.0, 1e4)),
+            Looked::Pan(Vec2::new(12.0, -7.0)),
+            Looked::Zoom { lines: 2.0, at: Vec2::ZERO },
+        ] {
+            let mut ahead = upright.eye.distance(target);
+            let mut orbit = OrbitCamera::looking(&upright, ahead);
+            let mut camera = upright;
+            assert!(orbit.apply(looked, size) && move_camera(&mut camera, &mut ahead, looked, size));
+            assert!(camera.eye.distance(orbit.eye()) < 1e-3, "{looked:?}: {} or {}", camera.eye, orbit.eye());
+            assert!(camera.forward().abs_diff_eq(orbit.camera().forward(), 1e-3), "{looked:?}");
+            assert!((ahead - orbit.distance).abs() < 1e-3, "{looked:?}");
+            if matches!(looked, Looked::Turn(_)) {
+                let (mut ahead, mut tilted) = (upright.eye.distance(target), rolled);
+                move_camera(&mut tilted, &mut ahead, looked, size);
+                let roll = camera.rotation.inverse() * tilted.rotation;
+                assert!(roll.abs_diff_eq(Quat::from_rotation_z(0.4), 1e-3), "{looked:?}: {roll}");
+            }
+        }
+        let mut flat = PlacedCamera { camera: Camera { projection: Projection::Orthographic, ..Camera::default() }, ..upright };
+        assert!(!move_camera(&mut flat, &mut 5.0, Looked::Zoom { lines: 2.0, at: Vec2::ZERO }, size));
+    }
 
     #[test]
     fn looking_through_a_camera_keeps_where_it_is() {

@@ -254,6 +254,15 @@ every one at that time.
   A camera track is previewed by looking through the scene's camera (the
   scene editor's camera button, owner 2026-12-09): the viewport is the
   scene's camera at the playhead until the view is turned.
+- **Flying a camera** (owner, 2027-01-01): an entity with a `Camera` has a
+  camera button on its row. On, the viewport is seen through that camera at
+  the playhead, and moving the view (turn, pan, wheel) moves the camera: a key
+  at the playhead, made or changed, in the animation shown, with a track made if it
+  has none. Nothing is written until the drag ends (the wheel: one step
+  to undo for turns close together). Off, or another view chosen, the orbit
+  camera is where it was. Unlike looking through the scene's camera (above), which the first turn leaves.
+  Drag with the right or middle button as ever; an orthographic camera isn't
+  zoomed by the wheel (its `height` isn't where it is).
 - **Keying from Properties**: every animatable field of the selected
   entity gets a key button (◇; ◆ when the field has a track). It keys the
   shown value at the playhead. Editing a field that has a track, or

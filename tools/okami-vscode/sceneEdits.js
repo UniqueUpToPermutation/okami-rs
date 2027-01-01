@@ -38,6 +38,11 @@ const ADDED = {
   directional_light: { base: "directional light", component: "Light", body: 'kind = "directional"', rotation: [-50, 30, 0] },
   point_light: { base: "point light", component: "Light", body: 'kind = "point"' },
   camera: { base: "camera", component: "Camera" },
+  // Standing on what was clicked; seen by its icon, as nothing of it is drawn.
+  trigger_box: {
+    base: "trigger", component: "Collider", body: "shape = { box = { size = [2, 2, 2] } }\ntrigger = true", lift: 1,
+    beside: { name: "EditorIcon", text: 'icon = "symbol-event"\ncolor = [1, 0.75, 0.2, 1]' },
+  },
   voxel_grid: { base: "voxel grid", component: "VoxelGrid", also: "BrushSets" },
   pixel_grid: { base: "pixel grid", component: "PixelGrid", also: "BrushSets" },
 };
@@ -171,7 +176,7 @@ function addCsgShape(copy, what, point, entity) {
 
 /**
  * An entity added from the viewport's menu (sceneMenu.js) at `point` (what's
- * under the click, else the ground): a directional or point light, a camera, a
+ * under the click, else the ground): a directional or point light, a camera, a trigger box, a
  * voxel or pixel grid (the component with its defaults), the engine's first
  * person character (for the next player), a CSG object (with
  * a box) or a CSG box or wedge (under the CSG object `entity`, the entity
@@ -205,6 +210,8 @@ function addAt(copy, { what, path, point, file, entity = null }) {
   const made = ADDED[/** @type {keyof typeof ADDED} */ (what)];
   const component = [{ name: made.component, text: "body" in made ? made.body : "" }];
   if ("also" in made) component.push({ name: made.also, text: "" });
+  if ("beside" in made) component.push(made.beside);
+  if ("lift" in made) point = [point[0], point[1] + made.lift, point[2]];
   return placed(copy, made.base, point, component, "rotation" in made ? made.rotation : undefined);
 }
 

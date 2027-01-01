@@ -81,6 +81,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   time: number,
  *   animation: string,
  *   setTime: (seconds: number, animation?: string) => void,
+ *   looking: number | null,
+ *   lookThrough: (name: string, on: boolean) => boolean,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
  *   change: (make: (copy: import("./sceneCopy").SceneCopy) => import("./sceneCopy").EditChange[] | null) => Promise<boolean>,
  *   history: (command: "undo" | "redo") => Promise<void>,
@@ -417,6 +419,20 @@ function attach(context, panel, document, dir, rel, file, log) {
         properties.stream(source, { type: "playhead", source: source.key, time: seconds });
       }
     },
+    // The camera the view is put through (the Timeline's camera icon), as
+    // the helper says it: moving the view keys it at the playhead.
+    looking: null,
+    lookThrough(name, on) {
+      if (editor.playing) {
+        vscode.window.showInformationMessage(PLAYING);
+        return false;
+      }
+      const camera = [...(session.copy?.entities.values() ?? [])].find((e) => e.name === name && e.components.some((c) => c.name === "Camera"));
+      if (!camera || !helper || !ready) return false;
+      // The page says it to the helper: it shows the free view for it.
+      post({ type: "look-through", entity: camera.id, on });
+      return true;
+    },
     // A state machine preview's frame: these animations at their times,
     // blended (the State Machines view runs the machine); the next
     // `setTime` shows the playhead again.
@@ -623,6 +639,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               showEntity();
             }
             layered = false; // a new helper shows the playhead
+            editor.looking = null; // and sees the scene as the editor does
             drops.length = 0; // and won't answer the last one's drops
             dropsAnswered = dropsAsked;
             components = Array.isArray(event.components) ? event.components : [];
@@ -793,6 +810,15 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.playing = !!event.on;
             showEntity();
             break;
+          case "camera": {
+            // (A play says its own: the camera the view was put through is back after it.)
+            if (editor.playing) break;
+            const looking = Number.isInteger(event.entity) ? event.entity : null;
+            if (looking === editor.looking) break;
+            editor.looking = looking;
+            if (current === editor) changed.fire(undefined);
+            break;
+          }
           case "dumped":
             if (typeof event.text === "string") saveDump(document.uri, event.text, event.warnings);
             break;

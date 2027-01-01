@@ -121,6 +121,12 @@ pub fn moving(scene: &SceneModel, animation: Option<&str>, entity: &str) -> Opti
     Some(animation_of(&scene.parts["track"][at]).to_owned())
 }
 
+/// The scene's first animation, by name ([`MAIN`](okami_animation::MAIN): it has none yet).
+pub fn first(scene: &SceneModel) -> String {
+    let name = || scene.parts.get("animation")?.as_array()?.first()?.get("name")?.as_str();
+    name().unwrap_or(okami_animation::MAIN).to_owned()
+}
+
 /// Key a value ([`KeyEdit`]). A number on a track of vectors is spread, and
 /// the other way. On a `Transform`'s track, the key has all of it: the parts
 /// it hadn't as they are then (as the track plays them, else the entity's

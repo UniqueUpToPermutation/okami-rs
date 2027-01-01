@@ -699,9 +699,9 @@ impl<'a> Solver<'a> {
         let mut deepest: Option<(Option<u64>, Contact)> = None;
         self.world.contacts(&self.shape.translated(offset), cx, |part, c| {
             // (As deep in two: the lower id, however the level's tree is.)
-            let deeper = |(id, d): (Option<u64>, Contact)| c.depth > d.depth || (c.depth == d.depth && part.last() < id);
+            let deeper = |(id, d): (Option<u64>, Contact)| c.depth > d.depth || (c.depth == d.depth && part.instance() < id);
             if c.depth > 1e-5 && deepest.is_none_or(deeper) {
-                deepest = Some((part.last(), c));
+                deepest = Some((part.instance(), c));
             }
             Flow::Continue
         });
@@ -778,7 +778,7 @@ impl<'a> Solver<'a> {
                 break;
             };
             let (normal, dist) = (hit.normal, hit.t * len);
-            if let Some(id) = hit.part.last() {
+            if let Some(id) = hit.part.instance() {
                 hits.push((id, normal));
             }
             // Stop `skin` short of it, measured along its normal.

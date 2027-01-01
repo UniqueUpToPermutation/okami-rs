@@ -25,6 +25,7 @@ black background while the scene loads).
   `START_SCENE` (Begin → `DefaultScene` and `SceneClock`: a scene to start,
   on the one step that starts it), `CHANGE_SCENE` (a game block's mail, or
   behaviours' `load_scene`, `ChangeScene { scene }` → `DefaultScene`: another scene instead;
+  `set_camera` → `okami_visual::Presented` on the camera, off the scene's others;
   `host_game`, `join_game`, `leave_game` → `MULTIPLAYER_REQUESTS`, mailed to okami-net, which answers by `MULTIPLAYER`; `on_text` hears `TEXT_INPUT`),
   `SCENE_CHANGED` (`DefaultScene` → `SceneClock`, that step) and `EMPTY_RENDER_DELTA` (Begin → End),
   `register`, `register_with_game`; `StepClock` re-exported.
@@ -369,6 +370,10 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
 - Tests: `tests/collision.rs` (a real sim: the step's lag, a placed prefab
   with its own capsule and a hat moving as one, removal and despawning, a
   collider with no scene skipped); behaviours' raycast tests.
+
+**What begins to touch** (`collisions.rs`, [collision](../design/collision.md) §13): `FindCollisions` (`collisions`, after the
+collision world) → `Collisions` (tag `COLLISIONS`) → `RunBehaviours`' `on_collision`; `Touching` keeps who touches whom in
+the world. A hit's `Part` may end in a mesh's triangle: **ask `part.instance()` for the entity, never `part.last()`**.
 
 ## Kinematic bodies (`kinematic.rs`)
 

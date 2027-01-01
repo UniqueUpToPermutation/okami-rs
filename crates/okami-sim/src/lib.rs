@@ -68,6 +68,7 @@ mod behaviours;
 mod blocks;
 pub mod clicks;
 pub mod collision;
+pub mod collisions;
 pub mod csg;
 pub mod kinematic;
 pub mod layers;
@@ -107,6 +108,7 @@ pub mod voxel {
 
 pub use animate::Animate;
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
+pub use collisions::{COLLISIONS, Collisions, FindCollisions, Touching};
 pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
 pub use blocks::{
     BlockFactory, DefaultScene, GameBlock, Publish, SimBegin, SimParallel, SimRoot, SceneClock, SceneTime, StepClock, TickClock, workstream, workstream_with,
@@ -130,7 +132,7 @@ pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, 
 pub use scene2d::Scene2D;
 pub use okami_audio::scene::{Listener2D, Listener3D, Sound};
 pub use sound::{Hearing, PublishSounds, SayWhoHears};
-pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
+pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Collided, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
 pub use follow::{Follow, FollowHost, INPUT_SPARE, InputSpare, Prediction};
 pub use share::{HOSTS_STATE, SHARED_STATE, STATE_HELD, SceneState, ShareState, SharedScene, StateHeld};
@@ -195,7 +197,7 @@ pub use {okami_ecs, serde};
 /// `Serialize`, `Deserialize` and `Component` from this; `Default` is for you to write or derive.
 ///
 /// **Its functions** are `fn name(&mut self, cx: &mut Cx, ...)`. `#[on(...)]` says what calls one: `start` (once, first),
-/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, or a signal of the game's. The rest of its
+/// `tick` (every step), `click`, `mouse_move`, `key`, `text`, `collision` (it began to touch another), or a signal of the game's. The rest of its
 /// arguments are read from what it hears ([`FromSignal`]). Any others are its own.
 ///
 /// **An `async fn`** can wait: `.await` a time ([`Cx::wait`]), a timeline ([`Cx::play`]) or a signal
@@ -440,7 +442,7 @@ pub fn register_components() {
         }
     }
     // Made while playing, and sent to others.
-    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
+    let state = [registry.add_state::<KinematicMotion>("KinematicMotion"), registry.add_state::<Touching>("Touching"), registry.add_state::<SceneTime>("SceneTime"), registry.add_state::<TimelineEnd>("TimelineEnd"), registry.add_state::<NavEdge>("NavEdge")];
     state.into_iter().filter_map(Result::err).for_each(|err| log::warn!("{err}"));
     // Dumps write what the brushes made, not the grid (it would make them
     // again on load: design/brushes.md §5).

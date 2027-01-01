@@ -123,6 +123,8 @@ pub const MAX_PART_DEPTH: usize = 8;
 pub struct Part {
     ids: [u64; MAX_PART_DEPTH],
     len: u8,
+    /// How many of them are instances' ids (the first ones).
+    instances: u8,
 }
 
 impl Part {
@@ -131,7 +133,13 @@ impl Part {
         &self.ids[..self.len as usize]
     }
 
-    /// The innermost id, if any.
+    /// The innermost instance's id, if any: whose collider it is (in the sim,
+    /// the entity), whichever triangle of a mesh was hit.
+    pub fn instance(&self) -> Option<u64> {
+        self.ids[..self.instances as usize].last().copied()
+    }
+
+    /// The innermost id, if any: a triangle's index in a mesh, not an instance's.
     pub fn last(&self) -> Option<u64> {
         self.ids().last().copied()
     }
@@ -210,6 +218,7 @@ impl QueryContext {
     pub fn within<R>(&mut self, id: u64, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = self.part;
         self.part = outer.with(id);
+        self.part.instances = self.part.len;
         let r = f(self);
         self.part = outer;
         r
@@ -355,6 +364,10 @@ mod tests {
 
         let mut cx = QueryContext::default();
         let part = cx.within(7, |cx| cx.within(9, |cx| cx.part()));
+        assert_eq!((part.instance(), part.last()), (Some(9), Some(9)));
+        let triangle = part.with(3);
+        assert_eq!((triangle.instance(), triangle.last()), (Some(9), Some(3)), "a mesh's triangle isn't whose it is");
+        assert_eq!(Part::default().with(3).instance(), None);
         assert_eq!(part.ids(), &[7, 9]);
         assert_eq!(cx.part().ids(), &[] as &[u64], "left as it was");
         let deep = (0..20).fold(Part::default(), |p, i| p.with(i));

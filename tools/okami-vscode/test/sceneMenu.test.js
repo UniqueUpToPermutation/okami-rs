@@ -49,7 +49,7 @@ test("the prefabs placed lately first, then the others; never the scene itself",
 });
 
 test("a light, camera or grid is added where the click was, with its component", () => {
-  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_") && k.what !== "first_person");
+  const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_") && k.what !== "first_person" && k.what !== "trigger_box");
   for (const { what } of flat) {
     const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
     const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
@@ -61,6 +61,10 @@ test("a light, camera or grid is added where the click was, with its component",
   const sun = components(added(ground(), { what: "directional_light", point }));
   assert.strictEqual(sun.Light, 'kind = "directional"');
   assert.match(sun.Transform, /rotation_degrees = \[-50, 30, 0\]/);
+  const trigger = components(added(ground(), { what: "trigger_box", point: [1, 2, 3] }));
+  assert.match(trigger.Transform, /^translation = \[1, 3, 3\]/, "standing there");
+  assert.match(trigger.Collider, /trigger = true/);
+  assert.match(trigger.EditorIcon, /symbol-event/);
   const scene = ground();
   assert.strictEqual(added(scene, { what: "point_light", point }).name, "point light");
   assert.strictEqual(added(scene, { what: "point_light", point }).name, "point light 2");
