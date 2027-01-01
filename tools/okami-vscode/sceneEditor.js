@@ -652,8 +652,8 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (current === editor) changed.fire(undefined);
             // The project's live settings: their schema kept for Properties,
             // the config as it is now to the helper (it starts from disk's).
-            projectSettings.described(dir, event.settings || []).catch((err) => log.appendLine(`project settings: ${err}`));
-            for (const { file } of projectSettings.pagesOf(dir)) {
+            projectSettings.described(dir, event.settings || [], event.configs).catch((err) => log.appendLine(`project settings: ${err}`));
+            for (const file of projectSettings.filesOf(dir)) {
               projectSettings.configText(dir, file).then((text) => {
                 if (helper === handle) handle.send({ type: "config", file, text });
               });
@@ -773,7 +773,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             break;
           case "choices":
-            // The config's render profiles edited: offered at once.
+            // The project's profiles or render layers edited: offered at once.
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
             showEntity();
             break;

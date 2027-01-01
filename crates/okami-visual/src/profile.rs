@@ -1,4 +1,4 @@
-//! **Render profiles** (docs/design/render-profiles.md): the settings a scene
+//! **Render profiles** (docs/design/profiles.md): the settings a scene
 //! may be drawn with other than the project's. The project names them, each
 //! only what it changes; a scene names the one it wants ([`RenderProfile`]).
 
@@ -8,7 +8,7 @@ use okami_ecs::Component;
 
 use crate::ShadowSettings;
 
-/// Which of the project's render profiles (`[profiles]` in `config/render.toml`) the
+/// Which of the project's render profiles (`config/profiles/render/<name>.toml`) the
 /// scene is drawn with: shadows that reach further outdoors, finer ground, or
 /// less of both on a slow machine.
 ///
@@ -34,7 +34,7 @@ impl RenderProfile {
 impl Component for RenderProfile {}
 
 /// How every terrain is drawn: `[terrain]` in the project's
-/// `config/engine.toml`, or a profile's.
+/// `config/render.toml`, or a profile's.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct TerrainSettings {
@@ -50,8 +50,8 @@ impl Default for TerrainSettings {
     }
 }
 
-/// What a profile can set: everything that can differ from scene to scene.
-/// The rest of `config/render.toml` is the window's (`vsync`) or blocks made once
+/// What a scene gets of the profile it asks for: everything that can differ from
+/// scene to scene. The rest of `config/render.toml` is the window's (`vsync`) or blocks made once
 /// (`layers`, `passes`).
 #[derive(Debug, Clone, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -60,45 +60,32 @@ pub struct RenderOptions {
     pub terrain: TerrainSettings,
 }
 
-impl RenderOptions {
-    /// These with what `profile` says over them, table by table.
-    pub fn with(&self, profile: &toml::Table) -> Result<Self, String> {
-        let mut table = toml::Table::try_from(self).map_err(|err| err.to_string())?;
-        overlay(&mut table, profile);
-        table.try_into().map_err(|err: toml::de::Error| err.message().to_owned())
-    }
-}
-
-fn overlay(under: &mut toml::Table, over: &toml::Table) {
-    for (key, value) in over {
-        match (under.get_mut(key), value) {
-            (Some(toml::Value::Table(under)), toml::Value::Table(over)) => overlay(under, over),
-            _ => drop(under.insert(key.clone(), value.clone())),
-        }
-    }
-}
-
 /// The project's profiles by name, each whole: the project's options with
-/// the profile's over them.
+/// what the profile changes over them.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Profiles(Arc<BTreeMap<String, RenderOptions>>);
+pub struct Profiles(Arc<BTreeMap<String, Profile>>);
+
+#[derive(Debug, Clone, PartialEq)]
+struct Profile {
+    options: RenderOptions,
+    /// It changes more, which the renderer is started with (`vsync`, its passes).
+    more: bool,
+}
 
 impl Profiles {
-    /// `profiles` as the file has them, over `project`'s options.
-    pub fn new(project: &RenderOptions, profiles: &BTreeMap<String, toml::Table>) -> Result<Self, String> {
-        let whole = |(name, profile): (&String, &toml::Table)| {
-            let options = project.with(profile).map_err(|err| format!("`profiles.{name}`: {err}"))?;
-            Ok((name.clone(), options))
-        };
-        profiles.iter().map(whole).collect::<Result<_, String>>().map(|all| Self(Arc::new(all)))
+    /// By name: what scenes asking for each are drawn with, and whether
+    /// it changes more than that, which only counts if the project starts with it.
+    pub fn new(profiles: impl IntoIterator<Item = (String, RenderOptions, bool)>) -> Self {
+        Self(Arc::new(profiles.into_iter().map(|(name, options, more)| (name, Profile { options, more })).collect()))
     }
 
     pub fn get(&self, name: &str) -> Option<&RenderOptions> {
-        self.0.get(name)
+        self.0.get(name).map(|profile| &profile.options)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &RenderOptions)> {
-        self.0.iter().map(|(name, options)| (name.as_str(), options))
+    /// Whether profile `name` changes something a scene asking for it doesn't get.
+    pub(crate) fn has_more(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|profile| profile.more)
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -108,37 +95,44 @@ impl Profiles {
 
 #[cfg(test)]
 mod tests {
+    use okami_engine::{ConfigFiles, Settings};
+
     use crate::runtime::RenderSettings;
 
-    fn read(text: &str) -> Result<RenderSettings, String> {
-        toml::from_str(text).map_err(|err: toml::de::Error| err.message().to_owned())
+    /// `low`'s text over the project's.
+    fn read(project: &str, low: &str) -> Result<RenderSettings, String> {
+        let settings = ConfigFiles { settings: project.parse().unwrap(), profiles: [("low".to_owned(), low.parse().unwrap())].into(), start: None };
+        RenderSettings::read(&settings.read().unwrap())
     }
 
     #[test]
     fn a_profile_changes_only_what_it_says() {
-        let settings = read(
-            "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n\
-             [profiles.outdoors.shadows]\ndistance = 700\n[profiles.plain]\n",
-        )
-        .unwrap();
-        let live = settings.live();
-        assert_eq!(live.profiles.names().collect::<Vec<_>>(), ["outdoors", "plain"]);
-        assert_eq!(live.profiles.get("plain"), Some(&live.options));
-        let outdoors = live.profiles.get("outdoors").unwrap();
-        assert_eq!((outdoors.shadows.distance, outdoors.shadows.cascades, outdoors.terrain.detail), (700.0, 2, 1.5));
+        let project = "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n";
+        let live = read(project, "[shadows]\ndistance = 700\n").unwrap().live();
+        assert_eq!(live.profiles.names().collect::<Vec<_>>(), ["low"]);
+        let low = live.profiles.get("low").unwrap();
+        assert_eq!((low.shadows.distance, low.shadows.cascades, low.terrain.detail), (700.0, 2, 1.5));
         assert_eq!(live.options.shadows.distance, 60.0);
+        assert!(!live.profiles.has_more("low"));
+        assert_eq!(read(project, "").unwrap().profiles.get("low"), Some(&live.options));
+        // What the renderer is started with isn't a scene's to change: known, to be said.
+        let started = read(project, "vsync = false\n").unwrap();
+        assert!(started.vsync && started.profiles.has_more("low"));
     }
 
     #[test]
-    fn a_profiles_mistakes_name_it() {
+    fn a_profiles_mistakes_name_its_file() {
         let wrong = |text: &str, says: &str| {
-            let err = read(text).unwrap_err();
-            assert!(err.contains("`profiles.low") && err.contains(says), "{err}");
+            let err = read("", text).unwrap_err();
+            assert!(err.starts_with("config/profiles/render/low.toml: ") && err.contains(says), "{err}");
         };
-        // The window's, not a scene's.
-        wrong("[profiles.low]\nvsync = false\n", "unknown field `vsync`");
-        wrong("[profiles.low.shadows]\ndistence = 3\n", "unknown field `distence`");
-        wrong("[profiles.low.shadows]\ndistance = \"far\"\n", "invalid type");
-        wrong("[profiles.low.shadows]\nlayers = [\"gun\"]\n", "no layer \"gun\"");
+        wrong("vsink = false\n", "unknown field `vsink`");
+        wrong("[shadows]\ndistence = 3\n", "unknown field `distence`");
+        wrong("[shadows]\ndistance = \"far\"\n", "invalid type");
+        wrong("[shadows]\nlayers = [\"gun\"]\n", "no layer \"gun\"");
+        // In the file, as they were once: where they go now.
+        let old = "[profiles.low.shadows]\ndistance = 3\n".parse().unwrap();
+        let err = RenderSettings::read(&Settings::new(old)).unwrap_err();
+        assert!(err.contains("config/profiles/render/<name>.toml"), "{err}");
     }
 }

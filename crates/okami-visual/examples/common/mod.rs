@@ -74,7 +74,7 @@ pub trait Example: 'static {
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     /// How it draws shadows: a project's `[shadows]` in `config/render.toml`.
     const SHADOWS: okami_visual::ShadowSettings = okami_visual::ShadowSettings::DEFAULT;
-    /// The profiles its scene can ask for: a project's `[profiles]` (config/render.toml).
+    /// The profiles its scene can ask for: a project's `config/profiles/render/`.
     fn profiles() -> okami_visual::Profiles {
         okami_visual::Profiles::default()
     }

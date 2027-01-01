@@ -129,7 +129,7 @@ pub use csg::{registered_face_types, Csg, CsgBlocks, CsgComposite, HIDE_BRUSH_MA
 pub use multiplayer::{MULTIPLAYER, MULTIPLAYER_REQUESTS, Multiplayer, MultiplayerMode, MultiplayerRequest};
 pub use navigation::{NavCosts, NavEdge, NavGraph, NavIndex, NavKeeper, NavNode, NavPath, NavSearch, NavStep, StepCost};
 pub use scene2d::Scene2D;
-pub use okami_audio::scene::{Listener2D, Listener3D, Sound};
+pub use okami_audio::scene::{AudioProfile, Listener2D, Listener3D, Sound};
 pub use sound::{Hearing, PublishSounds, SayWhoHears};
 pub use rust_behaviours::{registered_behaviours, BehaviourData, BehaviourInfo, Cx, FromSignal, Heard, Keep, Later, Playing, RustBehaviour, Sender, Then, Until};
 pub use remote::{CLIENTS_INPUT, PLAYERS_INPUT, PlayersInput, StepInput};
@@ -434,6 +434,7 @@ pub fn register_components() {
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
+        ("AudioProfile", "pulse"), // a wave
     ];
     for (name, icon) in icons {
         if let Err(err) = registry.set_icon(name, icon) {
@@ -463,7 +464,8 @@ fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), oka
         registry.set_defaults("Sound", defaults)?;
     }
     registry.add_with_defaults::<Listener2D>("Listener2D")?;
-    registry.add_with_defaults::<Listener3D>("Listener3D")
+    registry.add_with_defaults::<Listener3D>("Listener3D")?;
+    registry.add_with_defaults::<AudioProfile>("AudioProfile")
 }
 
 /// Points, edges and faces, in files as `Points`, `EdgeTopology` and `FaceTopology`;

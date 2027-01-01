@@ -1,5 +1,6 @@
 # Where sound plays, and the buses it goes through. Also in VS Code: the
-# project's Audio Settings.
+# project's Audio Settings. Files in profiles/audio/ change some of this, for
+# scenes with an AudioProfile.
 
 device = "default"   # an output whose name contains this, "default", or "none"
 
@@ -9,6 +10,7 @@ device = "default"   # an output whose name contains this, "default", or "none"
 # the scene's Listener3D (or Listener2D).
 # [buses.world]
 # volume_db = -3.0
+# muted = true       # silent, whatever its volume
 # filters = [
 #     { kind = "listener_3d" },
 #     { kind = "low_pass", cutoff = 8000.0 },   # or delay (time, feedback, mix), gain (db)

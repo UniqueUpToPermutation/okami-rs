@@ -85,7 +85,7 @@ culls them from elsewhere, but their detail stays the real camera's.
 - **The shadow maps**, a cascade's patches culled by the cascade's frustum but **as fine as the camera's that sees them**, not the light's: what
   casts the shadow is then the ground in the picture, vertex for vertex, and it doesn't shade itself in specks. Its underside is drawn too, so a sun
   below the horizon doesn't shine through. Shadows reach as far as the project's `[shadows] distance` (`config/render.toml`), 30 by default: hills want
-  hundreds, and a bigger `map_size` (for scenes with hills alone: a [render profile](render-profiles.md)).
+  hundreds, and a bigger `map_size` (for scenes with hills alone: a [render profile](profiles.md)).
 - **The ID pass**, on a click: the scene editor selects a terrain as it does a mesh, a box round all it could fill.
 
 VS Code's preview shows a terrain material on a few hills.

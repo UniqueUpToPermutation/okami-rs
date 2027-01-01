@@ -5380,3 +5380,22 @@ entity it's about, its state its own fields instead of a component beside it.
   selection, undo and refusals.
 - **Digits keep their meaning where brushes have them**: painting a grid, and a CSG object's face mode, whose number keys finish a face.
 - **Losing focus cancels**: the page no longer hears Enter or Escape.
+
+## 2027-01-01: Profiles are files, for any module
+
+- **Owner:** profiles go "underneath the profiles/ folder of config/", one set for audio and one for the renderer, "a set of overrides to the
+  default configuration", listed under each module's settings in the Projects view with *Add New...*, and "this work should be general".
+- **`config/profiles/<kind>/<name>.toml`**, instead of `[profiles.<name>]` in `render.toml`, which is now an error saying where they go.
+  A folder a kind, so a render and an audio profile can share a name.
+- **okami-engine reads them, not the modules**: any kind has them by having the files. `Registry::configure` only describes them for VS Code.
+- **`[profiles]` in `engine.toml` chooses for the start**, so that a module of the game's own has a use for one without writing any code.
+  A scene's (`RenderProfile`, new: `AudioProfile`) goes over that.
+- **A profile may say anything its module's settings can** (`vsync` was refused in one before): what a scene can't change counts when the
+  project starts with it, and the log says so when a scene asks.
+- **Audio keeps its nodes** from one profile's buses to the next: made afresh, every sound would start again and echoes be cut off.
+
+## 2027-01-01: A bus can be muted
+
+- **Owner:** yes to a switch that turns a bus off, for profiles to override, rather than a profile removing one of the project's buses:
+  its sounds would go to `master`, without the filters that place them.
+- **The same volume node, at silence**: sounds aren't started again, and it fades rather than clicks. What feeds into the bus is silent with it.

@@ -140,10 +140,10 @@ once, at start: a running ECS workstream can't be rebuilt) and
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
 takes the settings; the editor and the examples' headless harness parse
 the project's `config/render.toml` though they don't run the module).
-`[terrain]` (`TerrainSettings`) and `[profiles.<name>]`
-(`src/profile.rs`, [render-profiles](../design/render-profiles.md): `RenderOptions`,
-`shadows` and `terrain`, with only what the profile says over the project's, whole in
-`Profiles`): a scene's `RenderProfile { name }` chooses one, `Frame` looks it up per
+`[terrain]` (`TerrainSettings`). Its profiles (`config/profiles/render/<name>.toml`,
+`src/profile.rs`, [profiles](../design/profiles.md)) are read whole by `RenderSettings::read`
+(use it, not `parse`, which leaves them out), and what a scene can have of each, `RenderOptions`
+(`shadows` and `terrain`), kept in `Profiles`: a scene's `RenderProfile { name }` chooses one, `Frame` looks it up per
 view (the shadow maps are the view's own size; `FrameView::terrain`).
 **Live settings** (`LiveRenderSettings`, `RenderSettings::live`: those options and
 the profiles) can change while it runs: `Frame`'s `settings` inbox

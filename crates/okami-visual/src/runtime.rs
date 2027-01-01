@@ -26,10 +26,11 @@
 //! [corrections]                # playing together: what the host puts right is drawn there bit by bit
 //! half_life = 0.1              # seconds until half of it is made up for; 0: at once
 //! furthest = 4.0               # further off than this, it's there at once
-//!
-//! [profiles.outdoors.shadows]   # a profile (docs/design/render-profiles.md): only what it changes
-//! distance = 700.0             # of `shadows` and `terrain`, for scenes with a `RenderProfile` naming it
 //! ```
+//!
+//! A profile (docs/design/profiles.md) is a file of its own,
+//! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
+//! with a `RenderProfile` naming it is drawn with its `shadows` and `terrain`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -107,14 +108,14 @@
 //!   the last frame until the next delta comes.
 //! - GPU errors are logged, never a panic (wgpu's default is to panic).
 
-use std::{collections::{BTreeMap, VecDeque}, time::Duration};
+use std::{collections::VecDeque, time::Duration};
 
 use okami_block::{Block, Child, In, Inbox, Io, LinkError, Linker, Out, Outbox, Phase, Phased, Ports, Registrar, Repeat, Tag, Waited, Workstream};
 use okami_asset::{AssetKey, Mesh, Resource};
 use okami_core::Instant;
 use okami_ecs::{Easing, Ecs, EcsParallel, Jump, WorldTime, WorldTransform};
 use okami_engine::{
-    Configure, Module, ModuleError, Registry, Schedule, Stage,
+    ConfigInfo, Configure, Module, ModuleError, PropertiesExt, PropertyEditor, PropertyValue, RENDER_CONFIG, Registry, Schedule, Settings, Stage, infer_properties,
     window::{WINDOW, WindowPort},
 };
 use serde::Deserialize;
@@ -156,7 +157,34 @@ const SHORTEST_FRAME: Duration = Duration::from_millis(2);
 
 /// Make the `render` module available to `config/engine.toml`.
 pub fn register(registry: &mut Registry) {
-    registry.add("render", |settings| Ok(Box::new(RenderModule::new(settings.parse()?))));
+    registry.add("render", |settings| Ok(Box::new(RenderModule::new(RenderSettings::read(settings)?))));
+    registry.configure("render", config_info());
+}
+
+/// The **Renderer Settings** in VS Code: what can change while it runs
+/// ([`RenderOptions`]' tables), and how corrections are eased, which a scene's profile can't change. Its layers the page reads from the file.
+fn config_info() -> ConfigInfo {
+    let shadows = infer_properties(&ShadowSettings::default())
+        .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
+        .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
+        .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
+        .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
+        .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(crate::MAX_CASCADES as i64) })
+        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
+    let terrain = infer_properties(&TerrainSettings::default())
+        .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
+        .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let corrections = infer_properties(&Easing::default())
+        .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
+        .doc("furthest", "Further off than this, in world units, it's there at once.")
+        .editor("half_life", PropertyEditor::Float { min: Some(0.0), max: Some(1.0) })
+        .editor("furthest", PropertyEditor::Float { min: Some(0.0), max: Some(100.0) });
+    ConfigInfo::new("Renderer Settings")
+        .icon("device-camera")
+        .about("Shadows and render layers")
+        .section("shadows", "Shadows", shadows)
+        .section("terrain", "Terrain", terrain)
+        .section("corrections", "Corrections", corrections)
 }
 
 /// What [`RenderSettings::queued_frames`] can be.
@@ -180,7 +208,7 @@ pub struct RenderSettings {
     pub terrain: TerrainSettings,
     /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
     pub corrections: Easing,
-    /// Other settings scenes can ask for (`[profiles]`).
+    /// Other settings scenes can ask for (`config/profiles/render/`).
     pub profiles: Profiles,
     /// The passes that draw the picture (`layers`, `passes`).
     pub stack: RenderStack,
@@ -213,7 +241,8 @@ struct SettingsFile {
     shadows: ShadowSettings,
     terrain: TerrainSettings,
     corrections: Easing,
-    profiles: BTreeMap<String, toml::Table>,
+    /// (Here once: files of their own now.)
+    profiles: Option<toml::Value>,
     layers: Vec<String>,
     passes: Vec<StackPass>,
 }
@@ -221,7 +250,7 @@ struct SettingsFile {
 impl Default for SettingsFile {
     fn default() -> Self {
         let RenderSettings { vsync, queued_frames, shadows, terrain, corrections, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, corrections, profiles: BTreeMap::new(), layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        Self { vsync, queued_frames, shadows, terrain, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -231,13 +260,11 @@ impl TryFrom<SettingsFile> for RenderSettings {
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
         let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
-        // (A profile that says nothing of `layers` has the project's: said of the project.)
-        let profiles = Profiles::new(&options, &file.profiles)?;
-        let all = std::iter::once((String::new(), &options)).chain(profiles.iter().map(|(name, its)| (format!("profiles.{name}."), its)));
-        for (of, options) in all {
-            if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
-                return Err(format!("`{of}shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
-            }
+        if file.profiles.is_some() {
+            return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
+        }
+        if let Some(name) = options.shadows.layers.iter().flatten().find(|name| !stack.layers().contains(name)) {
+            return Err(format!("`shadows.layers`: no layer \"{name}\" in `layers` ({})", stack.layers().join(", ")));
         }
         if !QUEUED_FRAMES.contains(&file.queued_frames) {
             return Err(format!("`queued_frames` must be from {} to {}, not {}", QUEUED_FRAMES.start(), QUEUED_FRAMES.end(), file.queued_frames));
@@ -248,11 +275,22 @@ impl TryFrom<SettingsFile> for RenderSettings {
             return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
         }
         let RenderOptions { shadows, terrain } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, corrections: file.corrections, profiles, stack, ..Self::default() })
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
 impl RenderSettings {
+    /// The project's, with its profiles. An error names the file.
+    pub fn read(settings: &Settings) -> Result<Self, String> {
+        let mut read: Self = settings.parse().map_err(|err| format!("{RENDER_CONFIG}: {}", err.message()))?;
+        let profiles = settings.parse_profiles::<Self>("render")?;
+        read.profiles = Profiles::new(profiles.into_iter().map(|(name, its)| {
+            let more = (its.vsync, its.queued_frames, its.corrections, &its.stack) != (read.vsync, read.queued_frames, read.corrections, &read.stack);
+            (name, its.live().options, more)
+        }));
+        Ok(read)
+    }
+
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {

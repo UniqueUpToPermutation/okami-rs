@@ -4,10 +4,10 @@
 use std::{sync::{Arc, Mutex}, time::Duration};
 
 use okami_audio::{AudioConfig, AudioEngine, BlockAudioEngine, Buses, build_buses, bus_names, scene};
-use okami_block::{Block, Engine, Io, Out, Ports, Workstream};
+use okami_block::{Block, Delivery, Engine, Io, MailReceiver, Out, Ports, Workstream};
 use okami_core::{SoundSamples, Timestamp};
 use okami_ecs::{Disabled, Ecs, Entity, Hidden, Parent, PlayedBy, Role, Spawn, Store};
-use okami_sim::{GameBlock, Listener3D, SimParallel, SimSettings, Sound};
+use okami_sim::{AudioProfile, GameBlock, Listener3D, SimParallel, SimSettings, Sound};
 use okami_visual::{Transform, glam::{Quat, Vec3}, okami_asset::{ContentPort, Registry, Resource, SoundClip}};
 
 struct Rig {
@@ -16,6 +16,8 @@ struct Rig {
     /// The audio's copy of the scene.
     scene: Workstream,
     audio: BlockAudioEngine,
+    /// The profiles the scene asks for.
+    asked: MailReceiver<String>,
     now: Timestamp,
 }
 
@@ -37,10 +39,11 @@ impl Rig {
         let world = build_buses(&mut audio, &buses).unwrap();
         audio.submit(&world).unwrap();
         let mut guard = engine.lock().unwrap();
-        let scene = guard.add("audio scene", scene::workstream(bus_names(&buses)).unwrap());
+        let scene = guard.add("audio scene", scene::workstream_with_profiles(bus_names(&buses), [("cave".to_owned(), bus_names(&buses))].into()).unwrap());
+        let asked = guard.listen_tag(scene::PROFILE, Delivery::default()).unwrap();
         let (sim, scene) = (guard.take(sim).unwrap(), guard.take(scene).unwrap());
         drop(guard);
-        Self { ecs, sim, scene, audio, now: Timestamp::ZERO + Duration::from_secs(1) }
+        Self { ecs, sim, scene, audio, asked, now: Timestamp::ZERO + Duration::from_secs(1) }
     }
 
     fn spawn(&self, sound: Sound, at: Vec3) -> Entity {
@@ -246,4 +249,26 @@ fn a_sound_reads_with_its_defaults() {
         shown.insert("clip".into(), "a.wav".into());
         assert_eq!(toml::Value::Table(shown).try_into::<Sound>().unwrap(), bare, "what editors show");
     });
+}
+
+/// The scene's `AudioProfile`, said whenever it's another.
+#[test]
+fn a_scene_asks_for_an_audio_profile() {
+    let mut rig = Rig::new();
+    let asker = rig.ecs.world_mut().spawn();
+    let bystander = rig.ecs.world_mut().spawn();
+    let mut ask = |profile: Option<&str>| {
+        match profile {
+            Some(name) => _ = rig.ecs.world_mut().insert(asker, AudioProfile::new(name)),
+            None => _ = rig.ecs.world_mut().remove::<AudioProfile>(asker),
+        }
+        rig.ecs.world_mut().insert(bystander, Transform::default());
+        rig.heard();
+        rig.asked.drain().collect::<Vec<_>>()
+    };
+    assert_eq!(ask(Some("cave")), ["cave"]);
+    assert!(ask(Some("cave")).is_empty(), "it still does");
+    assert_eq!(ask(Some("cavern")), [""], "none the project has: its own settings");
+    assert_eq!(ask(Some("cave")), ["cave"]);
+    assert_eq!(ask(None), [""]);
 }

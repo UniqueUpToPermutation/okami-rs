@@ -10,7 +10,7 @@
 //!
 //! `CascadesExample<N>` is the example with `N` cascades: a const generic,
 //! so each test names its own version (see `tonemap_pass.rs`). With `ASKS`,
-//! its scene asks for a render profile (docs/design/render-profiles.md) after
+//! its scene asks for a render profile (docs/design/profiles.md) after
 //! half a second: one cascade, in place of the project's.
 //!
 //! Run with:   cargo run -p okami-visual --example shadow_cascades
@@ -56,9 +56,8 @@ impl<const N: u32, const ASKS: bool> Example for CascadesExample<N, ASKS> {
     const GOLDEN_DRAWS_ALL: bool = ASKS;
 
     fn profiles() -> Profiles {
-        let one: toml::Table = toml::from_str("[shadows]\ncascades = 1\nmap_size = 2048\n").unwrap();
-        let project = RenderOptions { shadows: Self::SHADOWS, ..RenderOptions::default() };
-        Profiles::new(&project, &[("one".to_owned(), one)].into()).unwrap()
+        let shadows = ShadowSettings { cascades: 1, map_size: 2048, ..Self::SHADOWS };
+        Profiles::new([("one".to_owned(), RenderOptions { shadows, ..RenderOptions::default() }, false)])
     }
 
     fn init(setup: &mut Setup<'_>) -> Self {

@@ -96,17 +96,17 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   then are held until it runs again.
 - `hello`: says `ready { components, choices, defaults, tool_fields, settings }`
   (`tool_fields`: what Properties doesn't show, `okami_editor::tool_fields`; `field_marks`: colours and ranges, `okami_editor::field_marks`) on the
-  first step (`settings`: the project's **live settings**,
-  `okami_editor::live_settings`: sections of `PropertySchema`s, each at
+  first step (`configs`, `settings`: the modules' settings files with a page,
+  and what's in them, `EditorConfigs`, from `Registry::configure`: sections of `PropertySchema`s, each at
   `[<path>]` in its `file`, `config/render.toml`'s `shadows` and `terrain` now;
   also printed alone by `okami_editor::main` when `OKAMI_DESCRIBE=settings`
-  (`describe`: one line `{"type":"settings","settings":[...]}`, checked
+  (`describe`: one line `{"type":"settings","settings":[...],"configs":[...]}`, checked
   before `OKAMI_EDITOR`); `choices`: per component, the words its enum
   fields take, `okami_ecs::field_choices`, and the project's render layers and profiles (said again, `choices`, when a `config` text adds or removes a profile); `defaults`: per component its
   fields' defaults as TOML text, `okami_editor::defaults`); a `config {
   file, text }` command says a settings file as edited: `config/engine.toml`'s
-  collision layers are declared, `config/render.toml` is read by
-  `render_settings` and mailed to the renderer's `Frame` on
+  collision layers are declared, `config/render.toml` and its profiles are read
+  together (`EditorConfigs::render`; no `text`: the file is gone) and mailed to the renderer's `Frame` on
   `RENDER_SETTINGS` (a text that doesn't read is an `error`); `visualizers`
   are mailed to the renderer and the play, and are `visualize`'s
   (`SHOWN_VISUALIZERS`). Both act during Play too.

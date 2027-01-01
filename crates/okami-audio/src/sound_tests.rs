@@ -205,3 +205,62 @@ fn mistakes_in_buses_are_told() {
     assert!(toml::from_str::<Buses>("[a]\nfilters = [{ kind = \"low_pass\", cut = 5.0 }]").is_err());
     assert!(toml::from_str::<Buses>("[a]\nfilters = [{ kind = \"fuzz\" }]").is_err());
 }
+
+/// Another profile's buses, while a sound plays: it plays on, and what both
+/// have glides to what it becomes.
+#[test]
+fn other_buses_take_over_while_sounds_play() {
+    let engine = Arc::new(Mutex::new(Engine::new()));
+    let config = AudioConfig { sample_rate: RATE, max_block: 128 };
+    let mut audio = BlockAudioEngine::in_engine(config, engine.clone(), "audio");
+    let buses = |text: &str| toml::from_str::<Buses>(text).unwrap();
+    let mut nodes = BusNodes::default();
+    let plain = buses("[world]\nvolume_db = -6.0206\n");
+    let world = nodes.world(&mut audio, &plain).unwrap();
+    audio.submit(&world).unwrap();
+    let mail = engine.lock().unwrap().sender_tag(SOUNDS).unwrap();
+    let mut rig = Rig { audio, mail, keeper: SoundKeeper::default(), now: Timestamp::ZERO + Duration::from_secs(1) };
+    // Louder the longer it has played.
+    let ramp = samples(vec![(0..RATE).map(|i| i as f32 / RATE as f32).collect()]);
+    rig.play(&[PlayingSound { looping: false, ..on("world", &ramp) }]);
+    let [before, _] = rig.settled();
+    assert!(near(before, 0.05), "{before}");
+
+    let cave = buses("[world]\nfilters = [{ kind = \"gain\", db = -6.0206 }, { kind = \"gain\", db = -6.0206 }]\n[more]\n");
+    let world = nodes.world(&mut rig.audio, &cave).unwrap();
+    rig.audio.submit(&world).unwrap();
+    let out = rig.render(4800);
+    assert!(near(out[out.len() - 2], 0.05), "0.2 s in, at a quarter: {}", out[out.len() - 2]);
+    let jump = out.chunks(2).zip(out.chunks(2).skip(1)).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f32::max);
+    assert!(jump < 0.06, "never louder than either: {jump}");
+
+    // And back: the volume left out by the other is its own again.
+    let world = nodes.world(&mut rig.audio, &plain).unwrap();
+    rig.audio.submit(&world).unwrap();
+    let [after, _] = rig.settled();
+    assert!(near(after, 0.15), "0.3 s in, at half: {after}");
+}
+
+/// Muted, a bus is silent with all that goes into it, and nothing else is;
+/// heard again at its own volume, by another profile's buses.
+#[test]
+fn a_muted_bus_is_silent_till_it_isnt() {
+    let engine = Arc::new(Mutex::new(Engine::new()));
+    let config = AudioConfig { sample_rate: RATE, max_block: 128 };
+    let mut audio = BlockAudioEngine::in_engine(config, engine.clone(), "audio");
+    let buses = |muted: bool| toml::from_str::<Buses>(&format!("[world]\nmuted = {muted}\nvolume_db = -6.0206\n[steps]\noutput = \"world\"\n")).unwrap();
+    let mut nodes = BusNodes::default();
+    let world = nodes.world(&mut audio, &buses(true)).unwrap();
+    audio.submit(&world).unwrap();
+    let mail = engine.lock().unwrap().sender_tag(SOUNDS).unwrap();
+    let mut rig = Rig { audio, mail, keeper: SoundKeeper::default(), now: Timestamp::ZERO + Duration::from_secs(1) };
+    let steady = steady();
+    rig.play(&[on("world", &steady), PlayingSound { id: 2, ..on("steps", &steady) }]);
+    rig.settled();
+    assert!(silent(rig.settled()));
+    let world = nodes.world(&mut rig.audio, &buses(false)).unwrap();
+    rig.audio.submit(&world).unwrap();
+    rig.settled();
+    let [heard, _] = rig.settled();
+    assert!(near(heard, 0.5), "both, at half: {heard}");
+}

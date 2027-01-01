@@ -16,7 +16,7 @@
 //   which writes them into the scene file. It has its own undo (the
 //   document's): the view's Ctrl/Cmd+Z goes to it while it's followed.
 // - a page of a project's settings (projectSettings.js) sends
-//   `settings { title, file, sections, text, source }`; edits come back as
+//   `settings { title, page, file, profile, sections, text, source }`; edits come back as
 //   `settings_edit { base, text, source }`, the file's new text and the one
 //   it was made from.
 // Message formats: the doc comment at the top of properties.rs.

@@ -227,7 +227,7 @@ pub struct Frame {
     unknown: HashSet<String>,
     /// The profiles, likewise.
     #[state]
-    unknown_profiles: HashSet<String>,
+    told_profiles: HashSet<String>,
     /// The [`PostProcess`](crate::PostProcess)es that aren't used, said once each.
     #[state]
     ignored: HashSet<okami_ecs::Entity>,
@@ -461,7 +461,7 @@ impl Block for Frame {
         if let Some(settings) = io.receive(self.settings).last() {
             self.live = settings;
             // Another set of profiles: those still missing are said again.
-            self.unknown_profiles.clear();
+            self.told_profiles.clear();
         }
         let now = Instant::now();
         let since = self.clock.1.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64());
@@ -511,16 +511,20 @@ impl Block for Frame {
         for active in active {
             let Some(target) = targets.get(&active.target).filter(|target| target.wanted != Wanted::No) else { continue };
             let in_scene = |e: okami_ecs::Entity| active.scene.is_none_or(|root| parents.scene_of(e) == root);
-            // The settings its scene asks for (docs/design/render-profiles.md).
+            // The settings its scene asks for (docs/design/profiles.md).
             let profile = profiles.iter().find(|&(e, _)| in_scene(e)).map(|(_, (profile,))| profile.name.as_str()).filter(|name| !name.is_empty());
             let options = match profile {
-                Some(name) => self.live.profiles.get(name).unwrap_or_else(|| {
-                    if !self.unknown_profiles.contains(name) {
-                        self.unknown_profiles.insert(name.to_owned());
-                        log::warn!("render: no profile \"{name}\" in `[profiles]` (config/render.toml): the project's own settings are used");
+                Some(name) => {
+                    let found = self.live.profiles.get(name);
+                    if (found.is_none() || self.live.profiles.has_more(name)) && !self.told_profiles.contains(name) {
+                        self.told_profiles.insert(name.to_owned());
+                        match found {
+                            None => log::warn!("render: no profile \"{name}\" (config/profiles/render/{name}.toml): the project's own settings are used"),
+                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows` and `terrain`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
+                        }
                     }
-                    &self.live.options
-                }),
+                    found.unwrap_or(&self.live.options)
+                }
                 None => &self.live.options,
             };
             // Which layers' things are in the shadow maps: the first's, unless they say.

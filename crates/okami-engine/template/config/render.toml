@@ -1,4 +1,5 @@
 # How the picture is drawn. Also in VS Code: the project's Renderer Settings.
+# Files in profiles/render/ change some of this, for scenes with a RenderProfile.
 
 vsync = true         # wait for the display: no tearing, up to a frame more latency
 queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3): each a refresh more lag, but they hide slow frames

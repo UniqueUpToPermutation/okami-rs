@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const projects = require("./projects");
 const content = require("./content");
+const projectSettings = require("./projectSettings");
 const undoHub = require("./undoHub");
 
 const RECENTS = "okami.recentProjects";
@@ -118,6 +119,7 @@ function register(ctx, output) {
       if (e.affectsConfiguration("okami.projectsFolder")) refresh();
     }),
     changed.event(() => tree.refresh()),
+    projectSettings.onPages(() => refresh()),
     // Content folders and the folders in them come and go: keep the tree
     // current (a little after the last change: they come in bursts). Only
     // sees the workspace's folders; the browsers' own changes are
@@ -139,9 +141,13 @@ function register(ctx, output) {
       // Which settings a project has goes by its modules.
       const config = vscode.workspace.createFileSystemWatcher("**/config/engine.toml");
       config.onDidChange(later);
-      config.onDidCreate(later);
-      config.onDidDelete(later);
-      watchers.push(config);
+      // Or its modules' files and profiles (folders of them too).
+      const configs = ["**/config/*.toml", "**/config/profiles", "**/config/profiles/**"].map((glob) => vscode.workspace.createFileSystemWatcher(glob, false, true, false));
+      for (const watcher of configs) {
+        watcher.onDidCreate(later);
+        watcher.onDidDelete(later);
+      }
+      watchers.push(config, ...configs);
       return { dispose: () => watchers.forEach((w) => w.dispose()) };
     })(),
   );
@@ -630,21 +636,24 @@ class ProjectTree {
       });
       return [...folders, ...files];
     }
+    if (parent && parent.profilesOf) return profileItems(parent.project, parent.profilesOf);
+    if (parent && parent.settings) return parent.kind ? [profilesItem(parent.project, parent.kind)] : [];
     if (parent) {
       // A project's settings (in Properties: its own, then those of the
-      // modules it has), then its
+      // modules it has, their profiles in them), then its
       // content folders: click to browse, inline Build and New Folder;
       // their folders below (collapsed to start with).
       /** @type {vscode.TreeItem[]} */
       const settings = [];
       if (!parent.project.engine) {
-        for (const page of projects.settingsPages(parent.project.kinds)) {
-          const item = new vscode.TreeItem(page.title, vscode.TreeItemCollapsibleState.None);
+        for (const page of projectSettings.pagesOf(parent.project.path)) {
+          const state = page.kind === null ? vscode.TreeItemCollapsibleState.None : vscode.TreeItemCollapsibleState.Collapsed;
+          const item = new vscode.TreeItem(page.title, state);
           item.iconPath = new vscode.ThemeIcon(page.icon);
           item.tooltip = `${parent.project.path}/${page.file}\n${page.about}, in Properties.`;
           item.contextValue = "projectSettings";
           item.id = `${parent.project.path}::settings::${page.file}`;
-          const arg = { project: parent.project, settings: page.file };
+          const arg = { project: parent.project, settings: page.file, kind: page.kind };
           item.command = { command: "okami.projectSettings", title: page.title, arguments: [arg] };
           settings.push(Object.assign(item, arg));
         }
@@ -681,6 +690,39 @@ class ProjectTree {
     item.contextValue = current.engine ? "engine" : "project";
     return [Object.assign(item, { project: current })];
   }
+}
+
+/** The folder of a module's profiles, in its settings. @param {any} project @param {string} kind */
+function profilesItem(project, kind) {
+  const any = projects.profilesOf(project.path, kind).length > 0;
+  const item = new vscode.TreeItem("Profiles", any ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
+  // (A new one when the first comes: VS Code keeps whether an item it knows is open.)
+  item.id = `${project.path}::profiles::${kind}::${any}`;
+  item.iconPath = vscode.ThemeIcon.Folder;
+  item.tooltip = `${project.path}/${projects.profilesFolder(kind)}\nEach changes some of these settings. Right-click to add one.`;
+  item.contextValue = "settingsProfiles";
+  return Object.assign(item, { project, profilesOf: kind });
+}
+
+/** A module's profiles: click one for its page in Properties. @param {any} project @param {string} kind */
+function profileItems(project, kind) {
+  let engine = "";
+  try {
+    engine = fs.readFileSync(path.join(project.path, "config", "engine.toml"), "utf8");
+  } catch {}
+  const start = projects.startProfile(engine, kind);
+  return projects.profilesOf(project.path, kind).map((name) => {
+    const file = `${projects.profilesFolder(kind)}/${name}.toml`;
+    const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
+    item.id = `${project.path}::settings::${file}`;
+    item.iconPath = new vscode.ThemeIcon("settings");
+    if (name === start) item.description = "used at start";
+    item.tooltip = `${project.path}/${file}\nWhat it changes, in Properties.`;
+    item.contextValue = "settingsProfile";
+    const arg = { project, settings: file };
+    item.command = { command: "okami.projectSettings", title: name, arguments: [arg] };
+    return Object.assign(item, arg);
+  });
 }
 
 /**

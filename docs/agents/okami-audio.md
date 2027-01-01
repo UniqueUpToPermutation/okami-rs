@@ -175,3 +175,11 @@ listeners), `tests/scene.rs` (how long the hand-off takes; ignored), and okami-s
 VST3 hosting (`okami-plugin`, as a block whose ports come from the plugin),
 analysis blocks sending levels to visuals by mailbox, delay
 blocks for feedback.
+
+## Profiles
+
+Which buses there are can change while sounds play (`config/profiles/audio/`, [design](../design/profiles.md)). `BusNodes::world` makes an
+`AudioWorld` for any `Buses`, using again the nodes it made before (by bus, place and kind) and setting **every** parameter: one left out
+would keep what the last buses gave it. The `audio scene` workstream reads the scene's `AudioProfile`, and says its name on `scene::PROFILE`
+when it's another; okami-engine's `audio` module hears it in `update` and submits that profile's world (again at the next one if the audio
+thread hasn't taken the last: `AudioError::Busy`).

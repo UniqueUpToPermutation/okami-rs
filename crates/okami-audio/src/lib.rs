@@ -53,7 +53,7 @@ mod sound_tests;
 #[cfg(test)]
 mod tests;
 
-pub use buses::{BusError, BusSettings, Buses, Filter, MASTER, build_buses, bus_names};
+pub use buses::{BusError, BusNodes, BusSettings, Buses, Filter, MASTER, build_buses, bus_names, check_buses};
 pub use context::AudioConfig;
 // Internal names, used by the blocks (`crate::AudioBuf`).
 pub(crate) use buffer::{AudioBuf, CHANNELS};
