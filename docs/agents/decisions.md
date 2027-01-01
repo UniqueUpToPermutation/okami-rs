@@ -5483,4 +5483,5 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
   the audio page first.
 - **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Described sections no longer fold**: a heading and space, as the rest of the page.
 - **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.

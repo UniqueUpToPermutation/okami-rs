@@ -17,9 +17,9 @@
 //! A **profile** (`config/profiles/render/low.toml`, docs/design/profiles.md) is a page
 //! too: the same settings, over the project's. Only what's set there is in its file.
 
-use egui::{RichText, Ui};
+use egui::{Align, Checkbox, Layout, RichText, Ui};
 use okami_protocol::{content::{PropertySchema, PropertyValue}, scene::SettingsSection};
-use okami_ui::{Property, PropertyChange, PropertyInspector, icons};
+use okami_ui::{NumberLook, Property, PropertyChange, PropertyInspector, icons};
 use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
@@ -27,8 +27,8 @@ use crate::{
     assets::file_field,
     audio_settings::{self, AudioPage},
     entity::AssetsAt,
-    settings_ui,
     render_layers::{self, MAX_RENDER_LAYERS, RenderLayerChange, RenderLayers},
+    settings_ui::{self, Dragged, Form, Hovered},
 };
 
 /// The engine's `server_tick_rate`, for a project that says none.
@@ -36,8 +36,17 @@ const SERVER_TICK_RATE: f64 = 60.0;
 /// Its `max_players`, and how many that may be.
 const MAX_PLAYERS: i64 = 4;
 const PLAYER_LIMITS: std::ops::RangeInclusive<i64> = 1..=32;
+/// How tall a file's field is.
+const FILE_FIELD: f32 = 40.0;
 /// The most collision layers a project can have.
 const MAX_COLLISION_LAYERS: usize = 32;
+
+/// When an edit counts, for the pages' headers: a few words, and the whole of it.
+const ON_RESTART: (&str, &str) = ("On restart", "Used the next time the game starts.");
+const RENDER_WHEN: (&str, &str) = ("On restart", "Shown at once in the scene editor; a running game gets them when restarted.");
+/// What a profile's page is.
+const PROFILE_INFO: &str = "What this profile changes of the project's settings. `[profiles]` in config/engine.toml says which one the game starts with. Click a pencil to set a value here.";
+const RENDER_PROFILE_INFO: &str = "What this profile changes of the project's settings, for the scenes that ask for it: with a RenderProfile component, on any entity. Click a pencil to set a value here.";
 
 /// The files with a page (okami-engine's names for them).
 pub(crate) const ENGINE_CONFIG: &str = "config/engine.toml";
@@ -116,10 +125,7 @@ pub struct SettingsView {
     new_layer: String,
     /// A render layer's, likewise.
     new_render_layer: String,
-    /// The tick rate being typed or dragged, until it's let go.
-    rate: Option<f64>,
-    /// The player limit, likewise.
-    players: Option<i64>,
+    dragged: Dragged,
     audio: AudioPage,
 }
 
@@ -135,8 +141,7 @@ impl SettingsView {
             sent: Vec::new(),
             new_layer: String::new(),
             new_render_layer: String::new(),
-            rate: None,
-            players: None,
+            dragged: Dragged::default(),
             audio: AudioPage::default(),
         };
         view.set_page(page);
@@ -197,12 +202,11 @@ impl SettingsView {
             (page, _) => page,
         };
         let SettingsPage { title, file, profile, .. } = &self.page;
-        let audio = self.page.settings_file() == AUDIO_CONFIG;
-        let icon = match self.page.settings_file() {
-            ENGINE_CONFIG => "settings-gear",
-            RENDER_CONFIG => "device-camera",
-            AUDIO_CONFIG => "unmute",
-            _ => "settings",
+        let (icon, when, info) = match self.page.settings_file() {
+            ENGINE_CONFIG => ("settings-gear", ON_RESTART, PROFILE_INFO),
+            RENDER_CONFIG => ("device-camera", RENDER_WHEN, RENDER_PROFILE_INFO),
+            AUDIO_CONFIG => ("unmute", audio_settings::WHEN, audio_settings::PROFILE_INFO),
+            _ => ("settings", ON_RESTART, PROFILE_INFO),
         };
         let about = match profile {
             Some(_) => format!("{title} · profile of {page} · {file}"),
@@ -212,8 +216,8 @@ impl SettingsView {
             icon: icons::by_name(icon),
             title: profile.as_ref().map_or(page, |of| &of.name),
             about,
-            info: (audio && profile.is_some()).then_some(audio_settings::PROFILE_INFO),
-            when: audio.then_some(audio_settings::WHEN),
+            info: profile.is_some().then_some(info),
+            when: Some(when),
         });
         ui.add_space(4.0);
         if let Some(err) = &self.error {
@@ -249,41 +253,27 @@ impl SettingsView {
             ui.weak(self.page.note.as_deref().unwrap_or(none));
             return;
         }
-        let renderers = self.page.settings_file() == RENDER_CONFIG;
-        if self.base.is_some() {
-            ui.weak(if renderers {
-                "What this profile changes of the project's settings, for the scenes that ask for it: with a `RenderProfile` component, on any entity."
-            } else {
-                "What this profile changes of the project's settings. `[profiles]` in config/engine.toml says which one the game starts with."
-            });
-        }
-        let when = if renderers { "Shown at once in the scene editor; a running game gets them when restarted." } else { "Used the next time the game starts." };
-        ui.weak(format!("Click {} to modify a value. {when}", icons::EDIT));
-        ui.add_space(4.0);
+        let form = Form::new(ui);
         let mut changes = Vec::new();
         // (How corrections are eased is the project's alone: okami-visual's `RenderOptions`.)
+        let renderers = self.page.settings_file() == RENDER_CONFIG;
         let projects_alone = |section: &SettingsSection| renderers && self.base.is_some() && section.path == ["corrections"];
         for (i, section) in self.page.sections.iter().enumerate().filter(|(_, s)| !projects_alone(s)) {
-            egui::CollapsingHeader::new(RichText::new(&section.title).strong())
-                .id_salt(("settings", i))
-                .default_open(true)
-                .show(ui, |ui| {
-                    let table_name = format!("[{}]", section.path.join("."));
-                    let rows: Vec<Property<'_>> = section
-                        .properties
-                        .iter()
-                        .map(|schema| {
-                            let (inherited, from) = match self.base.as_ref().and_then(|base| value_in(base, section, schema)) {
-                                Some(value) => (value, "the project's settings"),
-                                None => (schema.default.clone(), "the default"),
-                            };
-                            Property { schema, inherited, inherited_from: from.to_owned(), own: value_in(&self.doc, section, schema) }
-                        })
-                        .collect();
-                    for change in PropertyInspector::new(("settings", &table_name)).show(ui, &rows) {
-                        changes.push((i, change));
-                    }
-                });
+            settings_ui::section(ui, &section.title, None, |_| {});
+            let table_name = format!("[{}]", section.path.join("."));
+            let rows: Vec<Property<'_>> = section
+                .properties
+                .iter()
+                .map(|schema| {
+                    let (inherited, from) = match self.base.as_ref().and_then(|base| value_in(base, section, schema)) {
+                        Some(value) => (value, "the project's settings"),
+                        None => (schema.default.clone(), "the default"),
+                    };
+                    Property { schema, inherited, inherited_from: from.to_owned(), own: value_in(&self.doc, section, schema) }
+                })
+                .collect();
+            let inspector = PropertyInspector::new(("settings", &table_name)).label_width(form.names(ui));
+            changes.extend(inspector.show(ui, &rows).into_iter().map(|change| (i, change)));
         }
         for (i, change) in changes {
             let section = self.page.sections[i].clone();
@@ -296,65 +286,50 @@ impl SettingsView {
     fn simulation_ui(&mut self, ui: &mut Ui, assets: &mut AssetsAt<'_>) {
         let sim = Simulation::read(&self.doc);
         let mut change = None;
-        egui::CollapsingHeader::new(RichText::new("Simulation").strong()).id_salt("simulation").default_open(true).show(ui, |ui| {
-            ui.weak("Used the next time the game starts.");
-            ui.horizontal(|ui| {
-                ui.label("Default scene").on_hover_text("The scene the game starts with (`scene`). ▶ in the scene editor plays the scene that's open.");
-                let clear = egui::Button::new(icons::CLOSE.to_string()).small();
-                if !sim.scene.is_empty() && ui.add(clear).on_hover_text("Start with no scene").clicked() {
-                    change = Some(PropertyChange::Reset { name: "scene".into() });
-                }
-            });
-            match assets.listing {
-                Some(listing) => {
-                    let shown = file_field(ui, &sim.scene, "scene", listing, assets.previews, &mut assets.reads);
-                    assets.open = assets.open.take().or(shown.open);
-                    if let Some(scene) = shown.chosen {
-                        change = Some(PropertyChange::Set { name: "scene".into(), value: PropertyValue::Text(scene) });
-                    }
-                }
-                // Its content folder isn't listed yet.
-                None => {
-                    ui.monospace(if sim.scene.is_empty() { "None" } else { &sim.scene });
+        let form = Form::new(ui);
+        settings_ui::section(ui, "Simulation", None, |_| {});
+        let row = Hovered::tall(ui, "default scene", FILE_FIELD);
+        let mut cleared = false;
+        let label = |ui: &mut Ui| {
+            settings_ui::name(ui, "Default scene", "The scene the game starts with (`scene`). ▶ in the scene editor plays the scene that's open.", false);
+            if !sim.scene.is_empty() {
+                // (Not by the field: its right edge is the other controls'.)
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| cleared = row.remove(ui, "Start with no scene"));
+            }
+        };
+        form.row(ui, 0.0, label, |ui| match assets.listing {
+            Some(listing) => {
+                let shown = file_field(ui, &sim.scene, "scene", listing, assets.previews, &mut assets.reads);
+                assets.open = assets.open.take().or(shown.open);
+                if let Some(scene) = shown.chosen {
+                    change = Some(PropertyChange::Set { name: "scene".into(), value: PropertyValue::Text(scene) });
                 }
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let tip = "Ticks a second in multiplayer, unless a server says another (`server_tick_rate`). Played alone, the game steps once per frame drawn instead: less lag.";
-                ui.label("Server tick rate").on_hover_text(tip);
-                let rate = sim.server_tick_rate.unwrap_or(SERVER_TICK_RATE);
-                let mut value = self.rate.unwrap_or(rate);
-                let drag = egui::DragValue::new(&mut value).range(1.0..=1000.0).speed(0.5).max_decimals(3).suffix(" Hz");
-                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
-                if drag.changed() {
-                    self.rate = Some(value);
-                }
-                // One edit (and one undo) once it's let go, not one a pixel.
-                if !drag.dragged() && !drag.has_focus()
-                    && let Some(value) = self.rate.take()
-                    && value != rate
-                {
-                    change = Some(PropertyChange::Set { name: "server_tick_rate".into(), value: PropertyValue::Float(value) });
-                }
-            });
-            ui.horizontal(|ui| {
-                let tip = "How many can play together, whoever hosts too (`max_players`). Another who asks to join is told that it's full.";
-                ui.label("Maximum players").on_hover_text(tip);
-                let limit = sim.max_players.unwrap_or(MAX_PLAYERS);
-                let mut value = self.players.unwrap_or(limit);
-                let drag = egui::DragValue::new(&mut value).range(PLAYER_LIMITS).speed(0.05);
-                let drag = ui.add(drag.update_while_editing(false)).on_hover_text(tip);
-                if drag.changed() {
-                    self.players = Some(value);
-                }
-                if !drag.dragged() && !drag.has_focus()
-                    && let Some(value) = self.players.take()
-                    && value != limit
-                {
-                    change = Some(PropertyChange::Set { name: "max_players".into(), value: PropertyValue::Int(value) });
-                }
-            });
+            // Its content folder isn't listed yet.
+            None => {
+                ui.monospace(if sim.scene.is_empty() { "None" } else { &sim.scene });
+            }
         });
+        if cleared {
+            change = Some(PropertyChange::Reset { name: "scene".into() });
+        }
+        ui.add_space(4.0);
+        let tip = "Ticks a second in multiplayer, unless a server says another (`server_tick_rate`). Played alone, the game steps once per frame drawn instead: less lag.";
+        let rate = sim.server_tick_rate.unwrap_or(SERVER_TICK_RATE);
+        let look = NumberLook { ratios: true, digits: 2, unit: " Hz" };
+        let label = |ui: &mut Ui| settings_ui::name(ui, "Server tick rate", tip, false);
+        if let Some(value) = form.row(ui, 0.0, label, |ui| self.dragged.number(ui, "rate", rate, 1.0..=1000.0, look)) {
+            change = Some(PropertyChange::Set { name: "server_tick_rate".into(), value: PropertyValue::Float(value) });
+        }
+        ui.add_space(4.0);
+        let tip = "How many can play together, whoever hosts too (`max_players`). Another who asks to join is told that it's full.";
+        let limit = sim.max_players.unwrap_or(MAX_PLAYERS) as f64;
+        let range = *PLAYER_LIMITS.start() as f64..=*PLAYER_LIMITS.end() as f64;
+        let look = NumberLook { ratios: false, digits: 0, unit: "" };
+        let label = |ui: &mut Ui| settings_ui::name(ui, "Maximum players", tip, false);
+        if let Some(value) = form.row(ui, 0.0, label, |ui| self.dragged.number(ui, "players", limit, range, look)) {
+            change = Some(PropertyChange::Set { name: "max_players".into(), value: PropertyValue::Int(value as i64) });
+        }
         if let Some(change) = change {
             self.apply(&simulation(&self.doc), &change);
         }
@@ -366,46 +341,43 @@ impl SettingsView {
     fn collision_layers_ui(&mut self, ui: &mut Ui) {
         let matrix = LayerMatrix::read(&self.doc);
         let mut change = None;
-        egui::CollapsingHeader::new(RichText::new("Collision Layers").strong()).id_salt("collision layers").default_open(true).show(ui, |ui| {
-            if matrix.names.is_empty() {
-                ui.weak("No layers: every collider hits every other. Add one to give colliders layers (Collider and Collider2D's `layers`).");
-            } else {
-                ui.weak("Which layers hit which. A collider without a `mask` hits what its layers hit here.");
-                egui::ScrollArea::horizontal().id_salt("collision matrix").show(ui, |ui| {
-                    egui::Grid::new("collision matrix grid").spacing([6.0, 4.0]).show(ui, |ui| {
-                        ui.label("");
-                        // Columns from the last: each row's boxes end under its own name.
-                        for name in matrix.names.iter().rev() {
-                            ui.label(RichText::new(name).small());
-                        }
-                        ui.end_row();
-                        for (i, row) in matrix.names.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.small_button(icons::CLOSE.to_string()).on_hover_text(format!("Remove layer `{row}` (scene files naming it won't load until they don't)")).clicked() {
-                                    change = Some(LayerChange::Remove(row.clone()));
-                                }
-                                ui.label(row);
-                            });
-                            for (j, column) in matrix.names.iter().enumerate().rev() {
-                                if j < i {
-                                    ui.label("");
-                                    continue;
-                                }
-                                let mut on = matrix.hits(row, column);
-                                let tip = format!("`{row}` and `{column}` hit each other");
-                                if ui.checkbox(&mut on, "").on_hover_text(tip).changed() {
-                                    change = Some(LayerChange::Hit(row.clone(), column.clone(), on));
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    });
-                });
-            }
-            if let Some(name) = add_layer_ui(ui, &mut self.new_layer, &matrix.names, MAX_COLLISION_LAYERS) {
+        let form = Form::new(ui);
+        let about = "Which layers hit which. A collider says which it's in (Collider and Collider2D's `layers`); one without a `mask` hits what its layers hit here.";
+        settings_ui::section(ui, "Collision Layers", Some(about), |ui| {
+            let problem = |name: &str| layer_name_problem(name, &matrix.names, MAX_COLLISION_LAYERS);
+            if let Some(name) = settings_ui::add_named(ui, "Add a layer", "New layer", &mut self.new_layer, problem) {
                 change = Some(LayerChange::Add(name));
             }
         });
+        if matrix.names.is_empty() {
+            ui.weak("No layers: every collider hits every other.");
+        } else {
+            // Columns from the last: each row's boxes end under its own name.
+            let columns: Vec<(&str, &str)> = matrix.names.iter().rev().map(|name| (name.as_str(), "")).collect();
+            settings_ui::card(ui, |ui| {
+                settings_ui::Table::show(ui, "collision matrix", form, &columns, |ui, table| {
+                    for (i, row) in matrix.names.iter().enumerate() {
+                        let mut hit = None;
+                        let mut removed = false;
+                        let check = |ui: &mut Ui, column: usize| {
+                            let j = matrix.names.len() - 1 - column;
+                            if j < i {
+                                return;
+                            }
+                            let column = &matrix.names[j];
+                            let mut on = matrix.hits(row, column);
+                            let tip = format!("`{row}` and `{column}` hit each other");
+                            if ui.add(Checkbox::without_text(&mut on)).on_hover_text(tip).changed() {
+                                hit = Some(LayerChange::Hit(row.clone(), column.clone(), on));
+                            }
+                        };
+                        let tip = format!("Remove layer `{row}` (scene files naming it won't load until they don't)");
+                        table.row(ui, row, |ui| settings_ui::name(ui, row, "", false), check, |ui, hovered| removed = hovered.remove(ui, &tip));
+                        change = change.take().or(hit).or(removed.then(|| LayerChange::Remove(row.clone())));
+                    }
+                });
+            });
+        }
         if let Some(change) = change {
             let mut doc = self.doc.clone();
             edit_layers(&mut doc, &change);
@@ -420,39 +392,47 @@ impl SettingsView {
     fn render_layers_ui(&mut self, ui: &mut Ui) {
         let layers = RenderLayers::read(&self.doc);
         let mut change = None;
-        egui::CollapsingHeader::new(RichText::new("Render Layers").strong()).id_salt("render layers").default_open(true).show(ui, |ui| {
-            ui.weak("Each is drawn over those above it, whatever it's inside of (a weapon, a HUD). A `Layer` component puts an entity, and all under it, in one.");
-            ui.weak("What the passes do, and their order, is `passes` in config/render.toml. Close and reopen the project's scenes to see a layer added or removed.");
-            egui::Grid::new("render layers grid").spacing([12.0, 4.0]).show(ui, |ui| {
-                for (i, name) in layers.names.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let remove = ui.add_enabled(i > 0, egui::Button::new(icons::CLOSE.to_string()).small());
-                        let remove = remove.on_disabled_hover_text("The first layer: what's in no other is in it");
-                        if remove.on_hover_text(format!("Remove layer `{name}` and its passes (what's in it is drawn in the first)")).clicked() {
-                            change = Some(RenderLayerChange::Remove(name.clone()));
-                        }
-                        ui.label(name);
-                    });
-                    let mut casts = layers.casts(name);
-                    if ui.checkbox(&mut casts, "casts shadows").on_hover_text("Whether what's in it is in the shadow maps. Every layer gets shadows.").changed() {
-                        change = Some(RenderLayerChange::Casts(name.clone(), casts));
-                    }
-                    let mut after = layers.after_post[i];
-                    let tip = "Drawn after post-processing, in the screen's own colours: exposure and tone mapping don't touch it (a HUD). Its passes move past `post`.";
-                    let toggle = ui.add_enabled(i > 0 && layers.drawn[i], egui::Checkbox::new(&mut after, "after post"));
-                    if toggle.on_hover_text(tip).on_disabled_hover_text(tip).changed() {
-                        change = Some(RenderLayerChange::AfterPost(name.clone(), after));
-                    }
-                    if !layers.drawn[i] {
-                        let warning = RichText::new(format!("{} not drawn", icons::WARNING)).color(ui.visuals().warn_fg_color);
-                        ui.label(warning).on_hover_text("No pass in `passes` draws it");
-                    }
-                    ui.end_row();
-                }
-            });
-            if let Some(name) = add_layer_ui(ui, &mut self.new_render_layer, &layers.names, MAX_RENDER_LAYERS) {
+        let form = Form::new(ui);
+        let about = "Each is drawn over those above it, whatever it's inside of (a weapon, a HUD). A `Layer` component puts an entity, and all under it, in one.\n\nWhat the passes do, and their order, is `passes` in config/render.toml. Close and reopen the project's scenes to see a layer added or removed.";
+        settings_ui::section(ui, "Render Layers", Some(about), |ui| {
+            let problem = |name: &str| layer_name_problem(name, &layers.names, MAX_RENDER_LAYERS);
+            if let Some(name) = settings_ui::add_named(ui, "Add a layer, drawn over the others", "New layer", &mut self.new_render_layer, problem) {
                 change = Some(RenderLayerChange::Add(name));
             }
+        });
+        let casts_tip = "Whether what's in it is in the shadow maps. Every layer gets shadows.";
+        let after_tip = "Drawn after post-processing, in the screen's own colours: exposure and tone mapping don't touch it (a HUD). Its passes move past `post`.";
+        let columns = [("Casts shadows", casts_tip), ("After post", after_tip)];
+        settings_ui::card(ui, |ui| {
+            settings_ui::Table::show(ui, "render layers", form, &columns, |ui, table| {
+                for (i, name) in layers.names.iter().enumerate() {
+                    let (mut checked, mut removed) = (None, false);
+                    let label = |ui: &mut Ui| {
+                        if !layers.drawn[i] {
+                            let warning = RichText::new(icons::WARNING).color(ui.visuals().warn_fg_color);
+                            ui.label(warning).on_hover_text("Not drawn: no pass in `passes` draws it");
+                        }
+                        settings_ui::name(ui, name, if i == 0 { "The first layer: what's in no other is in it" } else { "" }, false);
+                    };
+                    let check = |ui: &mut Ui, column: usize| {
+                        if column == 0 {
+                            let mut casts = layers.casts(name);
+                            if ui.add(Checkbox::without_text(&mut casts)).on_hover_text(casts_tip).changed() {
+                                checked = Some(RenderLayerChange::Casts(name.clone(), casts));
+                            }
+                        } else {
+                            let mut after = layers.after_post[i];
+                            let toggle = ui.add_enabled(i > 0 && layers.drawn[i], Checkbox::without_text(&mut after));
+                            if toggle.on_hover_text(after_tip).on_disabled_hover_text(after_tip).changed() {
+                                checked = Some(RenderLayerChange::AfterPost(name.clone(), after));
+                            }
+                        }
+                    };
+                    let tip = format!("Remove layer `{name}` and its passes (what's in it is drawn in the first)");
+                    table.row(ui, name, label, check, |ui, hovered| removed = i > 0 && hovered.remove(ui, &tip));
+                    change = change.take().or(checked).or(removed.then(|| RenderLayerChange::Remove(name.clone())));
+                }
+            });
         });
         if let Some(change) = change {
             let mut doc = self.doc.clone();
@@ -545,24 +525,6 @@ enum LayerChange {
     Remove(String),
     /// The pair hits (`true`) or doesn't.
     Hit(String, String, bool),
-}
-
-/// A field to type a new layer's name in (`typed`), beside those there are;
-/// the name once it's added.
-fn add_layer_ui(ui: &mut Ui, typed: &mut String, names: &[String], most: usize) -> Option<String> {
-    ui.horizontal(|ui| {
-        let field = ui.add(egui::TextEdit::singleline(typed).hint_text("new layer").desired_width(140.0));
-        let name = typed.trim().to_owned();
-        let problem = layer_name_problem(&name, names, most);
-        let good = problem.is_none();
-        let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
-        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && good;
-        (add.clicked() || entered).then(|| {
-            typed.clear();
-            name
-        })
-    })
-    .inner
 }
 
 /// Why `name` can't be a new layer, if it can't (as okami-sim reads them).
@@ -967,5 +929,56 @@ mod tests {
     fn a_text_that_doesnt_read_is_shown_not_edited() {
         let view = SettingsView::new(page(), "[modules\n".into());
         assert!(view.error.is_some());
+    }
+
+    /// What clicking anywhere on `text`'s page makes of it (each click on a page of its own).
+    fn clicked(file: &str, text: &str) -> std::collections::BTreeSet<String> {
+        let mut made = std::collections::BTreeSet::new();
+        for at in (60..320).step_by(9).flat_map(|y| (140..400).step_by(9).map(move |x| egui::pos2(x as f32, y as f32))) {
+            let ctx = egui::Context::default();
+            icons::install(&ctx);
+            let mut view = SettingsView::new(SettingsPage { file: file.into(), ..SettingsPage::default() }, text.into());
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+                let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0)));
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                    let (listing, mut previews) = (Default::default(), Default::default());
+                    view.ui(ui, &mut AssetsAt { listing: Some(&listing), previews: &mut previews, reads: Vec::new(), open: None });
+                });
+                out.textures_delta.clear();
+            }
+            made.extend(view.take_edits().into_iter().map(|edit| edit.text));
+        }
+        made
+    }
+
+    /// Each box of the collision table is its own pair's, and each row's × its layer's.
+    #[test]
+    fn the_collision_table_edits_what_its_pointed_at() {
+        let text = "[modules.sim.collision_layers]\na = {}\nb = {}\n";
+        let made = clicked(ENGINE_CONFIG, text);
+        let hit = |a: &str, b: &str| LayerChange::Hit(a.into(), b.into(), true);
+        for change in [hit("a", "b"), hit("a", "a"), hit("b", "b"), LayerChange::Remove("a".into()), LayerChange::Remove("b".into())] {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            edit_layers(&mut doc, &change);
+            assert!(made.contains(&doc.to_string()), "{change:?}: {made:#?}");
+        }
+    }
+
+    /// So are the render layers', whose first can't be removed.
+    #[test]
+    fn the_render_layers_table_edits_what_its_pointed_at() {
+        let text = "layers = [\"scene\", \"hud\"]\npasses = [{ type = \"color\" }, { type = \"color\", layer = \"hud\" }, { type = \"post\" }]\n";
+        let made = clicked(RENDER_CONFIG, text);
+        let after = |change: &RenderLayerChange| {
+            let mut doc: DocumentMut = text.parse().unwrap();
+            render_layers::edit(&mut doc, change);
+            doc.to_string()
+        };
+        let casts = |name: &str| RenderLayerChange::Casts(name.into(), !RenderLayers::read(&text.parse().unwrap()).casts(name));
+        for change in [casts("scene"), casts("hud"), RenderLayerChange::AfterPost("hud".into(), true), RenderLayerChange::Remove("hud".into())] {
+            assert!(made.contains(&after(&change)), "{change:?}: {made:#?}");
+        }
+        assert!(!made.contains(&after(&RenderLayerChange::Remove("scene".into()))));
     }
 }
