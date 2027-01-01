@@ -22,7 +22,7 @@ Draft, 2027-01-01. Nothing here is built. Step 4 of [terrain](terrain.md), on th
 | Brush numbers | one an item (`brush`) | up to **four** an item, and how much of each at every sample |
 | What numbers mean | `BrushSets` on the entity | the same |
 | Set brushes | `wall`, `lamp`, `material` | the material's **layers**: `grass`, `rock`, ... |
-| Global brushes | chunk generators, the CSG collider | the **terrain brush**, the **foliage brush** |
+| Global brushes | chunk generators, the CSG collider | the **terrain brush** |
 | A change runs again | changed items and their `reach` | the same: sections changed, and those beside them (slopes look a sample across) |
 
 So `TextureCollection` is one more `Data`, kept by the same keeper, and keys, `Keep` and overrides are as they are.
@@ -64,7 +64,7 @@ Not written in the file: it follows from **who asks**.
 |---|---|---|
 | Height | both: drawn, stood on | both |
 | Weights | GPU; the CPU too if something asks (footsteps) | both |
-| Density | GPU; the CPU too for plants that are entities (§6) | both |
+| Density | GPU | both |
 
 One side has the **newest** of each texture, and each section a revision that says which version it is.
 
@@ -140,26 +140,47 @@ four is rarely felt.
 
 ## 6. Foliage
 
-**The density is a texture; the plants aren't.** A texture is right for what's painted: how much grows here. Where each plant stands, how it's turned and how big it is
-is worked out from that, always the same way: a plant a cell of a fine grid, moved about by a hash of its place, there if the hash is under the density, standing on the
-heightmap. So nothing is stored per plant, and ground that's sculpted takes its plants along.
+Two kinds of plant, stored in two ways, because they differ in all but where they grow (owner, 2027-01-01: trees are painted, then edited as
+other entities are, and keep their changes):
+
+| | Ground cover: grass, flowers, pebbles | Trees, bushes, boulders |
+|---|---|---|
+| Stored as | a density texture: how much grows | **a point each** |
+| How many | very many, near the eye only | few, seen from afar |
+| Collides, chosen, moved | no | yes |
+| Made by | the renderer: a compute shader for the sections near each camera, drawn by an indirect call | a point brush: an entity each, from a prefab |
+
+### Ground cover
+
+Where each plant stands, how it's turned and how big it is is worked out from the density, always the same way: a plant a cell of a fine grid, moved about by a hash of its place,
+there if the hash is under the density, standing on the heightmap. Nothing is stored per plant, and sculpted ground takes its plants along. Like particles, it's only a picture, which the
+game can't read.
 
 `density` is painted like weights: four kinds a section, how much of each a sample, but they needn't add up to one. **A layer can also grow something by itself**
 (`layers.grass.grows = "meadow"`), and the painted density adds to it or takes away: most grass is then never painted.
 
-Two kinds of plant, because they differ in all but where they grow:
+### Trees and boulders: painted points
 
-| | Ground cover: grass, flowers, pebbles | Trees, bushes, boulders |
-|---|---|---|
-| How many | very many, near the eye only | few, seen from afar |
-| Collides, chosen, moved | no | yes |
-| Made by | the renderer: a compute shader for the sections near each camera, drawn by an indirect call | the **foliage brush**: an entity each, from a prefab |
-| On the CPU | nothing | entities, as a grid's brushes make |
-| Moved by hand | no | yes: a `BrushOverride`, kept when the section is made again |
+A density (a texture, or gaussians) is wrong here: which trees there are would follow from it, so a change near by could take away one moved by hand. The tool places the
+trees themselves:
 
-- Ground cover is like particles: only a picture, which the game can't read.
-- A tree's key is its section and its cell of the grid, so painting beside it leaves it alone.
-- A wood of many thousands of trees will need something lighter than an entity each (instances and colliders a section). Not before it's measured.
+- **Painting** adds points under the tip, no closer than a spacing, each with a random turn and size; **erasing** takes them out. They're a
+  `Points` with `PointBrushes` ([data-and-brushes](data-and-brushes.md) §3): a point's brush makes an entity from a prefab.
+- **A point is where it is on the surface, not in the world.** On terrain: x and z across it, and its height **over the ground** (usually 0). Its
+  height in the world is worked out. When sections change, the points in them are looked up again and what they made is **moved**: the same entities, with what was changed in them. This needs
+  a third answer of a brush's beside `Keep` and `Replace`: `Move`.
+- **Edited like any entity.** The gizmo on a tree changes its point: along the ground its place, up and down its height over it. Deleting it deletes the point. Anything deeper (a material of its own) is a
+  `BrushOverride`.
+- **Points need ids that last** (a channel `id`). Today they're known by their index, and one taken out renumbers those after it, which would put
+  overrides on other trees.
+- **Too steep** after sculpting: it stays. Taking away what somebody placed isn't the tool's to do; a command can, when asked.
+- **Leaning with the slope** or upright: a setting of the brush (boulders lean, trees don't).
+
+On CSG objects and other meshes, later: a point remembers which face it's on (a face keeps its `FaceId` when the object is made again) and where on it. When that bit of surface is cut away, the point is
+**hidden, not deleted**, and comes back with it; the editor lists those hidden.
+
+Also later: a *scatter* that fills an area (soft blobs, or a density) with ordinary points, and when run again replaces only those nobody touched. And for a wood of many thousands of trees, something lighter than an entity each. Not before
+it's measured.
 
 ## 7. In VS Code
 
@@ -173,7 +194,7 @@ Entity ▸ Terrain* makes flat ground and its pictures.
 2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. *Done when:* a stroke undone gives the file back byte for byte.
 3. **Layers and painting.** Texture arrays, the `layers` node, numbers and weights. *Done when:* sections with different fours side by side show no seam.
 4. **Ground cover**, from `grows` and painted density.
-5. **Trees**: the foliage brush, overrides.
+5. **Trees**: lasting ids for points, `Move`, points on the ground, the tool.
 
 ## 9. Open
 
