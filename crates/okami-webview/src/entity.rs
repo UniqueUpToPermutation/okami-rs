@@ -1206,17 +1206,7 @@ fn editor(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
             let mut changed = false;
             let count = values.len();
             if (field.color || is_color(&field.key)) && count >= 3 {
-                // One swatch as wide as the column; its numbers are in the picker,
-                // as files write them (linear, 0 to 1) until the person has it otherwise.
-                let told = egui::Id::unique("linear-colours");
-                if ui.data(|d| d.get_temp::<bool>(told)).is_none() {
-                    ui.data_mut(|d| d.insert_temp(told, true));
-                    ui.ctx().all_styles_mut(|style| style.visuals.numeric_color_space = egui::style::NumericColorSpace::Linear);
-                }
-                ui.scope(|ui| {
-                    ui.spacing_mut().interact_size.x = ui.available_width();
-                    changed = color_button(ui, &mut values);
-                });
+                changed = color_row(ui, &mut values);
                 return changed.then(|| Value::Array(values.into_iter().map(number).collect()));
             }
             ui.horizontal(|ui| {
@@ -1243,7 +1233,7 @@ fn editor(ui: &mut Ui, component: &str, field: &Field) -> Option<Value> {
 }
 
 /// `drag`, as wide as each of the `left` that are still to share the line.
-fn number_box(ui: &mut Ui, drag: egui::DragValue<'_>, left: usize) -> egui::Response {
+pub(crate) fn number_box(ui: &mut Ui, drag: egui::DragValue<'_>, left: usize) -> egui::Response {
     let gaps = ui.spacing().item_spacing.x * (left - 1) as f32;
     let width = ((ui.available_width() - gaps) / left as f32).max(24.0);
     ui.add_sized([width, ui.spacing().interact_size.y], drag)
@@ -1267,7 +1257,7 @@ pub(crate) fn unit_of(key: &str) -> (&str, &'static str) {
 
 /// A line down the left edge of `shown`, a vector's box: red for x, green for
 /// y, blue for z, as the gizmo's arrows are (okami-editor's `gizmo.rs`).
-fn axis_edge(ui: &Ui, shown: &egui::Response, axis: usize) {
+pub(crate) fn axis_edge(ui: &Ui, shown: &egui::Response, axis: usize) {
     const COLORS: [egui::Color32; 3] =
         [egui::Color32::from_rgb(230, 70, 70), egui::Color32::from_rgb(100, 205, 85), egui::Color32::from_rgb(80, 130, 245)];
     let edge = egui::Rect::from_min_size(shown.rect.min, egui::vec2(3.0, shown.rect.height()));
@@ -1300,6 +1290,21 @@ fn written_as_float(text: &str) -> bool {
 pub(crate) fn is_color(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     key.contains("color") || key.contains("colour")
+}
+
+/// A colour as one swatch as wide as the column; its numbers are in the picker,
+/// as files write them (linear, 0 to 1) until the person has it otherwise.
+pub(crate) fn color_row(ui: &mut Ui, values: &mut [f64]) -> bool {
+    let told = egui::Id::unique("linear-colours");
+    if ui.data(|d| d.get_temp::<bool>(told)).is_none() {
+        ui.data_mut(|d| d.insert_temp(told, true));
+        ui.ctx().all_styles_mut(|style| style.visuals.numeric_color_space = egui::style::NumericColorSpace::Linear);
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.x = ui.available_width();
+        color_button(ui, values)
+    })
+    .inner
 }
 
 /// A swatch opening a colour picker, for the first 3 (or 4: alpha) values

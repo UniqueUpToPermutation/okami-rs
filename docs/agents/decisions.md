@@ -5656,3 +5656,23 @@ Owner: "make it possible for generators to call single function rust files in th
   generation, needs nothing new.
 - **`resample` keeps corners**: evenly spaced posts alone cut them, and the fence left what was drawn.
 - **Extend (P)** rather than a pen clicking on the ground: it works in any plane, by the gizmo, with the tools there are.
+
+## 2027-01-01: The content browser's files as cards, folders as rows
+
+- **Owner** picked it from a picture of six changes ([settings-look](../design/settings-look.md), "The content browser"). Folders filled the view with black
+  squares, and every file said its kind in words.
+- **Kinds are told by an icon and its colour**, the same as the file icons the extension gives VS Code. Names have less room so; the path is on hover.
+- **Empty sections aren't shown** inside a scene: each said which tab makes what's missing, but four of them hid what was there.
+
+## 2027-01-01: The generator inspector's look
+
+- **Owner** asked for the generator graphs to have the other graphs' look: their toolbar and tabs had three lines, and the graph a frame of its own
+  ([settings-look](../design/settings-look.md), "The generator inspector").
+- **A graph stays fitted until it's moved**: it was fitted once, in the small view VS Code opens with, and stayed tiny in the one it grew to.
+- **A vector parameter is a colour** in a material or texture; in an effect only if its name says so: gravity had a green swatch.
+
+## 2027-01-01: The scene editor's toolbar as bars
+
+- **Owner** picked all six changes from a picture ([settings-look](../design/settings-look.md), "The scene editor's bars"), and asked for text that can be read.
+- **Seeing the scene from a side and changing a snap step take two clicks** now, in exchange for the room. Snapping on and off is still one.
+- **The bars are the theme's editor widget colours, the text brighter than the theme's**: it's read over a picture, not over the editor.

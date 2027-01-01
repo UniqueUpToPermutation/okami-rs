@@ -1613,6 +1613,10 @@ pub struct MaterialGraphView {
     fit_pending: bool,
     /// How much of the top-right corner is covered ([`Self::keep_clear`]).
     covered: f32,
+    /// The room the graph was last fitted in (the view's size, and what of
+    /// it is covered), until the person looks elsewhere: it's fitted again
+    /// when that changes.
+    fitted_in: Option<(Vec2, f32)>,
     /// Where each node the file's `[layout]` can name was when last built
     /// or reported moved (by key): one elsewhere, with the pointer let go,
     /// is a move to report ([`GraphEvent::Moved`]).
@@ -1652,6 +1656,7 @@ impl Default for MaterialGraphView {
             fresh: false,
             fit_pending: false,
             covered: 0.0,
+            fitted_in: None,
             settled: HashMap::new(),
             attached: Vec::new(),
             editing: None,
@@ -1921,12 +1926,15 @@ impl MaterialGraphView {
     /// Draw it; `textures` gives parameter nodes their pictures.
     pub fn show(&mut self, ui: &mut Ui, textures: &mut dyn Textures) {
         icons::install(ui.ctx());
+        let room = (ui.available_size(), self.covered);
+        self.fit_pending |= self.fitted_in.is_some_and(|fitted| fitted != room);
         if self.fit_pending
             && self.rects.len() == self.nodes.len()
             && let Some(bounds) = self.bounds()
         {
-            self.canvas.fit_clear_of(bounds.expand(40.0), ui.available_size(), self.covered);
+            self.canvas.fit_clear_of(bounds.expand(40.0), room.0, room.1);
             self.fit_pending = false;
+            self.fitted_in = Some(room);
         }
         self.keep_comments_on_their_boxes();
         let group_rects = self.group_rects();
@@ -1958,7 +1966,12 @@ impl MaterialGraphView {
             groups: &self.groups,
             group_rects: &group_rects,
         };
+        let before = self.canvas.view_rect();
         let response = self.canvas.show(ui, &mut nodes, &wires, &mut viewer);
+        let view = self.canvas.view_rect();
+        if (view.min - before.min).length().max((view.max - before.max).length()) > before.width() * 1e-3 {
+            self.fitted_in = None; // moved, or zoomed
+        }
         let toggles = std::mem::take(&mut viewer.toggles);
         let requests = std::mem::take(&mut viewer.requests);
         for (place, node) in self.places.iter_mut().zip(&nodes) {
@@ -3680,5 +3693,35 @@ mod tests {
             words += text.galley.text();
         }
         assert!(words.contains("a long note"), "{words}");
+    }
+
+    /// A fitted graph is fitted again when its room changes (VS Code opens a
+    /// view small), until the person looks elsewhere.
+    #[test]
+    fn a_graph_stays_fitted_until_its_moved() {
+        let mut view = MaterialGraphView::new();
+        view.set_graph("m", &graph(), &GraphContext::default());
+        let ctx = egui::Context::default();
+        let shown = |view: &mut MaterialGraphView, size: Vec2| {
+            for _ in 0..6 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| view.show(ui, &mut NoTextures));
+                output.textures_delta.clear();
+            }
+            size.x / view.canvas.view_rect().width()
+        };
+        let small = shown(&mut view, vec2(300.0, 200.0));
+        let large = shown(&mut view, vec2(1200.0, 800.0));
+        assert!(large > 1.5 * small, "{small} → {large}");
+        let again = shown(&mut view, vec2(300.0, 200.0));
+        // (Text is a little wider or narrower, drawn at another size.)
+        assert!((again / small - 1.0).abs() < 0.1, "{small} → {large} → {again}");
+
+        // Looking at a part of it: that stays what's seen.
+        view.fitted_in = None;
+        let part = Rect::from_min_size(Pos2::ZERO, vec2(150.0, 100.0));
+        view.canvas.set_view_rect(part);
+        shown(&mut view, vec2(1200.0, 800.0));
+        assert!((view.canvas.view_rect().center() - part.center()).length() < 1.0, "{:?}", view.canvas.view_rect());
     }
 }

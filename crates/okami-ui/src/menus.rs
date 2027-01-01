@@ -88,6 +88,13 @@ pub(crate) fn install(ctx: &Context) {
     }
 }
 
+/// VS Code's blue, for what's chosen or the main button, and the colour of
+/// text on it.
+pub fn accent(visuals: &Visuals) -> (Color32, Color32) {
+    let colors = Colors::of(visuals);
+    (colors.accent, colors.on_accent)
+}
+
 /// A drop-down to pick one of a few things: a [`ComboBox`] that looks like
 /// VS Code's.
 pub fn drop_down(id_salt: impl egui::AsIdSalt) -> ComboBox<'static> {

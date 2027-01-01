@@ -173,16 +173,16 @@ What you see:
 It's the **Content** view in the bottom panel (next to Terminal and
 friends): click a content folder, or a folder or file in one, under a
 project in the **Projects** view (that's where the folder tree is) to
-show it there. Its top line is the folder's path and icon buttons
-(hover one for its name). The selection's settings are in the
+show it there. Its top line is the folder's path, the filter, **+** (a new folder, or
+importing), the tiles' size and **Build**. The selection's settings are in the
 **Properties** tab. Opening a scene (from the Explorer, say) also takes
 the browser inside it; switching back to a scene's tab points it there
 again without bringing it in front of the Timeline.
 
 - **Assets:** tiles with previews. Click a tile to edit its settings,
   click the background to edit the folder's; double-click opens a file
-  (a scene in the scene editor); the open folder in the corner of a scene's
-  or `.gen.toml` library's tile goes inside it: its generators, a scene's
+  (a scene in the scene editor); the open folder that shows in the corner of a scene's
+  or `.gen.toml` library's tile under the pointer goes inside it: its generators, a scene's
   animations, state machines and behaviours (double-click one to open the
   scene and its Timeline, State Machines or Behaviours tab on it), and the
   assets it uses;
@@ -190,9 +190,9 @@ again without bringing it in front of the Timeline.
   background (the first time compiles the drawing program, which takes
   a minute; it says what it did in the okami output channel);
   right-click for more. A dot on a tile: it has settings of its own.
-  **New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
+  **+ ▸ New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
   **Delete** it (Delete key; it goes to the trash, with its settings
-  file). **Import** (Files… or Folders…) copies things into the folder
+  file). **+ ▸ Import Files…** or **Import Folders…** copies things into the folder
   shown. You can also drag them in from the Explorer or your file
   manager, but **hold Shift as you drop**: otherwise VS Code opens them
   instead (it does that for any drop on an editor tab). Dropping onto a
@@ -306,7 +306,7 @@ scales it, following the mouse with no button held.
   back.
 
 In brush mode, on a CSG object's vertices, edges and faces or on a mesh's
-own, the toolbar has tools for what's selected:
+own, the bar at the bottom has tools for what's selected:
 
 - **Subdivide** (D): cuts the selected edges in their middles, and the
   face between two of them; or a selected face into four.
@@ -355,7 +355,7 @@ browser, one with WebGPU. The terminal serves the page: close it when you're
 done. It needs the WebAssembly target and `wasm-bindgen` (Setup, above; the
 terminal says what's missing).
 
-**Play** (▶, first in the scene editor's toolbar) runs the scene as the
+**Play** (▶, at the top of the scene editor) runs the scene as the
 game would: its behaviours, autoplaying animations and state machines,
 and the game's own blocks, from the text as it is (unsaved changes
 too), in a world of its own; you keep the editor's camera (or the scene's,
@@ -372,18 +372,18 @@ To see a camera track play, press the camera button in the scene editor
 playhead while you scrub or play the Timeline. Turning, panning or zooming
 the view goes back to the editor's own camera, from that spot.
 
-The buttons at the top left choose how the scene is shown: in perspective,
+The menu at the top left chooses how the scene is shown: in perspective,
 from the **top**, the **front** or the **side**, or **all four at once** in a
 split view. From a side the view is orthographic: the middle or right button
 (or Shift-drag, Space-drag) pans, the wheel zooms about the pointer. In the
 split view, selecting, dragging the gizmo and painting work in each part; the
-house button brings the scene into view in all of them. The last button draws
-the meshes as **wireframes** (if your graphics card can). While the scene
+house button brings the scene into view in all of them. The button beside the
+menu draws the meshes as **wireframes** (if your graphics card can). While the scene
 plays, it's in one view.
 
-In the scene editor, the magnet button beside Move / Rotate / Scale turns
+In the scene editor, the magnet button under Move / Rotate / Scale turns
 **snapping** on (it is by default): moves go in steps of 0.25, turns of
-15°, scales of 0.1; the fields beside it change the steps. Hold Ctrl (Cmd
+15°, scales of 0.1; the arrow under it opens the steps, to change them. Hold Ctrl (Cmd
 on a Mac) while dragging to do the opposite.
 
 ## State Machines

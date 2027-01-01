@@ -8,7 +8,7 @@
 //! cargo run -p okami-webview --example screenshot -- graph engine.json shot.png [a workstream's id to show…]
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png [height=<pixels>] [x,y clicks…]
-//! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
+//! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>] [scenes]
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…] [size=1100,420] [scale=2]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
@@ -25,7 +25,7 @@
 //! "model":{…}}`, what the extension sends it), or a list of them, in a
 //! narrower window; `content` the content browser's messages (`content`,
 //! `thumbnails`, `bytes`: what contentPanel.js sends), shown in a folder or
-//! inside a scene; `timeline` a scene file, shown as the Timeline shows it
+//! inside a scene (`scenes`: as the Scenes view); `timeline` a scene file, shown as the Timeline shows it
 //! (playhead at 0.5 s), in a short wide window (`sounds=`: a list of the
 //! messages about its sounds, `waveforms` and `audio`); `machines` a scene file,
 //! shown as the State Machines view shows it; `behaviours` a scene file,
@@ -158,7 +158,7 @@ fn main() {
             View::Material(Box::new(app))
         }
         "content" => {
-            let mut app = ContentBrowser::new();
+            let mut app = if rest.iter().any(|a| a == "scenes") { ContentBrowser::scenes() } else { ContentBrowser::new() };
             let messages: Vec<serde_json::Value> = serde_json::from_str(&json).expect("a list of messages");
             messages.iter().for_each(|m| app.receive(&m.to_string()));
             for arg in rest {

@@ -1171,6 +1171,43 @@ for (const [key, input] of STEPS) {
 }
 setSnap(snap);
 
+// ---- the bars' menus -------------------------------------------------------------------
+//
+// Where the scene's seen from, the snap steps, and "…": each a button and
+// what it opens, one open at a time. A press outside it, Escape or Play
+// closes it; a row picked too, but not the snap steps, which are typed in.
+
+const POPS = [["view-menu", "view-pop"], ["snap-more", "snap-pop"], ["more", "more-pop"]].map(([button, pop]) => ({
+  button: /** @type {HTMLButtonElement} */ (document.getElementById(button)),
+  pop: /** @type {HTMLElement} */ (document.getElementById(pop)),
+}));
+/** Open `open`, the others closed (none: all). @param {HTMLElement} [open] */
+function showPop(open) {
+  for (const { button, pop } of POPS) {
+    pop.classList.toggle("on", pop === open);
+    button.setAttribute("aria-expanded", String(pop === open));
+  }
+}
+for (const { button, pop } of POPS) button.addEventListener("click", () => showPop(pop.classList.contains("on") ? undefined : pop));
+for (const id of ["view-pop", "more-pop"]) {
+  const pop = /** @type {HTMLElement} */ (document.getElementById(id));
+  pop.addEventListener("click", () => showPop());
+}
+window.addEventListener("pointerdown", (e) => {
+  const at = /** @type {Node} */ (e.target);
+  if (!POPS.some(({ button, pop }) => button.contains(at) || pop.contains(at))) showPop();
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !POPS.some(({ pop }) => pop.classList.contains("on"))) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  showPop();
+}, true);
+window.addEventListener("blur", () => showPop());
+window.addEventListener("message", (e) => {
+  if (e.data?.type === "event" && e.data.event?.type === "playing" && e.data.event.on) showPop();
+});
+
 // ---- how the scene is shown -------------------------------------------------------------
 
 const SIDES = ["free", "top", "front", "side"];
@@ -1185,10 +1222,16 @@ if (!SIDES.includes(look.side)) look.side = "free";
 const splitButton = /** @type {HTMLButtonElement} */ (document.getElementById("split"));
 const wireframe = /** @type {HTMLButtonElement} */ (document.getElementById("wireframe"));
 const paneNames = /** @type {HTMLElement} */ (document.getElementById("pane-names"));
+const viewIcon = /** @type {HTMLElement} */ (document.getElementById("view-icon"));
+const viewName = /** @type {HTMLElement} */ (document.getElementById("view-name"));
 const sideButtons = SIDES.map((side) => /** @type {HTMLButtonElement} */ (document.getElementById(`side-${side}`)));
 function showLook() {
   sideButtons.forEach((button, i) => button.classList.toggle("on", !look.split && look.side === SIDES[i]));
   splitButton.classList.toggle("on", look.split);
+  // The menu's button: the one chosen, its picture and name.
+  const chosen = look.split ? splitButton : sideButtons[SIDES.indexOf(look.side)];
+  viewIcon.innerHTML = chosen.querySelector("svg")?.outerHTML ?? "";
+  viewName.textContent = chosen.textContent?.trim() ?? "";
   wireframe.classList.toggle("on", look.wireframe);
   paneNames.classList.toggle("on", look.split && !play.classList.contains("on"));
 }

@@ -659,6 +659,9 @@ pub struct GraphCanvas {
     dragging_wire: Option<PinRef>,
 }
 
+/// The most a graph is zoomed in on to fit it in view.
+const FIT_ZOOM: f32 = 1.5;
+
 impl GraphCanvas {
     /// A canvas; `salt` keeps its widgets' ids apart from another's.
     pub fn new(salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
@@ -714,11 +717,13 @@ impl GraphCanvas {
     /// of `size`, clear of a square `covered` wide over its top-right corner
     /// (both in points): beside it or below it, whichever is larger.
     pub fn fit_clear_of(&mut self, bounds: Rect, size: Vec2, covered: f32) {
-        // (Never more than half: something's left to fit it in.)
-        let covered = covered.clamp(0.0, size.min_elem().max(0.0) / 2.0);
-        let zoom = |room: Vec2| (room / bounds.size()).min_elem().clamp(self.zoom.min, self.zoom.max);
-        let (beside, below) = (size - vec2(covered, 0.0), size - vec2(0.0, covered));
-        let (room, corner) = if zoom(beside) >= zoom(below) { (beside, Vec2::ZERO) } else { (below, vec2(0.0, covered)) };
+        // (Never more than two thirds: something's left to fit it in.)
+        let covered = |side: f32| covered.clamp(0.0, side.max(0.0) * 2.0 / 3.0);
+        // (A few nodes aren't blown up to fill it all.)
+        let most = self.zoom.max.min(FIT_ZOOM);
+        let zoom = |room: Vec2| (room / bounds.size()).min_elem().clamp(self.zoom.min, most);
+        let (beside, below) = (size - vec2(covered(size.x), 0.0), size - vec2(0.0, covered(size.y)));
+        let (room, corner) = if zoom(beside) >= zoom(below) { (beside, Vec2::ZERO) } else { (below, vec2(0.0, size.y - below.y)) };
         let zoom = zoom(room);
         // `bounds` centred in that room; the view, all the canvas.
         let min = bounds.center() - (corner + room / 2.0) / zoom;

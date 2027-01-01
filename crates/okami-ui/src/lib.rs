@@ -27,7 +27,7 @@ mod property_inspector;
 #[cfg(feature = "winit")]
 pub mod winit;
 
-pub use menus::{drop_down, submenu};
+pub use menus::{accent, drop_down, submenu};
 pub use graph_view::{GraphView, short_type};
 pub use material_graph::{GraphContext, GraphEvent, MaterialGraphView, ParamInfo, Previewed, Textures, type_icon};
 pub use property_inspector::{NumberLook, NumberMoved, Property, PropertyChange, PropertyInspector, humanize, modify, modify_toggle, number_slider, spaced};

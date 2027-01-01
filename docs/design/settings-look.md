@@ -57,6 +57,41 @@ One canvas draws them all (`okami_ui::canvas`), so the Behaviours, State Machine
 - **A machine's first state has a tab, *Start***; the one a preview is in is green.
 - **One bar** (`graph_bar.rs`), as the Timeline's: the name once, renaming and deleting behind a gear, how to use the graph in an ⓘ.
 
+## The content browser
+
+Shown to the owner as a picture first ("This is good. Start"). `assets.rs` draws its files and folders, the Scenes view's and the asset pickers'.
+
+- **A folder is a row**, its icon and name: it has no picture to show.
+- **A file is a card**, its picture to the edges, its kind told by a small coloured icon beside the name (`kind_glyph`), not by a second line. A
+  picture about the card's shape fills it; a longer one, a strip of tiles, is shown whole. The whole path is on hover.
+- **What's chosen has a blue outline**, not a blue block: the picture stays as it is. The button that goes inside shows on hover.
+- **One line on top:** the path, the filter in the middle, and at the right + (a new folder, importing), the size behind an icon, and Build, the
+  one button that's filled.
+- **Inside a scene, what it has none of isn't shown.** In a picker, outputs are under the file they're from.
+
+## The generator inspector
+
+The owner, of the generator graphs: "Those could use a similar visual refresh". Its canvas had it with the other graphs'; now what's round it too.
+
+- **Two lines on top, not three**: which output is shown, its file after it in grey; then the tabs, the one shown underlined in blue
+  (`settings_ui::tab`), with the graph's tools at their right. The way back out of a function has a line only inside one.
+- **No frame round the graph**, as in Behaviours. It's fitted beside the preview, and again when the view's or the preview's size changes, until the
+  person moves it; a small graph isn't blown up.
+- **Bindings are cards** in the settings' two columns: a colour one swatch, a type only its icon (its name on hover). Errors are cards too.
+
+## The scene editor's bars
+
+Its one row of buttons had run out of room: a terrain's tools covered the view's, and in a narrow editor Play. The owner picked this from a picture,
+and said of the text: "it is very hard to read".
+
+- **A bar for each job, where it's looked for**: how the scene is shown, top left; Play, top middle, with its name; the gizmo's tools and the snapping
+  down the left; a brush's tools at the bottom, only while there's a brush; what's seldom used in "…", top right.
+- **Solid, never see-through**, and nothing written on the picture itself: text over a sky can't be read. 13 pixels at least, near white (near black in
+  a light theme), nothing greyed but what can't be used. Shortcuts' notes and menus' details may be 12.
+- **Names where there's room**: modes, views, steps. Tools that are only icons say what they do on hover.
+- **What a click does** is said over the brush's bar: a dot tells adding (blue), replacing (amber) and erasing (red).
+- **Narrow views**: Play goes to the right, then the names go, and the brush's bar wraps. No bar covers another from 420 pixels up.
+
 ## Menus and drop-downs
 
 The owner: the drop-downs look "kinda weak compared to vscode". Every one in the panels is drawn by `okami_ui`'s `menus.rs`, in the colours of VS
