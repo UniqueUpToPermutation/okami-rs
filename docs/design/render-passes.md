@@ -225,6 +225,27 @@ compiled per variant, sharing the vertex stage:
   it in the Scene panel and Properties, as a click there does. A click on
   nothing deselects.
 - **Games** can use the same pass for "what's under the mouse".
+- **How far away it is** (owner, 2027-01-01; okami-visual `src/depth.rs`): a
+  `DepthRequest { x, y, radius, target, id }` (tag `DEPTH`) is answered by a
+  `DepthRead { request, surface }` (tag `DEPTH_READ`): the `Surface` drawn
+  nearest the pixel: its `entity`, its `point` in the world and its `distance`
+  ahead of the camera. `id` is the asker's own (answers go to all who listen).
+  - `IdPass` draws it: the same draws, whose depth buffer is then the picked
+    picture's (the colour pass's has no blended things). Exact for any mesh, as
+    drawn: cut-off parts aren't there.
+  - **The whole depth buffer is copied** (WebGPU copies no part of one), and
+    only for a `DepthRequest`; a click costs what it did. As each render pass
+    leaves it: the next may clear it (a weapon's layer). The last that drew at
+    the pixel counts, through the camera of its entity's layer.
+  - **Waited for in the step**, as picks are: for a click or a key, not every
+    frame. In the browser no answer can be waited for: `surface` is `None`.
+  - **Later: the depth of some of the scene only** (owner: the large things, such as
+    terrain, without the small). Hence a request of its own and not a field of
+    `Picked`: it would say which (a field of `DepthRequest`), and its answer
+    stay the same. `Picks` answers together only requests about the same picture
+    (now the same target): which things would belong in that comparison, those
+    of each drawn apart, each into a depth buffer of its own. For every frame
+    (occlusion, say), a pass that leaves its depth on the GPU, not this.
 
 ## 5. Tests (Proposal)
 

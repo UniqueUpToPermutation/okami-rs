@@ -79,6 +79,7 @@ let root = runtime::root(&Ecs::new(), Target::offscreen(gpu, offscreen), Passes:
 | `src/debug/font.rs`, `font.bin` | Debug text's own font (Hack), baked: `cargo test -p okami-visual bake_the_font -- --ignored` writes it again |
 | `src/debug/prep.rs`, `debug.wgsl`, `text.wgsl` | `DebugPrep` (a prep block, `Passes::debug`): four growing vertex buffers, fixed pipelines (`DrawList::fixed_pipeline`: main variant only), per layer triangles → lines → points → text, then the screen's text, over everything; the shaders (screen-space line and point quads, antialiased) |
 | `src/id_pass.rs` | `Picks` block (Parallel): the `PickRequest`s in its inbox (tag `PICK`) as output `picks` (tag `PICKS`; left waiting while there's no frame). `IdPass` block: only with picks: every kind's ID bundles (`MESH_ID`..`TEXT_ID`, `IdBundles`: opaque and blended apart), played as the stack's passes are (its layers' cameras and clears: what's seen on top is picked), into its own `ID_FORMAT` image + depth (state, remade on resize); each request's square (`radius` around the pixel, clipped) copied back, mapped and waited for in the step (`map_and_wait`: for the callbacks themselves, not only `poll`, as another block's `submit` may be the one calling them; [dependency-notes](dependency-notes.md)); the nearest non-zero ID mapped to an entity through the draw queries; a `Picked { request, entity, region: IdRegion }` per request (outbox, tag `PICKED`). Requests wait while there's no frame |
+| `src/depth.rs` | Asking how far away what's drawn is ([render-passes](../design/render-passes.md) §4): `DepthRequest` (tag `DEPTH`) → `DepthRead` (tag `DEPTH_READ`) with a `Surface { entity, point, distance }`, by `Picks` and `IdPass` (`Ask`: a pick or a depth): the whole depth buffer copied after each render pass, `unproject`ed through the camera of the entity's layer; not for every frame |
 | `src/stack.rs` | The project's stack of passes (design/render-stack.md §2): `RenderStack` (checked when made: `new`), `StackPass`, `Below`; `runs`: the passes shared out among as few GPU render passes as can be (a clear begins one) |
 | `src/layers.rs` | Layers (design/render-stack.md §3): the components `Layer { name }` (inherited, the nearest above) and `LayerCamera { layer, place }` (beside a `Camera`: that layer's, not the scene's; `place`: where the view is, or where its entity is); `Layers` (the project's, looked up by name: `of`, `mask`, `camera`), `seen_from` (which camera an entity is seen through: the editor's gizmo), `MAX_LAYERS` |
 | `src/color_pass.rs` | `ColorPass`, `TransparentPass` blocks (Parallel): one per entry of the stack; each gathers its layer's bundles, in draw order (the sky first in one that clears the picture), as `PassDraws` |
@@ -234,7 +235,7 @@ see [okami-sim.md](okami-sim.md)), like everything in the scene.
     → `HdrPasses` (one render pass into the HDR image) →
     `PostEffects` → `TonemapPass` (into the target) → `Fxaa` (if asked for) → `PostEffects` (those
     after it) → `DisplayPasses` (the stack's passes after `post`) → `Present`, and
-    `IdPass` beside it (draws only when a `PickRequest` waits). Linked
+    `IdPass` beside it (draws only when a `PickRequest` or a `DepthRequest` waits). Linked
     by tags only. **The workstream steps only when a delta arrives**
     (`AwaitDeltas`): whoever sends a `PickRequest` mails a delta too (an
     empty one will do), or it waits for the next frame. A `Passes` set leaves kinds out (examples testing one):
@@ -381,7 +382,7 @@ says the source has them (not the sky's).
 view's main variant as `Variant::Wire`: the material's own `vs_main` with
 `PolygonMode::Line`, no culling, and a fragment stage of the renderer's own
 (one colour), so every material has it, whatever its source. Only meshes'
-(`Pipelines::wired`: static, skinned; their blended draws too, recorded with
+and the ground's (`Pipelines::wired`: static, skinned, terrain; their blended draws too, recorded with
 the opaque ones and left out of `TransparentDraws`); sprites, text, particles
 and debug drawing are drawn as always. `Frame` gives such a view a dark
 background and no sky, exposure, tone mapping or effects

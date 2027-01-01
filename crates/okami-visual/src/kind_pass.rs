@@ -69,7 +69,7 @@ macro_rules! id_pass {
             #[input(requests = $crate::frame::FRAME)]
             pub frame: okami_block::In<Option<$crate::frame::FrameInfo>>,
             #[input(requests = $crate::id_pass::PICKS)]
-            pub picks: okami_block::In<Vec<$crate::PickRequest>>,
+            pub picks: okami_block::In<Vec<$crate::Ask>>,
             #[input]
             pub list: okami_block::In<$crate::draws::DrawList>,
             #[output(provides = $tag)]

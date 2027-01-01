@@ -715,9 +715,9 @@ pub struct RenderParallel {
     pub display: Child<DisplayPasses>,
     /// Shows the target.
     pub present: Child<Present>,
-    /// Takes the `PickRequest`s mailed (tag `PICK`).
+    /// Takes the `PickRequest`s (tag `PICK`) and `DepthRequest`s (tag `DEPTH`) mailed.
     pub picks: Child<Picks>,
-    /// Draws entity IDs when a `PickRequest` arrives.
+    /// Draws entity IDs when a `PickRequest` or a `DepthRequest` arrives.
     pub ids: Child<IdPass>,
 }
 
