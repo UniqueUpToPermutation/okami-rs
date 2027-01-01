@@ -26,6 +26,10 @@
 //!   it goes through in the animation; so does a vector with a range, a line
 //!   per number. A colour shows its gradient. Other fields show how each key
 //!   goes on to the next.
+//! - **Sounds** ([`sounds`]): each a block with its waveform, on lanes over the tracks.
+//!   ＋ Sound puts one at the playhead; click one for its file, time, volume, pan,
+//!   speed and bus in the bar; drag it in time or to another lane; Delete.
+//!   They're heard as it plays and as the playhead is dragged.
 //! - The names column's edge drags to widen it. Ctrl+scroll zooms,
 //!   Shift+scroll pans; ⛶ fits the animation.
 //!
@@ -37,9 +41,10 @@
 //!
 //! ```text
 //! extension ──scene { file, text, time, animation, marks,
-//!           │   entity_icons, component_icons } · clear──▶ Timeline
-//!           ◀──time { seconds, animation } · track_edits { edits } · key { edit }
-//!              · animation_edit { edit } · fps { fps } · undo · redo──
+//!           │   entity_icons, component_icons } · waveforms { clips }
+//!           │   · audio { config, listing } · clear──▶ Timeline
+//!           ◀──time { seconds, animation, playing } · track_edits { edits } · key { edit }
+//!              · sound_edits { edits } · animation_edit { edit } · fps { fps } · undo · redo──
 //! ```
 //!
 //! **A particle effect's tracks** too (docs/design/particles.md, *Tracks*),
@@ -55,13 +60,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, TimelineSettings, Track, Tracks, Value as TrackValue, degrees_near,
-    edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
+use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, SoundCue, TimelineSettings, Track, Tracks, Value as TrackValue, clip_named, degrees_near,
+    edit::{AnimationEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
 };
-use okami_protocol::{material::InspectedTrack, scene::{FieldMark, FieldMarks}};
+use okami_protocol::{material::InspectedTrack, scene::{FieldMark, FieldMarks, Waveform}};
 use okami_ui::{icons, spaced};
 use serde::{Deserialize, Serialize};
 
+mod sounds;
+
+use crate::assets::Listing;
 use crate::effect_tracks;
 use crate::entity::{FieldType, icon_of};
 use crate::history::{self, HistoryRequest};
@@ -103,6 +111,16 @@ pub enum TimelineMessage {
         #[serde(default)]
         component_icons: BTreeMap<String, String>,
     },
+    /// How the scene's sounds look, by path: all those known.
+    Waveforms { clips: BTreeMap<String, Waveform> },
+    /// What sounds can be picked and where they can be sent:
+    /// `config/audio.toml`'s text, and the content folder's sound files.
+    Audio {
+        #[serde(default)]
+        config: String,
+        #[serde(default)]
+        listing: Listing,
+    },
     /// No scene editor is open.
     Clear,
     /// Show this animation (the content browser asked).
@@ -116,11 +134,19 @@ pub enum TimelineMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TimelineRequest {
     /// The playhead moved, or another animation was picked (the scene
-    /// editor draws that animation there, and keys into it).
-    Time { seconds: f32, animation: String },
+    /// editor draws that animation there, and keys into it). `playing`: by
+    /// itself (its sounds play on); else dragged there.
+    Time {
+        seconds: f32,
+        animation: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        playing: bool,
+    },
     /// Made in this order, as one step to undo.
     TrackEdits { edits: Vec<TrackEdit> },
     Key { edit: KeyEdit },
+    /// Likewise, sounds.
+    SoundEdits { edits: Vec<SoundEdit> },
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
@@ -162,7 +188,8 @@ impl Row {
 #[derive(Debug, Clone)]
 pub(crate) struct Read {
     rows: Vec<Row>,
-    /// Every animation with its rows (indices) and length.
+    sounds: Vec<sounds::SoundRow>,
+    /// Every animation with its rows and sounds (indices) and length.
     pub(crate) clips: Vec<Clip>,
     fps: f32,
 }
@@ -198,23 +225,26 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
         None => None,
         Some(value) => Some(value.clone().try_into::<TimelineSettings>().map_err(|e| format!("[timeline]: {}", e.message()))?),
     };
-    let tracks = Tracks { timeline, animations, tracks: Vec::new() };
+    let sounds = sounds::read(&table)?;
+    let tracks = Tracks { timeline, animations, tracks: Vec::new(), sounds: Vec::new() };
     tracks.check()?;
     // As `Tracks::clips`, but over every row (a broken track's animation
     // still listed), the lengths from the rows that read.
     let mut clips: Vec<Clip> =
-        tracks.animations.iter().map(|a| Clip { animation: a.clone(), tracks: Vec::new(), length: 0.0 }).collect();
+        tracks.animations.iter().map(|a| Clip::new(a.clone())).collect();
     for (i, row) in rows.iter().enumerate() {
-        match clips.iter_mut().find(|c| c.animation.name == row.animation) {
-            Some(clip) => clip.tracks.push(i),
-            None => clips.push(Clip { animation: Animation::new(row.animation.clone()), tracks: vec![i], length: 0.0 }),
-        }
+        clip_named(&mut clips, &row.animation).tracks.push(i);
+    }
+    for (i, sound) in sounds.iter().enumerate() {
+        clip_named(&mut clips, &sound.animation).sounds.push(i);
     }
     for clip in &mut clips {
-        let end = clip.tracks.iter().filter_map(|&i| rows[i].track.as_ref().ok()).map(Track::end).fold(0.0, f32::max);
+        let keyed = clip.tracks.iter().filter_map(|&i| rows[i].track.as_ref().ok()).map(Track::end);
+        let started = clip.sounds.iter().filter_map(|&i| Some(sounds[i].cue.as_ref().ok()?.time));
+        let end = keyed.chain(started).fold(0.0, f32::max);
         clip.length = clip.animation.length.unwrap_or(end);
     }
-    Ok(Read { rows, clips, fps: tracks.fps() })
+    Ok(Read { rows, sounds, clips, fps: tracks.fps() })
 }
 
 /// Track `track`'s value at `time`, as its animation (of `clips`) plays it.
@@ -563,6 +593,9 @@ struct KeyBox {
     time: f32,
     y: f32,
     base: Keys,
+    /// It began on the sounds' lanes: it takes sounds (these, when it adds
+    /// to those selected already), not keys.
+    sounds: Option<BTreeSet<usize>>,
 }
 
 /// Keys, each its track (a row) and its place on it.
@@ -579,6 +612,7 @@ pub struct TimelineApp {
     /// It's a particle effect's file, not a scene.
     effect: Option<Effect>,
     rows: Vec<Row>,
+    sounds: sounds::Sounds,
     /// The scene's animations, each with its rows and length.
     clips: Vec<Clip>,
     /// The scene's frame rate: what keys and the playhead snap to.
@@ -627,6 +661,7 @@ impl Default for TimelineApp {
             file: None,
             effect: None,
             rows: Vec::new(),
+            sounds: sounds::Sounds::default(),
             clips: Vec::new(),
             fps: DEFAULT_FPS,
             error: None,
@@ -681,6 +716,7 @@ impl TimelineApp {
                 match read(&text) {
                     Ok(read) => {
                         self.rows = read.rows;
+                        self.sounds.set_rows(read.sounds);
                         self.clips = read.clips;
                         self.fps = read.fps;
                         self.error = None;
@@ -698,6 +734,8 @@ impl TimelineApp {
                 }
                 self.settle_selection(selection);
             }
+            TimelineMessage::Waveforms { clips } => self.sounds.set_looks(&clips),
+            TimelineMessage::Audio { config, listing } => self.sounds.set_project(&config, listing),
             TimelineMessage::Clear => {
                 *self = Self { window: self.window, names_width: self.names_width, snap: self.snap, ..Self::default() }
             }
@@ -714,6 +752,7 @@ impl TimelineApp {
     fn new_file(&mut self) {
         self.track = None;
         self.keys.clear();
+        self.sounds.new_file();
         self.drag = None;
         self.boxed = None;
         self.closed.clear();
@@ -769,7 +808,7 @@ impl TimelineApp {
             Err(error) => self.error = Some(error),
         }
         let life = Animation { length: Some(1.0), ..Animation::new(MAIN) };
-        self.clips = vec![Clip { animation: life, tracks: (0..self.rows.len()).collect(), length: 1.0 }];
+        self.clips = vec![Clip { tracks: (0..self.rows.len()).collect(), length: 1.0, ..Clip::new(life) }];
         self.settle_selection(selection);
     }
 
@@ -827,7 +866,14 @@ impl TimelineApp {
         self.name_edit = None;
         self.length_edit = None;
         self.fit = true;
-        self.post(&TimelineRequest::Time { seconds: 0.0, animation: self.animation.clone() });
+        self.sounds.selected.clear();
+        self.tell_time();
+    }
+
+    /// Say where the playhead is, and whether it plays.
+    fn tell_time(&mut self) {
+        let time = TimelineRequest::Time { seconds: self.time, animation: self.animation.clone(), playing: self.playing };
+        self.post(&time);
     }
 
     /// The selected track, and the selected keys by their times: what they
@@ -867,7 +913,7 @@ impl TimelineApp {
         let seconds = seconds.max(0.0);
         if self.playhead && seconds != self.time {
             self.time = seconds;
-            self.post(&TimelineRequest::Time { seconds, animation: self.animation.clone() });
+            self.tell_time();
         }
     }
 
@@ -906,6 +952,9 @@ impl TimelineApp {
         self.track = if let [track] = tracks[..] { Some(track) } else { None };
         if keys != self.keys {
             self.value_edit = None;
+        }
+        if !keys.is_empty() {
+            self.sounds.selected.clear();
         }
         self.keys = keys;
     }
@@ -1044,9 +1093,9 @@ impl TimelineApp {
             ui.weak("No tracks yet: add one the effect's functions take.");
             return;
         }
-        if !self.rows.iter().any(|r| r.animation == self.animation) {
+        if !self.rows.iter().any(|r| r.animation == self.animation) && !self.sounds.any(&self.animation) {
             ui.weak(format!(
-                "No tracks in `{}`. Select an entity and press the diamond beside a value in the Properties view to key it at the playhead.",
+                "No tracks in `{}`. Select an entity and press the diamond beside a value in the Properties view to key it at the playhead, or add a sound there.",
                 self.animation
             ));
             return;
@@ -1062,11 +1111,18 @@ impl TimelineApp {
         }
         if !self.playing && let Some(clip) = self.clip()
             && !clip.animation.looping
-            && self.time >= clip.length
+            && self.time >= self.end()
         {
             self.set_time(0.0);
         }
         self.playing = !self.playing;
+        self.tell_time();
+    }
+
+    /// Where playing one that doesn't loop stops: at its length, or once the
+    /// sounds it started are over.
+    fn end(&self) -> f32 {
+        self.length().max(self.sounds.end(&self.animation, self.length()))
     }
 
     /// Playing: the playhead moves on; at the length, round to the start
@@ -1078,15 +1134,17 @@ impl TimelineApp {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let (length, looping) = self.clip().map_or((0.0, false), |c| (c.length, c.animation.looping));
         let mut t = self.time + dt;
-        if t >= length {
+        let end = if looping { length } else { self.end() };
+        if t >= end {
             if looping && length > 0.0 {
                 t = t.rem_euclid(length);
             } else {
-                t = length;
+                t = end;
                 self.playing = false;
             }
         }
-        self.set_time(t);
+        self.time = t;
+        self.tell_time();
         ui.ctx().request_repaint();
     }
 
@@ -1117,6 +1175,7 @@ impl TimelineApp {
         }
         if delete {
             self.delete_keys();
+            self.delete_sounds();
         }
     }
 
@@ -1185,7 +1244,7 @@ impl TimelineApp {
             // Its name, typed: renamed once the field is left.
             let mut name = self.name_edit.clone().unwrap_or_else(|| self.animation.clone());
             let field = ui.add_enabled(exists, egui::TextEdit::singleline(&mut name).desired_width(110.0));
-            let field = field.on_hover_text("Rename the animation (its tracks follow)");
+            let field = field.on_hover_text("Rename the animation (its tracks and sounds follow)");
             if field.changed() {
                 self.name_edit = Some(name);
             }
@@ -1196,11 +1255,11 @@ impl TimelineApp {
                 if !to.is_empty() && to != self.animation && !self.clips.iter().any(|c| c.animation.name == to) {
                     let name = std::mem::replace(&mut self.animation, to.clone());
                     self.edit_animation(AnimationEdit::Rename { name, to });
-                    self.post(&TimelineRequest::Time { seconds: self.time, animation: self.animation.clone() });
+                    self.tell_time();
                 }
             }
             let delete = ui.add_enabled(exists, egui::Button::new(icons::TRASH.to_string()));
-            if delete.on_hover_text("Delete the animation and its tracks").clicked() {
+            if delete.on_hover_text("Delete the animation, its tracks and sounds").clicked() {
                 let name = self.animation.clone();
                 self.edit_animation(AnimationEdit::Delete { name });
             }
@@ -1227,12 +1286,12 @@ impl TimelineApp {
         });
     }
 
-    /// The animation's length (auto: its last key), loop, autoplay.
+    /// The animation's length (auto: its last key or sound), loop, autoplay.
     fn clip_settings(&mut self, ui: &mut Ui, clip: &Clip) {
         let name = clip.animation.name.clone();
         let set = |length, looping, autoplay| AnimationEdit::Set { name: name.clone(), length, looping, autoplay };
         let mut auto = clip.animation.length.is_none();
-        if ui.checkbox(&mut auto, "Auto").on_hover_text("Its length: its last key's time").changed() {
+        if ui.checkbox(&mut auto, "Auto").on_hover_text("Its length: when its last key is, or its last sound starts").changed() {
             let length = if auto { None } else { Some(clip.length.max(1.0 / self.fps)) };
             self.edit_animation(set(Some(length), None, None));
         }
@@ -1272,7 +1331,10 @@ impl TimelineApp {
                 self.fit = true;
             }
             ui.separator();
-            self.key_bar(ui);
+            match self.sounds.selected.is_empty() {
+                true => self.key_bar(ui),
+                false => self.sound_bar(ui),
+            }
         });
     }
 
@@ -1303,6 +1365,7 @@ impl TimelineApp {
         {
             self.key_at(track, self.time);
         }
+        self.add_sound_button(ui);
     }
 
     /// The selected key: its time, value and interpolation, edited; delete.
@@ -1459,6 +1522,7 @@ impl TimelineApp {
             let ground = ui.interact(lanes, ui.make_persistent_id("lanes"), Sense::click_and_drag());
             let top = ui.min_rect().top();
             self.centers.clear();
+            self.sound_rows(ui, width, lanes_left, lanes_width);
             let rows = self.rows.clone();
             for line in &lines {
                 match line {
@@ -1504,20 +1568,30 @@ impl TimelineApp {
         let adding = ui.input(|i| i.modifiers.command);
         if ground.clicked() && !adding {
             self.keys.clear();
+            self.sounds.selected.clear();
         }
         // From where it was pressed: the drag is told some pixels later.
         if ground.drag_started()
             && let Some(at) = ui.input(|i| i.pointer.press_origin())
         {
             let base = if adding { self.keys.clone() } else { Keys::new() };
-            self.boxed = Some(KeyBox { time: self.window.time(lanes, at.x), y: at.y - top, base });
+            let sounds = (at.y < self.sounds.bottom).then(|| if adding { self.sounds.selected.clone() } else { BTreeSet::new() });
+            self.boxed = Some(KeyBox { time: self.window.time(lanes, at.x), y: at.y - top, base, sounds });
         }
         let Some(boxed) = &self.boxed else { return };
         if let Some(at) = ground.interact_pointer_pos() {
             let area = Rect::from_two_pos(pos2(self.window.x(lanes, boxed.time), top + boxed.y), at);
-            let mut keys = boxed.base.clone();
-            keys.extend(self.centers.iter().filter(|(_, center)| area.contains(*center)).map(|(key, _)| *key));
-            self.select(keys);
+            if let Some(base) = &boxed.sounds {
+                let within = self.sounds.blocks.iter().filter(|(_, block)| area.intersects(*block)).map(|(i, _)| *i);
+                let sounds = base.iter().copied().chain(within).collect();
+                self.keys.clear();
+                self.select_sounds(sounds);
+            } else {
+                let mut keys = boxed.base.clone();
+                keys.extend(self.centers.iter().filter(|(_, center)| area.contains(*center)).map(|(key, _)| *key));
+                self.sounds.selected.clear();
+                self.select(keys);
+            }
             let color = ui.visuals().selection.stroke.color;
             ui.painter_at(lanes).rect(area, 0.0, color.gamma_multiply(0.12), Stroke::new(1.0, color), egui::StrokeKind::Inside);
         }
@@ -1726,6 +1800,7 @@ impl TimelineApp {
         if pick.clicked() || pick.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
+            self.sounds.selected.clear();
         }
         self.track_menu(&pick, i, None);
         let error = row.track.as_ref().err().cloned();
@@ -1821,6 +1896,7 @@ impl TimelineApp {
         if background.clicked() || background.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
+            self.sounds.selected.clear();
         }
         self.track_menu(&background, i, None);
         if background.double_clicked()
@@ -2615,7 +2691,7 @@ keys = [{ time = 0.5, value = 0.5 }, { time = 1, value = 0.75 }]
         // Cut off halfway, it only goes through half.
         let mut animation = Animation::new("a");
         animation.length = Some(1.0);
-        let clip = Clip { animation, tracks: vec![0], length: 1.0 };
+        let clip = Clip { tracks: vec![0], length: 1.0, ..Clip::new(animation) };
         let half = track("Light.range", "{ time = 0, value = 0, interpolation = \"linear\" }, { time = 2, value = 8 }");
         assert_eq!(graph(&half, Some(&clip), &marks), Some(Graph::Curve { min: 0.0, max: 4.0 }));
         assert_eq!(shown("Lamp.on", "true", "false"), None, "true or false");

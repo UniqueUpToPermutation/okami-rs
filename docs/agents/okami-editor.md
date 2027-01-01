@@ -282,6 +282,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   override (the file's, `BrushMade` too): its components as the world has
   them (the brush's and the file's), `made_components { entity,
   components }`, said when it's selected and whenever they change.
+- `hear timeline` (`HearTimeline`, timeline.md §9; only with the project's `audio` module, whose `PREVIEW` it mails):
+  the scene's sounds at the playhead. `time { playing: true }`: each voice is said to play half a second
+  on from the last `time` (a Timeline closed goes quiet by itself), started again only if it's 0.1 s from where the
+  playhead has it, or the audio would click at every late frame. `playing` false and the playhead moved: 80 ms from there. No `time`
+  at all, or the same again: quiet.
+- `waveforms` (`Waveforms`): every clip the scene's sounds name, once loaded, said to the Timeline as
+  `waveforms { clips }`: its length and up to 200 peaks a second (lowest and highest, a byte each, base64).
 - `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
@@ -602,6 +609,8 @@ nearest, so the entity stays under the pointer at any angle.
   with 2 entities, a frame the size asked for, no errors; Play: the game
   hears the size, a press, a key, a resize, loses the mouse when the view
   leaves its camera and gets it back; `quit` → success.
+  `the_timelines_sounds_are_heard`: the `sounds` project with a stand-in for its `audio` module that keeps each
+  `Preview`: a sound played over, stopped, dragged over. (`Session` has no audio module, so no `hear timeline`.)
 - By hand: `OKAMI_EDITOR=scenes/main.scene.toml
   target/debug/okami-examples static_mesh`, JSON lines on stdin
   (`{"type":"request_snapshot"}` for its engine, as VS Code asks).

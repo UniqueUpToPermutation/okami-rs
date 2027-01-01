@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -80,6 +80,8 @@ pub enum EditChange {
     Key { edit: KeyEdit },
     Track { edit: TrackEdit },
     Animation { edit: AnimationEdit },
+    /// A sound in an animation (`[[sound]]`).
+    Sound { edit: SoundEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
     Machine { edit: MachineEdit },
@@ -232,11 +234,14 @@ pub enum SceneCommand {
     /// The timeline's playhead, in seconds: the scene is drawn with
     /// `animation`'s tracks at that time (wrapped if it loops), the other
     /// animations' fields as the file has them (`None`: every animation at
-    /// that time). 0 to start.
+    /// that time). 0 to start. `playing`: it moves by itself, so its sounds
+    /// are heard as they're played; else, dragged, a little of them at a time.
     Time {
         seconds: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         animation: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        playing: bool,
     },
     /// Show the scene with these animations blended (a state machine's
     /// preview, docs/design/state-machines.md §5): each at its time, by its
@@ -695,6 +700,10 @@ pub enum SceneEvent {
     /// values where the emitter sets none. Said once they've loaded, and
     /// all again when one changes.
     Effects { effects: BTreeMap<String, EffectInfo> },
+    /// How the sounds in the scene's animations look, by the sound file's
+    /// path: drawn in the Timeline. Said once they've loaded, and all again
+    /// when one changes.
+    Waveforms { clips: BTreeMap<String, Waveform> },
     /// Where a drop asked about ([`SceneCommand::Place`]) lands: `point`,
     /// where the pixel's ray meets the ground (y = 0), else in front of
     /// the camera at its target's distance; `entity`, the file's entity
@@ -936,6 +945,17 @@ pub struct EffectInfo {
     pub values: Vec<FieldDefault>,
 }
 
+/// How a sound looks ([`SceneEvent::Waveforms`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Waveform {
+    /// How long it is.
+    pub seconds: f32,
+    /// The lowest and the highest it gets in each of as many equal parts as
+    /// there are pairs, both sides together: an `i8` each (127: full
+    /// scale), as base64.
+    pub peaks: String,
+}
+
 /// Components' marked fields, by component and field ([`SceneEvent::Ready`]).
 pub type FieldMarks = BTreeMap<String, BTreeMap<String, FieldMark>>;
 
@@ -1058,9 +1078,9 @@ mod tests {
         let picked = SceneEvent::Picked { entity: Some(1), entities: vec![3, 1], made: None, components: vec![], face: None, elements: vec![] };
         assert_eq!(serde_json::to_string(&picked).unwrap(), r#"{"type":"picked","entity":1,"entities":[3,1]}"#);
         let time: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":1.5}"#).unwrap();
-        assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None });
-        let shown: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":2,"animation":"intro"}"#).unwrap();
-        assert_eq!(shown, SceneCommand::Time { seconds: 2.0, animation: Some("intro".into()) });
+        assert_eq!(time, SceneCommand::Time { seconds: 1.5, animation: None, playing: false });
+        let shown: SceneCommand = serde_json::from_str(r#"{"type":"time","seconds":2,"animation":"intro","playing":true}"#).unwrap();
+        assert_eq!(shown, SceneCommand::Time { seconds: 2.0, animation: Some("intro".into()), playing: true });
         let layers: SceneCommand =
             serde_json::from_str(r#"{"type":"layers","layers":[{"animation":"ajar","time":0.5,"weight":0.25}]}"#).unwrap();
         assert_eq!(layers, SceneCommand::Layers { layers: vec![ShownLayer { animation: "ajar".into(), time: 0.5, weight: 0.25 }] });

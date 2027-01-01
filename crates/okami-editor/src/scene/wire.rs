@@ -41,6 +41,7 @@ fn change(change: &EditChange) -> Result<Change, String> {
         EditChange::Key { edit } => Change::Key(edit.clone()),
         EditChange::Track { edit } => Change::Track(edit.clone()),
         EditChange::Animation { edit } => Change::Animation(edit.clone()),
+        EditChange::Sound { edit } => Change::Sound(edit.clone()),
         EditChange::Fps { fps } => Change::Fps(*fps),
         EditChange::Machine { edit } => Change::Machine(edit.clone()),
         EditChange::SetPart { part, value } => {

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use okami_animation::{SoundCue, edit::SoundEdit};
 use okami_ecs::{Entity, Name, Parent, WorldTransform};
 use okami_editor::{Session, scene::file};
 use okami_protocol::scene::{ComponentText, EditChange, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap};
@@ -250,12 +251,12 @@ fn dragged(s: &mut Opened) {
     let track = "[[track]]\nentity = \"sledge\"\nfield = \"Transform\"\nkeys = [{ time = 0, translation = [0, 0, 0] }]\n";
     let changes = vec![EditChange::SetPart { part: "track".into(), value: Some(track.into()) }];
     s.send(SceneCommand::Edit { step: s.step, changes });
-    s.send(SceneCommand::Time { seconds: 1.0, animation: None });
+    s.send(SceneCommand::Time { seconds: 1.0, animation: None, playing: false });
     drag(s, SLIDER);
     let keys = s.session.edited_scene().parts["track"][0]["keys"].clone();
     assert_eq!((keys.as_array().unwrap().len(), keys[1]["time"].as_integer()), (2, Some(1)), "{keys}");
     assert!(s.place(SLIDER).x > 0.05);
-    s.send(SceneCommand::Time { seconds: 0.0, animation: None });
+    s.send(SceneCommand::Time { seconds: 0.0, animation: None, playing: false });
     assert_eq!(s.place(SLIDER), Vec3::ZERO);
     s.send(SceneCommand::Undo);
     s.send(SceneCommand::Undo);
@@ -317,4 +318,49 @@ fn played(s: &mut Opened) {
     // The undo list holds.
     s.send(SceneCommand::Undo);
     assert_eq!(s.session.len(), count - 2, "the paste undone");
+}
+
+/// The Timeline is told how a scene's sounds look, and adds one.
+/// (Heard: `editor_helper.rs`.)
+#[test]
+fn a_scenes_sounds_are_shown_and_changed() {
+    let _alone = crate::alone();
+    let mut registry = okami_engine::Registry::new();
+    okami_content::register(&mut registry);
+    okami_visual::register(&mut registry);
+    okami_sim::register(&mut registry);
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content").join("scene_sounds");
+    // (Its scene in a tab, opened once what's said of it is heard.)
+    let mut session = Session::start(&okami_examples::project_dir("sounds"), &registry, Some(&out), None).unwrap();
+    session.open_tab("sounds", Some("scenes/main.scene.toml"));
+
+    // Its clip loads on a thread of its own, or is there at once.
+    let file = okami_examples::project_dir("sounds").join("content/scenes/main.scene.toml");
+    let mut said = session.load_file(&file, Some("scenes/main.scene.toml"));
+    let waveforms = |said: &[SceneEvent]| said.iter().rev().find_map(|e| match e {
+        SceneEvent::Waveforms { clips } => Some(clips.clone()),
+        _ => None,
+    });
+    let began = std::time::Instant::now();
+    while waveforms(&said).is_none() {
+        assert!(began.elapsed().as_secs() < 30, "no waveforms: {said:?}");
+        said.extend(session.step(false));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let clips = waveforms(&said).unwrap();
+    let chord = &clips["sounds/chord.ogg"];
+    assert!(clips.len() == 1 && chord.seconds > 1.0 && chord.peaks.len() > 400, "{} s", chord.seconds);
+
+    // One added by the Timeline is the scene's, and the animator's.
+    let sound = SoundCue { bus: "world".into(), ..SoundCue::new("round", 3.0, "sounds/music_box.ogg") };
+    let mut said = session.command(SceneCommand::Edit { step: 1, changes: vec![EditChange::Sound { edit: SoundEdit::Add { sound } }] });
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::SceneChanged { .. })), "{said:?}");
+    assert_eq!(session.edited_scene().parts["sound"].as_array().unwrap().len(), 3);
+    while waveforms(&said).is_none_or(|clips| clips.len() < 2) {
+        assert!(began.elapsed().as_secs() < 60, "not told of the new one");
+        said.extend(session.step(false));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    session.command(SceneCommand::Undo);
+    assert_eq!(session.edited_scene().parts["sound"].as_array().unwrap().len(), 2);
 }

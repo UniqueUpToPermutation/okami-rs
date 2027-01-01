@@ -32,6 +32,18 @@
 //! keys = [{ time = 0, value = 1.0 }, { time = 2, value = 3.0 }]
 //! ```
 //!
+//! An animation has sounds too, each started when it gets to it:
+//!
+//! ```toml
+//! [[sound]]
+//! animation = "spin"
+//! time = 1.5
+//! clip = "sounds/whoosh.ogg"
+//! bus = "effects"
+//! volume_db = -6.0
+//! pan = -0.5                          # a little to the left
+//! ```
+//!
 //! Plain serde types and arithmetic (and glam's, for rotations), so the
 //! runtime (okami-ecs, okami-sim), the editor helper and the WebAssembly
 //! timeline share them. Sampling never allocates: a [`Value`] is up to four
@@ -42,6 +54,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod edit;
 pub mod machine;
+mod sound;
+pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, pan_gains};
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
 /// The animation a track without `animation` belongs to.
@@ -57,7 +71,7 @@ pub const DEFAULT_FPS: f32 = 24.0;
 #[serde(deny_unknown_fields)]
 pub struct Animation {
     pub name: String,
-    /// Seconds (default: its tracks' last key).
+    /// Seconds (default: its tracks' last key, or its last sound's start if that's later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<f32>,
     /// Start again after its length; otherwise every track holds its last
@@ -855,8 +869,8 @@ impl Default for TimelineSettings {
     }
 }
 
-/// A scene file's animations: its `[timeline]`, `[[animation]]` and
-/// `[[track]]` tables (none: empty).
+/// A scene file's animations: its `[timeline]`, `[[animation]]`,
+/// `[[track]]` and `[[sound]]` tables (none: empty).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tracks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -865,19 +879,46 @@ pub struct Tracks {
     pub animations: Vec<Animation>,
     #[serde(default, rename = "track")]
     pub tracks: Vec<Track>,
+    #[serde(default, rename = "sound", skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<SoundCue>,
 }
 
 /// An animation as it plays: its settings, its tracks (indices into
-/// [`Tracks::tracks`]) and its length.
+/// [`Tracks::tracks`]), its sounds (into [`Tracks::sounds`]) and its length.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip {
     pub animation: Animation,
     pub tracks: Vec<usize>,
-    /// `length`, else its tracks' last key (0 with no keys).
+    pub sounds: Vec<usize>,
+    /// `length`, else its tracks' last key or its last sound's start,
+    /// whichever is later (0 with neither).
     pub length: f32,
 }
 
 impl Clip {
+    /// `animation`, with no tracks nor sounds yet, and no length.
+    pub fn new(animation: Animation) -> Self {
+        Self { animation, tracks: Vec::new(), sounds: Vec::new(), length: 0.0 }
+    }
+
+    /// Whether it gets to `time` in it while playing from `from` to `to`
+    /// (seconds since it started): at `from` it does, at `to` not yet, so
+    /// steps that follow each other get to it once. One that loops gets to it
+    /// in every pass (told once, however many passes that is); going
+    /// backwards, or past its length, never.
+    pub fn gets_to(&self, time: f32, from: f32, to: f32) -> bool {
+        if time > self.length {
+            return false;
+        }
+        // How often it has been there before `at`: in f64, as it may have looped for hours.
+        let (time, cycle) = (f64::from(time), self.cycle().map(f64::from));
+        let passed = |at: f32| match cycle {
+            Some(cycle) => ((f64::from(at) - time) / cycle).ceil().max(0.0),
+            None => f64::from(u8::from(f64::from(at) > time)),
+        };
+        passed(to) > passed(from)
+    }
+
     /// Where in it `time` (seconds since it started playing) is: wrapped
     /// when looping, else as is (before 0: 0).
     pub fn local_time(&self, time: f32) -> f32 {
@@ -902,22 +943,18 @@ impl Tracks {
     }
 
     /// Every animation: those declared, in file order, then those only
-    /// tracks name (with the defaults), each with its tracks.
+    /// tracks or sounds name (with the defaults), each with its own.
     pub fn clips(&self) -> Vec<Clip> {
-        let mut clips: Vec<Clip> =
-            self.animations.iter().map(|a| Clip { animation: a.clone(), tracks: Vec::new(), length: 0.0 }).collect();
+        let mut clips: Vec<Clip> = self.animations.iter().map(|a| Clip::new(a.clone())).collect();
         for (i, track) in self.tracks.iter().enumerate() {
-            let at = match clips.iter().position(|c| c.animation.name == track.animation) {
-                Some(at) => at,
-                None => {
-                    clips.push(Clip { animation: Animation::new(track.animation.clone()), tracks: Vec::new(), length: 0.0 });
-                    clips.len() - 1
-                }
-            };
-            clips[at].tracks.push(i);
+            clip_named(&mut clips, &track.animation).tracks.push(i);
+        }
+        for (i, sound) in self.sounds.iter().enumerate() {
+            clip_named(&mut clips, &sound.animation).sounds.push(i);
         }
         for clip in &mut clips {
-            let end = clip.tracks.iter().map(|&i| self.tracks[i].end()).fold(0.0, f32::max);
+            let keyed = clip.tracks.iter().map(|&i| self.tracks[i].end());
+            let end = keyed.chain(clip.sounds.iter().map(|&i| self.sounds[i].time)).fold(0.0, f32::max);
             clip.length = clip.animation.length.unwrap_or(end);
         }
         clips
@@ -925,7 +962,7 @@ impl Tracks {
 
     /// Whether the animations are usable: names unique and not empty,
     /// lengths positive, a frame rate positive (each track is checked by
-    /// [`Track::check`]).
+    /// [`Track::check`], each sound by [`SoundCue::check`]).
     pub fn check(&self) -> Result<(), String> {
         for (i, a) in self.animations.iter().enumerate() {
             if a.name.trim().is_empty() {
@@ -948,6 +985,15 @@ impl Tracks {
     }
 }
 
+/// The one of `clips` called `name`: a new one with the defaults, if there's none.
+pub fn clip_named<'a>(clips: &'a mut Vec<Clip>, name: &str) -> &'a mut Clip {
+    let at = clips.iter().position(|c| c.animation.name == name).unwrap_or_else(|| {
+        clips.push(Clip::new(Animation::new(name)));
+        clips.len() - 1
+    });
+    &mut clips[at]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -967,7 +1013,7 @@ mod tests {
     /// One animation of `tracks`, looping or not.
     fn clip(tracks: Vec<Track>, looping: bool, length: Option<f32>) -> (Tracks, Clip) {
         let animation = Animation { name: MAIN.into(), length, looping, autoplay: true };
-        let tracks = Tracks { timeline: None, animations: vec![animation], tracks };
+        let tracks = Tracks { timeline: None, animations: vec![animation], tracks, sounds: Vec::new() };
         let clip = tracks.clips().remove(0);
         (tracks, clip)
     }

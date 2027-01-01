@@ -60,7 +60,10 @@ the renderer is blocks now, render-blocks.md).
   (leftovers of one that's gone: `collect_garbage`). Who sends them: `scene.rs`.
 - `scene.rs`: **the audio's own copy of the scene** ([design/audio.md](../design/audio.md)): `Sound`, `Listener2D`,
   `Listener3D`, the `AudioSet` the sim sends the changes of, and the `audio scene` workstream
-  (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. Something new to hear by (a wall, a reverb
+  (`AwaitScene` → database load → `PlaySounds`), an ordinary thread. `PlaySounds` also plays what has no entity: `OneOff`s
+  (an animation's sounds, sent with a step's changes) and the editor's `Preview`. A `PlayingSound` is told apart by its
+  `SoundId` (an entity's, a one-off's, a preview's: never the same), so a voice goes on from frame to frame, and has a
+  `pan`, a `start` and an `end`. Something new to hear by (a wall, a reverb
   zone): a component in `AudioSet`, read by a block here.
 - A future **sequencer will be a node** (on the audio thread), not
   something that feeds the world per tick (owner, 2026-11-22).

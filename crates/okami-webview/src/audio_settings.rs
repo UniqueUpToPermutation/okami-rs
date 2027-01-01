@@ -154,6 +154,13 @@ impl Audio {
     }
 }
 
+/// The buses `text` (`config/audio.toml`) names, `master` last. One that
+/// doesn't read: only that.
+pub(crate) fn bus_names(text: &str) -> Vec<String> {
+    let doc = text.parse::<DocumentMut>().unwrap_or_default();
+    Audio::read(&doc).buses.into_iter().map(|bus| bus.name).collect()
+}
+
 /// `change` written into the file.
 fn edit(doc: &mut DocumentMut, change: &Change) {
     let set = |doc: &mut DocumentMut, path: &[&str], name: &str, value: Value| {

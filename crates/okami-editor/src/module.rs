@@ -39,7 +39,7 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
@@ -115,11 +115,14 @@ pub fn add_editor(
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
     port::<Heightmap>(engine, &load);
+    port::<SoundClip>(engine, &load);
 
+    let sounds = engine.workstreams().any(|(_, label)| *label == *okami_audio::scene::WORKSTREAM);
     let parts = EditorParts {
         load,
         sim_blocks,
         voxel_sets: voxel_kinds.sets.clone(),
+        sounds,
         icons: look.icons,
         layers: render.stack.layers().into(),
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },

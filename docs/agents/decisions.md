@@ -5329,3 +5329,17 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: Sounds in an animation
+
+- **Owner:** "the ability to put sounds in timelines ... basically submit the sound as a one-off to the sound engine ... support
+  scrubbing ... specify the bus ... volume, pan, etc." ([timeline.md](../design/timeline.md) §9).
+- **`[[sound]]`s of their own, not tracks with sound keys**: a track animates a field of an entity; a sound has a length, a waveform and
+  settings, and no entity.
+- **One-offs go with the step's changes, not by a mailbox of their own**: what a step starts is heard with it, and steps stepped again in
+  multiplayer, whose changes are held back, can't start it twice.
+- **Seeking starts nothing**, not even what's under the new place: a game that seeks would hear sounds begin halfway.
+- **The editor hears through a message of its own (`PREVIEW`), all of it each time**, as `SoundFrame`: a dropped or late one leaves nothing
+  playing. Each says how far to play, so a Timeline that closes goes quiet in half a second.
+- **Scrubbing plays 80 ms from the playhead**, no pitch following the speed of the drag: simpler, and one hears which syllable it is.
+- **Waveforms come from the helper**, which has the clips decoded: the webview would need a decoder per format.

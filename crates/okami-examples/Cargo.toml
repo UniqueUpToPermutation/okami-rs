@@ -40,6 +40,9 @@ toml.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+# The scene editor's tests: the sounds it edits, and lets hear.
+okami-animation.workspace = true
+okami-audio.workspace = true
 # Mesh data a test's block makes.
 okami-geometry.workspace = true
 # The scene editor's helper test: a game block hearing the mouse.

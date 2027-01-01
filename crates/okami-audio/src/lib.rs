@@ -68,7 +68,7 @@ pub use node::{
     InputPin, NodeDesc, NodeId, OutputPin, Param, ParamInfo, ParamKey, ParamKind, ParamType, ParamValue, PinInfo,
     SPEAKER_INPUTS, Signal,
 };
-pub use sounds::{BusId, Listener2d, Listener3d, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundKeeper};
+pub use sounds::{BusId, Listener2d, Listener3d, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundId, SoundKeeper};
 pub use world::{AudioWorld, ParamSetting};
 
 /// The audio engine interface.

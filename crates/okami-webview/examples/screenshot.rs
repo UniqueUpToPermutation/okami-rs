@@ -9,7 +9,7 @@
 //! cargo run -p okami-webview --example screenshot -- material inspection.json shot.png [text=<its file>] [select=<node>] [preview=<file.jpg>] 847,353   # click first
 //! cargo run -p okami-webview --example screenshot -- properties message.json shot.png
 //! cargo run -p okami-webview --example screenshot -- content messages.json shot.png [folder=<dir>] [inside=<file>]
-//! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [x,y clicks…]
+//! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
 //! ```
@@ -24,7 +24,8 @@
 //! narrower window; `content` the content browser's messages (`content`,
 //! `thumbnails`, `bytes`: what contentPanel.js sends), shown in a folder or
 //! inside a scene; `timeline` a scene file, shown as the Timeline shows it
-//! (playhead at 0.5 s), in a short wide window; `machines` a scene file,
+//! (playhead at 0.5 s), in a short wide window (`sounds=`: a list of the
+//! messages about its sounds, `waveforms` and `audio`); `machines` a scene file,
 //! shown as the State Machines view shows it; `behaviours` a scene file,
 //! shown as the Behaviours view shows it.
 
@@ -169,6 +170,11 @@ fn main() {
             app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json, "time": 0.5, "marks": marks,
                 "entity_icons": { "lamp": "lightbulb" },
                 "component_icons": { "Transform": "move", "Light": "lightbulb", "SpriteDraw": "file-media", "MeshDraw": "symbol-structure" } }).to_string());
+            if let Some(path) = rest.iter().find_map(|a| a.strip_prefix("sounds=")) {
+                let messages = std::fs::read_to_string(path).expect("the sounds' messages");
+                let messages: Vec<serde_json::Value> = serde_json::from_str(&messages).expect("a list of messages");
+                messages.iter().for_each(|m| app.receive(&m.to_string()));
+            }
             View::Timeline(Box::new(app))
         }
         "machines" => {

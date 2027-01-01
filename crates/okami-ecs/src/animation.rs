@@ -8,10 +8,10 @@
 use std::{any::TypeId, sync::Arc};
 
 use bumpalo::{Bump, collections::Vec as BumpVec};
-use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, Track, Value, blend_rotations, blend_values};
+use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, SoundCue, Track, Value, blend_rotations, blend_values};
 use okami_block::{Block, InterfaceKind, Mark, Marked, Merge, MergeMode, Phase, PortType, Ports, Registrar, Unlinked};
 
-use okami_asset::Transform;
+use okami_asset::{Resource, SoundClip, Transform};
 
 use crate::{Component, DynamicValue, Entity, registry::MakeFn};
 
@@ -70,11 +70,20 @@ impl Placed {
     }
 }
 
+/// A sound one of a scene's animations starts when it gets to it, and its
+/// clip: loaded with the scene, so it's there when it's needed.
+#[derive(Debug, Clone)]
+pub struct TimedSound {
+    pub cue: SoundCue,
+    pub clip: Resource<SoundClip>,
+}
+
 /// What every instance of a scene shares.
 #[derive(Clone)]
 pub(crate) struct AnimatorData {
     pub tracks: Vec<Track>,
-    /// The animations, each with its tracks (indices into `tracks`).
+    pub sounds: Vec<TimedSound>,
+    /// The animations, each with its tracks (indices into `tracks`) and sounds (into `sounds`).
     pub clips: Vec<Clip>,
     /// Each track's animation (an index into `clips`).
     pub clip_of: Vec<usize>,
@@ -229,10 +238,11 @@ impl Animator {
         // A name no scene's animation has: a `play` or `stop` never finds it.
         let animation = okami_animation::Animation::new("");
         let track = Track { animation: String::new(), entity: String::new(), field: "Transform".into(), keys };
-        let clips = vec![Clip { animation, tracks: vec![0], length: track.end() }];
+        let clips = vec![Clip { tracks: vec![0], length: track.end(), ..Clip::new(animation) }];
         let group = Group::placed(0, Transform::default(), 0);
         let data = AnimatorData {
             tracks: vec![track],
+            sounds: Vec::new(),
             clips,
             clip_of: vec![0],
             machines: Vec::new(),
@@ -415,16 +425,41 @@ impl Animator {
         &self.targets
     }
 
+    /// The animations' sounds, in the file's order.
+    pub fn sounds(&self) -> &[TimedSound] {
+        &self.data.sounds
+    }
+
     /// Move every playing animation on by `dt` seconds (times its speed),
     /// and every machine.
     pub fn advance(&mut self, dt: f32) {
-        for p in &mut self.playback {
-            if p.playing {
-                p.time += dt * p.speed;
+        self.advance_through(dt, |_, _| {});
+    }
+
+    /// [`advance`](Self::advance), giving `start` each sound the animations
+    /// got to on the way (an index into [`sounds`](Self::sounds)). A seek gets
+    /// to none of those it skips.
+    pub fn advance_through(&mut self, dt: f32, mut start: impl FnMut(usize, &TimedSound)) {
+        let Self { data, playback, players, .. } = self;
+        let mut played = |clip: usize, from: f32, to: f32| {
+            let clip = &data.clips[clip];
+            for &i in &clip.sounds {
+                let sound = &data.sounds[i];
+                if clip.gets_to(sound.cue.time, from, to) {
+                    start(i, sound);
+                }
+            }
+        };
+        for (i, p) in playback.iter_mut().enumerate().filter(|(_, p)| p.playing) {
+            let from = p.time;
+            p.time += dt * p.speed;
+            // (Only machines play theirs.)
+            if !data.owned[i] {
+                played(i, from, p.time);
             }
         }
-        for (machine, player) in self.data.machines.iter().zip(&mut self.players) {
-            player.advance(machine, dt);
+        for (machine, player) in data.machines.iter().zip(players) {
+            player.advance_through(machine, dt, &mut played);
         }
     }
 

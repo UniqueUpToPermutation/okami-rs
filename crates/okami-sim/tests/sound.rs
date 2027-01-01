@@ -3,8 +3,8 @@
 
 use std::{sync::{Arc, Mutex}, time::Duration};
 
-use okami_audio::{AudioConfig, AudioEngine, BlockAudioEngine, Buses, build_buses, bus_names, scene};
-use okami_block::{Block, Engine, Io, Out, Ports, Workstream};
+use okami_audio::{AudioConfig, AudioEngine, BlockAudioEngine, Buses, build_buses, bus_names, scene::{self, PREVIEW, Preview, PreviewSound}};
+use okami_block::{Block, Engine, Io, MailSender, Out, Ports, Workstream};
 use okami_core::{SoundSamples, Timestamp};
 use okami_ecs::{Disabled, Ecs, Entity, Hidden, Parent, PlayedBy, Role, Spawn, Store};
 use okami_sim::{GameBlock, Listener3D, SimParallel, SimSettings, Sound};
@@ -16,6 +16,8 @@ struct Rig {
     /// The audio's copy of the scene.
     scene: Workstream,
     audio: BlockAudioEngine,
+    /// What an editor lets hear.
+    preview: MailSender<Preview>,
     now: Timestamp,
 }
 
@@ -38,9 +40,10 @@ impl Rig {
         audio.submit(&world).unwrap();
         let mut guard = engine.lock().unwrap();
         let scene = guard.add("audio scene", scene::workstream(bus_names(&buses)).unwrap());
+        let preview = guard.sender_tag(PREVIEW).unwrap();
         let (sim, scene) = (guard.take(sim).unwrap(), guard.take(scene).unwrap());
         drop(guard);
-        Self { ecs, sim, scene, audio, now: Timestamp::ZERO + Duration::from_secs(1) }
+        Self { ecs, sim, scene, audio, preview, now: Timestamp::ZERO + Duration::from_secs(1) }
     }
 
     fn spawn(&self, sound: Sound, at: Vec3) -> Entity {
@@ -246,4 +249,67 @@ fn a_sound_reads_with_its_defaults() {
         shown.insert("clip".into(), "a.wav".into());
         assert_eq!(toml::Value::Table(shown).try_into::<Sound>().unwrap(), bare, "what editors show");
     });
+}
+
+/// A scene whose animation starts 0.2 s of sound at 0.02 s:
+/// placed in the rig's world.
+fn place_animated(rig: &Rig, sound: &str) -> Entity {
+    use okami_visual::okami_asset::import::{Importer, LoadContext};
+    let registry = Registry::new();
+    let cx = LoadContext::new(registry.clone());
+    let port = ContentPort::<SoundClip>::made_in_code(|_| {});
+    cx.set_port(port.clone());
+    let text = format!("[[sound]]\ntime = 0.02\nclip = \"steady.wav\"\n{sound}\n");
+    let samples = SoundSamples::new(48_000, vec![vec![0.5; 9600]]).unwrap();
+    // (Kept: what the scene names is the same one.)
+    let _clip = SoundClip::insert(&registry, &port, "steady.wav", samples);
+    let compiled = okami_ecs::PrefabImporter::compile(text.as_bytes(), &Default::default()).unwrap();
+    let (_, data) = okami_ecs::PrefabImporter::load(&compiled, &cx).unwrap();
+    let animator = data.entities().find_map(|e| data.get::<okami_ecs::Animator>(e).cloned()).unwrap();
+    let mut world = rig.ecs.world_mut();
+    // (A scene's animator is always under its instance.)
+    let [instance, entity] = [(); 2].map(|_| world.spawn());
+    world.insert(entity, Parent::new(instance));
+    world.insert(entity, animator);
+    instance
+}
+
+#[test]
+fn an_animation_starts_its_sounds_once() {
+    let mut rig = Rig::new();
+    place_animated(&rig, "bus = \"music\"\nvolume_db = -6.0206\npan = 1.0");
+    assert_eq!(rig.heard_after(1), [0.0; 2], "not there yet");
+    assert_eq!(rig.heard_after(3), [0.0, 0.25], "on its bus, as loud and as far right as it says");
+    // It's 0.2 s long: over, and not again.
+    assert_eq!(rig.heard_after(3), [0.0, 0.25]);
+    assert_eq!(rig.heard_after(3), [0.0; 2]);
+    assert_eq!(rig.heard_after(100), [0.0; 2]);
+}
+
+/// Its scene gone, a sound is too: another scene isn't to hear the last one's.
+#[test]
+fn a_sound_stops_with_what_started_it() {
+    let mut rig = Rig::new();
+    let instance = place_animated(&rig, "");
+    assert_eq!(rig.heard_after(5), [0.5; 2]);
+    rig.ecs.world_mut().despawn(instance);
+    assert_eq!(rig.heard_after(2), [0.0; 2]);
+}
+
+/// What an editor lets hear is heard without a step of the sim, until it says less.
+#[test]
+fn an_editor_lets_hear_a_part_of_a_sound() {
+    let mut rig = Rig::new();
+    // 50 ms of it, from 20 ms on: over before the 100 ms looked at are.
+    let sound = |end| PreviewSound { id: 7, clip: clip(48_000), bus: "music".into(), volume_db: 0.0, pan: -1.0, speed: 1.0, start: 0.02, end };
+    let mut hear = |sounds: Vec<PreviewSound>| {
+        rig.preview.send(Preview(sounds));
+        rig.scene.step();
+        rig.heard_after(0)
+    };
+    assert_eq!(hear(vec![sound(0.07)]), [0.0; 2], "quiet by itself");
+    let long = sound(0.5);
+    assert_eq!(hear(vec![long.clone()]), [0.5, 0.0]);
+    assert_eq!(hear(vec![long]), [0.5, 0.0], "playing on");
+    assert_eq!(hear(Vec::new()), [0.0; 2]);
 }

@@ -2,8 +2,9 @@
 //! `[timeline]`), as the Timeline, Properties and the gizmo ask.
 
 use okami_animation::{
+    SoundCue,
     Interpolation, MAIN, Part, TRANSFORM, Track, Value as KeyValue, degrees,
-    edit::{AnimationEdit, KeyEdit, TrackEdit, TrackEditKind},
+    edit::{AnimationEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
     near_degrees,
 };
 use toml::{Table, Value};
@@ -332,8 +333,8 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
         let list = parts.get("animation").and_then(Value::as_array)?;
         list.iter().position(|a| text_of(a, "name") == Some(name))
     };
-    let tracks = |parts: &Table, name: &str| parts.get("track").and_then(Value::as_array).is_some_and(|t| t.iter().any(|t| animation_of(t) == name));
-    let there = |parts: &Table, name: &str| declared(parts, name).is_some() || tracks(parts, name);
+    let in_it = |parts: &Table, part: &str, name: &str| parts.get(part).and_then(Value::as_array).is_some_and(|t| t.iter().any(|t| animation_of(t) == name));
+    let there = |parts: &Table, name: &str| declared(parts, name).is_some() || in_it(parts, "track", name) || in_it(parts, "sound", name);
     let new = |name: &str| Value::Table(Table::from_iter([("name".to_owned(), Value::from(name))]));
     let taken = |name: &str| Err(format!("there's an animation `{name}` already"));
     if !matches!(edit, AnimationEdit::Add { .. }) && !there(parts, name) {
@@ -353,7 +354,7 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
             }
             let at = declared(parts, name);
             let list = list_mut(parts, "animation")?;
-            // One only tracks name is declared, to be set.
+            // One only tracks or sounds name is declared, to be set.
             let at = at.unwrap_or_else(|| {
                 list.push(new(name));
                 list.len() - 1
@@ -377,9 +378,11 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
             if let Some(at) = declared(parts, name) {
                 list_mut(parts, "animation")?[at]["name"] = Value::from(to.as_str());
             }
-            for track in list_mut(parts, "track")?.iter_mut().filter(|t| animation_of(t) == name) {
-                if let Some(track) = track.as_table_mut() {
-                    set_or_remove(track, "animation", (to != MAIN).then(|| Value::from(to.as_str())));
+            for part in ["track", "sound"] {
+                for own in list_mut(parts, part)?.iter_mut().filter(|t| animation_of(t) == name) {
+                    if let Some(own) = own.as_table_mut() {
+                        set_or_remove(own, "animation", (to != MAIN).then(|| Value::from(to.as_str())));
+                    }
                 }
             }
             machines::rename_animation(parts, name, Some(to));
@@ -387,10 +390,46 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
         AnimationEdit::Delete { name } => {
             list_mut(parts, "animation")?.retain(|a| text_of(a, "name") != Some(name));
             list_mut(parts, "track")?.retain(|t| animation_of(t) != name);
+            list_mut(parts, "sound")?.retain(|t| animation_of(t) != name);
             machines::rename_animation(parts, name, None);
         }
     }
     Ok(())
+}
+
+/// Add, change or take away a sound of an animation ([`SoundEdit`]).
+pub fn sound(parts: &mut Table, edit: &SoundEdit) -> Result<(), String> {
+    let sounds = list_mut(parts, "sound")?;
+    let there = |sounds: &[Value], index: usize, clip: &str| {
+        let same = sounds.get(index).is_some_and(|s| text_of(s, "clip") == Some(clip));
+        if same { Ok(()) } else { Err("the sounds changed meanwhile".to_owned()) }
+    };
+    match edit {
+        SoundEdit::Add { sound } => sounds.push(sound_table(sound)?),
+        SoundEdit::Set { index, clip, sound } => {
+            there(sounds, *index, clip)?;
+            sounds[*index] = sound_table(sound)?;
+        }
+        SoundEdit::Delete { index, clip } => {
+            there(sounds, *index, clip)?;
+            sounds.remove(*index);
+        }
+    }
+    Ok(())
+}
+
+/// `cue` as a file has it: what it leaves at its default isn't written,
+/// its numbers as short as they're meant.
+fn sound_table(cue: &SoundCue) -> Result<Value, String> {
+    good_name(&cue.animation)?;
+    cue.check()?;
+    let mut value = Value::try_from(cue).map_err(|err| err.to_string())?;
+    for x in value.as_table_mut().into_iter().flatten().map(|(_, value)| value) {
+        if let Value::Float(f) = *x {
+            *x = number(f as f32);
+        }
+    }
+    Ok(value)
 }
 
 pub fn fps(parts: &mut Table, fps: f32) -> Result<(), String> {

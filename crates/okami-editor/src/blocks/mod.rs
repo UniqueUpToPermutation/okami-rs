@@ -30,6 +30,8 @@
 //!             pick            a pick asked of the renderer with a frame; what it picked
 //!             selection       `select` and picks → `Selected` on the file's entities
 //!             playhead        tracks at the playhead, or a state machine's preview
+//!             hear timeline   the sounds at the playhead, played or dragged ──▶ audio scene
+//!             waveforms       how the scene's sounds look, for the Timeline
 //!             icons           sprites for EditorIcons, lights and cameras
 //!             outline         boxes round what's selected
 //!             visualize       nav graphs and colliders (VS Code's Debugging tab)
@@ -68,6 +70,7 @@ use std::collections::HashMap;
 mod await_editor;
 mod elements;
 mod gizmo;
+mod hear_timeline;
 mod hello;
 mod hide_made;
 mod icons;
@@ -89,6 +92,7 @@ mod selection;
 mod tabs;
 mod to_game;
 mod view;
+mod waveforms;
 mod visualize;
 
 use okami_block::{Block, Child, LateScope, Linker, Ports, Registrar, Tag};
@@ -105,6 +109,7 @@ use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::impo
 pub use await_editor::{AwaitEditor, Pace, TabPace};
 pub use elements::{Elements, ElementsState};
 pub use gizmo::{GizmoBlock, GizmoState};
+pub use hear_timeline::HearTimeline;
 pub use hello::Hello;
 pub use hide_made::{HideMade, HideMadeState};
 pub use icons::Icons;
@@ -127,6 +132,7 @@ pub use tabs::{EditorTab, PerTab, Play, Tabs, TabsBlock, commands_for, in_scene,
 pub use to_game::ToGame;
 pub use view::{View, ViewState};
 pub use visualize::Visualize;
+pub use waveforms::{Waveforms, WaveformsState};
 
 use crate::{Image, camera::OrbitCamera, scene::SceneModel};
 
@@ -476,6 +482,9 @@ pub struct EditorParts {
     pub sim_blocks: Vec<okami_sim::BlockFactory>,
     /// The game's brush sets, for the paint tool.
     pub voxel_sets: Vec<okami_protocol::scene::VoxelSet>,
+    /// Whether the program plays sounds (it has the `audio` module): the
+    /// Timeline's are heard.
+    pub sounds: bool,
     /// Whether lights, cameras, grids and `EditorIcon`s get their icons
     /// (not in scene thumbnails).
     pub icons: bool,
@@ -507,6 +516,7 @@ pub struct EditorParallel {
     pub selection: Child<SelectionBlock>,
     pub elements: Child<Elements>,
     pub playhead: Child<Playhead>,
+    pub waveforms: Child<Waveforms>,
     pub icons: Child<Icons>,
     pub outline: Child<Outline>,
     pub visualize: Child<Visualize>,
@@ -537,6 +547,7 @@ impl EditorParallel {
             selection: Child::default(),
             elements: Child::default(),
             playhead: Child::default(),
+            waveforms: Child::default(),
             icons: Child::default(),
             outline: Child::default(),
             visualize: Child::default(),
@@ -579,6 +590,10 @@ impl Block for EditorParallel {
         self.elements = r.child("elements", Elements::default());
         self.selection = r.child("selection", SelectionBlock::default());
         self.playhead = r.child("playhead", Playhead::default());
+        self.waveforms = r.child("waveforms", Waveforms::default());
+        if parts.sounds {
+            r.child("hear timeline", HearTimeline::default());
+        }
         self.icons = r.child("icons", Icons::new(icons));
         self.outline = r.child("outline", Outline::new(parts.layers.clone()));
         self.visualize = r.child("visualize", Visualize::default());
@@ -611,6 +626,7 @@ impl Block for EditorParallel {
             l[self.paint].events,
             l[self.made_list].events,
             l[self.effects].events,
+            l[self.waveforms].events,
             l[self.pick].events,
             l[self.selection].events,
             l[self.elements].events,

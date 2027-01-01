@@ -31,20 +31,38 @@ impl BusId {
     }
 }
 
+/// Which sound it is, from frame to frame: what plays it, and its number there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SoundId {
+    /// An entity's ([`Sound`](crate::scene::Sound)): its bits.
+    Entity(u64),
+    /// One started and let go ([`OneOff`](crate::scene::OneOff)).
+    OneOff(u64),
+    /// An editor's ([`Preview`](crate::scene::Preview)).
+    Preview(u64),
+}
+
 /// A sound that plays, and how, now.
 #[derive(Debug, Clone)]
 pub struct PlayingSound {
     /// Which one it is, from frame to frame. The first frame with a new ID (or
-    /// other samples under the same one) starts it from its beginning; the
-    /// first without it stops it.
-    pub id: u64,
+    /// other samples under the same one) starts it; the first without it
+    /// stops it.
+    pub id: SoundId,
     pub samples: Arc<SoundSamples>,
     pub bus: BusId,
     pub volume_db: f32,
+    /// -1: only its left side; 0: as it's recorded; 1: only its right.
+    pub pan: f32,
     /// 1: as recorded; 2: twice as fast, an octave up.
     pub speed: f32,
     /// Starts again at its end. Otherwise it's silent from there on.
     pub looping: bool,
+    /// Where in it to start, in seconds: only its first frame's counts.
+    pub start: f32,
+    /// Where in it to fade out, in seconds (`None`: it plays to its end).
+    /// Put off while it plays, it plays on.
+    pub end: Option<f32>,
     /// Where it is, for the bus's listener. `None`: nowhere, heard as it's
     /// recorded.
     pub position: Option<Vec3>,
@@ -53,6 +71,26 @@ pub struct PlayingSound {
     pub near: f32,
     /// ... and silent from here on.
     pub far: f32,
+}
+
+impl PlayingSound {
+    /// `samples` on `bus`, once, whole and as they're recorded.
+    pub fn new(id: SoundId, samples: Arc<SoundSamples>, bus: BusId) -> Self {
+        Self {
+            id,
+            samples,
+            bus,
+            volume_db: 0.0,
+            pan: 0.0,
+            speed: 1.0,
+            looping: false,
+            start: 0.0,
+            end: None,
+            position: None,
+            near: 1.0,
+            far: 50.0,
+        }
+    }
 }
 
 /// Who hears the buses with a [`ListenerKind::TwoD`] filter.
@@ -166,17 +204,7 @@ mod tests {
     use super::*;
 
     fn frame(samples: &Arc<SoundSamples>) -> SoundFrame {
-        let sound = PlayingSound {
-            id: 1,
-            samples: samples.clone(),
-            bus: BusId::of("master"),
-            volume_db: 0.0,
-            speed: 1.0,
-            looping: false,
-            position: None,
-            near: 1.0,
-            far: 10.0,
-        };
+        let sound = PlayingSound::new(SoundId::Entity(1), samples.clone(), BusId::of("master"));
         SoundFrame { sounds: vec![sound], ..SoundFrame::default() }
     }
 

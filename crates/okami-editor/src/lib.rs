@@ -814,8 +814,8 @@ impl Session {
     /// Open the scene in `file`, as VS Code does: what it said of it.
     pub fn load_file(&mut self, file: &Path, path: Option<&str>) -> Vec<SceneEvent> {
         let command = SceneCommand::LoadFile { file: file.to_string_lossy().into_owned(), path: path.map(str::to_owned), backup: None };
-        let said = self.command(command);
-        self.step(false);
+        let mut said = self.command(command);
+        said.extend(self.step(false));
         said
     }
 
@@ -862,7 +862,12 @@ impl Session {
     }
 
     pub fn set_time(&mut self, seconds: f32, animation: Option<String>) {
-        self.command(SceneCommand::Time { seconds, animation });
+        self.command(SceneCommand::Time { seconds, animation, playing: false });
+    }
+
+    /// The playhead moving by itself: sounds are heard as they're played.
+    pub fn play_at(&mut self, seconds: f32, animation: Option<String>) {
+        self.command(SceneCommand::Time { seconds, animation, playing: true });
     }
 
     pub fn show_layers(&mut self, layers: Vec<ShownLayer>) {

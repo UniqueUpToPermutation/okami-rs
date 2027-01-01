@@ -1847,6 +1847,13 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   `Tracks`, and the view's `Clip`s built over every row (a broken track's
   animation still listed). Text that isn't TOML (mid-typing) keeps the last
   rows.
+- **Sounds** (`timeline/sounds.rs`, design/timeline.md §9): blocks on lanes above the tracks, in the same scroll
+  area; a box begun over them takes sounds, below them keys (`Sounds::bottom`). Asks `sound_edits { edits: [{ kind: add | set |
+  delete, … }] }`, a `set` or `delete` naming the sound's index *and* clip, so an edit meant for one that has
+  moved is refused; several are deleted last first. Told `waveforms { clips }` (the helper's) and `audio { config, listing }`
+  (config/audio.toml, whose buses it offers, and the content folder's sound files): `timelinePanel.js` sends each only
+  when it changes or another editor is shown (waveforms are large). `time` carries `playing: true` as it plays; pausing says `time`
+  once more without it, so `setTime` mustn't drop one with the same time.
 - **One animation at a time** (`animation`): rows of others are hidden. On
   a scene newly shown it takes the message's `animation` if the file has
   it; after that the view is the one that picks (a `scene` message in
@@ -1916,7 +1923,7 @@ Design: [design/timeline.md](../design/timeline.md) §5.
   tracks' text) when a field is animated: `EntityView::sample` shows such fields' values there
   (`Read::values_at`), and a light `playhead { time }` message follows it.
 - **Screenshot:** `cargo run -p okami-webview --example screenshot --
-  timeline <file.scene.toml> <out.png> [x,y …]` (playhead at 0.5 s).
+  timeline <file.scene.toml> <out.png> [sounds=<messages.json>] [x,y …]` (playhead at 0.5 s).
 
 ## The State Machines view (`okami-webview/src/machines.rs`, `machinesPanel.js`)
 

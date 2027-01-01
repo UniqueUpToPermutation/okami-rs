@@ -3,7 +3,8 @@
 
 use okami_animation::{
     Interpolation, Part, Value as KeyValue,
-    edit::{AnimationEdit as A, KeyEdit, MachineEdit as M, TrackEdit, TrackEditKind as T},
+    SoundCue,
+    edit::{AnimationEdit as A, KeyEdit, MachineEdit as M, SoundEdit as S, TrackEdit, TrackEditKind as T},
 };
 use okami_editor::scene::{Change, SceneId, SceneModel, file};
 use toml::{Table, Value};
@@ -288,4 +289,32 @@ fn state_machines_are_edited() {
     let gone = done(&scene, Change::Animation(A::Delete { name: name("open") })).unwrap();
     assert_eq!(all(&gone, "state", "name"), ["closed", "open"], "the state of that name stays");
     assert!(gone.parts["state"][1].get("animations").is_none() && gone.parts["transition"][0].get("animation").is_none());
+}
+
+#[test]
+fn sounds_are_added_changed_and_deleted() {
+    let scene = read(ANIMATED);
+    let clip = "sounds/step.ogg".to_owned();
+    let sound = SoundCue { bus: "effects".into(), pan: 0.3, ..SoundCue::new("bounce", 1.1, &clip) };
+    let one = done(&scene, Change::Sound(S::Add { sound: sound.clone() })).unwrap();
+    // Only what isn't the default, and no more decimals than meant.
+    assert_eq!(one.parts["sound"][0], table("animation = 'bounce'\ntime = 1.1\nclip = 'sounds/step.ogg'\nbus = 'effects'\npan = 0.3"));
+    let two = done(&one, Change::Sound(S::Add { sound: SoundCue::new("main", 0.0, "b.wav") })).unwrap();
+    let louder = SoundCue { volume_db: 3.0, lane: 1, ..sound.clone() };
+    let set = done(&two, Change::Sound(S::Set { index: 0, clip: clip.clone(), sound: louder })).unwrap();
+    assert_eq!((&set.parts["sound"][0]["volume_db"], &set.parts["sound"][0]["lane"]), (&Value::from(3), &Value::from(1)));
+    // Another is there now: not this one's to change.
+    assert!(done(&two, Change::Sound(S::Delete { index: 1, clip: clip.clone() })).is_err());
+    assert!(done(&two, Change::Sound(S::Add { sound: SoundCue { pan: 7.0, ..sound } })).is_err());
+    let gone = done(&one, Change::Sound(S::Delete { index: 0, clip })).unwrap();
+    assert!(!gone.parts.contains_key("sound"));
+
+    // They follow their animation.
+    let renamed = done(&two, Change::Animation(A::Rename { name: "bounce".into(), to: "hop".into() })).unwrap();
+    assert_eq!(all(&renamed, "sound", "animation"), ["hop", ""]);
+    let deleted = done(&two, Change::Animation(A::Delete { name: "bounce".into() })).unwrap();
+    assert_eq!(all(&deleted, "sound", "clip"), ["b.wav"]);
+    // One only sounds name is an animation too.
+    let only = read("[[sound]]\nanimation = \"ring\"\ntime = 0\nclip = \"b.wav\"\n");
+    assert!(done(&only, Change::Animation(A::Set { name: "ring".into(), length: None, looping: Some(true), autoplay: None })).is_ok());
 }

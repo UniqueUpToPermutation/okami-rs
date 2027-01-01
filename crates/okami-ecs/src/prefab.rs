@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use okami_asset::{
+    SoundClip,
     Asset, LoadRequest, Loaded, Release, Resource,
     import::{ContentError, Importer, LoadContext},
 };
@@ -17,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AssetStore, Component, ComponentRegistry, DynamicDelta, Entity, Name, Parent,
     MakeFn,
-    animation::{Animator, AnimatorData, Group},
+    animation::{Animator, AnimatorData, Group, TimedSound},
     behaviour::SetComponent,
     behaviour::{Behaviour, RunStart, SceneBehaviours},
 };
 use okami_behaviour::Graph;
-use okami_animation::{Animation, Machines, Track, Tracks};
+use okami_animation::{Animation, Machines, SoundCue, Track, Tracks};
 
 /// A scene as everyone sees it: its entities, in file order, with their
 /// names and parents (by index). Its data, the entities' components, is a
@@ -88,6 +89,11 @@ impl Asset for Prefab {
 ///   { time = 2, rotation_degrees = [0, 180, 0], interpolation = "linear" },
 ///   { time = 4, rotation_degrees = [0, 360, 0] },
 /// ]
+///
+/// [[sound]]                       # played when its animation gets to it (okami_animation::SoundCue)
+/// animation = "turn"
+/// time = 2
+/// clip = "sounds/clunk.ogg"
 ///
 /// [generators.cube.outputs.mesh]  # the scene's generators (okami_asset::graph): `#cube.mesh`
 /// value = { op = "cube", size = 0.4 }
@@ -161,8 +167,22 @@ struct FileTrack {
     entity: usize,
 }
 
-/// A file's animations, its tracks and its state machines.
-type FileAnimations = (Vec<Animation>, Vec<FileTrack>, Machines);
+/// A file's animations, their tracks and sounds, and its state machines.
+#[derive(Default)]
+struct FileAnimations {
+    animations: Vec<Animation>,
+    tracks: Vec<FileTrack>,
+    sounds: Vec<SoundCue>,
+    machines: Machines,
+}
+
+impl FileAnimations {
+    /// The animations as they play: with those only tracks or sounds name.
+    fn clips(&self) -> Vec<okami_animation::Clip> {
+        let tracks = self.tracks.iter().map(|t| t.track.clone()).collect();
+        Tracks { timeline: None, animations: self.animations.clone(), tracks, sounds: self.sounds.clone() }.clips()
+    }
+}
 
 /// A file's behaviours (`[behaviours.<name>]`), in name order.
 type FileBehaviours = Vec<(String, Graph)>;
@@ -183,7 +203,7 @@ fn read_table(mut table: toml::Table) -> Result<FileScene, ContentError> {
     let own = okami_asset::graph::GeneratorFile::SCENE_KEYS;
     if let Some(key) = table.keys().find(|k| !own.contains(&k.as_str()) && !matches!(k.as_str(), "generators" | "parameters")) {
         return Err(invalid(format!(
-            "`{key}`: a scene file has [[entity]], [[animation]], [[track]], [[machine]], [[state]] and [[transition]] tables, a [timeline], [behaviours], and its generators' [generators] and [parameters]"
+            "`{key}`: a scene file has [[entity]], [[animation]], [[track]], [[sound]], [[machine]], [[state]] and [[transition]] tables, a [timeline], [behaviours], and its generators' [generators] and [parameters]"
         )));
     }
     // The timeline's frame rate is the editor's (checked, not kept).
@@ -254,10 +274,10 @@ fn read_table(mut table: toml::Table) -> Result<FileScene, ContentError> {
             }
         }
     }
-    let tracks = read_tracks(&table, &entities)?;
-    let behaviours = read_behaviours(&table, &entities, &tracks)?;
+    let animations = read_animations(&table, &entities)?;
+    let behaviours = read_behaviours(&table, &entities, &animations)?;
     table.remove("timeline");
-    Ok((table, entities, tracks, behaviours))
+    Ok((table, entities, animations, behaviours))
 }
 
 /// The file's `[behaviours.<name>]` tables, each read and checked against
@@ -266,7 +286,7 @@ fn read_table(mut table: toml::Table) -> Result<FileScene, ContentError> {
 fn read_behaviours(
     table: &toml::Table,
     entities: &[FileEntity],
-    (animations, tracks, machines): &FileAnimations,
+    animations: &FileAnimations,
 ) -> Result<FileBehaviours, ContentError> {
     let empty = toml::Table::new();
     let list = match table.get("behaviours") {
@@ -274,8 +294,7 @@ fn read_behaviours(
         Some(toml::Value::Table(list)) => list,
         Some(_) => return Err(invalid("`behaviours`: write each as [behaviours.<name>]")),
     };
-    let all: Vec<Track> = tracks.iter().map(|t| t.track.clone()).collect();
-    let clips = Tracks { timeline: None, animations: animations.clone(), tracks: all }.clips();
+    let (clips, machines) = (animations.clips(), &animations.machines);
     let mut out = Vec::new();
     for (name, value) in list {
         let here = format!("behaviour `{name}`");
@@ -356,38 +375,25 @@ fn run_values(graph: &Graph, run: &FileRun) -> Result<Vec<(usize, okami_behaviou
         .collect()
 }
 
-/// The file's `[[animation]]` tables and `[timeline]`, checked, and its
-/// `[[track]]` tables, each checked and naming one of `entities`.
-fn read_tracks(
-    table: &toml::Table,
-    entities: &[FileEntity],
-) -> Result<FileAnimations, ContentError> {
-    let mut head = toml::Table::new();
-    for key in ["animation", "timeline"] {
-        if let Some(value) = table.get(key) {
-            head.insert(key.to_owned(), value.clone());
-        }
-    }
-    let settings: Tracks = toml::Value::Table(head).try_into().map_err(|err: toml::de::Error| invalid(err.message()))?;
+/// The file's `[[animation]]` tables and `[timeline]`, its `[[track]]` tables,
+/// each naming one of `entities`, its `[[sound]]` tables and its state
+/// machines, all checked.
+fn read_animations(table: &toml::Table, entities: &[FileEntity]) -> Result<FileAnimations, ContentError> {
+    let only = |keys: &[&str]| {
+        let there = keys.iter().filter_map(|&key| Some((key.to_owned(), table.get(key)?.clone())));
+        toml::Value::Table(there.collect())
+    };
+    let bad = |err: toml::de::Error| invalid(err.message());
+    let settings: Tracks = only(&["animation", "timeline"]).try_into().map_err(bad)?;
     settings.check().map_err(invalid)?;
-    let mut machine_tables = toml::Table::new();
-    for key in ["machine", "state", "transition"] {
-        if let Some(value) = table.get(key) {
-            machine_tables.insert(key.to_owned(), value.clone());
-        }
-    }
-    let machines: Machines =
-        toml::Value::Table(machine_tables).try_into().map_err(|err: toml::de::Error| invalid(err.message()))?;
-    let list = match table.get("track") {
-        None => {
-            check_machines(&machines, &settings.animations, &[])?;
-            return Ok((settings.animations, Vec::new(), machines));
-        }
-        Some(toml::Value::Array(list)) => list,
-        Some(_) => return Err(invalid("`track`: write each as [[track]]")),
+    let machines: Machines = only(&["machine", "state", "transition"]).try_into().map_err(bad)?;
+    let list = |key: &str| match table.get(key) {
+        None => Ok(&[][..]),
+        Some(toml::Value::Array(list)) => Ok(&list[..]),
+        Some(_) => Err(invalid(format!("`{key}`: write each as [[{key}]]"))),
     };
     let mut tracks = Vec::new();
-    for (i, value) in list.iter().enumerate() {
+    for (i, value) in list("track")?.iter().enumerate() {
         let track: Track =
             value.clone().try_into().map_err(|err: toml::de::Error| invalid(format!("track {}: {}", i + 1, err.message())))?;
         let here = format!("track {} ({})", i + 1, track.label());
@@ -398,16 +404,16 @@ fn read_tracks(
             .ok_or_else(|| invalid(format!("{here}: no entity is named `{}`", track.entity)))?;
         tracks.push(FileTrack { track, entity });
     }
-    let all: Vec<Track> = tracks.iter().map(|t| t.track.clone()).collect();
-    check_machines(&machines, &settings.animations, &all)?;
-    Ok((settings.animations, tracks, machines))
-}
-
-/// The machines checked against the file's animations (those declared and
-/// those its tracks name).
-fn check_machines(machines: &Machines, animations: &[Animation], tracks: &[Track]) -> Result<(), ContentError> {
-    let clips = Tracks { timeline: None, animations: animations.to_vec(), tracks: tracks.to_vec() }.clips();
-    machines.check(&clips).map_err(invalid)
+    let mut sounds = Vec::new();
+    for (i, value) in list("sound")?.iter().enumerate() {
+        let sound: SoundCue =
+            value.clone().try_into().map_err(|err: toml::de::Error| invalid(format!("sound {}: {}", i + 1, err.message())))?;
+        sound.check().map_err(|err| invalid(format!("sound {} ({}): {err}", i + 1, sound.label())))?;
+        sounds.push(sound);
+    }
+    let animations = FileAnimations { animations: settings.animations, tracks, sounds, machines };
+    animations.machines.check(&animations.clips()).map_err(invalid)?;
+    Ok(animations)
 }
 
 impl Importer for PrefabImporter {
@@ -447,7 +453,7 @@ impl PrefabImporter {
 
 /// A compiled scene, loaded; with `skip_unknown`, components nobody
 /// registered skipped (named) rather than failing it.
-fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_unknown: bool) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
+fn load_scene((_, file, animations, behaviours): FileScene, cx: &LoadContext, skip_unknown: bool) -> Result<(Prefab, DynamicDelta, Vec<String>), ContentError> {
     {
         let mut skipped: Vec<String> = Vec::new();
         let mut delta = DynamicDelta::new();
@@ -529,7 +535,7 @@ fn load_scene((_, file, tracks, behaviours): FileScene, cx: &LoadContext, skip_u
                 delta.set(ids[i], Behaviour::new(scene.clone(), &runs, i, ids.clone()));
             }
         }
-        if let Some(animator) = animator(&file, tracks, &ids, &registry, skip_unknown, load)? {
+        if let Some(animator) = animator(&file, animations, &ids, &registry, skip_unknown, load)? {
             let id = delta.spawn();
             delta.set(id, Name::new("animation"));
             delta.set(id, animator);
@@ -581,12 +587,12 @@ fn set_components(
 type Tracked = (usize, String, MakeFn, Vec<(usize, Option<String>)>);
 
 /// The scene's animations as an [`Animator`] for its entities `ids`
-/// (`None`: it has no tracks nor state machines); each animated component read here, once, and
-/// its tracks checked against it. With `skip_unknown`, tracks of components nobody
-/// registered are left out.
+/// (`None`: it has no tracks, sounds nor state machines); each animated component read here, once, and
+/// its tracks checked against it, and its sounds asked for. With `skip_unknown`, tracks of components nobody
+/// registered are left out, and the sounds (nobody hears them there).
 fn animator(
     file: &[FileEntity],
-    (animations, tracks, machines): FileAnimations,
+    FileAnimations { animations, tracks, sounds, machines }: FileAnimations,
     ids: &[Entity],
     registry: &ComponentRegistry,
     skip_unknown: bool,
@@ -610,11 +616,20 @@ fn animator(
         kept.push(track);
     }
     // A machine animating nothing still runs: behaviours fire and ask it.
-    if kept.is_empty() && machines.machines.is_empty() {
+    if kept.is_empty() && sounds.is_empty() && machines.machines.is_empty() {
         return Ok(None);
     }
-    let file_tracks = Tracks { timeline: None, animations, tracks: kept };
-    let clips = file_tracks.clips();
+    let file_tracks = Tracks { timeline: None, animations, tracks: kept, sounds };
+    let mut clips = file_tracks.clips();
+    let mut sounds = Vec::new();
+    if skip_unknown {
+        clips.iter_mut().for_each(|clip| clip.sounds.clear());
+    } else {
+        for cue in file_tracks.sounds {
+            let clip = cx.load::<SoundClip>(&cue.clip).map_err(|err| invalid(format!("sound `{}`: {err}", cue.label())))?;
+            sounds.push(TimedSound { cue, clip });
+        }
+    }
     let mut clip_of = vec![0; file_tracks.tracks.len()];
     for (c, clip) in clips.iter().enumerate() {
         for &t in &clip.tracks {
@@ -639,7 +654,7 @@ fn animator(
             .map_err(|err| invalid(format!("the tracks of `{}`'s {component}: {err}", entity.name.as_deref().unwrap_or("?"))))
     };
     let groups = groups.into_iter().map(read).collect::<Result<_, _>>()?;
-    let data = AnimatorData { tracks: file_tracks.tracks, clips, clip_of, groups, machines, owned, of_file: true };
+    let data = AnimatorData { tracks: file_tracks.tracks, sounds, clips, clip_of, groups, machines, owned, of_file: true };
     Ok(Some(Animator::new(data, ids.to_vec())))
 }
 

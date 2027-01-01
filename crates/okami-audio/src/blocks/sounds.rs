@@ -4,13 +4,14 @@
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
+use okami_animation::pan_gains;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::SoundSamples;
 
 use super::{Smoothed, effects::db_to_gain};
 use crate::{
     AudioBuf, AudioConfig, AudioContext, CHANNELS,
-    sounds::{BusId, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame},
+    sounds::{BusId, ListenerKind, PlayingSound, SOUNDS, SentFrame, SoundFrame, SoundId},
 };
 
 /// The newest frame, within the audio workstream.
@@ -41,12 +42,14 @@ impl Block for ReceiveSounds {
 type Ears = [f32; CHANNELS];
 
 struct Voice {
-    id: u64,
+    id: SoundId,
     samples: Arc<SoundSamples>,
     /// The next frame to play of its samples; between two, both are mixed.
     at: f64,
     speed: f64,
     looping: bool,
+    /// The frame of its samples it fades out at.
+    end: f64,
     /// Placed by a listener: its two channels are heard as one.
     placed: bool,
     ears: Ears,
@@ -102,15 +105,20 @@ impl BusSounds {
                 voice.found = true;
                 voice.speed = speed(sound);
                 voice.looping = sound.looping;
+                voice.end = end(sound);
                 (voice.ears, voice.placed) = (ears, placed);
             } else if self.voices.len() < Self::VOICES {
-                let gain = |i: usize| Smoothed::new(ears[i], Self::GLIDE, self.config.sample_rate as f32);
+                let at = frame_at(sound, sound.start);
+                // From within a sound it fades in: there's no silence before it, so it would click.
+                let from = if at > 0.0 { [0.0; CHANNELS] } else { ears };
+                let gain = |i: usize| Smoothed::new(from[i], Self::GLIDE, self.config.sample_rate as f32);
                 self.voices.push(Voice {
                     id: sound.id,
                     samples: sound.samples.clone(),
-                    at: 0.0,
+                    at,
                     speed: speed(sound),
                     looping: sound.looping,
+                    end: end(sound),
                     placed,
                     ears,
                     gains: [gain(0), gain(1)],
@@ -146,7 +154,8 @@ impl BusSounds {
             }
             None => ([1.0; CHANNELS], false),
         };
-        let volume = db_to_gain(sound.volume_db);
+        let (volume, [left, right]) = (db_to_gain(sound.volume_db), pan_gains(sound.pan));
+        let gains = [gains[0] * left, gains[1] * right];
         // Whatever numbers a game comes up with.
         (gains.map(|gain| Some(gain * volume).filter(|g| g.is_finite()).unwrap_or(0.0)), placed)
     }
@@ -154,6 +163,15 @@ impl BusSounds {
 
 fn speed(sound: &PlayingSound) -> f64 {
     if sound.speed.is_finite() { f64::from(sound.speed.clamp(0.0, 16.0)) } else { 1.0 }
+}
+
+/// The frame of `sound`'s samples `seconds` into them (not a number: the first).
+fn frame_at(sound: &PlayingSound, seconds: f32) -> f64 {
+    f64::from(seconds.max(0.0)) * f64::from(sound.samples.rate())
+}
+
+fn end(sound: &PlayingSound) -> f64 {
+    sound.end.map_or(f64::INFINITY, |end| frame_at(sound, end))
 }
 
 /// How loud a sound is `distance` away: 1 up to `near`, then as sound
@@ -207,8 +225,9 @@ impl Voice {
             if self.placed {
                 sample = [(sample[0] + sample[1]) * 0.5; CHANNELS];
             }
-            *left += sample[0] * self.gains[0].next(self.ears[0]);
-            *right += sample[1] * self.gains[1].next(self.ears[1]);
+            let ears = if self.at < self.end { self.ears } else { [0.0; CHANNELS] };
+            *left += sample[0] * self.gains[0].next(ears[0]);
+            *right += sample[1] * self.gains[1].next(ears[1]);
             self.at += step;
         }
         !(self.stopping && self.gains.iter().all(|gain| gain.value() < 1e-4))

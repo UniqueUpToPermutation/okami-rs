@@ -74,7 +74,7 @@ fn the_audio_path_never_allocates() {
 fn playing_sounds_never_allocates_nor_frees() {
     use std::sync::{Arc, Mutex};
 
-    use okami_audio::{BusId, Listener3d, PlayingSound, SOUNDS, SoundFrame, SoundKeeper, build_buses};
+    use okami_audio::{BusId, Listener3d, PlayingSound, SoundId, SOUNDS, SoundFrame, SoundKeeper, build_buses};
     use okami_core::SoundSamples;
 
     let engine = Arc::new(Mutex::new(okami_block::Engine::new()));
@@ -91,16 +91,19 @@ fn playing_sounds_never_allocates_nor_frees() {
         // Others every few buffers; some buffers get two frames, some none.
         for step in 0..(i % 3) {
             let count = (i / 7) % 5 * 40; // up to more than there are voices
-            let sounds = (0..count).map(|n| PlayingSound {
-                id: u64::from(n + i / 20),
-                samples: Arc::new(SoundSamples::new(44_100, vec![vec![0.01; 1000]]).unwrap()),
-                bus: BusId::of(if n % 2 == 0 { "world" } else { "master" }),
-                volume_db: 0.0,
-                speed: 1.5,
-                looping: n % 3 == 0,
-                position: Some(glam::Vec3::new(n as f32 - 20.0, step as f32, 0.0)),
-                near: 1.0,
-                far: 30.0,
+            let sounds = (0..count).map(|n| {
+                let samples = Arc::new(SoundSamples::new(44_100, vec![vec![0.01; 1000]]).unwrap());
+                let (id, bus) = (SoundId::OneOff(u64::from(n + i / 20)), BusId::of(if n % 2 == 0 { "world" } else { "master" }));
+                PlayingSound {
+                    speed: 1.5,
+                    pan: n as f32 / count as f32,
+                    looping: n % 3 == 0,
+                    start: 0.001 * (n % 4) as f32,
+                    end: (n % 5 == 0).then_some(0.01),
+                    position: Some(glam::Vec3::new(n as f32 - 20.0, step as f32, 0.0)),
+                    far: 30.0,
+                    ..PlayingSound::new(id, samples, bus)
+                }
             });
             let listener_3d = Some(Listener3d { position: glam::Vec3::ZERO, right: glam::Vec3::X });
             mail.send(keeper.send(SoundFrame { sounds: sounds.collect(), listener_2d: None, listener_3d }));

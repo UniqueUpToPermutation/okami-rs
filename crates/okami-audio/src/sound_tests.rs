@@ -61,17 +61,7 @@ fn steady() -> Arc<SoundSamples> {
 }
 
 fn on(bus: &str, samples: &Arc<SoundSamples>) -> PlayingSound {
-    PlayingSound {
-        id: 1,
-        samples: samples.clone(),
-        bus: BusId::of(bus),
-        volume_db: 0.0,
-        speed: 1.0,
-        looping: true,
-        position: None,
-        near: 1.0,
-        far: 100.0,
-    }
+    PlayingSound { looping: true, far: 100.0, ..PlayingSound::new(SoundId::Entity(1), samples.clone(), BusId::of(bus)) }
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -123,6 +113,41 @@ fn speed_is_pitch() {
     let out = rig.render(2400);
     assert!(near(out[2 * 1000], 0.5), "half way at half speed: {}", out[2 * 1000]);
     assert!((out[2 * 1001] - out[2 * 1000] - 0.0005).abs() < 1e-4, "between two samples, both");
+}
+
+#[test]
+fn panned_the_other_side_is_quieter() {
+    let mut rig = Rig::new("");
+    let sound = on("master", &samples(vec![vec![0.5; 1000], vec![-0.5; 1000]]));
+    let mut hear = |pan: f32| {
+        rig.play(&[PlayingSound { pan, ..sound.clone() }]);
+        rig.settled().map(|s| (s * 100.0).round())
+    };
+    assert_eq!([0.0, 0.5, 1.0, -1.0].map(&mut hear), [[50.0, -50.0], [25.0, -50.0], [0.0, -50.0], [50.0, 0.0]]);
+    assert_eq!(hear(f32::NAN), [50.0, -50.0]);
+}
+
+/// From the middle of it for a while: what scrubbing plays.
+#[test]
+fn a_part_of_a_sound_fades_in_and_out() {
+    let mut rig = Rig::new("");
+    rig.render(4800);
+    let ramp = samples(vec![(0..RATE).map(|i| i as f32 / RATE as f32).collect()]);
+    let part = PlayingSound { looping: false, start: 0.5, end: Some(0.6), ..on("master", &ramp) };
+    rig.play(std::slice::from_ref(&part));
+    let out = rig.render(7200);
+    let at = |frame: usize| out[2 * frame];
+    assert!(at(0) < 0.01, "no click where it starts: {}", at(0));
+    assert!(near(at(2400), 0.55), "from its middle: {}", at(2400));
+    assert!(at(4700) > 0.5 && at(7199).abs() < 1e-4, "up to its end: {} {}", at(4700), at(7199));
+    // Put off while it's known: it goes on from where it is (0.65 s in).
+    rig.play(&[PlayingSound { end: Some(0.9), ..part.clone() }]);
+    assert!(near(rig.render(2400)[2 * 2399], 0.7));
+    // Started past its end, it's silent; not a number: from its start.
+    rig.play(&[PlayingSound { id: SoundId::OneOff(1), start: 5.0, end: None, ..part.clone() }]);
+    assert!(silent(rig.settled()));
+    rig.play(&[PlayingSound { id: SoundId::OneOff(2), start: f32::NAN, end: None, ..part }]);
+    assert!(near(rig.settled()[0], 0.1));
 }
 
 #[test]

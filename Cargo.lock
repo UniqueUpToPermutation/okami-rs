@@ -3051,6 +3051,7 @@ dependencies = [
  "cpal",
  "glam 0.34.2",
  "log",
+ "okami-animation",
  "okami-asset",
  "okami-block",
  "okami-core",
@@ -3182,9 +3183,11 @@ dependencies = [
 name = "okami-editor"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "glam 0.34.2",
  "log",
  "okami-animation",
+ "okami-audio",
  "okami-block",
  "okami-content",
  "okami-core",
@@ -3233,6 +3236,8 @@ dependencies = [
  "glam 0.34.2",
  "image",
  "log",
+ "okami-animation",
+ "okami-audio",
  "okami-behaviour",
  "okami-block",
  "okami-character",
