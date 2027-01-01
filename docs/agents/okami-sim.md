@@ -316,7 +316,9 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   `ColliderShape::node_collider` makes the world's node: a primitive, or
   for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
   the shared `Arc<TriangleMesh>` the asset's front end holds
-  (`NodeCollider::Asset`). `Collider` isn't `Copy` (the mesh's
+  (`NodeCollider::Asset`), or, for `Terrain` (`shape = "terrain"`), the
+  ground of the entity's `Terrain` (a `HeightField`; `waiting` while its
+  heightmap loads; design/terrain.md §6). `Collider` isn't `Copy` (the mesh's
   `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
   { size }`, `circle`, `capsule`; registered): `as_3d` the same 3D collider

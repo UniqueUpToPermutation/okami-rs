@@ -162,7 +162,7 @@ pub trait Collider: Send + Sync {
   may be anything, a triangle soup or another TLAS. (Collider-against-
   collider pairs, mesh against mesh, are for the physics step to define.)
 - **`Hit` and each contact carry a `Part`**: the path of ids down to what
-  was hit. The TLAS pushes the instance's id, a mesh its triangle's index; a
+  was hit. The TLAS pushes the instance's id (a mesh says its triangle beside the path: `Part::triangle`); a
   nested TLAS pushes its own. A small fixed-depth array: nothing on the
   query path allocates.
 - **`QueryContext`** holds what every level needs: the filter
@@ -292,7 +292,7 @@ the node's id *is* the placed scene's root, so it names it with no other
 handle), placed relative to the scene above's root. A query that reaches it
 carries on into that scene, down as many levels as scenes nest; a hit's
 `Part` is the path of entities down to it (the placed scene's root, then the
-entity hit, then a triangle). Each scene answers as a `Collider`
+entity hit). Each scene answers as a `Collider`
 (`SceneRef`), so everything still goes through the one interface.
 
 ```text
@@ -480,6 +480,8 @@ of what's drawn: **only components are serialized** (decision 15).
     `Collider` changes; a mesh made in code is loaded at once. A mesh
     can't be a kinematic body's shape (the solver needs a convex one).
     `Collider` is no longer `Copy`.
+  - **`shape = "terrain"`** (2027-01-01, [terrain](terrain.md) §6): the ground of the `Terrain` on the same entity, a `HeightField`
+    (`NodeCollider::Asset`). Unlike a mesh it's waited for while its heightmap loads.
 - **Each scene instance's root gets a TLAS**: the default scene's root and
   every placed scene's (`PrefabInstance`) root, found from the scene hierarchy; no
   component needed (a marker could come if a scene ever needs settings).

@@ -7,9 +7,12 @@ use okami_sim::{
     Collider, NavIndex,
     visualizers::{draw_collider, draw_nav_graph},
 };
-use okami_visual::{DebugDraw, glam::Mat4};
+use okami_visual::{DebugDraw, glam::Mat4, terrain::Terrain};
 
 use super::{PLAY_PHASE, Play, SHOWN_VISUALIZERS};
+
+/// Every collider, where its entity is, and the terrain it may be of.
+type Colliders = Query<(Collider, Option<WorldTransform>, Option<Terrain>)>;
 
 /// The visualizers turned on in VS Code's Debugging tab (`visualizers`),
 /// drawn of the scene as the file has it, as the sim draws them when it
@@ -26,7 +29,7 @@ pub struct Visualize {
     #[input]
     pub graphs: In<Query<(NavIndex, Option<WorldTransform>)>>,
     #[input]
-    pub colliders: In<Query<(Collider, Option<WorldTransform>)>>,
+    pub colliders: In<Colliders>,
     #[output]
     pub draw: Out<DebugDraw>,
 }
@@ -49,8 +52,8 @@ impl Block for Visualize {
         }
         if shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (entity, (collider, world)) in io.read(self.colliders).view().iter() {
-                draw_collider(draw.scene(parents.scene_of(entity)), collider, placed(world));
+            for (entity, (collider, world, terrain)) in io.read(self.colliders).view().iter() {
+                draw_collider(draw.scene(parents.scene_of(entity)), collider, terrain, placed(world));
             }
         }
     }

@@ -1325,6 +1325,46 @@ mod tests {
         assert!(feet.y < 0.2 && feet.x > -2.2, "a wall: {feet}");
     }
 
+    /// Over rolling ground (slopes up to about 35°) at a run: always on it, neither sinking in nor leaving it.
+    #[test]
+    fn it_walks_over_hills() {
+        let hill = |x: f32, z: f32| 3.0 + 2.0 * (x * 0.3).sin() * (z * 0.25).cos() + 0.15 * (x * 1.3 + z).sin();
+        let size = Vec3::new(64.0, 6.0, 64.0);
+        let heights: Vec<u16> = (0..129 * 129)
+            .map(|i| hill((i % 129) as f32 * 0.5 - 32.0, (i / 129) as f32 * 0.5 - 32.0) / size.y * 65535.0)
+            .map(|h| h as u16)
+            .collect();
+        let field = okami_geometry::HeightField::new(129, 129, heights.into(), size).unwrap();
+        let mut world = CollisionWorld::new();
+        let mut delta = CollisionWorldDelta::new(Owner::Sim);
+        delta.add_scene(LEVEL);
+        delta.set(LEVEL, 10, NodeCollider::Asset(std::sync::Arc::new(field)), Mat4::IDENTITY, 1, u32::MAX, Owner::Sim);
+        world.apply(&delta, |r| panic!("{r:?}"));
+
+        let dt = 1.0 / 60.0;
+        for heading in 0..8 {
+            let along = Vec3::new((heading as f32 * 0.785).cos(), 0.0, (heading as f32 * 0.785).sin());
+            let mut feet = Vec3::new(1.0, hill(1.0, 2.0) + 0.1, 2.0);
+            let mut motion = KinematicMotion::default();
+            for i in 0..200 {
+                let fall = if motion.grounded { 0.0 } else { motion.velocity.y - 9.8 * dt };
+                let was = feet;
+                // (Once it has landed.)
+                let run = if i < 20 { 0.0 } else { 8.0 };
+                motion = step(&world, feet, along * run + Vec3::Y * fall, motion.grounded, dt);
+                feet += motion.moved;
+                let over = feet.y - hill(feet.x, feet.z);
+                if i > 20 {
+                    // (A round foot on a slope touches beside its middle, so its middle is over the ground.)
+                    assert!((-0.05..0.25).contains(&over), "{heading}, {i}: {feet} is {over} over the ground");
+                    assert!(motion.grounded, "{heading}, {i}: {motion:?}");
+                    let went = (feet - was).dot(along) / (8.0 * dt);
+                    assert!(went > 0.5, "{heading}, {i}: caught on something: {went}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn it_steps_up_a_low_ledge_but_not_a_high_one() {
         let low = level(20.0, 0.2);

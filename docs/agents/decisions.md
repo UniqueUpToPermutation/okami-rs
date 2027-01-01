@@ -5348,3 +5348,13 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Not drawing one's own later instead**, which would be right as well: the player would feel the network in each key.
 - **Riders move with what they stand on in the same step**: it was the one after, which made a rider fall and land as the other jumped, alone on
   one computer too.
+
+## 2027-01-01: Terrain's collider is the `Terrain` beside it
+
+- **Owner:** "add a collider type for terrain". `shape = "terrain"`, with nothing to set: a heightmap and size of its own could differ from
+  the ones drawn.
+- **No tree over a heightmap**: a grid's cells are found by arithmetic, so `HeightField` holds only the shared heights. As a `TriangleMesh`, a
+  1025 × 1025 heightmap would be two million triangles and their BVH.
+- **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
+  gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
+- **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.

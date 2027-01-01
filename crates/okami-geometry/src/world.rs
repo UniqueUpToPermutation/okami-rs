@@ -1226,8 +1226,8 @@ mod tests {
         drop(delta);
         assert_eq!(Arc::strong_count(&ramp), 3, "the asset: shared, not copied");
         let mut cx = QueryContext::default();
-        assert_eq!(ids(world.raycast(down(0.0, 5.0), 100.0, &mut cx)), Some(vec![10, 0]));
-        assert_eq!(ids(world.raycast(down(10.0, 5.0), 100.0, &mut cx)), Some(vec![200, 11, 0]));
+        assert_eq!(ids(world.raycast(down(0.0, 5.0), 100.0, &mut cx)), Some(vec![10]));
+        assert_eq!(ids(world.raycast(down(10.0, 5.0), 100.0, &mut cx)), Some(vec![200, 11]));
     }
 
     /// The sim's world and the physics' share nothing but assets: each

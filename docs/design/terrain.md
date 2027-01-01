@@ -1,6 +1,6 @@
 # Terrain
 
-Steps 1 and 2 built (2026-12-31): ground on a heightmap, drawn in patches, culled per view; it casts shadows and is picked. Next: collision (step 3).
+Steps 1 to 3 built (2026-12-31, 2027-01-01): ground on a heightmap, drawn in patches, culled per view; it casts shadows, is picked, and is solid. Next: editing (step 4).
 
 ## Owner's brief (2026-12-30)
 
@@ -90,16 +90,36 @@ culls them from elsewhere, but their detail stays the real camera's.
 
 VS Code's preview shows a terrain material on a few hills.
 
+## 6. Collision
+
+```toml
+[entity.Collider]
+shape = "terrain"   # the ground of the Terrain beside it
+```
+
+- **One ground, said once**: the collider takes the heightmap, `size` and `height` of the `Terrain` on its entity, so what's stood on is what's
+  drawn. It's set again when they change, and waits for a heightmap still loading. Everything collision does is the same as for any
+  collider: characters, rays, clicks, layers, and the entity's transform.
+- **`HeightField`** (okami-geometry) is what it is in the collision world: the heightmap's own heights, shared, not copied, and no tree. Which
+  cells a query is over is arithmetic: a capsule looks at the few under it, a ray goes from cell to cell, a cast along its path. A cell's two triangles are
+  cut as the renderer cuts them, and it answers as a mesh of them would (its test compares the two).
+- **The finest level's triangles**, wherever the camera is: what's drawn far away is coarser, so something far off can look a little sunk in or afloat.
+- **A surface, with nothing under it**: one can be below it (a cellar, under a hole to come, O2). What has sunk in past its middle is still pushed
+  up, not down, as long as it reaches through.
+- Not a kinematic body's shape, as a mesh isn't.
+
+VS Code's *Colliders* visualizer draws it as at most 64 lines each way.
+
 ## Steps
 
 1. **Heightmaps, patches, culling, an example.** Built. Examples: `cargo run -p okami-visual --example terrain`, `cargo run -p okami-examples -- terrain`.
 2. **Shadows and picking** (§5). Built.
-3. **Collision.** The ground as a `Collider` on the heightmap, for characters to stand on.
+3. **Collision** (§6). Built. okami-demos' `terrain` scene walks over it.
 4. **Editing in VS Code.** Sculpting; painting materials (weights per cell).
 
 ## Open
 
 - **O1. Bigger than one texture** (8192 a side on many GPUs): tiles, loaded as the camera nears.
-- **O2. Holes** (caves): the material's `discard` cuts the picture; collision will need to know.
+- **O2. Holes** (caves): the material's `discard` cuts the picture; the collider will need to know.
 - **O3. A heightmap made by a generator** (a graph's noise, as textures are baked) rather than a picture.
 - **O4. Finer than the heightmap** near the eye: a detail height in the material, or `offset`.
