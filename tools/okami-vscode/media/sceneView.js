@@ -629,7 +629,7 @@ function showKeyed() {
   const what = { translate: "Move", rotate: "Rotate", scale: "Scale" }[mode];
   const along = !axis ? "" : ` ${plane && mode !== "rotate" ? ["X", "Y", "Z"].filter((a) => a !== axis.toUpperCase()).join("") : axis.toUpperCase()}${local ? " (local)" : ""}`;
   const unit = mode === "rotate" ? "°" : "";
-  keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}  ·  X Y Z: axis, a number: how much  ·  Enter or click: done, Esc: cancel`;
+  keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}`;
 }
 function sendKeyed() {
   if (!keyed) return;

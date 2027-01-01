@@ -309,7 +309,7 @@ test("G, R and S transform what's selected, with an axis and a number, as in Ble
   const x = { ...free, axis: "x" };
   assert.deepStrictEqual(said(), [free, x, x, { ...x, amount: -2 }, { ...x, amount: -2 }, { ...x, amount: -2.5 }]);
   assert.strictEqual(stopped, 6, "no other shortcut has them");
-  assert.match(page.byId("transform-mode").textContent, /^Move X: -2.5 /);
+  assert.strictEqual(page.byId("transform-mode").textContent, "Move X: -2.5");
   press("Backspace");
   press("Enter");
   assert.deepStrictEqual(said(), [{ ...x, amount: -2 }, { phase: "done", mode: "translate" }]);
@@ -320,7 +320,7 @@ test("G, R and S transform what's selected, with an axis and a number, as in Ble
   assert.deepStrictEqual(said(), [turn, { ...turn, axis: "z" }, { ...turn, axis: "z", local: true }, turn]);
   press("s");
   press("Z", { shiftKey: true });
-  assert.match(page.byId("transform-mode").textContent, /^Scale XY /);
+  assert.strictEqual(page.byId("transform-mode").textContent, "Scale XY");
   press("Escape");
   const scale = { ...free, mode: "scale" };
   assert.deepStrictEqual(said(), [scale, { ...scale, axis: "z", plane: true }, { phase: "cancel", mode: "scale" }]);
