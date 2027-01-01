@@ -1,4 +1,4 @@
-//! [`Sculpt`]: brush mode on a terrain (docs/design/terrain-brushes.md §4).
+//! [`Sculpt`]: brush mode on a terrain (docs/design/terrain-brushes.md §4, §5).
 
 use std::{
     collections::HashMap,
@@ -11,16 +11,18 @@ use std::{
 };
 
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
-use okami_ecs::{Entity, Parent, Query, Store, WorldTransform};
+use okami_ecs::{Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
 use okami_geometry::{Collider as _, HeightField, Heights, Placement, QueryContext, Ray};
-use okami_protocol::scene::{PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip, TabCommand, TabEvent};
+use okami_protocol::scene::{GroundLayer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip, TabCommand, TabEvent};
 use okami_visual::{
-    CameraQuery, DebugDraw, TextureCollection,
+    CameraQuery, CollectionTexture, DebugDraw, TextureCollection, WeightTexture,
     glam::{Mat4, Vec2, Vec3, Vec4},
+    okami_asset::{Resource, Tip, Weights},
     terrain::{Dab, SCULPTED, SculptTool, Sculpted, Stroke, Terrain},
 };
 
-use super::{COMMANDS, EDITED, EditedRoot, EditorTab, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SAVED_PICTURES, SCENE_SAID, SIZE, SceneSaid, Selected, commands_for, paint::local_ray};
+use super::{COMMANDS, EDITED, EditedRoot, EditorTab, PLAY_PHASE, POINTER_LEFT, PerTab, Play, SAVED_PICTURES, SCENE_SAID, SIZE, SceneSaid, Selected, TEXTURES_SET, commands_for, paint::local_ray};
+use crate::{pictures::Picture, scene::SceneId};
 
 /// Dabs are this far apart, in the tip's radius.
 const SPACING: f32 = 0.2;
@@ -42,13 +44,26 @@ pub(super) fn sculpted_terrain(root: Option<Entity>, selected: &Query<(Selected,
     terrains.view().get(active).filter(|(_, textures, _)| textures.height().is_some()).map(|_| active)
 }
 
+/// The layers `terrain`'s material has, for the palette.
+pub(super) fn ground_layers(terrains: &Terrains, terrain: Entity) -> Vec<GroundLayer> {
+    let terrains = terrains.view();
+    let material = terrains.get(terrain).and_then(|(terrain, ..)| terrain.material.get());
+    let layers = material.map(|m| m.layers.iter().map(|l| GroundLayer { name: l.name.clone(), image: l.color.path().to_owned() }));
+    layers.into_iter().flatten().collect()
+}
+
 /// A stroke that's over and changed something: an edit for `apply edits`.
 #[derive(Debug, Clone)]
 pub struct StrokeDone {
-    /// The heights' file, by its path in the content folder.
+    /// The heights' or the paint's file, by its path in the content folder.
     pub file: String,
-    pub before: Heights,
-    pub after: Heights,
+    pub before: Picture,
+    pub after: Picture,
+    /// The terrain.
+    pub entity: Entity,
+    /// What its `TextureCollection` has to say besides, if anything: where,
+    /// and what (new paint, or another layer in its list).
+    pub textures: Option<(Vec<String>, toml::Value)>,
 }
 
 /// Each tab's sculpting, on the tab ([`EditorTab`]'s entity).
@@ -59,6 +74,7 @@ pub struct SculptState {
     /// Where the pointer is, and whether Ctrl/Cmd is held.
     hover: Option<(Vec2, bool)>,
     drag: Option<Drag>,
+    painting: Option<Painting>,
     /// A stroke ended last step: `apply edits` takes it in this one, and VS
     /// Code is told before anything asked for after it is done.
     ended: bool,
@@ -73,7 +89,7 @@ impl SculptState {
     /// A stroke is being pulled, or on its way back from the renderer: what
     /// it makes isn't in the scene yet.
     pub fn is_busy(&self) -> bool {
-        self.drag.is_some() || self.ended
+        self.drag.is_some() || self.painting.is_some() || self.ended
     }
 }
 
@@ -93,6 +109,23 @@ struct Drag {
     level: f32,
     lower: bool,
     let_go: Option<Instant>,
+}
+
+/// A stroke of paint. It's worked out here, and the renderer sent the sections it changes.
+#[derive(Debug, Clone)]
+struct Painting {
+    terrain: Entity,
+    /// Its name in the collection (and whether the file has it), and what it's now.
+    name: String,
+    texture: WeightTexture,
+    before: Weights,
+    /// The layers listed before.
+    listed: Option<usize>,
+    number: u8,
+    tip: SculptTip,
+    last: Vec2,
+    /// Some of it couldn't be painted: four layers there already.
+    full: bool,
 }
 
 /// A terrain as the tool sees it.
@@ -122,13 +155,14 @@ impl Ground {
     }
 
     fn dab(&self, drag: &Drag, at: Vec2) -> Dab {
-        let SculptTip { kind, radius, strength, softness } = drag.tip;
+        let SculptTip { kind, radius, strength, softness, .. } = drag.tip;
         let metre = 65535.0 / self.size.y.max(1e-3);
         let amount = match kind {
             SculptKind::Raise => strength * radius * 0.04 * metre * if drag.lower { -1.0 } else { 1.0 },
             SculptKind::Noise => strength * radius * 0.03 * metre,
             SculptKind::Flatten => strength * 0.5,
             SculptKind::Smooth => strength,
+            SculptKind::Paint => 0.0,
         };
         Dab { middle: self.sample(at), radius: self.per_metre() * radius, softness, amount, level: drag.level / self.size.y.max(1e-3) * 65535.0 }
     }
@@ -147,18 +181,54 @@ impl Ground {
     }
 }
 
+/// Places [`SPACING`] of the tip's `radius` apart from `last` on to `to`; `last` is then the last of them.
+fn along(last: &mut Vec2, to: Vec2, radius: f32) -> impl Iterator<Item = Vec2> + use<> {
+    let gap = (radius * SPACING).max(1e-3);
+    let steps = ((to.distance(*last) / gap) as usize).min(MOST_DABS);
+    let (from, step) = (*last, (to - *last).normalize_or_zero() * gap);
+    *last += step * steps as f32;
+    (1..=steps).map(move |i| from + step * i as f32)
+}
+
+impl Painting {
+    fn pull(&mut self, ground: &Ground, at: impl Iterator<Item = Vec2>) {
+        let Some(mut weights) = self.texture.weights().cloned() else { return };
+        for at in at {
+            let tip = Tip { middle: ground.sample(at), radius: ground.per_metre() * self.tip.radius, softness: self.tip.softness };
+            self.full |= !weights.paint(&tip, self.number, self.tip.strength * 0.5);
+        }
+        self.texture.set_changed(Some(weights));
+    }
+
+    /// The edit it is, if it changed anything.
+    fn done(self) -> Option<StrokeDone> {
+        let after = self.texture.weights()?.clone();
+        if after.changed(&self.before).is_some_and(|sections| sections.is_empty()) {
+            return None;
+        }
+        let file = self.texture.file.path().to_owned();
+        let layers = || toml::Value::Array(self.texture.layers.iter().cloned().map(toml::Value::String).collect());
+        let textures = match self.listed {
+            Some(listed) if listed == self.texture.layers.len() => None,
+            Some(_) => Some((vec!["textures".into(), self.name.clone(), "layers".into()], layers())),
+            None => {
+                let text = |text: &str| toml::Value::String(text.into());
+                let table = toml::Table::from_iter([("file".into(), text(&file)), ("use".into(), text("weights")), ("layers".into(), layers())]);
+                Some((vec!["textures".into(), self.name.clone()], toml::Value::Table(table)))
+            }
+        };
+        Some(StrokeDone { file, before: Picture::Weights(self.before), after: Picture::Weights(after), entity: self.terrain, textures })
+    }
+}
+
 impl Drag {
     /// On to `to` (in the terrain's own space): dabs on the way there.
     fn pull(&mut self, ground: &Ground, to: Vec2) {
-        let gap = (self.tip.radius * SPACING).max(1e-3);
-        let steps = ((to.distance(self.last) / gap) as usize).min(MOST_DABS);
-        if steps == 0 {
-            return;
+        let places = along(&mut self.last, to, self.tip.radius);
+        let dabs: Vec<Dab> = places.map(|at| ground.dab(self, at)).collect();
+        if !dabs.is_empty() {
+            Arc::make_mut(&mut self.stroke.dabs).extend(dabs);
         }
-        let along = (to - self.last).normalize_or_zero() * gap;
-        let dabs: Vec<Dab> = (1..=steps).map(|i| ground.dab(self, self.last + along * i as f32)).collect();
-        self.last += along * steps as f32;
-        Arc::make_mut(&mut self.stroke.dabs).extend(dabs);
     }
 
     fn let_go(&mut self) {
@@ -176,7 +246,11 @@ impl Drag {
 /// stroke is over an edit of the scene's (`apply edits` takes it from the
 /// [`SculptState`]), undone like any other.
 ///
-/// Every step each terrain is given its heights as its scene has them
+/// Its tool `paint` changes the ground's layers instead (Ctrl/Cmd: back to the material's
+/// first): worked out here, as its weights are small and every section's four have to agree
+/// with its neighbours'. A terrain never painted gets a file for it, beside its heights'.
+///
+/// Every step each terrain is given its heights and paint as its scene has them
 /// ([`SceneModel::pictures`](crate::scene::SceneModel)), the play's copy too: or as another
 /// scene last saved them, if this one has changed none. A heightmap is one
 /// open scene's to change at a time.
@@ -184,6 +258,8 @@ impl Drag {
 pub struct Sculpt {
     /// The project's content folder: only its pictures can be changed.
     content: PathBuf,
+    /// Paint named by scenes, whose files are made when they're saved.
+    unsaved: Vec<Resource<Weights>>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
@@ -197,7 +273,12 @@ pub struct Sculpt {
     #[input(requests = SCENE_SAID)]
     pub scenes: In<PerTab<SceneSaid>>,
     #[input(requests = SAVED_PICTURES)]
-    pub saved: In<HashMap<String, Heights>>,
+    pub saved: In<HashMap<String, Picture>>,
+    #[input(requests = TEXTURES_SET)]
+    pub set: In<Vec<Entity>>,
+    /// Which of the scene's each entity is.
+    #[input]
+    pub indices: In<Query<(PrefabIndex,)>>,
     #[input]
     pub tabs: In<Query<(EditorTab, Option<SculptState>)>>,
     #[input]
@@ -228,6 +309,7 @@ impl Sculpt {
     pub fn new(content: PathBuf) -> Self {
         Self {
             content,
+            unsaved: Vec::new(),
             commands: In::default(),
             pointer: In::default(),
             size: In::default(),
@@ -235,6 +317,8 @@ impl Sculpt {
             edited: In::default(),
             scenes: In::default(),
             saved: In::default(),
+            set: In::default(),
+            indices: In::default(),
             tabs: In::default(),
             roots: In::default(),
             selected: In::default(),
@@ -252,24 +336,92 @@ impl Sculpt {
 
     /// Why `file` can't be sculpted in `tab`, if so.
     fn refusal(&self, io: &Io, tab: Entity, file: &str) -> Option<String> {
-        if !is_picture(&self.content, file) {
-            return Some(format!("{file} isn't a picture in this project's content folder: it can't be sculpted"));
-        }
         let (scenes, tabs) = (io.read(self.scenes), io.read(self.tabs));
-        let pulled = |other: Entity| tabs.view().get(other).and_then(|(_, s)| s?.drag.as_ref()).is_some_and(|d| d.file == file);
+        let own = scenes.get(&tab).is_some_and(|said| said.scene.pictures.contains_key(file)); // (there once it's saved)
+        if !is_picture(&self.content, file) && !own {
+            return Some(format!("{file} isn't a picture in this project's content folder: it can't be changed"));
+        }
+        let pulled = |other: Entity| {
+            tabs.view().get(other).and_then(|(_, s)| s).is_some_and(|s| {
+                s.drag.as_ref().is_some_and(|d| d.file == file) || s.painting.as_ref().is_some_and(|p| p.texture.file.path() == file)
+            })
+        };
         let taken = scenes.iter().any(|(&other, said)| other != tab && (said.scene.pictures.contains_key(file) || pulled(other)));
-        taken.then(|| format!("{file} is being sculpted in another open scene: save and close that one first"))
+        taken.then(|| format!("{file} is being changed in another open scene: save and close that one first"))
+    }
+
+    /// A stroke of paint on `terrain`, beginning: `Err`, why it can't be.
+    fn begin(&mut self, io: &Io, tab: Entity, root: Option<Entity>, terrain: Entity, tip: &SculptTip, fade: bool) -> Result<Painting, String> {
+        let terrains = io.read(self.terrains);
+        let terrains = terrains.view();
+        let (ground, textures, _) = terrains.get(terrain).ok_or("the terrain is gone")?;
+        let material = ground.material.get().ok_or("The terrain's material hasn't loaded")?;
+        let Some(first) = material.layers.first() else {
+            return Err("This terrain's material has no layers to paint with: its generator's [[layers]] are".into());
+        };
+        let layer = if fade { &first.name } else { &tip.layer };
+        if !material.layers.iter().any(|l| l.name == *layer) {
+            return Err("Choose what to paint: one of the terrain's layers in the Brush Palette".into());
+        }
+        let samples = textures.heights().ok_or("The terrain's heights haven't loaded")?.size();
+        let scenes = io.read(self.scenes);
+
+        let there = textures.textures.iter().find_map(|(name, t)| if let CollectionTexture::Weights(t) = t { Some((name.clone(), t.clone())) } else { None });
+        let (name, mut texture, listed) = match there {
+            Some((name, texture)) => {
+                let listed = texture.layers.len();
+                (name, texture, Some(listed))
+            }
+            None => {
+                let heights = textures.height().map(|t| t.file.path()).unwrap_or_default();
+                let stem = heights.strip_suffix(".heightmap.png").filter(|_| !heights.contains(['#', ':'])).ok_or("The terrain's heights aren't in a .heightmap.png")?;
+                // One nobody has: not on disk, nor about to be.
+                let elsewhere = |file: &str| scenes.iter().any(|(&other, said)| other != tab && said.scene.pictures.contains_key(file));
+                let names = std::iter::once(format!("{stem}.weights.png")).chain((2..).map(|n| format!("{stem}_{n}.weights.png")));
+                let file = names.into_iter().find(|file| !self.content.join(file).exists() && !elsewhere(file)).unwrap_or_default();
+                let blank = Weights::new(samples).ok_or("The terrain is too big to paint")?;
+                let resource = crate::pictures::unsaved(&file, blank);
+                self.unsaved.push(resource.clone());
+                let mut name = "weights".to_owned();
+                while textures.textures.contains_key(&name) {
+                    name.push('_');
+                }
+                (name, WeightTexture::new(resource, vec![first.name.clone()]), None)
+            }
+        };
+        let file = texture.file.path().to_owned();
+        if let Some(refusal) = listed.and_then(|_| self.refusal(io, tab, &file)) {
+            return Err(refusal);
+        }
+        let before = texture.weights().ok_or_else(|| format!("{file} hasn't loaded"))?.clone();
+        if before.samples() != samples {
+            return Err(format!("{file} is paint for ground of {} samples, and this has {samples}", before.samples()));
+        }
+        let place = texture.layers.iter().position(|l| l == layer).unwrap_or_else(|| {
+            texture.layers.push(layer.clone());
+            texture.layers.len() - 1
+        });
+        let number = u8::try_from(place + 1).map_err(|_| "This ground has been painted with 255 layers: there's no number for another")?;
+        if listed != Some(texture.layers.len()) {
+            // Something its `TextureCollection` is to say: the scene's file has to have it.
+            let index = io.read(self.indices).view().get(terrain).filter(|(at,)| Some(at.instance) == root).map(|(at,)| SceneId(at.index));
+            let scene = scenes.get(&tab).zip(index).and_then(|(said, id)| said.scene.get(id).ok());
+            if scene.is_none_or(|e| e.component("TextureCollection").is_none()) {
+                return Err("This terrain is a prefab's: open that to paint it".into());
+            }
+        }
+        Ok(Painting { terrain, name, texture, before, listed, number, tip: tip.clone(), last: Vec2::ZERO, full: false })
     }
 
     /// The tab's strokes in this step. One that's over: its terrain, as it
     /// left it.
-    fn sculpt_tab(&self, io: &Io, tab: Entity, id: &str, mail: &[Sculpted], state: &mut SculptState, events: &mut Vec<SceneEvent>) -> Option<(Entity, Heights)> {
+    fn sculpt_tab(&mut self, io: &Io, tab: Entity, id: &str, mail: &[Sculpted], state: &mut SculptState, events: &mut Vec<SceneEvent>) -> Option<(Entity, Over)> {
         let mut finished = None;
         state.ended = false;
         for command in commands_for(&io.read(self.commands), id) {
-            match *command {
-                SceneCommand::Brush { on } => state.brush = on,
-                SceneCommand::Sculpt(tip) => state.tip = tip.sane(),
+            match command {
+                SceneCommand::Brush { on } => state.brush = *on,
+                SceneCommand::Sculpt(tip) => state.tip = tip.clone().sane(),
                 _ => {}
             }
         }
@@ -285,8 +437,9 @@ impl Sculpt {
                 if drag.now.changed(&drag.before).is_none_or(|sections| !sections.is_empty()) {
                     state.count += 1;
                     state.ended = true;
-                    finished = Some((drag.terrain, drag.now.clone()));
-                    state.done = Some(StrokeDone { file: drag.file, before: drag.before, after: drag.now });
+                    finished = Some((drag.terrain, Over::Heights(drag.now.clone())));
+                    let (before, after) = (Picture::Heights(drag.before), Picture::Heights(drag.now));
+                    state.done = Some(StrokeDone { file: drag.file, before, after, entity: drag.terrain, textures: None });
                 }
             }
         }
@@ -297,7 +450,7 @@ impl Sculpt {
         let active = (state.brush && !phase.playing() && io.read(self.scenes).contains_key(&tab))
             .then(|| sculpted_terrain(edited.root, &io.read(self.selected), &io.read(self.parents), &terrains))
             .flatten();
-        let target = state.drag.as_ref().map(|d| d.terrain).or(active);
+        let target = state.drag.as_ref().map(|d| d.terrain).or(state.painting.as_ref().map(|p| p.terrain)).or(active);
         let ground = target.and_then(|entity| {
             let terrains = terrains.view();
             let (terrain, textures, world) = terrains.get(entity)?;
@@ -309,6 +462,7 @@ impl Sculpt {
             })
         });
         // Brush mode off, playing, the terrain gone: no more of it.
+        let mut painted = state.painting.is_some() && (!state.brush || phase.playing() || ground.is_none());
         if let Some(drag) = state.drag.as_mut().filter(|_| !state.brush || phase.playing() || ground.is_none()) {
             drag.let_go();
         }
@@ -326,15 +480,26 @@ impl Sculpt {
             let Some((entity, file, ground)) = &ground else { continue };
             match pointer.kind {
                 // (One still on its way back: let it arrive.)
-                PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space && active.is_some() && state.drag.is_none() => {
+                PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space && active.is_some() && !state.is_busy() => {
                     let Some(hit) = ground.hit(&view, viewport, at) else { continue };
+                    if state.tip.kind == SculptKind::Paint {
+                        match self.begin(io, tab, edited.root, *entity, &state.tip, pointer.ctrl) {
+                            Ok(mut painting) => {
+                                painting.last = Vec2::new(hit.x, hit.z);
+                                painting.pull(ground, std::iter::once(painting.last));
+                                state.painting = Some(painting);
+                            }
+                            Err(message) => events.push(SceneEvent::Refused { message }),
+                        }
+                        continue;
+                    }
                     if let Some(message) = self.refusal(io, tab, file) {
                         events.push(SceneEvent::Refused { message });
                         continue;
                     }
                     static STROKES: AtomicU64 = AtomicU64::new(1);
                     let tool = match state.tip.kind {
-                        SculptKind::Raise => SculptTool::Raise,
+                        SculptKind::Raise | SculptKind::Paint => SculptTool::Raise,
                         SculptKind::Flatten => SculptTool::Flatten,
                         SculptKind::Smooth => SculptTool::Smooth,
                         SculptKind::Noise => SculptTool::Noise,
@@ -345,7 +510,7 @@ impl Sculpt {
                         before: ground.heights.clone(),
                         now: ground.heights.clone(),
                         stroke: Stroke { id: STROKES.fetch_add(1, Ordering::Relaxed), tool, dabs: Arc::default(), done: false },
-                        tip: state.tip,
+                        tip: state.tip.clone(),
                         last: Vec2::new(hit.x, hit.z),
                         level: hit.y,
                         lower: pointer.ctrl,
@@ -356,6 +521,12 @@ impl Sculpt {
                     state.drag = Some(drag);
                 }
                 PointerKind::Move => {
+                    if let Some(painting) = state.painting.as_mut().filter(|_| !painted)
+                        && let Some(hit) = ground.hit(&view, viewport, at)
+                    {
+                        let places = along(&mut painting.last, Vec2::new(hit.x, hit.z), painting.tip.radius);
+                        painting.pull(ground, places);
+                    }
                     if let Some(drag) = state.drag.as_mut().filter(|d| !d.stroke.done)
                         && let Some(hit) = ground.hit(&view, viewport, at)
                     {
@@ -363,6 +534,7 @@ impl Sculpt {
                     }
                 }
                 PointerKind::Up | PointerKind::Leave => {
+                    painted |= state.painting.is_some();
                     if let Some(drag) = &mut state.drag {
                         drag.let_go();
                     }
@@ -371,11 +543,25 @@ impl Sculpt {
             }
         }
 
+        if painted && let Some(painting) = state.painting.take() {
+            if painting.full {
+                let message = "Some of this ground has four layers already, as many as a section can: paint over one of them first".into();
+                events.push(SceneEvent::Refused { message });
+            }
+            let (terrain, name, texture) = (painting.terrain, painting.name.clone(), painting.texture.clone());
+            if let Some(done) = painting.done() {
+                state.count += 1;
+                state.ended = true;
+                finished = Some((terrain, Over::Paint(name, texture)));
+                state.done = Some(done);
+            }
+        }
+
         // The tip, on the ground under the pointer.
         if let (Some((at, ctrl)), Some((_, _, ground)), Some(root), Some(_)) = (state.hover, &ground, edited.root, active)
             && let Some(hit) = ground.hit(&view, viewport, at)
         {
-            let lower = state.drag.as_ref().map_or(ctrl, |d| d.lower) && state.tip.kind == SculptKind::Raise;
+            let lower = state.drag.as_ref().map_or(ctrl, |d| d.lower) && matches!(state.tip.kind, SculptKind::Raise | SculptKind::Paint);
             let color = if lower { Vec4::new(1.0, 0.35, 0.2, 1.0) } else { Vec4::new(0.3, 0.8, 1.0, 1.0) };
             ground.draw(&mut io.write(self.draw), root, Vec2::new(hit.x, hit.z), state.tip.radius, color);
         }
@@ -388,13 +574,10 @@ fn is_picture(content: &Path, file: &str) -> bool {
     !file.contains(['#', ':']) && content.join(file).is_file()
 }
 
-/// The same, sharing every section.
-fn same(a: Option<&Heights>, b: Option<&Heights>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.changed(b).is_some_and(|sections| sections.is_empty()),
-        _ => false,
-    }
+/// What a stroke that's over left.
+enum Over {
+    Heights(Heights),
+    Paint(String, WeightTexture),
 }
 
 #[okami_block::block]
@@ -402,46 +585,69 @@ impl Block for Sculpt {
     fn process(&mut self, io: &Io) {
         let mail: Vec<Sculpted> = io.receive(self.sculpted).collect();
         let tabs = io.read(self.tabs);
-        let mut strokes: HashMap<Entity, (Option<Stroke>, Heights)> = HashMap::new();
+        // Terrains being pulled, or let go just now (the scene has it from the next step).
+        let mut strokes: HashMap<Entity, (Option<Stroke>, Over)> = HashMap::new();
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             let mut state = state.cloned().unwrap_or_default();
             let mut events = Vec::new();
-            if let Some((terrain, heights)) = self.sculpt_tab(io, tab, id, &mail, &mut state, &mut events) {
-                strokes.insert(terrain, (None, heights)); // the scene has it from the next step
+            if let Some((terrain, over)) = self.sculpt_tab(io, tab, id, &mail, &mut state, &mut events) {
+                strokes.insert(terrain, (None, over));
             }
             if let Some(drag) = &state.drag {
-                strokes.insert(drag.terrain, (Some(drag.stroke.clone()), drag.now.clone()));
+                strokes.insert(drag.terrain, (Some(drag.stroke.clone()), Over::Heights(drag.now.clone())));
+            }
+            if let Some(painting) = &state.painting {
+                strokes.insert(painting.terrain, (None, Over::Paint(painting.name.clone(), painting.texture.clone())));
             }
             io.write(self.events).extend(events.into_iter().map(|event| TabEvent::new(id.clone(), event)));
             io.write(self.states).set(tab, state);
         }
 
         let (scenes, saved, parents, roots) = (io.read(self.scenes), io.read(self.saved), io.read(self.parents), io.read(self.roots));
-        let (parents, roots) = (parents.view(), roots.view());
-        for (entity, (collection,)) in io.read(self.collections).view().iter() {
-            let Some(texture) = collection.height() else { continue };
-            let (heights, stroke) = match strokes.get(&entity) {
-                Some((stroke, now)) => (Some(now), stroke.as_ref()),
-                None => {
-                    let Some((root,)) = roots.get(parents.scene_of(entity)) else { continue };
-                    let file = texture.file.path();
-                    let own = scenes.get(&root.tab).and_then(|said| said.scene.pictures.get(file));
-                    (own.or_else(|| saved.get(file)), None)
+        let (parents, roots, set) = (parents.view(), roots.view(), io.read(self.set));
+        for (entity, (collection,)) in io.read(self.collections).view().iter().filter(|(entity, _)| !set.contains(entity)) {
+            let Some((root,)) = roots.get(parents.scene_of(entity)) else { continue };
+            let scene = scenes.get(&root.tab);
+            let now = crate::pictures::shown(collection, |file| scene.and_then(|said| said.scene.pictures.get(file)).or_else(|| saved.get(file)));
+            let mut now = now.unwrap_or_else(|| collection.clone());
+            let stroke = match strokes.remove(&entity) {
+                Some((stroke, over)) => {
+                    match over {
+                        Over::Heights(heights) => now.height_mut().into_iter().for_each(|t| t.set_changed(Some(heights.clone()))),
+                        Over::Paint(name, texture) => _ = now.textures.insert(name, CollectionTexture::Weights(texture)),
+                    }
+                    stroke
                 }
+                None => None,
             };
-            if !same(texture.changed(), heights) || texture.stroke.as_ref() != stroke {
-                io.write(self.write).set(entity, with(collection, heights.cloned(), stroke.cloned()));
+            if let Some(texture) = now.height_mut() {
+                texture.stroke = stroke;
+            }
+            if !same(&now, collection) {
+                io.write(self.write).set(entity, now);
             }
         }
     }
 }
 
-/// `collection` with other heights and another stroke on them.
-fn with(collection: &TextureCollection, heights: Option<Heights>, stroke: Option<Stroke>) -> TextureCollection {
-    let mut collection = collection.clone();
-    if let Some(texture) = collection.height_mut() {
-        texture.set_changed(heights);
-        texture.stroke = stroke;
-    }
-    collection
+/// The same, their pictures sharing every section.
+fn same(a: &TextureCollection, b: &TextureCollection) -> bool {
+    a.textures.len() == b.textures.len()
+        && a.textures.iter().zip(&b.textures).all(|((a_name, a), (b_name, b))| {
+            let alike = |a: Option<Picture>, b: Option<Picture>| match (&a, &b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.is(b),
+                _ => false,
+            };
+            a_name == b_name
+                && match (a, b) {
+                    (CollectionTexture::Height(a), CollectionTexture::Height(b)) => {
+                        a.stroke == b.stroke && alike(a.changed().cloned().map(Picture::Heights), b.changed().cloned().map(Picture::Heights))
+                    }
+                    (CollectionTexture::Weights(a), CollectionTexture::Weights(b)) => {
+                        a.file == b.file && a.layers == b.layers && alike(a.changed().cloned().map(Picture::Weights), b.changed().cloned().map(Picture::Weights))
+                    }
+                    _ => false,
+                }
+        })
 }

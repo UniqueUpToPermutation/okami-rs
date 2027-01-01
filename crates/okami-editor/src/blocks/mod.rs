@@ -187,9 +187,12 @@ pub const ELEMENT_PICKED: Tag<PerTab<ElementPick>> = Tag::named("okami_editor::e
 pub const PICKED_FILE: Tag<PerTab<PickedFile>> = Tag::named("okami_editor::picked_file");
 /// The pick requests to mail with this frame's delta (each naming its tab's target).
 pub const PICK_REQUEST: Tag<Vec<PickRequest>> = Tag::named("okami_editor::pick_request");
-/// The heightmaps written into the content folder, as written, by path:
+/// The heightmaps and paint written into the content folder, as written, by path:
 /// content has them as they were ([`SaveScene`]).
-pub const SAVED_PICTURES: Tag<HashMap<String, okami_geometry::Heights>> = Tag::named("okami_editor::saved_pictures");
+pub const SAVED_PICTURES: Tag<HashMap<String, crate::pictures::Picture>> = Tag::named("okami_editor::saved_pictures");
+/// The terrains whose textures `apply edits` set this step, as the scene has them: `sculpt`
+/// leaves those alone till the next.
+pub const TEXTURES_SET: Tag<Vec<Entity>> = Tag::named("okami_editor::textures_set");
 /// The view, from `view` to `play view` as the play starts (mail).
 pub const VIEW_HANDOVER: Tag<ViewHandover> = Tag::named("okami_editor::view_handover");
 /// Where the view was during Play, for `view` once it has stopped.

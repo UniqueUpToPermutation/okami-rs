@@ -233,6 +233,13 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`count`, `done`) for `apply edits`. It also keeps every terrain's
   `changed` heights as its scene's `pictures` say, the play's copy too. The
   view and the gizmo leave left presses to it (`sculpted_terrain`).
+  Its tool `paint` is worked out in the block (`Painting`), no renderer
+  asked. Its edit can change the scene's `TextureCollection` too
+  (`StrokeDone::textures`). Ground never painted names a file that isn't
+  there yet: a `Resource` inserted by `pictures::unsaved` stands in, held
+  by `Sculpt` (and by `SceneFiles` for a backup's). What `apply edits` set
+  this step (`TEXTURES_SET`) `sculpt` leaves alone: its own write, from the
+  world as it was, would put the old component back.
   `await editor` holds undo, save, edits and ▶ while a stroke is on its way
   (`waits_for_a_stroke`). `pictures.rs`: the PNGs read and written, backups.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
@@ -621,7 +628,7 @@ What `apply edits` works on ([scene-session](../design/scene-session.md)):
 
 - `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
   (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
-- `SceneModel::pictures`: the heights of the heightmaps sculpted, by file; no part of the scene's text, nor of `SceneDiff`.
+- `SceneModel::pictures`: the heightmaps sculpted and the weights painted (`Picture`), by file; no part of the scene's text, nor of `SceneDiff`.
 - `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
 - `EditHistory`: those by step; edits with the last one's `step` join it.
 - `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the

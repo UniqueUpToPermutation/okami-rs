@@ -111,6 +111,36 @@ pub struct Material {
     /// between a sim's fixed ticks (a parameter's `smooth = false`: which
     /// picture, when something began).
     pub at_once: Vec<String>,
+    /// A terrain's: what its ground can be painted with, the first where nothing is.
+    pub layers: Vec<GroundLayer>,
+}
+
+/// The most layers a terrain's material can have.
+pub const MAX_LAYERS: usize = 32;
+
+/// One of a terrain material's layers (docs/design/terrain-brushes.md §5). The textures of
+/// all a material's layers of one sort (the colours, say) have the same size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundLayer {
+    /// What painted ground knows it by.
+    pub name: String,
+    pub color: Resource<Texture>,
+    /// Its normal map (`None`: flat).
+    pub normal: Option<Resource<Texture>>,
+    /// Red how rough, green its occlusion, blue how high it is (the higher shows first
+    /// where layers meet). `None`: 0.9, 1, 0.5.
+    pub surface: Option<Resource<Texture>>,
+    /// Metres (the terrain's own) its textures go before they repeat.
+    pub scale: f32,
+}
+
+/// A [`GroundLayer`] as backends see it: its textures by key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundLayerData {
+    pub name: String,
+    /// Colour, normal, surface.
+    pub textures: [Option<AssetKey>; 3],
+    pub scale: f32,
 }
 
 impl Material {
@@ -126,7 +156,14 @@ impl Material {
             instance_defaults: Vec::new(),
             parameters: Vec::new(),
             at_once: Vec::new(),
+            layers: Vec::new(),
         }
+    }
+
+    /// Another layer of ground.
+    pub fn with_layer(mut self, layer: GroundLayer) -> Self {
+        self.layers.push(layer);
+        self
     }
 
     /// `texture` in the next slot.
@@ -212,6 +249,15 @@ impl Material {
             instance_defaults: self.instance_defaults.clone(),
             parameters: self.parameters.clone(),
             at_once: self.at_once.clone(),
+            layers: self
+                .layers
+                .iter()
+                .map(|l| GroundLayerData {
+                    name: l.name.clone(),
+                    textures: [Some(l.color.key()), l.normal.as_ref().map(Resource::key), l.surface.as_ref().map(Resource::key)],
+                    scale: l.scale,
+                })
+                .collect(),
         }
     }
 
@@ -238,6 +284,7 @@ pub struct MaterialData {
     pub instance_defaults: Vec<(String, ParamValue)>,
     pub parameters: Vec<(String, String)>,
     pub at_once: Vec<String>,
+    pub layers: Vec<GroundLayerData>,
 }
 
 impl Asset for Material {

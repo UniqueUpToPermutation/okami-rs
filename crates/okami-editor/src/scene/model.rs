@@ -3,11 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, TrackEdit};
-use okami_geometry::Heights;
 use toml::{Table, Value};
 
 use super::{animations, machines, text_of};
-use crate::pictures::Pictures;
+use crate::pictures::{Picture, Pictures};
 
 /// An entity's number in its scene, for as long as the scene is open: its
 /// place in the file when it was read, or the next free one. Never
@@ -76,9 +75,9 @@ pub enum Change {
     /// The frame rate keys snap to.
     Fps(f32),
     Machine(MachineEdit),
-    /// The heights of the heightmap at `file`, sculpted (`None`: as its
-    /// picture has them). See [`SceneModel::pictures`].
-    Picture { file: String, heights: Option<Heights> },
+    /// What the picture at `file` shows, sculpted or painted (`None`: as its
+    /// file has it). See [`SceneModel::pictures`].
+    Picture { file: String, picture: Option<Picture> },
     /// Another state of the scene, whole (its file, changed on disk).
     Replace(Box<SceneModel>),
 }
@@ -327,12 +326,12 @@ impl SceneModel {
             Change::Animation(edit) => self.edit_parts(|_, parts| animations::animation(parts, edit)),
             Change::Fps(fps) => self.edit_parts(|_, parts| animations::fps(parts, *fps)),
             Change::Machine(edit) => self.edit_parts(|_, parts| machines::edit(parts, edit)),
-            Change::Picture { file, heights } => {
-                let before = match heights {
-                    Some(heights) => self.pictures.insert(file.clone(), heights.clone()),
+            Change::Picture { file, picture } => {
+                let before = match picture {
+                    Some(picture) => self.pictures.insert(file.clone(), picture.clone()),
                     None => self.pictures.remove(file),
                 };
-                Ok(vec![Change::Picture { file: file.clone(), heights: before }])
+                Ok(vec![Change::Picture { file: file.clone(), picture: before }])
             }
             Change::Replace(scene) => {
                 let next = self.next.max(scene.next);

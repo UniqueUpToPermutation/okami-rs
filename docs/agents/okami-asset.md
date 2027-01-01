@@ -499,6 +499,12 @@ depend on this crate and find each other by its tags.
   mips (`Rg16Float`, each level from the one above as stored, so a part made again
   is the same), and the `HeightPyramid`, which makes both again where sections changed
   (`update`), with the `HeightTree` (lowest and highest per patch).
+  - `weights.rs`: `WeightsImporter` (`weights.png`, config `weights.toml`, nothing to
+  set; design/terrain-brushes.md §5): a terrain's paint, `Weights` (`src/weights.rs`:
+  sections of 33 × 33 samples, four layers' numbers each; `paint`, `changed`,
+  `to_picture`/`from_picture`), compiled as the picture's pixels. The layers
+  themselves are the material's: `[[layers]]` of a generator with a `terrain`
+  material (`Material::layers`, `GroundLayer`), read by `engine:functions/layers`.
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

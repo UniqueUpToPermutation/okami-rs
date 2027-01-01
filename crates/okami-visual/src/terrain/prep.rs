@@ -1,6 +1,6 @@
 //! [`TerrainPrep`]: the terrains' patches, for every pass.
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use glam::{Mat4, Vec3, Vec3Swizzles};
 use okami_asset::{AssetKey, ShaderKind, heightmap::{HeightTree, PATCH}};
@@ -8,7 +8,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Assets, Entity};
 use wgpu::util::DeviceExt;
 
-use super::{GroundTextures, Grounds, patches::{Ground, Patch, select}};
+use super::{LayerArrays, GroundTextures, Grounds, patches::{Ground, Patch, select}};
 use crate::{
     MaterialBackend, RenderContext, TerrainQuery, VISIBLE, Visible,
     draws::{DrawList, TERRAIN_DRAWS},
@@ -122,13 +122,22 @@ pub struct TerrainPrep {
 struct GroundGpu {
     uniform: TerrainUniform,
     buffer: wgpu::Buffer,
-    /// The heights bound.
-    heights: wgpu::TextureView,
+    /// The heights and paint bound.
+    views: [wgpu::TextureView; 3],
+    /// The material's layers bound.
+    layers: Arc<LayerArrays>,
     bind_group: wgpu::BindGroup,
 }
 
 impl GroundGpu {
-    fn new(ctx: &RenderContext, uniform: TerrainUniform, textures: &GroundTextures) -> Self {
+    fn views(ctx: &RenderContext, textures: &GroundTextures) -> [wgpu::TextureView; 3] {
+        let [numbers, weights] = textures.paint.clone().unwrap_or_else(|| ctx.no_paint.clone());
+        [textures.heights.clone(), numbers, weights]
+    }
+
+    fn new(ctx: &RenderContext, uniform: TerrainUniform, textures: &GroundTextures, layers: &Arc<LayerArrays>) -> Self {
+        let views = Self::views(ctx, textures);
+        let view = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
         let device = &ctx.gpu().device;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain"),
@@ -140,12 +149,19 @@ impl GroundGpu {
             layout: &ctx.terrain_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&textures.heights) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&textures.slopes) },
+                view(1, &textures.heights),
+                view(2, &textures.slopes),
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&ctx.slope_sampler) },
+                view(4, &views[1]),
+                view(5, &views[2]),
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&ctx.layer_sampler) },
+                view(7, &layers.views[0]),
+                view(8, &layers.views[1]),
+                view(9, &layers.views[2]),
+                wgpu::BindGroupEntry { binding: 10, resource: layers.scales.as_entire_binding() },
             ],
         });
-        Self { uniform, buffer, heights: textures.heights.clone(), bind_group }
+        Self { uniform, buffer, views, layers: layers.clone(), bind_group }
     }
 }
 
@@ -211,13 +227,13 @@ impl Block for TerrainPrep {
             }
             let uniform = TerrainUniform::new(&ground, &textures.tree);
             match self.bound.get_mut(&entity) {
-                Some(gpu) if gpu.heights == textures.heights => {
+                Some(gpu) if gpu.views == GroundGpu::views(context, textures) && Arc::ptr_eq(&gpu.layers, &material.layers) => {
                     if gpu.uniform != uniform {
                         context.gpu().queue.write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&uniform));
                         gpu.uniform = uniform;
                     }
                 }
-                _ => drop(self.bound.insert(entity, GroundGpu::new(context, uniform, textures))),
+                _ => drop(self.bound.insert(entity, GroundGpu::new(context, uniform, textures, &material.layers))),
             }
         }
         instances.upload(frame);

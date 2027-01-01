@@ -70,7 +70,11 @@ function paletteEmpty(editor, groups) {
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
       : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
   }
-  if (editor.paintBase === "terrain") return "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar.";
+  if (editor.paintBase === "terrain") {
+    return groups.some((g) => (g.items || []).length)
+      ? null
+      : "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar. Its material has no layers to paint ([[layers]], in its generator).";
+  }
   if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
   return (editor.paintSets || []).length ? "No brushes in this grid's sets (Brush Sets, in Properties)." : "The game has no brushes.";
@@ -188,6 +192,26 @@ function faceBrushOf(kind, file) {
     return { type: "material", material: path.startsWith(`${file}#`) ? path.slice(file.length) : path };
   }
   return null;
+}
+
+/** A terrain's palette's tile for the layer `name`. @param {string} name */
+const layerKind = (name) => `layer:${name}`;
+/** The layer a tile's `kind` is, or null. @param {string} kind */
+const layerOf = (kind) => (kind.startsWith("layer:") ? kind.slice(6) : null);
+
+/**
+ * A terrain's palette: its material's layers (the helper's `paint_sets`' `layers`), in order.
+ * @param {{ groundLayers?: { name: string, image: string }[], groundLayer?: string | null, iconFile: (image: string) => string | null }} editor
+ * @param {Record<string, string>} keys @param {(file: string) => string} toSrc
+ */
+function layerGroups(editor, keys, toSrc) {
+  const items = (editor.groundLayers || []).map(({ name, image }) => {
+    const file = editor.iconFile(image);
+    const kind = layerKind(name);
+    const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
+    return { kind, label: name, image, src: file ? toSrc(file) : null, part: null, key, current: editor.groundLayer === name };
+  });
+  return items.length ? [{ set: /** @type {string | null} */ ("layers"), builtIn: false, items }] : [];
 }
 
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
@@ -325,6 +349,8 @@ module.exports = {
   allowedKinds,
   paletteEmpty,
   csgGroups,
+  layerGroups,
+  layerOf,
   faceBrushOf,
   isFaceKind,
   assignKey,

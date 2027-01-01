@@ -278,7 +278,7 @@ function withTextures(model) {
     const files = Object.entries({ ...(Object.keys(textures).length ? {} : { height: {} }), ...textures }).map(([name, texture]) => {
       const file = typeof texture?.file === "string" ? texture.file : "";
       const field = { key: `textures.${name}`, label: name, value: file, text: JSON.stringify(file) };
-      return file ? field : { ...field, default: true, asset: "heightmap" };
+      return file ? field : { ...field, default: true, asset: texture?.use === "weights" ? "weights" : "heightmap" };
     });
     return { ...component, fields: [...files, ...component.fields.filter((f) => f !== row)] };
   });

@@ -100,7 +100,7 @@ impl HeightmapBackend {
     /// What a terrain that's as in the file is drawn from.
     pub(crate) fn textures(&self) -> crate::terrain::GroundTextures {
         let [heights, slopes] = self.views.clone();
-        crate::terrain::GroundTextures { heights, slopes, tree: self.pyramid.tree().clone() }
+        crate::terrain::GroundTextures { heights, slopes, tree: self.pyramid.tree().clone(), paint: None }
     }
 }
 
@@ -138,6 +138,8 @@ pub struct MaterialBackend {
     /// The shader's fields whose values change at once, not shown on their
     /// way between two ticks.
     pub(crate) at_once: Arc<Vec<ParamName>>,
+    /// A terrain's layers.
+    pub(crate) layers: Arc<crate::terrain::LayerArrays>,
     /// Its shader may `discard` (the sky then can't skip the clear).
     pub(crate) discards: bool,
     /// Its shader reads the time ([`Animated`](crate::Animated)).

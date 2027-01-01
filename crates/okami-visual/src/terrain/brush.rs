@@ -1,6 +1,6 @@
 //! [`TerrainBrush`]: what a terrain's textures are turned into on the GPU.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use okami_asset::{AssetKey, heightmap::{HeightPyramid, HeightTree, LevelPart}};
 use okami_block::{Block, In, Io, Out, Outbox, Ports};
@@ -8,8 +8,8 @@ use okami_ecs::{Assets, Entity};
 use glam::UVec2;
 use okami_geometry::Heights;
 
-use super::{SCULPTED, Sculpted, Stroke, sculpt::{SculptPipelines, Sculptor, Textures}};
-use crate::{HeightmapBackend, RenderContext, TerrainQuery, target::CONTEXT};
+use super::{Paint, SCULPTED, Sculpted, Stroke, sculpt::{SculptPipelines, Sculptor, Textures}};
+use crate::{HeightmapBackend, MaterialBackend, RenderContext, TerrainQuery, TextureCollection, target::CONTEXT};
 
 /// Keeps each terrain's textures on the GPU as its
 /// [`TextureCollection`](crate::TextureCollection) is.
@@ -19,6 +19,9 @@ use crate::{HeightmapBackend, RenderContext, TerrainQuery, target::CONTEXT};
 /// **sections** that differ from those it was last made of are sent: their
 /// heights at each level of detail and their slopes, with a little of those beside them
 /// (docs/design/terrain-brushes.md §3).
+///
+/// Its paint ([`WeightTexture`](crate::WeightTexture)) likewise: the sections painted since are
+/// sent, which of its material's layers each has and how much of them (§5).
 ///
 /// A [`Stroke`] on one is worked out on the GPU (§4), and what it makes mailed
 /// back to who put it there ([`SCULPTED`]); once it's over the textures are
@@ -31,6 +34,8 @@ pub struct TerrainBrush {
     pub terrains: In<TerrainQuery>,
     #[input]
     pub heightmaps: In<Assets<HeightmapBackend>>,
+    #[input]
+    pub materials: In<Assets<MaterialBackend>>,
     #[output]
     pub grounds: Out<Grounds>,
     #[outbox(provides = SCULPTED)]
@@ -38,6 +43,12 @@ pub struct TerrainBrush {
     /// Those that aren't as in their files.
     #[state]
     own: HashMap<Entity, Own>,
+    /// Those painted: their weights.
+    #[state]
+    painted: HashMap<Entity, Paint>,
+    /// What's wrong with a terrain's paint, said once.
+    #[state]
+    said: HashSet<String>,
     #[state]
     pipelines: Option<SculptPipelines>,
 }
@@ -48,6 +59,8 @@ pub struct Grounds {
     by_entity: HashMap<Entity, GroundTextures>,
     /// How many sections were sent to the GPU this frame.
     pub sections_sent: usize,
+    /// And of paint.
+    pub painted_sent: usize,
 }
 
 /// What a terrain is drawn from.
@@ -58,6 +71,8 @@ pub(crate) struct GroundTextures {
     /// `Rg16Float`, with every mip.
     pub slopes: wgpu::TextureView,
     pub tree: Arc<HeightTree>,
+    /// Which layers, and how much of each; `None`: it isn't painted.
+    pub paint: Option<[wgpu::TextureView; 2]>,
 }
 
 impl Grounds {
@@ -170,7 +185,7 @@ impl Own {
 
     fn textures(&self) -> GroundTextures {
         let [heights, slopes] = self.views.clone();
-        GroundTextures { heights, slopes, tree: self.pyramid.tree().clone() }
+        GroundTextures { heights, slopes, tree: self.pyramid.tree().clone(), paint: None }
     }
 }
 
@@ -186,25 +201,81 @@ fn write<T: bytemuck::Pod>(ctx: &RenderContext, texture: &wgpu::Texture, part: &
     ctx.gpu().queue.write_texture(to, bytemuck::cast_slice(&part.texels), layout, size);
 }
 
+impl TerrainBrush {
+    /// What `entity` is painted with, on the GPU as its `textures` have it now.
+    fn paint(
+        &mut self,
+        ctx: &RenderContext,
+        entity: Entity,
+        textures: &TextureCollection,
+        material: Option<&MaterialBackend>,
+        sent: &mut usize,
+    ) -> Option<[wgpu::TextureView; 2]> {
+        let found = textures.weights().and_then(|texture| Some((texture, texture.weights()?)));
+        let (Some((texture, now)), Some(material)) = (found, material.filter(|m| !m.layers.names.is_empty())) else {
+            self.painted.remove(&entity);
+            return None;
+        };
+        let file = texture.file.path();
+        let heights = textures.heights().map(Heights::size);
+        if heights.is_some_and(|size| size != now.samples()) {
+            let wrong = format!("{file}: {} samples of paint for {} of heights: it isn't drawn", now.samples(), heights.unwrap_or_default());
+            self.say(wrong);
+            self.painted.remove(&entity);
+            return None;
+        }
+        let (places, unknown) = material.layers.places(&texture.layers);
+        for layer in unknown {
+            self.say(format!("{file}: painted with `{layer}`, which the terrain's material has no layer of: its first is drawn there"));
+        }
+        let paint = match self.painted.get_mut(&entity) {
+            Some(paint) => paint.follow(ctx.gpu(), now, places.clone()),
+            None => None,
+        };
+        match paint {
+            Some(sections) => *sent += sections,
+            None => match Paint::new(ctx.gpu(), now, places) {
+                Some(paint) => drop(self.painted.insert(entity, paint)),
+                None => {
+                    self.say(format!("{file}: {} samples of paint are too many for this GPU: it isn't drawn", now.samples()));
+                    self.painted.remove(&entity);
+                }
+            },
+        }
+        self.painted.get(&entity).map(|paint| paint.views.clone())
+    }
+
+    fn say(&mut self, wrong: String) {
+        if !self.said.contains(&wrong) {
+            log::error!("render: {wrong}");
+            self.said.insert(wrong);
+        }
+    }
+}
+
 #[okami_block::block]
 impl Block for TerrainBrush {
     fn process(&mut self, io: &Io) {
         let mut grounds = io.write(self.grounds);
         grounds.by_entity.clear();
-        grounds.sections_sent = 0;
+        (grounds.sections_sent, grounds.painted_sent) = (0, 0);
         let context = io.read(self.context);
         let Some(context) = &*context else { return };
         let (terrains, heightmaps) = (io.read(self.terrains), io.read(self.heightmaps));
         let (terrains, heightmaps) = (terrains.view(), heightmaps.view());
         self.own.retain(|&entity, _| terrains.get(entity).is_some());
-        for (entity, (_, textures, ..)) in terrains.iter() {
+        self.painted.retain(|&entity, _| terrains.get(entity).is_some());
+        let materials = io.read(self.materials);
+        let materials = materials.view();
+        for (entity, (terrain, textures, ..)) in terrains.iter() {
             let Some(texture) = textures.height() else { continue };
             let file = texture.file.key();
             let Some(backend) = heightmaps.get(file) else { continue };
             let (now, stroke) = (texture.changed(), texture.stroke.as_ref());
             if now.is_none() && stroke.is_none() {
                 self.own.remove(&entity);
-                grounds.by_entity.insert(entity, backend.textures());
+                let paint = self.paint(context, entity, textures, materials.get(terrain.material.key()), &mut grounds.painted_sent);
+                grounds.by_entity.insert(entity, GroundTextures { paint, ..backend.textures() });
                 continue;
             }
             if self.own.get(&entity).is_none_or(|own| own.file != file) {
@@ -222,7 +293,9 @@ impl Block for TerrainBrush {
                     io.send(self.sculpted, Sculpted { terrain: entity, stroke: stroke.id, heights: own.now.clone(), done });
                 }
             }
-            grounds.by_entity.insert(entity, own.textures());
+            let ground = own.textures();
+            let paint = self.paint(context, entity, textures, materials.get(terrain.material.key()), &mut grounds.painted_sent);
+            grounds.by_entity.insert(entity, GroundTextures { paint, ..ground });
         }
     }
 }

@@ -323,7 +323,7 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   const sent = (type) => page.sent.splice(0).map((m) => m.command).filter((c) => c && c.type === type);
   page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: [] } } });
   assert.ok(brushButton.classList.contains("none"), "a game without brushes, nothing selected");
-  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7 }], "the helper knows the tip from the start");
+  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "" }], "the helper knows the tip from the start");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain" } });
   assert.ok(!brushButton.classList.contains("none"));
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"));
@@ -342,6 +342,21 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   page.byId("sculpt-strength").value = "0.25";
   page.fire("sculpt-strength", "input", {});
   assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.strength]), [["smooth", 0.5], ["smooth", 0.25]]);
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  // Painting: the layer after the ground's own, until one is picked.
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["grass", "rock", "snow"] } });
+  page.fire("sculpt-paint", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Paint rock/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "layer:snow" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "layer:lava" } });
+  page.fire("window", "message", { data: { type: "palette-keys", keys: { 1: "layer:rock", 2: "wall" } } });
+  key("1");
+  key("2");
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.layer]), [["paint", "rock"], ["paint", "snow"], ["paint", "rock"]]);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Paint grass/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["mud"] } });
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.layer), ["mud"], "another terrain's");
   page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
   assert.ok(!page.byId("sculpt-tools").classList.contains("on"), "not while playing");
 });

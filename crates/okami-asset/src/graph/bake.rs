@@ -573,6 +573,7 @@ impl Planner<'_> {
             graph: Graph { nodes: vec![call], output },
             layout: Vec::new(),
             comments: Vec::new(),
+            layers: Vec::new(),
         };
         match compile_material(&wrapper, self.functions) {
             Ok(compiled) => {

@@ -1,6 +1,6 @@
 # Terrain brushes: sculpting, painting, foliage
 
-Draft, 2027-01-01; step 1 built (§8): `TextureCollection` with heights, and sending only the sections changed. Step 4 of [terrain](terrain.md), on the brush model of
+Draft, 2027-01-01; steps 1–3 built (§8): heights, sculpting, painting. Step 4 of [terrain](terrain.md), on the brush model of
 [data-and-brushes](data-and-brushes.md). What's still the owner's to decide: §9.
 
 ## Owner's brief (2027-01-01)
@@ -20,7 +20,7 @@ Draft, 2027-01-01; step 1 built (§8): `TextureCollection` with heights, and sen
 | Data component | `VoxelGrid`, `FaceTopology` | `TextureCollection` |
 | Item | a cell, a face | a **section**: 32 × 32 cells of ground, a patch of the finest level |
 | Brush numbers | one an item (`brush`) | up to **four** an item, and how much of each at every sample |
-| What numbers mean | `BrushSets` on the entity | the same |
+| What numbers mean | `BrushSets` on the entity | a list on the texture (§5) |
 | Set brushes | `wall`, `lamp`, `material` | the material's **layers**: `grass`, `rock`, ... |
 | Global brushes | chunk generators, the CSG collider | the **terrain brush** |
 | A change runs again | changed items and their `reach` | the same: sections changed, and those beside them (slopes look a sample across) |
@@ -35,16 +35,13 @@ Words: a **brush** is what it is in okami, something that makes things from data
 ```toml
 [entity.TextureCollection]
 textures.height  = { file = "terrain/hills.heightmap.png", use = "height" }
-textures.weights = { file = "terrain/hills.weights.png",   use = "weights", numbers = "terrain/hills.numbers.png" }
-textures.plants  = { file = "terrain/hills.plants.png",    use = "density", numbers = "terrain/hills.plant-numbers.png" }
+textures.weights = { file = "terrain/hills.weights.png",   use = "weights", layers = ["grass", "rock"] }
+textures.plants  = { file = "terrain/hills.plants.png",    use = "density", ... }   # step 4
 
 [entity.Terrain]                 # the terrain brush's settings; `heightmap` is gone from it
 material = "#ground.material"
 size = [512.0, 512.0]
 height = 90.0
-
-[entity.BrushSets]
-palette = { 1 = { type = "layer", name = "grass" }, 2 = { type = "layer", name = "rock" } }
 ```
 
 - **`use` is one word, not flags** (`is_heightmap`, ...): a texture is never both a height and a weight, and the word settles everything that
@@ -121,35 +118,44 @@ editor                                render                                  ed
 
 ## 5. Painting: four materials a section
 
-**A terrain's material has layers**, each a set of textures, any number of them:
+Built (step 3). **A terrain's material has layers**, each a set of textures, up to 32 of them, in order: the first is the ground nobody has painted.
 
 ```toml
-[generators.ground.layers.grass]
-color = "grass.color"            # textures: pictures, or baked by the graph as any
-normal = "grass.normal"
-surface = "grass.surface"        # roughness, occlusion, and a height to blend by
+[[generators.ground.layers]]
+name = "grass"                   # what paint knows it by
+color = "grass"                  # textures: pictures, or this generator's outputs
+normal = "grass_normal"          # optional
+surface = "grass_surface"        # optional: red roughness, green occlusion, blue a height to blend by
 scale = 2.0                      # metres a repeat
-[generators.ground.layers.rock]
-# ...
 
 [generators.ground.nodes]
-ground = { op = "layers" }       # those painted here, blended: .color .normal .roughness .occlusion
-lit    = { op = "engine:functions/cook_torrance", base_color = "ground.color", ... }
+ground = { op = "engine:functions/layers", contrast = 4.0 }   # those painted here, blended: .color .normal .roughness .occlusion
+lit    = { op = "engine:functions/cook_torrance", base_color = "ground.color", normal = "ground.normal", ... }
 ```
 
-- **Layers are texture arrays**, not pieces of shader: all colours in one array, all normals in another, so they share a size and format. A pixel's cost then doesn't grow with
-  how many layers there are. Everything after `layers` is still a graph: rock on cliffs whatever is painted, snow, fog. A layer made by arithmetic is baked first.
-- **Each layer is a brush** in the Brush Palette, as a CSG object's `material brushes` are. The palette gives it its number when it's first painted with, so
-  layers can be reordered or added without changing what's painted.
-- **Each section has four numbers** (`numbers`, a pixel a section) **and each sample four weights** (`weights`, a pixel a sample). A pixel drawn reads its section's numbers and
-  blends at most four layers, whatever is painted beside it.
+- **Layers are texture arrays**, not pieces of shader: all colours in one array, all normals in another, so a sort's textures share a size (one that differs is magenta, and the log
+  says why). A pixel's cost then doesn't grow with how many layers there are. The arrays are copies on the GPU of the textures, made when those load (`LayerArrays`).
+- **Everything after `layers` is still a graph**: rock on cliffs whatever is painted, snow, fog. It's a function, not an op of its own: only its WGSL (`okami_ground`, the
+  terrain's prelude) is special, and it's refused outside the domain `terrain`.
+- **Each layer is a tile in the Brush Palette.** Paint keeps numbers, and `layers` on the texture says what each is, by name; a layer gets the next number when it's first painted with, so
+  the material's can be reordered or added to. The list is on the texture, not in `BrushSets`: the renderer reads it, and okami-sim's components are out of its reach.
+- **Each section has four numbers and each sample four weights** (`Weights`, okami-asset), together 255. A pixel drawn reads its section's numbers and
+  blends at most four layers, whatever is painted beside it. Where layers meet, the higher (`surface`'s blue) shows first.
+- **One picture** (`<name>.weights.png`): a pixel a sample with three weights (the fourth is the rest), then rows holding the sections' numbers. Not two files: an importer is given
+  one, and the two mean nothing apart. So it's not for other programs to paint in.
 
-**No seams between sections.** Two neighbours may have different fours, so they can't share a border sample: its four weights would mean two things. On the GPU each
-section has its own 33 × 33 samples, border included. One rule keeps them alike: **a layer with any weight on a border is in the four of both sections**. The file
-needs no second copy: a border's weights are put down by their numbers when it's loaded.
+**No seams between sections.** Two neighbours may have different fours, so they can't share a border sample: its four weights would mean two things. Each
+section has its own 33 × 33 samples, border included, on the CPU and the GPU. One rule keeps them alike: **a layer with any weight on a border is in the four of all sections that share it**. `Weights::paint` keeps
+it so. The file has a border once.
 
-**A fifth layer** takes the place of the section's weakest, whose weight goes to the others, on the border too, so next door it fades out over one cell. The
-tool outlines a section already at four, so this doesn't come as a surprise.
+**The CPU paints**, not a compute shader as sculpting: weights are small (4 KB a section), there are no levels or slopes to make after, and a section's four have to agree with its neighbours'
+before anything is written. Only sections changed are sent.
+
+**A fifth layer** takes the place of the one there's least of, whose weight goes to the others, on the border too. If none of the four can go without a seam, that
+bit isn't painted and the editor says so.
+
+**In the editor** it's the `sculpt` block's fifth tool (`SculptKind::Paint`, with the layer's name). Ctrl/Cmd paints the material's first layer. A stroke is one edit: the picture, and the `TextureCollection` if it has
+something new to say. Ground never painted gets its `textures.weights` with the first stroke, and its file when the scene is saved.
 
 Against two numbers a sample (256 layers, two at any point, blended by hand): that needs up to eight layers read a pixel, and three can't mix at one point. Sections of 32 cells are small enough that
 four is rarely felt.
@@ -200,7 +206,7 @@ it's measured.
 
 ## 7. In VS Code
 
-B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (steps 3–5). The tip is drawn on the ground. *Add
+B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (steps 4–5). The tip is drawn on the ground. *Add
 Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a running helper doesn't see a file new in the content folder.
 
 ## 8. Steps
@@ -208,13 +214,13 @@ Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a ru
 1. **`TextureCollection`**, with heights only. Built, but for the keeper (§3): tiles, `use`, the terrain brush, a changed section sent up alone; `Terrain.heightmap` replaced, both projects converted. *Done when:* the golden images are
    unchanged, and a crater made by a test is drawn and stood on, with only its sections sent.
 2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. Built, but for *Add Entity ▸ Terrain*. *Done when:* a stroke undone gives the file back byte for byte.
-3. **Layers and painting.** Texture arrays, the `layers` node, numbers and weights. *Done when:* sections with different fours side by side show no seam.
+3. **Layers and painting.** Texture arrays, the function `layers`, numbers and weights. Built. *Done when:* sections with different fours side by side show no seam.
 4. **Ground cover**, from `grows` and painted density.
 5. **Trees**: the keeper of sections (§3), lasting ids for points, `Move`, points on the ground, the tool.
 
 ## 9. Open
 
-- **O1. A fifth layer**: replaces the weakest (above), or isn't painted there?
+- **O1. A fifth layer**: replaces the weakest (built), or isn't painted there?
 - **O2. Layers as texture sets** (above), or whole graphs each? Graphs can do more, but a pixel then runs up to four of them, and their textures count against one shader's limit.
 - **O3. Does a layer grow its grass by itself**, or is all of it painted?
 - **O4. Weights finer than the heights** (two samples a cell), for paths narrower than a metre or two.

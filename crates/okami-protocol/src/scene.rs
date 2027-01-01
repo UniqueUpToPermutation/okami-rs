@@ -428,7 +428,7 @@ pub enum BrushBase {
     /// An entity with mesh data of its own, of no CSG object: its points,
     /// edges and faces selected (and its mesh edited, if the file has it).
     Mesh,
-    /// A terrain: its heights sculpted ([`SceneCommand::Sculpt`]).
+    /// A terrain: its heights sculpted, its ground painted ([`SceneCommand::Sculpt`]).
     Terrain,
 }
 
@@ -444,10 +444,13 @@ pub enum SculptKind {
     Smooth,
     /// Uneven.
     Noise,
+    /// Not its heights: the ground is the tip's `layer` (Ctrl/Cmd held at the press: the
+    /// material's first layer again).
+    Paint,
 }
 
 /// The sculpting tool and its tip.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SculptTip {
     pub kind: SculptKind,
@@ -457,11 +460,13 @@ pub struct SculptTip {
     pub strength: f32,
     /// How much of the radius it fades out over: 0 none, 1 all.
     pub softness: f32,
+    /// What `paint` paints: one of the terrain's material's layers, by name.
+    pub layer: String,
 }
 
 impl Default for SculptTip {
     fn default() -> Self {
-        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7 }
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new() }
     }
 }
 
@@ -475,6 +480,7 @@ impl SculptTip {
             radius: within(self.radius, usual.radius, 0.01, 10_000.0),
             strength: within(self.strength, usual.strength, 0.0, 1.0),
             softness: within(self.softness, usual.softness, 0.0, 1.0),
+            layer: self.layer,
         }
     }
 }
@@ -780,6 +786,9 @@ pub enum SceneEvent {
         sets: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<BrushBase>,
+        /// A terrain's: its material's layers, in order, which it's painted with.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<GroundLayer>,
     },
     /// Content brush sets the painted grid names (a generator's `brushes`
     /// output, docs/design/content-brushes.md), loaded: each its brushes'
@@ -821,6 +830,14 @@ pub struct VoxelIcon {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<[f32; 4]>,
+}
+
+/// One of a terrain's material's layers ([`SceneEvent::PaintSets`]): its name, and its
+/// colours' content path (a picture, or a generator's output).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroundLayer {
+    pub name: String,
+    pub image: String,
 }
 
 /// A brush set ([`SceneEvent::Ready`]): its name and brush types, in order.

@@ -1,5 +1,6 @@
 //! [`ApplyEdits`]: the one block that changes what the edited scene is.
 
+use okami_visual::TextureCollection;
 use std::{
     any::TypeId,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
@@ -21,7 +22,7 @@ use okami_visual::{RenderSceneGlobals, TimeFrom, Transform};
 
 use super::{
     COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
-    SculptState, StrokeDone, ToolEditsState, commands_for, component_texts, made_entity, SHOWN,
+    SculptState, StrokeDone, ToolEditsState, commands_for, component_texts, made_entity, SHOWN, TEXTURES_SET,
 };
 use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, tools, unique_name, wire};
 
@@ -193,6 +194,8 @@ pub struct ApplyEdits {
     /// The scenes as they are now, for `save scene` and `describe scene`.
     #[output(provides = SCENE_SAID)]
     pub said: Out<PerTab<SceneSaid>>,
+    #[output(provides = TEXTURES_SET)]
+    pub textures: Out<Vec<Entity>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
 }
@@ -230,6 +233,7 @@ impl ApplyEdits {
             editing: Out::default(),
             edited_out: Out::default(),
             said: Out::default(),
+            textures: Out::default(),
             events: Out::default(),
         }
     }
@@ -417,9 +421,21 @@ impl ApplyEdits {
         let animated: HashSet<(Entity, String)> = animator.iter().flat_map(|a| a.animated()).map(|(e, c)| (e, c.to_owned())).collect();
 
         let (mut components, mut moves) = (io.write(self.components), io.write(self.moves));
-        let mut set = |entity: Entity, value: Box<dyn DynamicValue>| match value.as_any().downcast_ref::<Transform>() {
-            Some(transform) => moves.set(entity, *transform),
-            None => components.set(entity, value),
+        let mut textures = io.write(self.textures);
+        let mut set = |entity: Entity, value: Box<dyn DynamicValue>| {
+            if let Some(transform) = value.as_any().downcast_ref::<Transform>() {
+                moves.set(entity, *transform);
+                return;
+            }
+            // As they're sculpted and painted, from the start.
+            if let Some(collection) = value.as_any().downcast_ref::<TextureCollection>() {
+                textures.push(entity);
+                if let Some(shown) = crate::pictures::shown(collection, |file| scene.pictures.get(file)) {
+                    components.set(entity, Box::new(shown));
+                    return;
+                }
+            }
+            components.set(entity, value);
         };
         let (mut parents, mut names, mut places) = (io.write(self.parents), io.write(self.names), io.write(self.places));
         // To the top first: two that change places would each be under the other.
@@ -555,6 +571,7 @@ impl Block for ApplyEdits {
         let roots = roots.view();
         let mut edited_out = PerTab::new();
         io.write(self.shows).clear();
+        io.write(self.textures).clear();
         let mut said = PerTab::new();
         let mut events = Vec::new();
         for (tab, (EditorTab { id }, state, tool_edits, playhead, sculpted)) in tabs.view().iter() {
@@ -593,12 +610,18 @@ impl Block for ApplyEdits {
             // A stroke sculpted, over since: an edit too.
             if let Some(sculpted) = sculpted.filter(|s| s.count != state.strokes) {
                 state.strokes = sculpted.count;
-                if let Some(StrokeDone { file, before, after }) = sculpted.done.as_ref().filter(|_| state.open && !playing) {
+                if let Some(StrokeDone { file, before, after, entity, textures }) = sculpted.done.as_ref().filter(|_| state.open && !playing) {
                     let step = STROKE_STEPS + state.strokes;
                     let refused = self.edit(&mut state, &mut checked, |scene, history| {
                         // (Undone, it's what it was, whatever's been saved meanwhile.)
                         scene.pictures.entry(file.clone()).or_insert_with(|| before.clone());
-                        history.edit(scene, step, &[Change::Picture { file: file.clone(), heights: Some(after.clone()) }])
+                        let mut changes = vec![Change::Picture { file: file.clone(), picture: Some(after.clone()) }];
+                        if let Some((path, value)) = textures {
+                            let index = io.read(self.indices).view().get(*entity).map(|(at,)| SceneId(at.index));
+                            let entity = index.ok_or("the terrain is gone")?;
+                            changes.push(Change::SetField { entity, component: "TextureCollection".into(), path: path.clone(), value: Some(value.clone()) });
+                        }
+                        history.edit(scene, step, &changes)
                     });
                     errors.extend(refused.err().map(|message| SceneEvent::Refused { message }));
                 }

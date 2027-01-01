@@ -2,6 +2,7 @@
 //! (docs/design/scene-session.md §7). Apart, so what's saved has the edits
 //! that came with the `save`.
 
+use okami_visual::okami_asset::{Resource, Weights};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -13,7 +14,7 @@ use okami_ecs::{Query, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 
 use super::{COMMANDS, EditorTab, PerTab, SAVED_PICTURES, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid, commands_for};
-use crate::pictures::{self, SavedPictures};
+use crate::pictures::{self, Picture, SavedPictures};
 use crate::scene::{SceneId, SceneModel, file};
 
 /// Each tab's file, on the tab. None of its text is kept: which entity
@@ -44,6 +45,8 @@ fn read(file: &str) -> Result<String, String> {
 #[derive(Ports)]
 pub struct SceneFiles {
     content: PathBuf,
+    /// Paint a backup has and the content folder doesn't yet.
+    unsaved: Vec<Resource<Weights>>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input]
@@ -57,15 +60,20 @@ pub struct SceneFiles {
 impl SceneFiles {
     /// `content`: the project's content folder.
     pub fn new(content: PathBuf) -> Self {
-        Self { content, commands: In::default(), tabs: In::default(), read: Out::default(), events: Out::default() }
+        Self { content, unsaved: Vec::new(), commands: In::default(), tabs: In::default(), read: Out::default(), events: Out::default() }
     }
 
     /// The scene in `file`, and with the edits of its `backup`.
-    fn open(&self, file: &str, backup: Option<&str>) -> Result<(SceneModel, Option<SceneModel>), String> {
+    fn open(&mut self, file: &str, backup: Option<&str>) -> Result<(SceneModel, Option<SceneModel>), String> {
         let mut scene = file::read(&read(file)?)?;
         let Some(backup) = backup else { return Ok((scene, None)) };
         let mut unsaved = file::read(&read(backup)?)?;
         (scene.pictures, unsaved.pictures) = pictures::restore(&self.content, backup)?;
+        for (file, picture) in &scene.pictures {
+            if let Picture::Weights(weights) = picture && !self.content.join(file).exists() {
+                self.unsaved.push(pictures::unsaved(file, weights.clone()));
+            }
+        }
         Ok((scene, Some(unsaved)))
     }
 }
@@ -123,7 +131,7 @@ pub struct SaveScene {
     pub states: Out<Store<SceneFileState>>,
     /// Shown by scenes that haven't changed them: content has them as they were.
     #[output(provides = SAVED_PICTURES)]
-    pub saved: Out<HashMap<String, okami_geometry::Heights>>,
+    pub saved: Out<HashMap<String, Picture>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
 }

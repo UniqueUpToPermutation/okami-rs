@@ -131,6 +131,11 @@ test = true
 name = "terrain"
 test = true
 
+# A terrain painted with its material's layers (terrain-brushes.md §5).
+[[example]]
+name = "terrain_paint"
+test = true
+
 # Post-processing: fog and a vignette from a `PostProcess` under the camera.
 [[example]]
 name = "post"

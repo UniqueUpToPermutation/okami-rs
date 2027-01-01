@@ -5364,3 +5364,14 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Undone to the first heights, a save puts the first bytes back**: a PNG encoded again would differ though its picture doesn't.
 - **Commands wait for a stroke in `await editor`**, one place, rather than in each block that takes them.
 - **Dabs by distance, not by time**: a stroke is the same at any frame rate. Held still it does nothing more.
+
+## 2027-01-01: Painted ground: layers by number, four a section, on the CPU
+
+- **Layers are a list** (`[[generators.<g>.layers]]`), not a table by name: the first is the ground nobody has painted, so order means something.
+- **Read by a function (`engine:functions/layers`), not a new op**: a WGSL function can already have several outputs, and the graph, the inspector and the compiler needed nothing more.
+- **What paint's numbers mean is on the texture**, not in `BrushSets` as first drawn: the renderer needs it and doesn't know okami-sim.
+- **Numbers and weights in one picture**, not two: an importer gets one file, and one without the other is no use.
+- **Painting isn't a compute shader**: every section's four must agree with its neighbours' before a sample is written, little is written, and nothing is worked out from it.
+- **Each section has its own border samples**: shared ones would mean two things where fours differ. Tested: the picture is that of sections with the same four.
+- **Textures copied into arrays on the GPU**, twice the memory while both are held, rather than baked as arrays: a layer stays an ordinary texture, that other materials can use and the preview draws.
+- **Ctrl paints the first layer** instead of fading the chosen one: ground that's all one layer has nothing to fade to.

@@ -4,10 +4,10 @@
 
 use std::path::PathBuf;
 
-use okami_editor::Session;
+use okami_editor::{Session, pictures::Picture};
 use okami_geometry::Heights;
 use okami_protocol::scene::{BrushBase, EditChange, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip};
-use okami_visual::{TextureCollection, glam::Vec2};
+use okami_visual::{TextureCollection, WeightTexture, glam::{UVec2, Vec2}};
 
 pub const SCENE: &str = r#"[[entity]]
 name = "land"
@@ -36,6 +36,10 @@ fn heights(s: &Session, index: usize) -> Heights {
     s.world().get::<TextureCollection>(land).unwrap().heights().unwrap().clone()
 }
 
+fn changed(s: &Session) -> Option<Picture> {
+    s.edited_scene().pictures.get(PICTURE).cloned()
+}
+
 /// Draw until `done` (a few frames, as the helper would).
 fn frames(s: &mut Session, mut done: impl FnMut(&Session, &[SceneEvent]) -> bool) {
     for _ in 0..400 {
@@ -52,8 +56,8 @@ fn frames(s: &mut Session, mut done: impl FnMut(&Session, &[SceneEvent]) -> bool
 /// A stroke across the middle, until it's an edit of the scene's.
 fn stroke(s: &mut Session, ctrl: bool) {
     pull(s, ctrl);
-    let step = s.edited_scene().pictures.get(PICTURE).cloned();
-    frames(s, |s, _| s.edited_scene().pictures.get(PICTURE).cloned() != step);
+    let step = changed(s);
+    frames(s, |s, _| changed(s) != step);
 }
 
 fn pull(s: &mut Session, ctrl: bool) {
@@ -70,7 +74,7 @@ fn ready(s: &mut Session) {
     frames(s, |s, _| s.entity(0).is_some_and(|land| s.world().get::<TextureCollection>(land).is_some_and(|t| t.heights().is_some())));
     s.select(Some(0));
     s.set_brush(true);
-    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 0.4, strength: 1.0, softness: 0.7 }));
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 0.4, strength: 1.0, softness: 0.7, layer: String::new() }));
     s.step(false);
 }
 
@@ -113,7 +117,7 @@ fn a_terrain_is_sculpted_undone_and_saved() {
     assert!(raised.iter().zip(was.iter()).all(|(now, was)| now >= was) && higher > 200, "{higher} higher");
     let sections = raised.changed(&was).unwrap();
     assert!(!sections.is_empty() && sections.len() < 40, "{} sections", sections.len());
-    assert_eq!(s.edited_scene().pictures[PICTURE], raised);
+    assert!(changed(&s) == Some(Picture::Heights(raised.clone())));
     let drawn = s.render().unwrap();
     let differ = drawn.pixels.as_chunks::<4>().0.iter().zip(plain.pixels.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
     assert!(differ > 300, "{differ} pixels");
@@ -196,4 +200,155 @@ fn a_terrain_is_sculpted_undone_and_saved() {
     s.command(SceneCommand::Undo);
     s.step(false);
     assert!(heights(&s, 0) == was, "undone to the file's");
+}
+
+/// Ground that can be painted: three layers of plain colours.
+const LAYERED: &str = r#"
+[generators.field]
+size = 16
+[generators.field.nodes]
+ground = { op = "engine:functions/layers" }
+[generators.field.outputs]
+grass = { op = "mix", a = [0.05, 0.4, 0.05], b = [0.05, 0.3, 0.05], t = "uv.x" }
+rock = { op = "mix", a = [0.3, 0.3, 0.3], b = [0.4, 0.4, 0.4], t = "uv.x" }
+snow = { op = "mix", a = [0.8, 0.8, 0.9], b = [0.9, 0.9, 1.0], t = "uv.x" }
+[generators.field.outputs.material]
+op = "material"
+domain = "terrain"
+color = "ground.color"
+[[generators.field.layers]]
+name = "grass"
+color = "grass"
+[[generators.field.layers]]
+name = "rock"
+color = "rock"
+[[generators.field.layers]]
+name = "snow"
+color = "snow"
+"#;
+
+fn paint(s: &Session) -> Option<WeightTexture> {
+    s.world().get::<TextureCollection>(s.entity(0)?)?.weights().cloned()
+}
+
+fn tip(s: &mut Session, layer: &str) {
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Paint, radius: 0.5, strength: 1.0, softness: 0.3, layer: layer.into() }));
+}
+
+/// How much of `layer` there is in the middle.
+fn much(s: &Session, layer: &str) -> f32 {
+    let Some(paint) = paint(s) else { return 0.0 };
+    let Some(number) = paint.layers.iter().position(|l| l == layer) else { return 0.0 };
+    let weights = paint.weights().unwrap();
+    weights.weight(weights.samples() / 2, number as u8 + 1)
+}
+
+/// Ground never painted is painted with its material's layers: the scene says so and the file is made
+/// when it's saved; undone, done again, kept in a backup, played.
+#[test]
+fn a_terrain_is_painted_undone_and_saved() {
+    let _alone = crate::alone();
+    let mut registry = okami_engine::Registry::new();
+    okami_content::register(&mut registry);
+    okami_visual::register(&mut registry);
+    okami_sim::register_with_game(&mut registry, |_| Ok(()));
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let project = tmp.join("projects/paint_ground");
+    _ = std::fs::remove_dir_all(&project);
+    crate::copy(&okami_examples::project_dir("terrain"), &project);
+    let scene = SCENE.replace("ground.material.toml#ground.material", "field.material.toml#field.material");
+    std::fs::write(project.join("content/terrain/field.material.toml"), LAYERED).unwrap();
+    let (file, made) = (project.join("content/scenes/small.scene.toml"), project.join("content/terrain/hills.weights.png"));
+    std::fs::write(&file, &scene).unwrap();
+    let out = tmp.join("content").join("paint_ground");
+    _ = std::fs::remove_dir_all(&out);
+    let start = |path: &str| {
+        let mut s = Session::start(&project, &registry, Some(&out), Some(path)).unwrap();
+        s.resize(SIZE.x as u32, SIZE.y as u32);
+        s
+    };
+    let mut s = start("scenes/small.scene.toml");
+    s.load_file(&file, Some("scenes/small.scene.toml"));
+    ready(&mut s);
+    frames(&mut s, |s, _| s.ground_layers == ["grass", "rock", "snow"]);
+    let plain = s.render().unwrap();
+    let pixels = |a: &okami_editor::Image, b: &okami_editor::Image| a.pixels.as_chunks::<4>().0.iter().zip(b.pixels.as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+
+    // No layer chosen: it says so.
+    tip(&mut s, "");
+    let said = s.command(pointer(PointerKind::Down, SIZE / 2.0, false));
+    assert!(said.iter().any(|e| matches!(e, SceneEvent::Refused { message } if message.contains("Brush Palette"))), "{said:?}");
+    s.command(pointer(PointerKind::Up, SIZE / 2.0, false));
+
+    tip(&mut s, "snow");
+    pull(&mut s, false);
+    s.step(false);
+    assert!(much(&s, "snow") > 0.9, "{}", much(&s, "snow"));
+    assert_eq!(paint(&s).unwrap().layers, ["grass", "snow"]);
+    let snowy = s.render().unwrap();
+    assert!(pixels(&snowy, &plain) > 1000, "{} pixels", pixels(&snowy, &plain));
+    // Another layer, then Ctrl: the first again.
+    tip(&mut s, "rock");
+    pull(&mut s, false);
+    s.step(false);
+    assert!(much(&s, "rock") > 0.9 && much(&s, "snow") < 0.1);
+    assert_eq!(paint(&s).unwrap().layers, ["grass", "snow", "rock"]);
+    pull(&mut s, true);
+    s.step(false);
+    assert!(much(&s, "grass") > 0.9);
+
+    // Each one step back: the picture and what the scene says of it.
+    for (layer, listed) in [("rock", 3), ("snow", 2)] {
+        s.command(SceneCommand::Undo);
+        s.step(false);
+        assert!(much(&s, layer) > 0.9 && paint(&s).unwrap().layers.len() == listed, "{layer}");
+    }
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(paint(&s).is_none());
+    s.command(pointer(PointerKind::Leave, SIZE / 2.0, false)); // (without the tip's circle)
+    s.render().unwrap();
+    assert_eq!(pixels(&s.render().unwrap(), &plain), 0);
+    // All undone: saved, there's no file.
+    assert!(saved(&s.command(SceneCommand::Save { file: None })));
+    assert!(!made.exists() && std::fs::read_to_string(&file).unwrap() == scene);
+    s.command(SceneCommand::Redo);
+    s.step(false);
+    assert!(much(&s, "snow") > 0.9);
+
+    // In a backup before there's a file.
+    let backup = tmp.join("paint_ground.backup").to_string_lossy().into_owned();
+    assert!(saved(&s.command(SceneCommand::Backup { file: backup.clone(), save_as: false })));
+    assert!(!made.exists());
+    s.command(SceneCommand::LoadFile { file: file.to_string_lossy().into_owned(), path: Some("scenes/small.scene.toml".into()), backup: Some(backup) });
+    ready(&mut s);
+    s.step(false);
+    assert!(much(&s, "snow") > 0.9);
+
+    // Played as it's painted.
+    let painted = paint(&s).unwrap().weights().unwrap().clone();
+    assert!(s.play());
+    s.render().unwrap();
+    let played = s.all::<TextureCollection>();
+    assert!(s.world().get::<TextureCollection>(played[0]).unwrap().weights().unwrap().weights() == Some(&painted));
+    s.stop_play();
+
+    assert!(saved(&s.command(SceneCommand::Save { file: None })));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("hills.weights.png") && text.contains(r#""snow""#), "{text}");
+    drop(s);
+
+    // Opened again, from its files; and sculpting it leaves its paint.
+    let mut s = start("scenes/small.scene.toml");
+    s.load_file(&file, Some("scenes/small.scene.toml"));
+    frames(&mut s, |s, _| paint(s).is_some_and(|p| p.weights().is_some()));
+    ready(&mut s);
+    assert!(paint(&s).unwrap().weights() == Some(&painted) && painted.samples() == UVec2::splat(heights(&s, 0).size().x));
+    stroke(&mut s, false);
+    assert!(paint(&s).unwrap().weights() == Some(&painted));
+    tip(&mut s, "snow");
+    pull(&mut s, true);
+    s.step(false);
+    assert!(much(&s, "snow") < 0.1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }

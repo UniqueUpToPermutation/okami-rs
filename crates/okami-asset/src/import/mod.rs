@@ -22,6 +22,7 @@ pub mod skeleton;
 pub mod sound;
 pub mod texture;
 mod unsaved;
+pub mod weights;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -45,6 +46,7 @@ pub use skeleton::{SkeletonImporter, SkeletonParams};
 pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
 pub use unsaved::{Unsaved, UnsavedFolder};
+pub use weights::{WeightsImporter, WeightsParams};
 
 /// Anything that can go wrong compiling or loading content.
 #[derive(Debug, thiserror::Error)]

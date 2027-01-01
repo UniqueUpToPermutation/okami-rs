@@ -63,6 +63,8 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   voxelSets: { name: string, kinds: string[], grids?: string[] }[],
  *   paintSets: string[],
  *   paintBase: string | null,
+ *   groundLayers: { name: string, image: string }[],
+ *   groundLayer: string | null,
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
@@ -331,6 +333,9 @@ function attach(context, panel, document, dir, rel, file, log) {
     // What brush mode works on (the helper's `paint_sets`' `base`: the
     // selected grid's `voxels` or `pixels`; null: nothing to paint).
     paintBase: null,
+    // A terrain's material's layers, and the one it's painted with now (null: it's sculpted).
+    groundLayers: [],
+    groundLayer: null,
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
     // Chosen in the palette: the page paints with it (and turns to painting).
@@ -344,8 +349,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         const file = path.join(contentRoot, ...image.split("/"));
         if (file.startsWith(contentRoot + path.sep) && fs.existsSync(file)) return file;
       }
-      const item = content.readThumbnails(out).items[image];
-      return item ? path.join(out, content.THUMBNAILS, item.file) : null;
+      // (A material's own texture is named as it was built, which its thumbnail was drawn from.)
+      const drawn = image.startsWith("@") ? content.thumbnailDrawnFrom(out, image) : content.readThumbnails(out).items[image]?.file;
+      return drawn ? path.join(out, content.THUMBNAILS, drawn) : null;
     },
     // An entity a brush made, chosen in the Scene panel: the helper selects
     // it and says it back (`picked { made, components }`), as a click does.
@@ -720,14 +726,17 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
             if (current === editor) changed.fire(undefined);
             break;
           }
           case "paint_sets":
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
             editor.paintBase = typeof event.base === "string" ? event.base : null;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+            editor.groundLayers = Array.isArray(event.layers)
+              ? event.layers.filter((/** @type {any} */ l) => l && typeof l.name === "string" && typeof l.image === "string")
+              : [];
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -911,7 +920,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, layers: editor.groundLayers.map((l) => l.name) });
         start();
         return;
       case "restart":
@@ -1019,7 +1028,14 @@ function attach(context, panel, document, dir, rel, file, log) {
         }
         if (command.type === "gizmo") gizmo = command;
         if (command.type === "brush") brush = command;
-        if (command.type === "sculpt") sculpt = command;
+        if (command.type === "sculpt") {
+          sculpt = command;
+          const layer = command.kind === "paint" && typeof command.layer === "string" ? command.layer : null;
+          if (layer !== editor.groundLayer) {
+            editor.groundLayer = layer;
+            if (current === editor) changed.fire(undefined);
+          }
+        }
         if (command.type === "csg_edit") {
           csgEdit = command;
           editor.csgMode = typeof command.mode === "string" ? command.mode : "object";
@@ -1090,7 +1106,7 @@ const ICONS = [
   ],
   [
     "paint",
-    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a terrain, sculpt it; nothing selected, clicks select",
+    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a terrain, sculpt or paint it; nothing selected, clicks select",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],
@@ -1114,6 +1130,7 @@ const SCULPT = /** @type {[string, string, string, string][]} */ ([
   ["flatten", "Flatten", "Flatten the ground to the height where the drag begins", "M1.5 11.5h13M3 5.5c1.5-2 3-2 4.5 0s3.5 2 5.5 0M8 7.5v2.5"],
   ["smooth", "Smooth", "Smooth the ground", "M1.5 9.5c2.2-4 4.3-4 6.5 0s4.3 4 6.5 0"],
   ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
+  ["paint", "Paint", "Paint the ground with the layer chosen in the Brush Palette (Ctrl/Cmd: the first layer again)", "M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"],
 ]);
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;

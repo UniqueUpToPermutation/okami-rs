@@ -11,14 +11,14 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
 use okami_visual::{
-    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, TextureCollection, Transform,
+    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, TextureCollection, Transform, WeightTexture,
     okami_asset::{
-        Heightmap, Material, ParticleSystem, Resource, ShaderKind, Skeleton,
+        ContentPort, Heightmap, Material, ParticleSystem, Resource, Tip, Weights, ShaderKind, Skeleton,
         graph::Domain,
         Mesh,
         mesh::{MeshData, MeshGeometry, SkinnedMeshData, Vertex},
     },
-    glam::{EulerRot, Quat, Vec2, Vec3, Vec4},
+    glam::{EulerRot, Quat, UVec2, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
@@ -297,7 +297,7 @@ impl Stage {
                 })?;
                 let ground = spawn(world, Transform::IDENTITY);
                 let hills = assets.heightmap("hills", hills);
-                world.insert(ground, TextureCollection::of_heights(hills));
+                world.insert(ground, painted(TextureCollection::of_heights(hills), material));
                 world.insert(ground, Terrain::new(material.clone(), Vec2::splat(3.0), 1.1));
                 stage.drawn.push(ground);
                 (stage.focus, stage.distance) = (Vec3::Y * 0.2, 3.7);
@@ -493,6 +493,21 @@ fn lathe(mesh: &mut MeshData, run: &[(f32, f32)], around: u32, v: impl Fn(f32, f
             mesh.indices.extend([a, b, d, a, d, c]);
         }
     }
+}
+
+/// The hills' ground, with a strip of each of the material's layers, if it has any.
+fn painted(ground: TextureCollection, material: &Resource<Material>) -> TextureCollection {
+    let layers: Vec<String> = material.get().into_iter().flat_map(|m| &m.layers).map(|l| l.name.clone()).collect();
+    let Some(mut weights) = Weights::new(UVec2::splat(129)).filter(|_| layers.len() > 1) else { return ground };
+    let strip = 128.0 / layers.len() as f32;
+    for i in 1..layers.len() {
+        for step in 0..=128 {
+            let middle = Vec2::new((i as f32 + 0.5) * strip, step as f32);
+            weights.paint(&Tip { middle, radius: Vec2::splat(strip * 0.55), softness: 0.3 }, i as u8 + 1, 0.6);
+        }
+    }
+    let file = weights.insert(okami_visual::okami_asset::registry(), &ContentPort::made_in_code(|_| {}), &format!("preview:paint/{}", layers.len()));
+    ground.with_weights(WeightTexture::new(file, layers))
 }
 
 #[cfg(test)]

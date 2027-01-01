@@ -157,7 +157,7 @@ pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarg
 pub use terrain::{
     Grounds, TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, Terrain, TerrainBrush, TerrainColorPass, TerrainIdPass, TerrainPrep, TerrainRenderer, TerrainShadow,
 };
-pub use textures::{CollectionTexture, TextureCollection, TextureUse};
+pub use textures::{CollectionTexture, HeightTexture, TextureCollection, WeightTexture};
 pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};
 pub use text::{TEXT_COLOR, TEXT_ID, TextColorPass, TextIdPass, TextPrep, TextRenderer, TextTransparent, TEXT_TRANSPARENT};
 

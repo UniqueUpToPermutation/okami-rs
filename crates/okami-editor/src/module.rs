@@ -20,6 +20,7 @@
 //! workstream isn't the runtime's (which joins its threads when it stops):
 //! the module starts it and lets it end with the process (or with stdin).
 
+use okami_visual::okami_asset::Weights;
 use std::{
     io::{BufRead, Write},
     sync::{
@@ -115,6 +116,7 @@ pub fn add_editor(
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
     port::<Heightmap>(engine, &load);
+    port::<Weights>(engine, &load);
 
     let parts = EditorParts {
         load,

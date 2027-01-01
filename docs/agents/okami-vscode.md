@@ -1422,6 +1422,12 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   selected. A stroke can come in between an undo asked for and its answer:
   `sceneSession.js` knows it by a step never seen. *Save As* sends `backup`
   with `save_as`, so heightmaps go into their files, not beside it.
+  **Painting** is its fifth tool, with the layer chosen in the Brush
+  Palette (`paint_sets`' `layers`; tiles of kind `layer:<name>`,
+  `palette.layerGroups`; 1–9 as for brushes), sent as `sculpt { kind:
+  "paint", layer }`. A layer's picture is its texture's thumbnail, found
+  by the built file it was drawn from (`content.thumbnailDrawnFrom`).
+
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged
   on arrival (`frame`); a `ResizeObserver` sends the size in device

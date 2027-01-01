@@ -9,6 +9,7 @@
 //! [`PRELUDE`] (`prelude.wgsl`).
 
 mod brush;
+mod layers;
 mod patches;
 mod prep;
 mod renderer;
@@ -21,6 +22,7 @@ use okami_ecs::Component;
 pub use brush::{Grounds, TerrainBrush};
 pub use sculpt::{Dab, SCULPTED, SculptTool, Sculpted, Stroke};
 pub(crate) use brush::GroundTextures;
+pub(crate) use layers::{LayerArrays, Paint};
 pub(crate) use patches::Ground;
 pub use prep::TerrainPrep;
 pub(crate) use prep::VERTEX_BUFFERS;

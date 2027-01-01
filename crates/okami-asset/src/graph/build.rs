@@ -545,6 +545,7 @@ mod tests {
             graph: Graph { nodes, output: vec![("mesh".into(), output)] },
             layout: Vec::new(),
             comments: Vec::new(),
+            layers: Vec::new(),
         }
     }
 

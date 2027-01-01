@@ -22,6 +22,7 @@ pub static ENGINE_FUNCTIONS: &[(&str, &str)] = &[
     ("functions/blinn_phong", include_str!("../../content/functions/blinn_phong.wgsl")),
     ("functions/lambert", include_str!("../../content/functions/lambert.wgsl")),
     ("functions/cook_torrance", include_str!("../../content/functions/cook_torrance.wgsl")),
+    ("functions/layers", include_str!("../../content/functions/layers.wgsl")),
     ("functions/sample_inside", include_str!("../../content/functions/sample_inside.wgsl")),
     ("functions/triplanar", include_str!("../../content/functions/triplanar.wgsl")),
 ];

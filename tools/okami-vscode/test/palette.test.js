@@ -179,9 +179,23 @@ test("the palette asks for a grid until brush mode has one to paint", () => {
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [] }, [{ items: [1] }]), /^Click a face/);
   assert.match(palette.paletteEmpty({ paintBase: "csg", csgMode: "face", elements: [{ entity: 1, face: "top" }] }, [{ items: [1] }]), /^A face selected/);
   assert.match(palette.paletteEmpty({ paintBase: "mesh" }, []), /no CSG object/);
-  assert.match(palette.paletteEmpty({ paintBase: "terrain" }, []), /sculpts it/);
+  assert.match(palette.paletteEmpty({ paintBase: "terrain" }, []), /sculpts it.*no layers/);
+  assert.strictEqual(palette.paletteEmpty({ paintBase: "terrain" }, [{ items: [1] }]), null);
   assert.strictEqual(palette.paletteEmpty({ paintBase: "pixels", paintSets: ["walls"] }, []), "No brushes in this grid's sets (Brush Sets, in Properties).");
   assert.strictEqual(palette.paletteEmpty({ paintBase: "voxels", paintSets: [] }, []), "The game has no brushes.");
+});
+
+test("a terrain's palette: its material's layers, the one painted with marked", () => {
+  const editor = {
+    groundLayers: [{ name: "grass", image: "@textures/1" }, { name: "rock", image: "t/rock.png" }],
+    groundLayer: "rock",
+    iconFile: (/** @type {string} */ image) => (image === "t/rock.png" ? "/rock.png" : null),
+  };
+  const [group, ...rest] = palette.layerGroups(editor, { 2: "layer:rock", 3: "wall" }, (file) => `src:${file}`);
+  assert.deepStrictEqual(rest, []);
+  assert.deepStrictEqual(group.items.map((i) => [i.kind, i.label, i.src, i.key, i.current]), [["layer:grass", "grass", null, null, false], ["layer:rock", "rock", "src:/rock.png", "2", true]]);
+  assert.deepStrictEqual([palette.layerOf("layer:a:b"), palette.layerOf("wall")], ["a:b", null]);
+  assert.deepStrictEqual(palette.layerGroups({ iconFile: () => null }, {}, String), []);
 });
 
 test("a CSG object's palette: its material brushes, always there, then its brush sets'", () => {

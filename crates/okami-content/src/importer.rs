@@ -26,7 +26,7 @@ impl Importers {
         Self { list: Vec::new() }
     }
 
-    /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), fonts (`ttf`,
+    /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), terrains' weights (`weights.png`), fonts (`ttf`,
     /// `otf`), sounds (`wav`, `ogg`, `mp3`, `flac`), shaders (no sources: the registry's, `@shaders/`), materials
     /// (`material.toml`, graphs), meshes, brush sets and particles (generators' outputs),
     /// (`mesh.toml`), skeletons (`skeleton.toml`), scenes
@@ -35,6 +35,7 @@ impl Importers {
         let mut importers = Self::new();
         importers.add::<okami_asset::import::TextureImporter>();
         importers.add::<okami_asset::import::HeightmapImporter>();
+        importers.add::<okami_asset::import::WeightsImporter>();
         importers.add::<okami_asset::import::FontImporter>();
         importers.add::<okami_asset::import::SoundImporter>();
         importers.add::<okami_asset::import::ShaderImporter>();

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use glam::UVec2;
-use okami_asset::{Heightmap, Resource};
+use okami_asset::{Heightmap, Resource, Weights};
 use okami_ecs::Component;
 use okami_geometry::Heights;
 use serde::{Deserialize, Serialize};
@@ -30,14 +30,23 @@ pub struct TextureCollection {
     pub textures: BTreeMap<String, CollectionTexture>,
 }
 
-/// One texture of a [`TextureCollection`].
+/// One texture of a [`TextureCollection`], by what it's for (`use`): its
+/// format, and what can be done to it, follow.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "use", rename_all = "snake_case")]
+pub enum CollectionTexture {
+    /// How high the ground is: a sample at each corner of its cells.
+    Height(HeightTexture),
+    /// How much of which of its material's layers the ground is.
+    Weights(WeightTexture),
+}
+
+/// A terrain's heights.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CollectionTexture {
+pub struct HeightTexture {
     /// What it is until it's changed.
     pub file: Resource<Heightmap>,
-    #[serde(rename = "use")]
-    pub usage: TextureUse,
     /// What it is since.
     #[serde(skip)]
     changed: Option<Heights>,
@@ -48,19 +57,31 @@ pub struct CollectionTexture {
     pub stroke: Option<Stroke>,
 }
 
-/// What a texture is for: its format, and what can be done to it, follow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TextureUse {
-    /// How high the ground is: a sample at each corner of its cells.
-    Height,
+/// A terrain's paint:
+///
+/// ```toml
+/// textures.weights = { file = "terrain/hills.weights.png", use = "weights", layers = ["grass", "rock"] }
+/// ```
+///
+/// It has a sample for each of the heights'. One of another size isn't drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeightTexture {
+    /// What it is until it's changed.
+    pub file: Resource<Weights>,
+    /// The layers its numbers mean, by their names in the terrain's material: 1 is the
+    /// first. By name, so that the material's may come, go and change places.
+    pub layers: Vec<String>,
+    /// What it is since.
+    #[serde(skip)]
+    changed: Option<Weights>,
 }
 
 impl Component for TextureCollection {}
 
-impl CollectionTexture {
-    pub fn new(file: Resource<Heightmap>, usage: TextureUse) -> Self {
-        Self { file, usage, changed: None, stroke: None }
+impl HeightTexture {
+    pub fn new(file: Resource<Heightmap>) -> Self {
+        Self { file, changed: None, stroke: None }
     }
 
     /// As it is now (`None`: its file hasn't loaded).
@@ -79,20 +100,57 @@ impl CollectionTexture {
     }
 }
 
+impl WeightTexture {
+    pub fn new(file: Resource<Weights>, layers: Vec<String>) -> Self {
+        Self { file, layers, changed: None }
+    }
+
+    /// As it is now (`None`: its file hasn't loaded).
+    pub fn weights(&self) -> Option<&Weights> {
+        self.changed.as_ref().or_else(|| self.file.get())
+    }
+
+    /// As it is now, if that isn't what's in its file.
+    pub fn changed(&self) -> Option<&Weights> {
+        self.changed.as_ref()
+    }
+
+    /// Makes it `weights` (`None`: its file's again).
+    pub fn set_changed(&mut self, weights: Option<Weights>) {
+        self.changed = weights;
+    }
+}
+
 impl TextureCollection {
     /// Just the heights in `file`, named `height`.
     pub fn of_heights(file: Resource<Heightmap>) -> Self {
-        Self { textures: BTreeMap::from([("height".into(), CollectionTexture::new(file, TextureUse::Height))]) }
+        Self { textures: BTreeMap::from([("height".into(), CollectionTexture::Height(HeightTexture::new(file)))]) }
+    }
+
+    /// And the paint `weights`, named `weights`.
+    pub fn with_weights(mut self, weights: WeightTexture) -> Self {
+        self.textures.insert("weights".into(), CollectionTexture::Weights(weights));
+        self
     }
 
     /// The texture of heights: the first by name, if there are several.
-    pub fn height(&self) -> Option<&CollectionTexture> {
-        self.textures.values().find(|texture| texture.usage == TextureUse::Height)
+    pub fn height(&self) -> Option<&HeightTexture> {
+        self.textures.values().find_map(|t| if let CollectionTexture::Height(t) = t { Some(t) } else { None })
     }
 
     /// The same, to change.
-    pub fn height_mut(&mut self) -> Option<&mut CollectionTexture> {
-        self.textures.values_mut().find(|texture| texture.usage == TextureUse::Height)
+    pub fn height_mut(&mut self) -> Option<&mut HeightTexture> {
+        self.textures.values_mut().find_map(|t| if let CollectionTexture::Height(t) = t { Some(t) } else { None })
+    }
+
+    /// The paint: the first by name, if there are several.
+    pub fn weights(&self) -> Option<&WeightTexture> {
+        self.textures.values().find_map(|t| if let CollectionTexture::Weights(t) = t { Some(t) } else { None })
+    }
+
+    /// The same, to change.
+    pub fn weights_mut(&mut self) -> Option<&mut WeightTexture> {
+        self.textures.values_mut().find_map(|t| if let CollectionTexture::Weights(t) = t { Some(t) } else { None })
     }
 
     /// Its heights as they are now (`None`: it has none, or they haven't loaded).

@@ -1,0 +1,108 @@
+[generators.painted]
+# A terrain's whose ground is painted: what it can be painted with are its
+# layers below, each with textures this generator bakes too; the first is
+# what ground nobody has painted is. Lit by the scene's lights and its
+# ambient light. (The `terrain_paint` example paints with them.)
+size = 128
+
+# Noise that repeats at the texture's edges: each texel is a mix of the noise
+# there and a texture's width away, all of it one's at one edge and the
+# other's at the other.
+[generators.painted.nodes]
+left   = { op = "sub", a = 1.0, b = "uv.x" }
+top    = { op = "sub", a = 1.0, b = "uv.y" }
+before = { op = "vec2", x = { op = "sub", a = "uv.x", b = 1.0 }, y = "uv.y" }
+above  = { op = "vec2", x = "uv.x", y = { op = "sub", a = "uv.y", b = 1.0 } }
+both   = { op = "sub", a = "uv", b = 1.0 }
+n00    = { op = "engine:functions/fbm", p = { op = "mul", a = "uv", b = 9.0 } }
+n10    = { op = "engine:functions/fbm", p = { op = "mul", a = "before", b = 9.0 } }
+n01    = { op = "engine:functions/fbm", p = { op = "mul", a = "above", b = 9.0 } }
+n11    = { op = "engine:functions/fbm", p = { op = "mul", a = "both", b = 9.0 } }
+row0   = { op = "mix", a = "n00.value", b = "n10.value", t = "uv.x" }
+row1   = { op = "mix", a = "n01.value", b = "n11.value", t = "uv.x" }
+noise  = { op = "mix", a = "row0", b = "row1", t = "uv.y" }
+grain  = { op = "smoothstep", low = 0.3, high = 0.7, x = "noise" }
+cracks = { op = "smoothstep", low = 0.0, high = 0.12, x = { op = "abs", x = { op = "sub", a = "noise", b = 0.5 } } }
+waves  = { op = "add", a = 0.5, b = { op = "mul", a = 0.5, b = { op = "sin", x = { op = "mul", a = 6.2831853, b = { op = "add", a = { op = "mul", a = "uv.y", b = 6.0 }, b = { op = "mul", a = "noise", b = 1.5 } } } } } }
+
+ground = { op = "engine:functions/layers", contrast = 3.0 }
+lit    = { op = "engine:functions/cook_torrance", base_color = "ground.color", normal = "ground.normal", roughness = "ground.roughness", occlusion = "ground.occlusion" }
+
+[generators.painted.outputs]
+grass = { op = "mix", a = [0.055, 0.11, 0.025], b = [0.11, 0.2, 0.045], t = "grain" }
+dirt  = { op = "mix", a = [0.09, 0.055, 0.03], b = [0.22, 0.14, 0.085], t = "grain" }
+rock  = { op = "mix", a = [0.07, 0.065, 0.06], b = [0.33, 0.31, 0.29], t = "cracks" }
+sand  = { op = "mix", a = [0.48, 0.37, 0.21], b = [0.62, 0.5, 0.31], t = "waves" }
+snow  = { op = "mix", a = [0.72, 0.78, 0.88], b = [0.9, 0.93, 0.97], t = "grain" }
+moss  = { op = "mix", a = [0.06, 0.09, 0.01], b = [0.2, 0.25, 0.035], t = "grain" }
+
+[generators.painted.outputs.grain_normal]
+srgb = false
+value = { op = "height_normal", height = "grain", strength = 0.02 }
+
+[generators.painted.outputs.rock_normal]
+srgb = false
+value = { op = "height_normal", height = "cracks", strength = 0.04 }
+
+[generators.painted.outputs.sand_normal]
+srgb = false
+value = { op = "height_normal", height = "waves", strength = 0.015 }
+
+# Red how rough, green its occlusion, blue how high.
+[generators.painted.outputs.grain_surface]
+srgb = false
+value = { op = "vec3", x = 0.95, y = { op = "mix", a = 0.6, b = 1.0, t = "grain" }, z = "grain" }
+
+[generators.painted.outputs.rock_surface]
+srgb = false
+value = { op = "vec3", x = 0.7, y = { op = "mix", a = 0.4, b = 1.0, t = "cracks" }, z = "cracks" }
+
+[generators.painted.outputs.sand_surface]
+srgb = false
+value = { op = "vec3", x = 0.85, y = 1.0, z = { op = "mul", a = "waves", b = 0.6 } }
+
+[generators.painted.outputs.material]
+op = "material"
+domain = "terrain"
+color = "lit"
+
+[[generators.painted.layers]]
+name = "grass"
+color = "grass"
+normal = "grain_normal"
+surface = "grain_surface"
+scale = 7.0
+
+[[generators.painted.layers]]
+name = "dirt"
+color = "dirt"
+normal = "grain_normal"
+surface = "grain_surface"
+scale = 2.5
+
+[[generators.painted.layers]]
+name = "rock"
+color = "rock"
+normal = "rock_normal"
+surface = "rock_surface"
+scale = 6.0
+
+[[generators.painted.layers]]
+name = "sand"
+color = "sand"
+normal = "sand_normal"
+surface = "sand_surface"
+scale = 3.0
+
+[[generators.painted.layers]]
+name = "snow"
+color = "snow"
+normal = "grain_normal"
+scale = 8.0
+
+[[generators.painted.layers]]
+name = "moss"
+color = "moss"
+normal = "grain_normal"
+surface = "grain_surface"
+scale = 4.0

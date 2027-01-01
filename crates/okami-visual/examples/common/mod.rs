@@ -35,7 +35,7 @@ use okami_visual::{
     Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
         Asset, Contents, ContentPort, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
-        Texture, TextureData, TextureFormat,
+        Texture, TextureData, TextureFormat, Weights,
         import::{LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file},
         mesh::MeshGeometry,
     },
@@ -214,6 +214,12 @@ impl Setup<'_> {
 
     pub fn heightmap(&mut self, name: &str, map: Heightmap) -> Resource<Heightmap> {
         map.insert(&self.assets.registry, &self.assets.heightmaps, &format!("gen:{name}"))
+    }
+
+    /// A terrain's paint. (Nobody is told it's loaded: its terrain reads it.)
+    #[allow(dead_code)] // (Most examples have no terrain.)
+    pub fn weights(&mut self, name: &str, weights: Weights) -> Resource<Weights> {
+        weights.insert(&self.assets.registry, &ContentPort::made_in_code(|_| {}), &format!("gen:{name}"))
     }
 
     pub fn skeleton(&mut self, name: &str, skeleton: Skeleton) -> Resource<Skeleton> {

@@ -52,9 +52,11 @@ function register(context, log) {
     }
     const toSrc = (/** @type {string} */ file) => webview.asWebviewUri(vscode.Uri.file(file)).toString();
     // A CSG object: its material brushes, and its brush sets' face brushes;
-    // a grid: its brush types.
-    const found = !editor.paintBase || editor.paintBase === "mesh" || editor.paintBase === "terrain"
+    // a terrain: its material's layers; a grid: its brush types.
+    const found = !editor.paintBase || editor.paintBase === "mesh"
       ? []
+      : editor.paintBase === "terrain"
+      ? palette.layerGroups(editor, keys, toSrc)
       : editor.paintBase === "csg"
         ? palette.csgGroups({ faceTypes: editor.faceTypes(), sets: editor.paintSets, brushes: editor.objectBrushes(), iconFile: editor.iconFile }, keys, toSrc)
         : palette.paletteGroups(editor, keys, toSrc);
@@ -92,9 +94,10 @@ function register(context, log) {
             case "pick":
               if (!editor || typeof message.kind !== "string") return;
               if (editor.paintBase === "csg") await editor.applyFaceBrush(message.kind, !!message.remove);
-              else if (editor.paintBase !== "mesh" && editor.paintBase !== "terrain") editor.pickKind(message.kind);
+              else if (editor.paintBase !== "mesh") editor.pickKind(message.kind);
               return;
             case "open":
+              if (typeof message.kind === "string" && palette.layerOf(message.kind) !== null) return; // (the terrain's material, in Properties)
               if (editor && typeof message.kind === "string" && message.kind.startsWith("brush:")) {
                 // A brush of the object's: what it's made of (a plain `material` one: nothing to open).
                 const brush = editor.objectBrushes().find((b) => message.kind === `brush:${b.number}`);

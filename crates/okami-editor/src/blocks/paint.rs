@@ -1,5 +1,6 @@
 //! [`Paint`]: the voxel painting tool.
 
+use okami_protocol::scene::GroundLayer;
 use std::collections::HashSet;
 
 use okami_block::{Block, In, Io, Out, Ports};
@@ -415,7 +416,7 @@ pub struct Paint {
 #[derive(Clone, Default)]
 pub struct PaintState {
     /// What brush mode works on, and its sets, as last said.
-    said_sets: Option<(Option<BrushBase>, Vec<String>)>,
+    said_sets: Option<(Option<BrushBase>, Vec<String>, Vec<GroundLayer>)>,
     /// Brush mode is on (B): the tool paints whenever a grid is selected.
     brush: bool,
     kind: Option<String>,
@@ -799,6 +800,7 @@ impl Paint {
             let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
             let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents), selection);
             let brushes_of = |e: Entity| io.read(self.brushes).view().get(e).map(|(b,)| b.clone()).unwrap_or_default();
+            let mut layers = Vec::new();
             let (base, brushes) = match target {
                 Some((e, _)) if grids.view().get(e).is_some() => (Some(BrushBase::Voxels), brushes_of(e)),
                 Some((e, _)) => (Some(BrushBase::Pixels), brushes_of(e)),
@@ -810,7 +812,10 @@ impl Paint {
                         Some(object) => (Some(BrushBase::Csg), brushes_of(object)),
                         None => {
                             let terrain = || super::sculpt::sculpted_terrain(edited.root, &selected, &parents, &io.read(self.terrains));
-                            let base = mesh().map(|_| BrushBase::Mesh).or_else(|| terrain().map(|_| BrushBase::Terrain));
+                            let base = mesh().map(|_| BrushBase::Mesh).or_else(|| {
+                                layers = super::sculpt::ground_layers(&io.read(self.terrains), terrain()?);
+                                Some(BrushBase::Terrain)
+                            });
                             (base, BrushSets::default())
                         }
                     }
@@ -824,9 +829,9 @@ impl Paint {
                 self.say_content_sets(&brushes, events);
             }
             let sets = brushes.sets;
-            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone())) {
-                state.said_sets = Some((base, sets.clone()));
-                events.push(SceneEvent::PaintSets { sets, base });
+            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone(), layers.clone())) {
+                state.said_sets = Some((base, sets.clone(), layers.clone()));
+                events.push(SceneEvent::PaintSets { sets, base, layers });
             }
         }
         let pointers = io.read(self.pointer);
