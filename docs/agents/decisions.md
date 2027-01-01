@@ -5477,3 +5477,10 @@ entity it's about, its state its own fields instead of a component beside it.
   requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
+
+## 2027-01-02: Settings pages: less text, two columns
+
+- **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
+  the audio page first.
+- **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.

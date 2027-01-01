@@ -3,13 +3,14 @@
 //! from `config/audio.toml`'s text and edited in it. Or a profile's
 //! (`config/profiles/audio/<name>.toml`): the same, with what it changes over them.
 
-use egui::{ComboBox, DragValue, RichText, Ui};
-use okami_ui::{icons, modify_toggle};
+use egui::{Align, ComboBox, DragValue, Label, Layout, RichText, Ui, collapsing_header::CollapsingState};
+use okami_ui::{humanize, icons, modify_toggle};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     project_settings::{remove, table_at},
     render_layers::{array_in, insert, remove_at},
+    settings_ui::{self, Form, Hovered, INDENT},
 };
 
 /// The bus there always is, which the speakers play (okami-audio's `MASTER`:
@@ -354,33 +355,34 @@ struct Over<'a> {
     own: &'a DocumentMut,
 }
 
-/// The button that adds a filter to `bus`, with what there is.
-fn add_filter(ui: &mut Ui, bus: &str, change: &mut Option<Change>) {
-    ui.menu_button(format!("{} Filter", icons::ADD), |ui| {
-        for kind in KINDS {
-            if ui.button(kind.title).on_hover_text(kind.doc).clicked() {
-                *change = Some(Change::AddFilter(bus.to_owned(), kind.name));
-                ui.close();
-            }
-        }
-    });
+/// Whether `part` can be edited: set by the profile (`over`), or there's
+/// nothing it would inherit.
+fn modified(over: Option<Over<'_>>, part: &Part) -> bool {
+    over.is_none_or(|over| match part {
+        Part::Device => over.own.contains_key("device"),
+        Part::Bus(bus, key) => !inherited(over.base, bus) || bus_item(over.own, bus, key).is_some(),
+    })
 }
 
-/// The pencil of `part`, for what a profile (`over`) inherits; whether it can
-/// be edited: always, where there's nothing to inherit.
-fn pencil(ui: &mut Ui, over: Option<Over<'_>>, part: Part, change: &mut Option<Change>) -> bool {
-    let Some(over) = over else { return true };
-    let on = match &part {
-        Part::Device => over.own.contains_key("device"),
-        Part::Bus(bus, _) if !inherited(over.base, bus) => return true,
-        Part::Bus(bus, key) => bus_item(over.own, bus, key).is_some(),
-    };
+/// The pencil of `part`, where a profile inherits it.
+fn pencil(ui: &mut Ui, over: Option<Over<'_>>, part: Part, change: &mut Option<Change>) {
+    let Some(over) = over else { return };
+    if matches!(&part, Part::Bus(bus, _) if !inherited(over.base, bus)) {
+        return;
+    }
+    let on = modified(Some(over), &part);
     let hover = if on { "Stop modifying: as in the project's settings (removes it from this profile)" } else { "Modify: set it in this profile" };
     if modify_toggle(ui, on, hover) {
         *change = Some(Change::Modify(part, !on));
     }
-    on
 }
+
+/// When an edit counts, for the page's header.
+pub(crate) const WHEN: (&str, &str) =
+    ("On restart", "Heard the next time the game starts. For ▶ in the scene editor, close and reopen the project's scenes.");
+/// What a profile's page is.
+pub(crate) const PROFILE_INFO: &str =
+    "What this profile changes of the project's settings, for the scenes that ask for it: with an AudioProfile component, on any entity. Click a pencil to set a value here.";
 
 /// The page's fields being typed in or dragged.
 #[derive(Default)]
@@ -389,6 +391,14 @@ pub struct AudioPage {
     new_bus: String,
     /// The number being typed or dragged, until it's let go: whose, and what it's at.
     dragged: Option<(String, f64)>,
+}
+
+/// What a bus's card is drawn from.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    audio: &'a Audio,
+    over: Option<Over<'a>>,
+    form: Form,
 }
 
 impl AudioPage {
@@ -402,59 +412,16 @@ impl AudioPage {
         });
         let audio = Audio::read(whole.as_ref().unwrap_or(doc));
         let over = base.map(|base| Over { base, own: doc });
+        let shown = Shown { audio: &audio, over, form: Form::new(ui) };
         let mut change = None;
-        if over.is_some() {
-            ui.weak("The project's settings with what this profile changes, for the scenes that ask for it: with an `AudioProfile` component, on any entity.");
-            ui.weak(format!("Click {} to modify a value.", icons::EDIT));
-        }
-        ui.weak("Heard the next time the game starts. For ▶ in the scene editor, close and reopen the project's scenes.");
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Output").strong()).id_salt("audio output").default_open(true).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let tip = "Where sound plays: `default`, the system's; `none`, silent; or part of a device's name (`Headphones`).";
-                let on = pencil(ui, over, Part::Device, &mut change);
-                ui.label("Device").on_hover_text(tip);
-                let mut typed = self.device.clone().unwrap_or_else(|| audio.device.clone());
-                let field = ui.add_enabled(on, egui::TextEdit::singleline(&mut typed).desired_width(180.0)).on_hover_text(tip);
-                if field.changed() {
-                    self.device = Some(typed);
-                }
-                if !field.has_focus()
-                    && let Some(typed) = self.device.take()
-                {
-                    let typed = typed.trim();
-                    let device = if typed.is_empty() { DEFAULT_DEVICE } else { typed };
-                    if device != audio.device {
-                        change = Some(Change::Device(device.into()));
-                    }
-                }
-            });
-            if over.is_some() {
-                ui.weak("Only if the game starts with this profile: `[profiles]` in config/engine.toml.");
-            }
-        });
-        egui::CollapsingHeader::new(RichText::new("Buses").strong()).id_salt("audio buses").default_open(true).show(ui, |ui| {
-            ui.weak("A Sound names the bus it plays on. A bus's sound goes through its filters, from the top, then its volume, into another bus.");
-            for bus in &audio.buses {
-                ui.add_space(4.0);
-                ui.group(|ui| {
-                    ui.set_width(ui.available_width());
-                    self.bus_ui(ui, &audio, bus, over, &mut change);
-                });
-            }
+        settings_ui::section(ui, "Output", None, |_| {});
+        self.device_ui(ui, shown, &mut change);
+        let about = "A Sound names the bus it plays on. A bus's sound goes through its filters, from the top, then its volume, into another bus.";
+        settings_ui::section(ui, "Buses", Some(about), |ui| self.add_bus(ui, &audio, &mut change));
+        for bus in &audio.buses {
+            settings_ui::card(ui, |ui| self.bus_ui(ui, shown, bus, &mut change));
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let field = ui.add(egui::TextEdit::singleline(&mut self.new_bus).hint_text("new bus").desired_width(140.0));
-                let name = self.new_bus.trim().to_owned();
-                let problem = bus_name_problem(&name, &audio);
-                let good = problem.is_none();
-                let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
-                if add.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && good) {
-                    self.new_bus.clear();
-                    change = Some(Change::AddBus(name));
-                }
-            });
-        });
+        }
         let mut doc = doc.clone();
         match base {
             Some(base) => edit_profile(&mut doc, base, &change?),
@@ -463,124 +430,291 @@ impl AudioPage {
         Some(doc.to_string())
     }
 
-    fn bus_ui(&mut self, ui: &mut Ui, audio: &Audio, bus: &Bus, over: Option<Over<'_>>, change: &mut Option<Change>) {
+    fn device_ui(&mut self, ui: &mut Ui, shown: Shown<'_>, change: &mut Option<Change>) {
+        let now = &shown.audio.device;
+        let mut typed = self.device.clone().unwrap_or_else(|| now.clone());
+        let tip = "Where sound plays: `default`, the system's; `none`, silent; or part of a device's name (`Headphones`).";
+        let note = shown.over.map(|_| "Only if the game starts with this profile: `[profiles]` in config/engine.toml. A scene asking for it doesn't change the device.");
+        let field = part_row(ui, shown, Part::Device, ("Device", tip, note), change, |ui| {
+            let width = ui.available_width();
+            ui.add(egui::TextEdit::singleline(&mut typed).desired_width(width)).on_hover_text(tip)
+        });
+        if field.changed() {
+            self.device = Some(typed);
+        }
+        if !field.has_focus()
+            && let Some(typed) = self.device.take()
+        {
+            let typed = typed.trim();
+            let device = if typed.is_empty() { DEFAULT_DEVICE } else { typed };
+            if device != now {
+                *change = Some(Change::Device(device.into()));
+            }
+        }
+    }
+
+    /// The + by the buses' heading: a name to type, and it's added.
+    fn add_bus(&mut self, ui: &mut Ui, audio: &Audio, change: &mut Option<Change>) {
+        let button = settings_ui::icon_button(ui, icons::ADD, None).on_hover_text("Add a bus");
+        let popup = egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        popup.show(|ui| {
+            ui.horizontal(|ui| {
+                let field = ui.add(egui::TextEdit::singleline(&mut self.new_bus).hint_text("New bus").desired_width(140.0));
+                if button.clicked() {
+                    field.request_focus();
+                }
+                let name = self.new_bus.trim().to_owned();
+                let problem = bus_name_problem(&name, audio);
+                let good = problem.is_none();
+                let add = ui.add_enabled(good, egui::Button::new("Add")).on_disabled_hover_text(problem.unwrap_or_default());
+                if good && (add.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))) {
+                    self.new_bus.clear();
+                    *change = Some(Change::AddBus(name));
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    /// A bus's card: its name, and, unless it's closed, its settings.
+    fn bus_ui(&mut self, ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Change>) {
+        let over = shown.over;
         let name = &bus.name;
         let inherits = over.map_or(name == MASTER, |over| inherited(over.base, name));
+        let mut open = CollapsingState::load_with_default_open(ui.ctx(), ui.scope_id().with(("bus", name)), true);
+        let row = Hovered::next(ui, ("bus row", name));
+        if row.row.clicked() {
+            open.toggle(ui);
+        }
+        let remove = || Some(Change::RemoveBus(name.clone()));
         ui.horizontal(|ui| {
-            // A mixer's faders; the speakers for what they play.
-            let icon = if name == MASTER { "unmute" } else { "settings" };
-            if let Some(icon) = icons::by_name(icon) {
-                ui.label(icon.to_string());
-            }
-            ui.strong(name);
+            chevron(ui, open.is_open());
+            let text = RichText::new(name).strong();
+            ui.add(Label::new(if bus.muted { text.weak() } else { text }).selectable(false));
             if name == MASTER {
-                ui.weak("what the speakers play");
+                settings_ui::info(ui, "What the speakers play: every bus ends up in it.");
             }
-            let on = pencil(ui, over, Part::Bus(name.clone(), "muted"), change);
-            let mut muted = bus.muted;
-            let mute = ui.add_enabled(on, egui::Checkbox::new(&mut muted, "Muted"));
-            if mute.on_hover_text("Silent, with all that goes into it, whatever its volume (`muted`). Its sounds stay on it.").changed() {
-                *change = Some(Change::Mute(name.clone(), muted));
-            }
-            // (One of the project's isn't a profile's to remove.)
-            if !inherits {
-                let remove = ui.small_button(icons::CLOSE.to_string());
-                if remove.on_hover_text(format!("Remove bus `{name}` (what plays on it, or goes into it, goes to `{MASTER}`)")).clicked() {
-                    *change = Some(Change::RemoveBus(name.clone()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                mute_ui(ui, bus, over, change);
+                // (One of the project's isn't a profile's to remove.)
+                if !inherits {
+                    let tip = format!("Remove this bus (what plays on it, or goes into it, goes to `{MASTER}`)");
+                    if row.button(ui, icons::CLOSE, true, &tip) {
+                        *change = remove();
+                    }
                 }
-            }
-        });
-        // Its filters are one list: modified all together.
-        let modifies = over.is_some() && inherits;
-        let filters_on = if modifies {
-            let row = ui.horizontal(|ui| {
-                let on = pencil(ui, over, Part::Bus(name.clone(), "filters"), change);
-                ui.add_enabled(on, egui::Label::new(if bus.filters.is_empty() { "No filters" } else { "Filters" }));
-                ui.add_enabled_ui(on, |ui| add_filter(ui, name, change));
-                on
             });
-            row.inner
-        } else {
-            true
-        };
+        });
+        if !inherits {
+            row.row.context_menu(|ui| {
+                if ui.button("Remove").clicked() {
+                    *change = remove();
+                }
+            });
+        }
+        open.show_body_unindented(ui, |ui| {
+            let volume = Param { name: "volume_db", range: VOLUME, default: 0.0, unit: " dB" };
+            let tip = "0: as it is; -6: about half as loud; -60: silent (`volume_db`)";
+            let part = Part::Bus(name.clone(), "volume_db");
+            let db = part_row(ui, shown, part, ("Volume", tip, None), change, |ui| self.number_ui(ui, &format!("{name}/volume"), bus.volume_db, &volume));
+            if let Some(db) = db {
+                *change = Some(Change::Volume(name.clone(), db));
+            }
+            if name != MASTER {
+                output_ui(ui, shown, bus, change);
+            }
+            self.filters_ui(ui, shown, bus, change);
+        });
+    }
+
+    /// What a bus's sound goes through, each with its numbers below it.
+    fn filters_ui(&mut self, ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Change>) {
+        let name = &bus.name;
+        // (They're one list: modified all together.)
+        let part = Part::Bus(name.clone(), "filters");
+        let on = modified(shown.over, &part);
+        let tip = "What the bus's sound goes through, in order, before its volume.";
+        let added = part_row(ui, shown, part, ("Filters", tip, None), change, |ui| {
+            if bus.filters.is_empty() {
+                ui.weak("None");
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), add_filter).inner
+        });
+        if let Some(kind) = added {
+            *change = Some(Change::AddFilter(name.clone(), kind));
+        }
         let listener = bus.filters.first().is_some_and(|f| is_listener(&f.kind));
         for (i, filter) in bus.filters.iter().enumerate() {
             let kind = KINDS.iter().find(|k| k.name == filter.kind);
-            ui.horizontal_wrapped(|ui| {
-                if !filters_on {
-                    ui.disable();
+            let params = kind.map_or(&[][..], |kind| kind.params);
+            let mut open = CollapsingState::load_with_default_open(ui.ctx(), ui.scope_id().with(("filter", name, i)), true);
+            let row = Hovered::next(ui, ("filter row", name, i));
+            if row.row.clicked() && !params.is_empty() {
+                open.toggle(ui);
+            }
+            let (up, down) = (i > usize::from(listener), i + 1 < bus.filters.len() && !(listener && i == 0));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add_space(INDENT);
+                if params.is_empty() {
+                    ui.add_space(CHEVRON + 6.0);
+                } else {
+                    chevron(ui, open.is_open());
                 }
-                let up = i > usize::from(listener);
-                let button = ui.add_enabled(up, egui::Button::new(icons::ARROW_UP.to_string()).small());
-                if button.on_hover_text("Before the one above").clicked() {
-                    *change = Some(Change::FilterUp(name.clone(), i));
+                match kind {
+                    Some(kind) => settings_ui::name(ui, kind.title, kind.doc, !on),
+                    None => _ = ui.colored_label(ui.visuals().warn_fg_color, format!("{} no filter `{}`", icons::WARNING, filter.kind)),
                 }
-                if ui.small_button(icons::CLOSE.to_string()).on_hover_text("Remove this filter").clicked() {
-                    *change = Some(Change::RemoveFilter(name.clone(), i));
+                if on {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if row.button(ui, icons::CLOSE, true, "Remove this filter") {
+                            *change = Some(Change::RemoveFilter(name.clone(), i));
+                        }
+                        if row.button(ui, icons::ARROW_UP, up, "Before the one above") {
+                            *change = Some(Change::FilterUp(name.clone(), i));
+                        }
+                    });
                 }
-                let Some(kind) = kind else {
-                    ui.colored_label(ui.visuals().warn_fg_color, format!("{} no filter `{}`", icons::WARNING, filter.kind));
-                    return;
-                };
-                ui.label(kind.title).on_hover_text(kind.doc);
-                for param in kind.params {
+            });
+            if on {
+                row.row.context_menu(|ui| {
+                    if ui.add_enabled(up, egui::Button::new("Move Up")).clicked() {
+                        *change = Some(Change::FilterUp(name.clone(), i));
+                    }
+                    if ui.add_enabled(down, egui::Button::new("Move Down")).clicked() {
+                        *change = Some(Change::FilterUp(name.clone(), i + 1));
+                    }
+                    if ui.button("Remove").clicked() {
+                        *change = Some(Change::RemoveFilter(name.clone(), i));
+                    }
+                });
+            }
+            open.show_body_unindented(ui, |ui| {
+                for param in params {
                     let value = filter.given.iter().find(|(n, _)| n == param.name).map_or(param.default, |(_, v)| *v);
-                    if let Some(value) = self.number_ui(ui, format!("{name}/{i}/{}", param.name), value, param) {
+                    let label = |ui: &mut Ui| settings_ui::name(ui, &humanize(param.name), "", true);
+                    let id = format!("{name}/{i}/{}", param.name);
+                    let set = shown.form.row(ui, 2.25, label, |ui| ui.add_enabled_ui(on, |ui| self.number_ui(ui, &id, value, param)).inner);
+                    if let Some(value) = set {
                         *change = Some(Change::Set(name.clone(), i, param.name, value));
                     }
                 }
             });
         }
-        ui.horizontal_wrapped(|ui| {
-            if !modifies {
-                add_filter(ui, name, change);
-            }
-            let on = pencil(ui, over, Part::Bus(name.clone(), "volume_db"), change);
-            ui.label("Volume").on_hover_text("0: as it is; -6: about half as loud; -60: silent (`volume_db`)");
-            let volume = Param { name: "volume_db", range: VOLUME, default: 0.0, unit: " dB" };
-            let db = ui.add_enabled_ui(on, |ui| self.number_ui(ui, format!("{name}/volume"), bus.volume_db, &volume));
-            if let Some(db) = db.inner {
-                *change = Some(Change::Volume(name.clone(), db));
-            }
-            if name != MASTER {
-                let on = pencil(ui, over, Part::Bus(name.clone(), "output"), change);
-                ui.label("into");
-                let output = bus.output.as_deref().unwrap_or(MASTER);
-                ui.add_enabled_ui(on, |ui| ComboBox::from_id_salt(("bus output", name)).selected_text(output).width(80.0).show_ui(ui, |ui| {
-                    // Not one it's in itself: sound would go round.
-                    for to in audio.buses.iter().filter(|to| !audio.reaches(&to.name, name)) {
-                        if ui.selectable_label(to.name == output, &to.name).clicked() && to.name != output {
-                            *change = Some(Change::Output(name.clone(), to.name.clone()));
-                        }
-                    }
-                }));
-            }
-        });
     }
 
     /// A number to drag or type; what it's become once it's let go (one edit,
     /// and one undo, not one a pixel). `id` says whose it is.
-    fn number_ui(&mut self, ui: &mut Ui, id: String, now: f64, param: &Param) -> Option<f64> {
-        let mut value = self.dragged.as_ref().filter(|(of, _)| *of == id).map_or(now, |(_, value)| *value);
+    fn number_ui(&mut self, ui: &mut Ui, id: &str, now: f64, param: &Param) -> Option<f64> {
+        /// How wide the number itself is, by its slider.
+        const NUMBER: f32 = 76.0;
+        let mut value = self.dragged.as_ref().filter(|(of, _)| of == id).map_or(now, |(_, value)| *value);
         let (low, high) = (*param.range.start(), *param.range.end());
         // Frequencies are felt by their ratios.
-        let speed = if high > 1000.0 { value.abs().max(low) * 0.01 } else { (high - low) * 0.005 };
-        let drag = DragValue::new(&mut value).range(param.range.clone()).speed(speed).max_decimals(2).suffix(param.unit);
-        let named = if param.name == "volume_db" { String::new() } else { format!("{} ", param.name) };
-        let drag = ui.add(drag.prefix(named).update_while_editing(false));
-        if drag.changed() {
-            self.dragged = Some((id.clone(), value));
+        let ratios = high > 1000.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - NUMBER - ui.spacing().item_spacing.x).max(40.0);
+        let slider = ui.add(egui::Slider::new(&mut value, param.range.clone()).logarithmic(ratios).show_value(false).trailing_fill(true));
+        let speed = if ratios { value.abs().max(low) * 0.01 } else { (high - low) * 0.005 };
+        let digits = if ratios { 0 } else { 2 };
+        let typed = DragValue::new(&mut value).range(param.range.clone()).speed(speed).max_decimals(digits).suffix(param.unit).update_while_editing(false);
+        let typed = ui.add_sized([NUMBER, ui.spacing().interact_size.y], typed);
+        if slider.changed() || typed.changed() {
+            self.dragged = Some((id.to_owned(), value));
         }
-        if drag.dragged() || drag.has_focus() || self.dragged.as_ref().is_none_or(|(of, _)| *of != id) {
+        let held = slider.dragged() || typed.dragged() || typed.has_focus();
+        if held || self.dragged.as_ref().is_none_or(|(of, _)| of != id) {
             return None;
         }
         let (_, value) = self.dragged.take()?;
         // As it's shown.
-        let value = (value * 100.0).round() / 100.0;
+        let shown = 10f64.powi(digits as i32);
+        let value = (value * shown).round() / shown;
         (value != now).then_some(value)
     }
 }
 
+/// How wide a [`chevron`] is.
+const CHEVRON: f32 = 14.0;
+
+/// Whether what's below a heading is shown.
+fn chevron(ui: &mut Ui, open: bool) {
+    let icon = RichText::new(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }).weak();
+    ui.add_sized([CHEVRON, CHEVRON], Label::new(icon).selectable(false));
+}
+
+/// A row for something a profile can set: its pencil and name (with what
+/// hovering it says, and what an ⓘ does), and `control`, off till it's set there.
+fn part_row<R>(
+    ui: &mut Ui,
+    shown: Shown<'_>,
+    part: Part,
+    (name, tip, note): (&str, &str, Option<&str>),
+    change: &mut Option<Change>,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let on = modified(shown.over, &part);
+    let label = |ui: &mut Ui| {
+        pencil(ui, shown.over, part, change);
+        settings_ui::name(ui, name, tip, !on);
+        if let Some(note) = note {
+            settings_ui::info(ui, note);
+        }
+    };
+    shown.form.row(ui, 0.0, label, |ui| ui.add_enabled_ui(on, control).inner)
+}
+
+/// The bus another goes into.
+fn output_ui(ui: &mut Ui, shown: Shown<'_>, bus: &Bus, change: &mut Option<Change>) {
+    let (name, output) = (&bus.name, bus.output.as_deref().unwrap_or(MASTER));
+    let part = Part::Bus(name.clone(), "output");
+    let chosen = part_row(ui, shown, part, ("Output", "The bus this one's sound goes into (`output`)", None), change, |ui| {
+        let mut chosen = None;
+        let width = ui.available_width();
+        ComboBox::from_id_salt(("bus output", name)).selected_text(output).width(width).show_ui(ui, |ui| {
+            // Not one it's in itself: sound would go round.
+            for to in shown.audio.buses.iter().filter(|to| !shown.audio.reaches(&to.name, name)) {
+                if ui.selectable_label(to.name == output, &to.name).clicked() && to.name != output {
+                    chosen = Some(to.name.clone());
+                }
+            }
+        });
+        chosen
+    });
+    if let Some(to) = chosen {
+        *change = Some(Change::Output(name.clone(), to));
+    }
+}
+
+/// A bus's speaker, crossed out while it's muted: click to mute it or not.
+/// (From the right: its pencil comes after it.)
+fn mute_ui(ui: &mut Ui, bus: &Bus, over: Option<Over<'_>>, change: &mut Option<Change>) {
+    let part = Part::Bus(bus.name.clone(), "muted");
+    let on = modified(over, &part);
+    let (icon, tip) = match bus.muted {
+        true => ("mute", "Muted: silent, with all that goes into it. Its sounds stay on it. Click to hear it again."),
+        false => ("unmute", "Mute this bus, with all that goes into it, whatever its volume (`muted`)"),
+    };
+    let color = bus.muted.then_some(ui.visuals().warn_fg_color);
+    let speaker = ui.add_enabled_ui(on, |ui| settings_ui::icon_button(ui, icons::by_name(icon).unwrap_or(icons::CLOSE), color));
+    if speaker.inner.on_hover_text(tip).on_disabled_hover_text("As in the project's settings: click the pencil to set it here").clicked() {
+        *change = Some(Change::Mute(bus.name.clone(), !bus.muted));
+    }
+    pencil(ui, over, part, change);
+}
+
+/// The + that adds a filter: the kind picked.
+fn add_filter(ui: &mut Ui) -> Option<&'static str> {
+    let button = settings_ui::icon_button(ui, icons::ADD, None).on_hover_text("Add a filter");
+    let mut picked = None;
+    egui::Popup::menu(&button).show(|ui| {
+        for kind in KINDS {
+            if ui.button(kind.title).on_hover_text(kind.doc).clicked() {
+                picked = Some(kind.name);
+            }
+        }
+    });
+    picked
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,5 +897,41 @@ output = "world"
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| assert_eq!(page.ui(ui, &profile, Some(&doc)), None));
             out.textures_delta.clear();
         }
+    }
+
+    /// A slider dragged is one edit, made when it's let go.
+    #[test]
+    fn a_drag_is_one_edit() {
+        let ctx = egui::Context::default();
+        okami_ui::icons::install(&ctx);
+        let doc: DocumentMut = "[buses.world]\n".parse().unwrap();
+        let mut page = AudioPage::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0)));
+            let mut edit = None;
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| edit = page.ui(ui, &doc, None).or(edit.take()));
+            out.textures_delta.clear();
+            edit
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(Vec::new());
+        // Down the sliders' column, till it's the volume's.
+        let dragged = (0..300).step_by(4).find_map(|y| {
+            let at = |x: f32| egui::pos2(x, y as f32);
+            let mut early = frame(vec![egui::Event::PointerMoved(at(200.0))]);
+            early = early.or(frame(vec![button(at(200.0), true)]));
+            for x in [210.0, 220.0, 230.0] {
+                early = early.or(frame(vec![egui::Event::PointerMoved(at(x))]));
+            }
+            assert_eq!(early, None, "not while it's held");
+            let edit = frame(vec![button(at(230.0), false)]).or(frame(Vec::new()));
+            // (A menu it opened instead, closed.)
+            frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            edit
+        });
+        let text = dragged.expect("the slider was dragged");
+        assert!(text.starts_with("[buses.world]\nvolume_db = "), "{text}");
+        assert_eq!(frame(Vec::new()), None, "once");
     }
 }
