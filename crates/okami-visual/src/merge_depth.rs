@@ -2,13 +2,26 @@
 //! depth buffer of its own where the scene's is still wanted afterwards, by
 //! effects: fog needs how far away what's *seen* at each pixel is. Once the
 //! layer is drawn, its depth is stamped into the scene's where it drew
-//! something ([`MergeDepth::merge`]; docs/design/render-stack.md §5).
+//! something ([`MergeDepth::merge`]; with MSAA the scene's own too, from its
+//! samples; docs/design/render-stack.md §5).
 
 use std::collections::HashMap;
 
 use glam::{DMat2, DVec2, Mat4};
 
 use crate::{context::RenderContext, target::FrameTargets};
+
+/// A depth buffer to stamp.
+pub(crate) struct Stamp<'a> {
+    pub depth: &'a wgpu::TextureView,
+    /// It was drawn through.
+    pub lens: &'a Mat4,
+    /// It has several samples a pixel: the first is taken (an average would
+    /// be a distance at which there's nothing).
+    pub multisampled: bool,
+    /// Instead of what's there, not over it.
+    pub afresh: bool,
+}
 
 /// CPU mirror of `to_scene` in `merge_depth.wgsl`: two rows.
 type ToScene = [f32; 4];
@@ -33,18 +46,24 @@ fn to_scene(layer: &Mat4, scene: &Mat4) -> ToScene {
 #[derive(Default)]
 pub(crate) struct MergeDepth {
     gpu: Option<MergeGpu>,
-    /// A target's, by name, made again when its size changes.
-    depths: HashMap<String, ((u32, u32), wgpu::TextureView)>,
+    /// A target's, by name, made again when its size (or how many samples a
+    /// pixel has) changes.
+    depths: HashMap<String, ((u32, u32, u32), wgpu::TextureView)>,
     /// This frame's lenses, a stretch each.
     lenses: Vec<u8>,
 }
 
 struct MergeGpu {
-    pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
+    /// From one sample a pixel, from several.
+    pipelines: [Option<MergePipeline>; 2],
     lenses: wgpu::Buffer,
     /// How far apart they are in it.
     stride: usize,
+}
+
+struct MergePipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
 }
 
 impl MergeDepth {
@@ -66,15 +85,15 @@ impl MergeDepth {
             })
         };
         match &mut self.gpu {
-            None => self.gpu = Some(MergeGpu::new(context, buffer(), stride)),
+            None => self.gpu = Some(MergeGpu { pipelines: [None, None], lenses: buffer(), stride }),
             Some(gpu) if gpu.lenses.size() < size => gpu.lenses = buffer(),
             Some(_) => {}
         }
     }
 
-    /// `target`'s own depth buffer for layers, `size` big.
-    pub(crate) fn depth(&mut self, context: &RenderContext, target: &str, size: (u32, u32)) -> wgpu::TextureView {
-        let size = (size.0.max(1), size.1.max(1));
+    /// `target`'s own depth buffer for layers, `size` big, with `samples` a pixel.
+    pub(crate) fn depth(&mut self, context: &RenderContext, target: &str, size: (u32, u32), samples: u32) -> wgpu::TextureView {
+        let size = (size.0.max(1), size.1.max(1), samples);
         if let Some((had, depth)) = self.depths.get(target)
             && *had == size
         {
@@ -84,7 +103,7 @@ impl MergeDepth {
             label: Some("okami layer depth"),
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: context.depth_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -95,27 +114,27 @@ impl MergeDepth {
         depth
     }
 
-    /// Stamp `from`, drawn through the lens `layer`, into `into`, the
-    /// scene's, through `scene`.
+    /// Stamp `from` into `into`, the scene's, through the lens `scene`.
     pub(crate) fn merge(
         &mut self,
         context: &RenderContext,
         encoder: &mut wgpu::CommandEncoder,
-        (from, layer): (&wgpu::TextureView, &Mat4),
+        from: Stamp<'_>,
         (into, scene): (&wgpu::TextureView, &Mat4),
     ) {
-        let Some(gpu) = &self.gpu else { return };
+        let Some(gpu) = &mut self.gpu else { return };
         let offset = self.lenses.len();
         if (offset + gpu.stride) as u64 > gpu.lenses.size() {
             return; // (never: `begin` was told how many)
         }
-        self.lenses.extend_from_slice(bytemuck::bytes_of(&to_scene(layer, scene)));
+        self.lenses.extend_from_slice(bytemuck::bytes_of(&to_scene(from.lens, scene)));
         self.lenses.resize(offset + gpu.stride, 0);
+        let merge = gpu.pipelines[usize::from(from.multisampled)].get_or_insert_with(|| MergePipeline::new(context, from.multisampled));
         let bind_group = context.gpu().device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("okami merge depth"),
-            layout: &gpu.layout,
+            layout: &merge.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(from) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(from.depth) },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -126,19 +145,20 @@ impl MergeDepth {
                 },
             ],
         });
+        let load = if from.afresh { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("okami merge depth"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: into,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&gpu.pipeline);
+        pass.set_pipeline(&merge.pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -156,8 +176,8 @@ impl MergeDepth {
     }
 }
 
-impl MergeGpu {
-    fn new(context: &RenderContext, lenses: wgpu::Buffer, stride: usize) -> Self {
+impl MergePipeline {
+    fn new(context: &RenderContext, multisampled: bool) -> Self {
         let device = &context.gpu().device;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -168,7 +188,7 @@ impl MergeGpu {
                     wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                        multisampled,
                     },
                 ),
                 entry(
@@ -181,7 +201,13 @@ impl MergeGpu {
                 ),
             ],
         });
-        let module = device.create_shader_module(wgpu::include_wgsl!("merge_depth.wgsl"));
+        let source = include_str!("merge_depth.wgsl");
+        // (`textureLoad`'s last argument is then the sample, not the level.)
+        let source = if multisampled { source.replace("texture_depth_2d", "texture_depth_multisampled_2d") } else { source.to_owned() };
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("okami merge depth"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("okami merge depth"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -214,7 +240,7 @@ impl MergeGpu {
             multiview_mask: None,
             cache: None,
         });
-        Self { pipeline, layout, lenses, stride }
+        Self { pipeline, layout }
     }
 }
 

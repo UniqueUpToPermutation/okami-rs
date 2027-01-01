@@ -61,6 +61,7 @@
 //!   a `render` workstream that draws into the window module's window.
 
 mod animated;
+mod antialiasing;
 mod backend;
 mod uploader;
 mod camera;
@@ -103,6 +104,7 @@ mod visibility;
 // Re-exports: the crate's public API, flattened so users write
 // `okami_visual::GpuUploader` instead of `okami_visual::uploader::GpuUploader`.
 pub use animated::{ANIMATED, Animated};
+pub use antialiasing::{Antialiasing, AntialiasingSettings, Fxaa, MSAA_SAMPLES};
 pub use backend::{
     BackendDelta, Backends, FontBackend, HeightmapBackend, MaterialBackend, MeshBackend, ShaderBackend, SkeletonBackend, TextureBackend,
 };

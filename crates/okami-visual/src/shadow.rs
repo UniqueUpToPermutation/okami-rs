@@ -225,7 +225,7 @@ pub(crate) fn draw_shadow(frame: &FrameInfo, list: &DrawList, label: &str) -> bo
             multiview_mask: None,
         });
         pass.set_bind_group(0, &frame.frustums[*frustum].globals, &[]);
-        list.replay(&mut pass, Variant::Shadow, None, *frustum);
+        list.replay(&mut pass, Variant::Shadow, None, *frustum, 1);
     }
     gpu.queue.submit([encoder.finish()]);
     true

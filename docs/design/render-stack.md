@@ -256,6 +256,7 @@ render parallel
 ├─ draw hdr passes     plays those before tone mapping
 ├─ post effects (hdr)  the camera's effects, over light
 ├─ tone mapping
+├─ fxaa                its edges smoothed, if the settings ask (antialiasing.md)
 ├─ post effects (after tone mapping)   its effects over the screen's colours
 ├─ draw display passes plays the passes after it, and on-top debug drawing
 └─ present

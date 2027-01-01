@@ -17,6 +17,10 @@ cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sha
 map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
 # layers = ["scene"] # which layers cast them; left out, the first
 
+[antialiasing]   # the staircases along edges
+mode = "none"        # "fxaa": smoothed in the finished picture, cheap; "msaa": several samples a pixel, sharper, more memory
+samples = 4          # with "msaa": 2, 4 or 8 (where the GPU has it)
+
 [corrections]   # playing together: what the host puts right is drawn there bit by bit
 half_life = 0.1      # seconds until half of it is made up for; 0: at once
 furthest = 4.0       # further off than this, it's there at once

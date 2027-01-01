@@ -23,6 +23,10 @@
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
 //!
+//! [antialiasing]               # docs/design/antialiasing.md
+//! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (several samples a pixel)
+//! samples = 4                  # how many: 2, 4 or 8 (the next lower there is, where the GPU lacks it)
+//!
 //! [corrections]                # playing together: what the host puts right is drawn there bit by bit
 //! half_life = 0.1              # seconds until half of it is made up for; 0: at once
 //! furthest = 4.0               # further off than this, it's there at once
@@ -30,7 +34,7 @@
 //!
 //! A profile (docs/design/profiles.md) is a file of its own,
 //! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
-//! with a `RenderProfile` naming it is drawn with its `shadows` and `terrain`.
+//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain` and `antialiasing`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -55,6 +59,7 @@
 //!                                                       ─▶ HdrPasses: their bundles, one render pass (HDR)
 //!                                                       ─▶ PostEffects: the camera's effects over light
 //!                                                       ─▶ TonemapPass: to the target
+//!                                                       ─▶ Fxaa: its edges smoothed, if asked for
 //!                                                       ─▶ PostEffects: its effects over the screen's colours
 //!                                                       ─▶ DisplayPasses: the stack's passes after `post`
 //!                                                       ─▶ Present
@@ -121,7 +126,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -174,6 +179,11 @@ fn config_info() -> ConfigInfo {
     let terrain = infer_properties(&TerrainSettings::default())
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let antialiasing = infer_properties(&AntialiasingSettings::default())
+        .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: several samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
+        .editor("mode", PropertyEditor::Choice { options: crate::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
+        .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
+        .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
     let corrections = infer_properties(&Easing::default())
         .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
         .doc("furthest", "Further off than this, in world units, it's there at once.")
@@ -181,9 +191,10 @@ fn config_info() -> ConfigInfo {
         .editor("furthest", PropertyEditor::Float { min: Some(0.0), max: Some(100.0) });
     ConfigInfo::new("Renderer Settings")
         .icon("device-camera")
-        .about("Shadows and render layers")
+        .about("Shadows, antialiasing and render layers")
         .section("shadows", "Shadows", shadows)
         .section("terrain", "Terrain", terrain)
+        .section("antialiasing", "Antialiasing", antialiasing)
         .section("corrections", "Corrections", corrections)
 }
 
@@ -206,6 +217,8 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
+    /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
+    pub antialiasing: AntialiasingSettings,
     /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
     pub corrections: Easing,
     /// Other settings scenes can ask for (`config/profiles/render/`).
@@ -224,6 +237,7 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            antialiasing: AntialiasingSettings::default(),
             corrections: Easing::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
@@ -240,6 +254,7 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
+    antialiasing: AntialiasingSettings,
     corrections: Easing,
     /// (Here once: files of their own now.)
     profiles: Option<toml::Value>,
@@ -249,8 +264,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, corrections, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, antialiasing, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -259,7 +274,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain };
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, antialiasing: file.antialiasing };
         if file.profiles.is_some() {
             return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
         }
@@ -274,8 +289,8 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
             return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
         }
-        let RenderOptions { shadows, terrain } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, corrections: file.corrections, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain, antialiasing } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, antialiasing, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
@@ -294,7 +309,7 @@ impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, antialiasing: self.antialiasing },
             profiles: self.profiles.clone(),
         }
     }
@@ -655,7 +670,7 @@ pub enum StackBlock {
 /// each pass of the project's stack ([`RenderStack`]) has a block that gathers what it
 /// draws ([`ColorPass`], [`TransparentPass`]), [`HdrPasses`] plays them in HDR,
 /// [`PostEffects`] draws its camera's effects over it,
-/// [`TonemapPass`] brings that to the target, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
+/// [`TonemapPass`] brings that to the target, [`Fxaa`] smooths its edges, [`PostEffects`] draws the effects after that, [`DisplayPasses`] plays the passes after it
 /// (a HUD's), [`Present`] shows it, and on a click ([`Picks`])
 /// [`IdPass`] plays their IDs. They're linked by tag, so each runs as soon
 /// as what it reads is ready.
@@ -692,6 +707,8 @@ pub struct RenderParallel {
     pub post: Child<PostEffects>,
     /// Brings the HDR picture to the target.
     pub tonemap: Child<TonemapPass>,
+    /// Smooths the edges in it, where the settings ask for FXAA.
+    pub fxaa: Child<Fxaa>,
     /// Draws the effects over the screen's colours, after it.
     pub screen: Child<PostEffects>,
     /// Plays the stack's passes after `post`, and what's over everything.
@@ -734,6 +751,7 @@ impl RenderParallel {
             animated: Child::default(),
             post: Child::default(),
             tonemap: Child::default(),
+            fxaa: Child::default(),
             screen: Child::default(),
             display: Child::default(),
             present: Child::default(),
@@ -792,6 +810,7 @@ impl Block for RenderParallel {
         self.animated = r.child("animated views", Animated::default());
         self.post = r.child("post effects (hdr)", PostEffects::over_light());
         self.tonemap = r.child("tone mapping", TonemapPass::default());
+        self.fxaa = r.child("fxaa", Fxaa::default());
         self.screen = r.child("post effects (after tone mapping)", PostEffects::over_screen());
         self.display = r.child("draw display passes", DisplayPasses::new(drawn.clone()));
         self.present = r.child("present", Present::default());
@@ -812,7 +831,8 @@ impl Block for RenderParallel {
         // The picture, from one to the next.
         l.connect(l[self.hdr].hdr, l[self.post].image)?;
         l.connect(l[self.post].result, l[self.tonemap].hdr)?;
-        l.connect(l[self.tonemap].image, l[self.screen].image)?;
+        l.connect(l[self.tonemap].image, l[self.fxaa].image)?;
+        l.connect(l[self.fxaa].result, l[self.screen].image)?;
         l.connect(l[self.screen].result, l[self.display].image)?;
         l.connect(l[self.display].drawn, l[self.present].image)
     }

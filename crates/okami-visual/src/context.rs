@@ -48,6 +48,8 @@ pub struct Inner {
     /// [`Present`](crate::Present) write it.
     pub(crate) output_format: wgpu::TextureFormat,
     pub(crate) depth_format: wgpu::TextureFormat,
+    /// How many samples a pixel of the picture (and its depth) can have.
+    pub(crate) sample_counts: crate::antialiasing::SampleCounts,
     /// `@group(0)`: the frame's globals.
     pub(crate) globals_layout: wgpu::BindGroupLayout,
     /// `@group(1)`: a material's uniform buffer, textures and their samplers.
@@ -371,11 +373,13 @@ impl RenderContext {
             })
         });
 
+        let sample_counts = crate::antialiasing::SampleCounts::of(&gpu, [HDR_FORMAT, DEPTH_FORMAT]);
         Self(Arc::new(Inner {
             gpu,
             color_format: HDR_FORMAT,
             output_format,
             depth_format: DEPTH_FORMAT,
+            sample_counts,
             globals_layout,
             material_layout,
             instance_params_layout,

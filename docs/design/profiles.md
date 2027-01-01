@@ -65,7 +65,7 @@ it hasn't got is the same, and the log says so once. A scene's profile goes over
 
 | | A scene gets | Only at the start (the log says so) |
 |---|---|---|
-| render | `shadows` and `terrain` (`RenderOptions`) | `vsync`, `queued_frames`, `layers`, `passes`: made once ([render-stack](render-stack.md) §5) |
+| render | `shadows`, `terrain` and `antialiasing` ([antialiasing](antialiasing.md)) (`RenderOptions`) | `vsync`, `queued_frames`, `corrections`, `layers`, `passes`: made once ([render-stack](render-stack.md) §5) |
 | audio | `buses`, with their filters | `device` |
 
 - **Render:** each view has its scene's (`Frame`): two scenes open in the editor's tabs are each drawn with their own. Other shadow maps are made

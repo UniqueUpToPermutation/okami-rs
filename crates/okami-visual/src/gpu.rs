@@ -52,9 +52,11 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("okami device"),
-                // For wireframe views, where there is such a thing (not in
-                // the browser): without it they're drawn as any other.
-                required_features: adapter.features() & wgpu::Features::POLYGON_MODE_LINE,
+                // Where there are such things (not in the browser). For
+                // wireframe views: without it they're drawn as any other.
+                // For MSAA with 2 or 8 samples: without it there are 4.
+                required_features: adapter.features()
+                    & (wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
                 ..Default::default()
             })
             .await?;

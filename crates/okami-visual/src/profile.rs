@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use okami_ecs::Component;
 
-use crate::ShadowSettings;
+use crate::{AntialiasingSettings, ShadowSettings};
 
 /// Which of the project's render profiles (`config/profiles/render/<name>.toml`) the
 /// scene is drawn with: shadows that reach further outdoors, finer ground, or
@@ -58,6 +58,7 @@ impl Default for TerrainSettings {
 pub struct RenderOptions {
     pub shadows: ShadowSettings,
     pub terrain: TerrainSettings,
+    pub antialiasing: AntialiasingSettings,
 }
 
 /// The project's profiles by name, each whole: the project's options with
@@ -97,7 +98,7 @@ impl Profiles {
 mod tests {
     use okami_engine::{ConfigFiles, Settings};
 
-    use crate::runtime::RenderSettings;
+    use crate::{Antialiasing, runtime::RenderSettings};
 
     /// `low`'s text over the project's.
     fn read(project: &str, low: &str) -> Result<RenderSettings, String> {
@@ -107,12 +108,14 @@ mod tests {
 
     #[test]
     fn a_profile_changes_only_what_it_says() {
-        let project = "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n";
-        let live = read(project, "[shadows]\ndistance = 700\n").unwrap().live();
+        let project = "[shadows]\ndistance = 60\ncascades = 2\n[terrain]\ndetail = 1.5\n[antialiasing]\nmode = \"fxaa\"\n";
+        let live = read(project, "[shadows]\ndistance = 700\n[antialiasing]\nmode = \"msaa\"\nsamples = 8\n").unwrap().live();
         assert_eq!(live.profiles.names().collect::<Vec<_>>(), ["low"]);
         let low = live.profiles.get("low").unwrap();
         assert_eq!((low.shadows.distance, low.shadows.cascades, low.terrain.detail), (700.0, 2, 1.5));
         assert_eq!(live.options.shadows.distance, 60.0);
+        assert_eq!((live.options.antialiasing.mode, low.antialiasing.mode), (Antialiasing::Fxaa, Antialiasing::Msaa));
+        assert_eq!((live.options.antialiasing.samples, low.antialiasing.samples), (4, 8));
         assert!(!live.profiles.has_more("low"));
         assert_eq!(read(project, "").unwrap().profiles.get("low"), Some(&live.options));
         // What the renderer is started with isn't a scene's to change: known, to be said.
