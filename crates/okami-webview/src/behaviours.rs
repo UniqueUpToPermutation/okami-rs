@@ -9,7 +9,7 @@
 //!   of its owner, wired to that pin (named `owner.pin`).
 //! - **Exec pins** (triangles): an action's input, an event's or action's
 //!   `then` (a branch's `else` too); a `then` naming several actions has
-//!   several wires, numbered in the order they run.
+//!   several wires, run in the order its tooltip says.
 //! - **Data pins** (circles): a value's inputs and outputs. An input not
 //!   wired shows what it is: a constant, a variable, `self`, `parent`.
 //!   Names (a signal, a component, an animation) are listed under the pins.
@@ -296,7 +296,7 @@ impl Node {
             "on_collision" => ("collision".into(), "begins to touch".into(), vec![]),
             "on_mouse_move" => ("mouse move".into(), "what it points at".into(), vec![]),
             // Its `then` is when it's over.
-            _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time, then goes on".into(), vec![]),
+            _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time".into(), vec![]),
             _ => (self.info.map_or(op, |i| i.label()).into(), String::new(), vec![]),
         }
     }
@@ -1376,21 +1376,16 @@ impl BehavioursApp {
             .collect();
         let exec_color = exec_color(ui.visuals());
         let mut wires = Vec::new();
-        // Where to number a `then`'s wires (more than one: the order they run).
-        let mut numbers: Vec<(usize, usize, usize)> = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             for (k, pin) in node.exec_outputs().iter().enumerate() {
                 let targets = node.targets(pin);
-                for (order, target) in targets.iter().enumerate() {
+                for target in &targets {
                     if let Some(&t) = index.get(target.as_str())
                         && nodes[t].exec_in()
                     {
                         let mut wire = CanvasWire::pins((i, k), (t, 0));
                         wire.stroke = Some(Stroke::new(2.2, exec_color));
                         wires.push(wire);
-                        if targets.len() > 1 {
-                            numbers.push((t, order + 1, i));
-                        }
                     }
                 }
             }
@@ -1420,7 +1415,7 @@ impl BehavioursApp {
             }
         }
         let variables: Vec<String> = self.shown.variables.iter().map(|(n, _)| n.clone()).collect();
-        let mut viewer = Viewer { nodes, selected: &self.selected, variables: &variables, numbers: &numbers, actions: Vec::new() };
+        let mut viewer = Viewer { nodes, selected: &self.selected, variables: &variables, actions: Vec::new() };
         let response = self.canvas.show(ui, &mut canvas_nodes, &wires, &mut viewer);
         let actions = std::mem::take(&mut viewer.actions);
         for (place, node) in self.places.iter_mut().zip(&canvas_nodes) {
@@ -1491,8 +1486,6 @@ struct Viewer<'a> {
     selected: &'a BTreeSet<String>,
     /// The behaviour's variables' names.
     variables: &'a [String],
-    /// (node, its place in a `then`, the node whose `then` it is).
-    numbers: &'a [(usize, usize, usize)],
     actions: Vec<Action>,
 }
 
@@ -1564,7 +1557,22 @@ impl CanvasViewer for Viewer<'_> {
         let exec = n.exec_outputs();
         if output < exec.len() {
             words.label(ui, exec[output], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
-            return PinLook::filled(PinShape::Triangle, exec_color(ui.visuals())).with_tip("Drag to an action: it runs next");
+            let look = PinLook::filled(PinShape::Triangle, exec_color(ui.visuals()));
+            // Several run in order, which their wires don't say.
+            let runs: Vec<String> = n
+                .targets(exec[output])
+                .iter()
+                .filter_map(|t| self.nodes.iter().find(|n| n.path == *t))
+                .enumerate()
+                .map(|(i, n)| {
+                    let (title, subtitle, _) = n.title();
+                    format!("{}. {}", i + 1, NodeHeader { icon: icon(n), title: &title, subtitle: &subtitle }.text())
+                })
+                .collect();
+            return match runs.len() {
+                0 | 1 => look.with_tip("Drag to an action: it runs next"),
+                _ => look.with_tip(format!("Runs, in order:\n{}", runs.join("\n"))),
+            };
         }
         words.label(ui, n.data_outputs()[output - exec.len()], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
         PinLook::filled(PinShape::Circle, data_color(ui.visuals())).with_tip("Drag to a value input")
@@ -1581,17 +1589,7 @@ impl CanvasViewer for Viewer<'_> {
     }
 
     fn decorate(&mut self, node: usize, rect: egui::Rect, ui: &mut Ui, words: &CanvasText) {
-        // A `then`'s order, over its right corner (one label per owner).
-        let orders: Vec<String> = self
-            .numbers
-            .iter()
-            .filter(|(t, ..)| *t == node)
-            .map(|&(_, order, owner)| if self.numbers.iter().filter(|(t, ..)| *t == node).count() > 1 { format!("{order} · {}", self.nodes[owner].title().0) } else { order.to_string() })
-            .collect();
         let font = egui::FontId::proportional(11.0);
-        if !orders.is_empty() {
-            words.text(rect.right_top() + vec2(-4.0, -8.0), egui::Align2::RIGHT_BOTTOM, orders.join(", "), font.clone(), ui.visuals().weak_text_color());
-        }
         // Its comment, over its left corner (in full in Properties).
         if let Some(comment) = self.nodes[node].comment() {
             let line = comment.lines().next().unwrap_or_default();

@@ -50,8 +50,8 @@ component -> delete".
 
 One canvas draws them all (`okami_ui::canvas`), so the Behaviours, State Machines, material and workstream graphs share it.
 
-- **A node is a solid card** with a heading: in Behaviours in its kind's colour, elsewhere a lighter shade. The heading is one line, a little taller than a row of pins: the title in its middle, what it does after it,
-  smaller (the owner, of two lines: "the header is not proportionate"). A state's animations are in its body. Outlines are faint but for the
+- **A node is a solid card** with a heading: in Behaviours in its kind's colour, elsewhere a lighter shade. The heading is one line, a little taller than a row of pins: the title in its middle, what it does part of it,
+  after a dot (`spin · play`; the owner, of it on a second line: "the header is not proportionate", and smaller beside it: "looks weird"). A state's animations are in its body. Outlines are faint but for the
   selected node's.
 - **Wires are quiet**, but for those on the selected node or the one under the pointer.
 - **A machine's first state has a tab, *Start***; the one a preview is in is green.

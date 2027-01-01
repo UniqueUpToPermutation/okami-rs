@@ -26,7 +26,7 @@ use egui::{
 
 /// A node's title.
 pub const TITLE_SIZE: f32 = 14.0;
-/// What's said beside a node's title (what it does, its stage), smaller.
+/// What's said about a node, smaller than its title.
 pub const SUBTITLE_SIZE: f32 = 11.0;
 /// A pin's name.
 pub const PIN_LABEL_SIZE: f32 = 12.0;
@@ -54,29 +54,27 @@ pub const HEADER_HEIGHT: f32 = 2.0 * TITLE_TOP + TITLE_HEIGHT + HEADING_GAP;
 pub const ROW_HEIGHT: f32 = 18.0;
 
 
-/// A node's header, all on one line: its icon and title, and after it,
-/// smaller and dimmer, a subtitle (`spin` *play*; the material graph:
-/// `mul` *per pixel*), or none.
+/// A node's header, all on one line: its icon and its title, which a
+/// subtitle is part of, after a dot (`spin · play`; the material graph:
+/// `mul · per pixel`), if it has one.
 pub struct NodeHeader<'a> {
     pub icon: char,
     pub title: &'a str,
     pub subtitle: &'a str,
 }
 
-/// Between an icon and the title, and the title and its subtitle.
+/// Between an icon and the title.
 const ICON_GAP: f32 = 5.0;
-const SUBTITLE_GAP: f32 = 7.0;
 
 impl NodeHeader<'_> {
-    /// How wide the title is, with its icon.
-    fn title_width(&self, painter: &egui::Painter) -> f32 {
-        TITLE_SIZE + ICON_GAP + text_width(painter, self.title, TITLE_SIZE)
+    /// All of the title, its subtitle with it.
+    pub fn text(&self) -> String {
+        if self.subtitle.is_empty() { self.title.to_owned() } else { format!("{} · {}", self.title, self.subtitle) }
     }
 
     /// Its size at zoom 1: one line.
     pub fn size(&self, painter: &egui::Painter) -> Vec2 {
-        let subtitle = if self.subtitle.is_empty() { 0.0 } else { SUBTITLE_GAP + text_width(painter, self.subtitle, SUBTITLE_SIZE) };
-        vec2(self.title_width(painter) + subtitle, TITLE_HEIGHT)
+        vec2(TITLE_SIZE + ICON_GAP + text_width(painter, &self.text(), TITLE_SIZE), TITLE_HEIGHT)
     }
 
     /// Draw it in `rect` (of its [`size`](Self::size)).
@@ -88,12 +86,7 @@ impl NodeHeader<'_> {
         // The icon in a square of its own, so titles start alike whatever it
         // is; its edge, not the room around it, above the pins' labels.
         words.text(at + vec2(TITLE_SIZE / 2.0 - 1.0, 0.0), Align2::CENTER_CENTER, self.icon, FontId::proportional(TITLE_SIZE), strong);
-        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, self.title, FontId::proportional(TITLE_SIZE), strong);
-        if !self.subtitle.is_empty() {
-            // Down a little, so both stand on the same line.
-            let at = at + vec2(self.title_width(ui.painter()) + SUBTITLE_GAP, (TITLE_SIZE - SUBTITLE_SIZE) * 0.345);
-            words.text(at, Align2::LEFT_CENTER, self.subtitle, FontId::proportional(SUBTITLE_SIZE), strong.gamma_multiply(0.65));
-        }
+        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, &self.text(), FontId::proportional(TITLE_SIZE), strong);
     }
 }
 

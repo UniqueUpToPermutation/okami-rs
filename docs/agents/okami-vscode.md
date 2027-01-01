@@ -2030,14 +2030,15 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
   catalogue's data pins after it, text pins (component, field, signal,
   animation, …) in the body; exec outputs then data outputs on the right.
   Each kind has its icon and its heading's colour. A `then`
-  list's order is drawn over the targets. Places are `[behaviours.<name>
+  list's order is in its pin's tooltip (numbers over the targets were
+  removed: the owner, "get rid of them"). Places are `[behaviours.<name>
   .places]` (`name = [x, y]`); a node without one is laid out (`lay_out`:
   columns by exec depth from the events, each column wide enough for its
   nodes' inline ones, which stack left of their owner and `INLINE_DROP`
   below its top, under the exec wire coming in; a named value node (no
   exec wires) sits the same way by the action first reading it; nodes go
-  in the order they run, depth first, so a fan-out's `1` row is above its
-  `2` and a chain is level). Exec and data
+  in the order they run, depth first, so a fan-out's first row is above its
+  second and a chain is level). Exec and data
   colours follow the theme (`exec_color`, `data_color`). A drag writes the
   dragged node's place **and every laid-out node's**, so laying out again
   can't shift the ones not moved.

@@ -1207,8 +1207,8 @@ fn estimated_size(node: &ViewNode) -> Vec2 {
         };
         return vec2(header.x.max(24.0) + 2.0 * COMPACT_INSET, header.y + rows * (ROW_HEIGHT + 3.0) + 8.0);
     }
-    let header =
-        text_width(&node.title, TITLE_SIZE) + TITLE_SIZE * 1.5 + text_width(&node.subtitle, SUBTITLE_SIZE);
+    let title = NodeHeader { icon: node.icon, title: &node.title, subtitle: &node.subtitle }.text();
+    let header = text_width(&title, TITLE_SIZE) + TITLE_SIZE * 1.5;
     let buttons = if matches!(node.kind, Kind::Op { .. }) { 40.0 } else { 0.0 };
     let rows = node.inputs.len().max(node.outputs.len()).max(1);
     let pin = |p: Option<&PinView>| {
