@@ -41,8 +41,17 @@ struct Model {
 }
 impl Component for Model {}
 
-fn register_model() {
-    ComponentRegistry::global().write().unwrap().add::<Model>("Model").unwrap();
+/// The tests' types, registered once, before any of them loads a scene, as a
+/// program's are: loading a scene reads the registry, and reads it again for a
+/// scene it places. Were one registered between the two, it would wait for the
+/// first read, the second for it, and both for ever.
+fn register() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut registry = ComponentRegistry::global().write().unwrap();
+        registry.add::<Model>("Model").unwrap();
+        registry.add::<Lamp>("Lamp").unwrap();
+    });
 }
 
 /// An asset and a number: a draw with an animated colour.
@@ -58,7 +67,7 @@ struct Lamp {
 /// `#gen.out`), so its values are made on any thread, which has neither entered.
 #[test]
 fn animated_components_name_assets_as_their_scene_did() {
-    ComponentRegistry::global().write().unwrap().add::<Lamp>("Lamp").unwrap();
+    register();
     let root = folder("animated assets");
     let file = "[[entity]]\nname = \"lamp\"\n[entity.Lamp]\nmesh = \"#box.mesh\"\nglow = 0.0\n\n\
                 [[track]]\nentity = \"lamp\"\nfield = \"Lamp.glow\"\n\
@@ -83,7 +92,7 @@ fn animated_components_name_assets_as_their_scene_did() {
 /// naming the generator's other outputs.
 #[test]
 fn a_prefab_a_generator_makes_loads_as_a_scene() {
-    register_model();
+    register();
     let root = folder("made prefab");
     let file = r##"
 [generators.yard.parameters]
@@ -142,7 +151,7 @@ fn a_scene_file_is_checked_when_it_builds() {
 
 #[test]
 fn loading_reads_components_and_the_assets_they_name() {
-    register_model();
+    register();
     let root = folder("load");
     // The scene's mesh is an output of its own generators.
     let file = "[[entity]]\nname = \"ring\"\n[entity.Transform]\ntranslation = [0.0, 2.0, 0.0]\n\
