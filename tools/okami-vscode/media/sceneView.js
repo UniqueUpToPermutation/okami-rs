@@ -626,7 +626,7 @@ function showKeyed() {
   keyedBadge.classList.toggle("on", !!keyed);
   if (!keyed) return;
   const { mode, axis, plane, local, text } = keyed;
-  const what = { translate: "Move", rotate: "Rotate", scale: "Scale" }[mode];
+  const what = { translate: "Translate", rotate: "Rotate", scale: "Scale" }[mode];
   const along = !axis ? "" : ` ${plane && mode !== "rotate" ? ["X", "Y", "Z"].filter((a) => a !== axis.toUpperCase()).join("") : axis.toUpperCase()}${local ? " (local)" : ""}`;
   const unit = mode === "rotate" ? "°" : "";
   keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}`;
