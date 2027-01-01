@@ -3036,6 +3036,7 @@ dependencies = [
  "okami-core",
  "okami-geometry",
  "okami-material-derive",
+ "okami-material-rust",
  "rayon",
  "serde",
  "symphonia",
@@ -3273,6 +3274,16 @@ dependencies = [
 
 [[package]]
 name = "okami-material-derive"
+version = "0.1.0"
+dependencies = [
+ "okami-material-rust",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "okami-material-rust"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",

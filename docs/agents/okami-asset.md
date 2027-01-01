@@ -92,11 +92,19 @@ depend on this crate and find each other by its tags.
     list), and `functions::engine` (Rust); `engine_functions()` names all.
   - `src/functions.rs`: **functions in Rust** (materials.md §2.5):
     `#[material_functions] mod engine`, from which the macro
-    (`crates/okami-material-derive`; `src/wgsl.rs` translates) makes
+    (`crates/okami-material-derive`; `okami-material-rust` translates) makes
     `FUNCTIONS: &[RustFunction]`: the WGSL, the Rust as written (shown by
     the inspector), and `run`, which `eval.rs` calls (`WgslFunction::cpu`).
     `functions/math.rs` is WGSL's maths in Rust, by `eval.rs`'s formulas.
     Changing what one computes: raise `GeneratorImporter::VERSION`.
+  - **A project's `functions/<name>.rs`** (materials.md §2.7): `FunctionGraph::parse_rust`
+    (`wgsl_function.rs`): `okami_material_rust::file` writes the WGSL (and which
+    line each of its lines is from, for naga's errors), `read` takes it as any
+    `.wgsl`, and `interpret.rs`'s `Program` is made of naga's module: registers
+    and steps, run by `eval.rs` through `OnCpu::run` (the engine's: `OnCpu::Compiled`).
+    A new function in `functions/math.rs` goes in okami-material-rust's
+    `BUILTIN` and in `interpret.rs`'s `maths` too. `tests/rust_functions.rs`
+    runs the engine's functions both ways.
   - `variable.rs`: **a variable of a function in code, seen** (materials.md §2.6):
     `WgslFunction::variables` finds the places, `seeing` makes the copy that records one
     (`view.rs`'s `view_variable` calls it in place of the function).
@@ -168,7 +176,7 @@ depend on this crate and find each other by its tags.
     `apply_op(op, args, ty)`: one built-in op on values (the baker's
     per-texel ops). For tests, previews and baking; it panics on an op it
     doesn't know, so add each new op there too. A function in a `.wgsl`
-    file gives zeros (nothing runs WGSL on the CPU); its values are tested on the GPU,
+    file gives zeros (only those in Rust run on the CPU); its values are tested on the GPU,
     okami-visual's `tests/shading.rs`.
   - `prefab.rs` (scene-generators.md §2.1): **the prefab ops** (`entity`,
     `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`: `Entities`,
@@ -246,7 +254,7 @@ depend on this crate and find each other by its tags.
   - Tests: `tests/graph.rs`, `tests/functions.rs`, `tests/compile.rs`,
     `tests/generators.rs`,
     `tests/builtins.rs` (each engine function's values, through `evaluate`),
-    `tests/wgsl_functions.rs`;
+    `tests/wgsl_functions.rs`, `tests/rust_functions.rs`;
     the WGSL is validated in okami-visual's `tests/material_wgsl.rs`.
 - `key.rs`: `AssetKey { id, generation }` (`Copy`, not counted): `id`
   names the path for the life of the process, `generation` counts its
@@ -368,7 +376,7 @@ depend on this crate and find each other by its tags.
   build graph can run them in parallel. `detached()` (no folder: reads
   fail) for `import`.
   - `generator.rs`: **`GeneratorImporter`** (`gen.toml` → `gen`, config
-  `generators.toml`, no params, `READS = ["function.toml", "wgsl"]`,
+  `generators.toml`, no params, `READS = ["function.toml", "wgsl", "rs"]`,
   `REDIRECTS = false`: its compiled file is the redirect, a part per
   output, and loading it gives a `Generators` front end listing them).
   Every generated asset is a generator's output (owner, 2026-12-07: "No

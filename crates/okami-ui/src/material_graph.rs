@@ -2726,6 +2726,7 @@ mod tests {
         let output = |name: &str, from| port(name, "", "", from);
         vec![InspectedFunction {
             path: "functions/glow".into(),
+            file: None,
             inputs: vec![("x".into(), "vec3".into()), ("k".into(), "f32".into())],
             outputs: vec![("y".into(), "vec4".into()), ("z".into(), "f32".into())],
             graph: Some(InspectedGraph {

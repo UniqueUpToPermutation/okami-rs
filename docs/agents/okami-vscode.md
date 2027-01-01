@@ -626,7 +626,7 @@ refuses a taken name, `steps.move` is all or nothing; into another content
 folder it's a copy. **A move or a rename (the browser's too) takes references
 along** (`references.js`, in `undo.js`'s `move`, one step): whole string values
 in the content folder's `.toml`s and the project's `config/engine.toml`
-(`file`, `file#part`, an `op`'s function without `.function.toml` or `.wgsl`), only of
+(`file`, `file#part`, an `op`'s function without `.function.toml`, `.wgsl` or `.rs`), only of
 files that exist; not comments, keys, or `name`/`text`/`comment`/`doc`. Undo is
 the same move backwards, so later edits stay. Refused with unsaved changes in
 a file it would touch, a function in use moved to the top folder, and the
@@ -942,7 +942,7 @@ inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 handler), or *Inspect* above a function's graph opened from a material
 (`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
 stepping into its call shows its code (coloured, as the Shader tab's:
-okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` as text;
+okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` or `.rs` as text (`InspectedFunction::file`);
 a variable clicked there is previewed (`show { node:
 "lit/ggx:denom#1@0" }`, materials.md §2.6; the places come with the
 inspection, `InspectedFunction::variables`). `--inspect` on a function fills

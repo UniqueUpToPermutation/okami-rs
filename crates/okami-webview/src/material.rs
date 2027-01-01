@@ -1284,7 +1284,8 @@ impl MaterialInspector {
             if let Some(Crumb::Function(path, _)) = self.crumbs.last()
                 && !path.contains(':')
             {
-                let file = format!("{path}{}", if is_code { ".wgsl" } else { FUNCTION_FILE });
+                let file = inspection.functions.iter().find(|f| f.path == *path).and_then(|f| f.file.clone());
+                let file = file.unwrap_or_else(|| format!("{path}{FUNCTION_FILE}"));
                 if !is_code && icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
                     self.outgoing.push(request(&MaterialRequest::Open { path: file.clone() }));
                 }

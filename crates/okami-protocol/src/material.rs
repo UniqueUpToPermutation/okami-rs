@@ -267,6 +267,10 @@ pub struct InspectedValue {
 pub struct InspectedFunction {
     /// `"functions/rim"`, `"engine:functions/lambert"`.
     pub path: String,
+    /// Its file in the content folder (`"functions/rim.wgsl"`); `None` for
+    /// the engine's, and when it couldn't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// Its inputs: name and type (`"vec3"`).
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3, Vec4};
 
-use super::{Constant, OnCpu, Type, compile::*};
+use super::{Constant, Type, compile::*};
 
 /// A value: up to four floats (`width` of them), a bool, or a light (by
 /// its index in [`Point::lights`]).
@@ -171,11 +171,11 @@ impl Run<'_, '_> {
                 }
                 InstrKind::Call { function, args } => {
                     let called = &self.compiled.functions[*function as usize];
-                    match called.wgsl.as_ref().and_then(|w| Some((w.returns_struct, w.cpu?))) {
-                        Some((fields, OnCpu(run))) => {
+                    match called.wgsl.as_ref().and_then(|w| Some((w.returns_struct, w.cpu.as_ref()?))) {
+                        Some((fields, code)) => {
                             let given = args.iter().zip(&called.inputs);
                             let args: Vec<Value> = given.map(|(a, i)| widen_to(self.operand(a), i.ty)).collect();
-                            let outputs = run(&args);
+                            let outputs = code.run(&args);
                             let first = outputs.first().copied().unwrap_or(Value::f32(0.0));
                             if fields {
                                 self.structs.insert(instr.id, (*function, outputs));

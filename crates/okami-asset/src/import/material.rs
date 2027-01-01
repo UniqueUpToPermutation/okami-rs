@@ -224,13 +224,13 @@ pub(crate) struct ContextFunctions<'a>(pub(crate) &'a CompileContext);
 impl FunctionSource for ContextFunctions<'_> {
     fn read(&self, path: &str) -> Result<FunctionText, String> {
         // Outside a build there's no folder to look in: reading says so.
-        let (file, wgsl) = match self.0.content() {
+        let (file, kind) = match self.0.content() {
             Some(content) => graph::function_files(path, |file| content.join(file).is_file())?,
-            None => (format!("{path}{}", graph::EXTENSION), false),
+            None => (format!("{path}{}", graph::EXTENSION), graph::FunctionKind::Graph),
         };
         let bytes = self.0.read(&file).map_err(|err| err.to_string())?;
         let text = String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))?;
-        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
+        Ok(FunctionText { kind, text })
     }
 }
 
@@ -265,7 +265,7 @@ impl Importer for MaterialImporter {
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "material";
     const VERSION: u32 = 1;
-    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
+    const READS: &'static [&'static str] = &["function.toml", "wgsl", "rs"];
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
