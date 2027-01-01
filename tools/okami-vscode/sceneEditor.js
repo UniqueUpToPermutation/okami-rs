@@ -263,6 +263,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   let rustBehaviours = [];
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
+  /** The icons of those words that have one (the project's audio buses). @type {Record<string, Record<string, Record<string, string>>>} */
+  let choiceIcons = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
   /** @type {Record<string, import("./sceneModel").FieldDefault[]>} */
   let defaults = {};
@@ -666,7 +668,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withPlaced(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)))), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withPlaced(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withMarks(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)))), effects, file), choices, choiceIcons), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -728,6 +730,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             components = Array.isArray(event.components) ? event.components : [];
             rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
+            choiceIcons = event.choice_icons && typeof event.choice_icons === "object" ? event.choice_icons : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             editor.componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
@@ -884,8 +887,9 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             break;
           case "choices":
-            // The project's profiles or render layers edited: offered at once.
+            // The project's profiles, render layers or audio buses edited: offered at once.
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
+            choiceIcons = event.choice_icons && typeof event.choice_icons === "object" ? event.choice_icons : {};
             showEntity();
             break;
           case "scene_changed": {
@@ -1330,14 +1334,15 @@ const HOME_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 7.5L8 1.8l6.5 5.7M3.5 
  * `model` with each field the helper gave words for (an enum's) carrying
  * them as `choices`, for a drop-down.
  * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
- * @param {M} model @param {Record<string, Record<string, string[]>>} choices @returns {M}
+ * @param {M} model @param {Record<string, Record<string, string[]>>} choices
+ * @param {Record<string, Record<string, Record<string, string>>>} icons the icons of those words that have one (`choice_icons`) @returns {M}
  */
-function withChoices(model, choices) {
+function withChoices(model, choices, icons) {
   const components = model.components.map((component) => {
     const words = choices[component.name];
     if (!words) return component;
     const fields = component.fields.map((field) =>
-      Array.isArray(words[field.key]) ? { ...field, choices: words[field.key] } : field,
+      Array.isArray(words[field.key]) ? { ...field, choices: words[field.key], choice_icons: icons[component.name]?.[field.key] ?? {} } : field,
     );
     return { ...component, fields };
   });

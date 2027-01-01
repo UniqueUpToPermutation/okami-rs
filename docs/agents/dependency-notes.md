@@ -19,6 +19,7 @@ instead of guessing.
 
 ## egui 0.37 / eframe 0.37 API facts (verified)
 
+- The workspace's `egui` has the feature `experimental`: `egui::theme::StyleProvider`, used by okami-ui's `menus.rs`. Its API may change in any egui release.
 - `eframe::App` has `fn ui(&mut self, ui: &mut egui::Ui, frame)` (plus an
   optional `logic`), not `update(ctx, frame)`.
 - Panels: `egui::Panel::top(id)`, `Panel::bottom(id)` and

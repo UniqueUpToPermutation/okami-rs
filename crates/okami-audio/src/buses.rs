@@ -35,6 +35,9 @@ pub struct BusSettings {
     pub output: Option<String>,
     /// What its sound goes through, in order.
     pub filters: Vec<Filter>,
+    /// The icon tools show it with: a Codicon's name (`music`). Nothing to
+    /// how it sounds.
+    pub icon: Option<String>,
 }
 
 impl BusSettings {

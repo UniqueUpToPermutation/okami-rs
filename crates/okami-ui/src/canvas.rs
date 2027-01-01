@@ -26,7 +26,7 @@ use egui::{
 
 /// A node's title.
 pub const TITLE_SIZE: f32 = 14.0;
-/// The line under a node's title (its type, its op).
+/// What's said about a node, smaller than its title.
 pub const SUBTITLE_SIZE: f32 = 11.0;
 /// A pin's name.
 pub const PIN_LABEL_SIZE: f32 = 12.0;
@@ -40,60 +40,69 @@ pub const PAD: f32 = 8.0;
 /// From a pin's centre (on the node's edge) to its label; also how far a
 /// node's title is indented, so the title and the pin labels line up.
 pub const NODE_INSET: f32 = 10.0;
-/// From a node's top to its title's.
-pub const TITLE_TOP: f32 = 8.0;
-/// From the title's top to the subtitle's.
-pub const SUBTITLE_TOP: f32 = 17.0;
-/// From a node's top to its first pin row.
-pub const HEADER_HEIGHT: f32 = 41.0;
+/// From a node's top to its title's line, and from that line to the
+/// heading's bottom: the title is in the heading's middle.
+pub const TITLE_TOP: f32 = 4.0;
+/// The line a node's title is in.
+pub const TITLE_HEIGHT: f32 = 18.0;
+/// From the heading's bottom to the first pin row.
+const HEADING_GAP: f32 = 4.0;
+/// From a node's top to its first pin row: its heading is a little taller
+/// than a row, whatever it says.
+pub const HEADER_HEIGHT: f32 = 2.0 * TITLE_TOP + TITLE_HEIGHT + HEADING_GAP;
 /// A pin row's height.
 pub const ROW_HEIGHT: f32 = 18.0;
 
 
-/// A node's header: its icon and title, and under it a smaller, dimmer
-/// subtitle (the material graph: `mul` over `base · per pixel`), or none
-/// (the workstream viewer).
+/// A node's header, all on one line: its icon and its title, which a
+/// subtitle is part of, after a dot (`spin · play`; the material graph:
+/// `mul · per pixel`), if it has one.
 pub struct NodeHeader<'a> {
     pub icon: char,
     pub title: &'a str,
     pub subtitle: &'a str,
 }
 
+/// Between an icon and the title.
+const ICON_GAP: f32 = 5.0;
+
 impl NodeHeader<'_> {
-    fn title_text(&self) -> String {
-        format!("{} {}", self.icon, self.title)
+    /// All of the title, its subtitle with it.
+    pub fn text(&self) -> String {
+        if self.subtitle.is_empty() { self.title.to_owned() } else { format!("{} · {}", self.title, self.subtitle) }
     }
 
-    /// Its size at zoom 1, from the title's top to the first pin row.
+    /// Its size at zoom 1: one line.
     pub fn size(&self, painter: &egui::Painter) -> Vec2 {
-        let width =
-            |text: String, size: f32| painter.layout_no_wrap(text, FontId::proportional(size), Color32::WHITE).size().x;
-        let w = width(self.title_text(), TITLE_SIZE).max(width(self.subtitle.to_owned(), SUBTITLE_SIZE));
-        vec2(w, HEADER_HEIGHT - TITLE_TOP - 4.0)
+        vec2(TITLE_SIZE + ICON_GAP + text_width(painter, &self.text(), TITLE_SIZE), TITLE_HEIGHT)
     }
 
-    /// Draw it, the title's top left at `at` (a node's top left +
-    /// (`NODE_INSET`, `TITLE_TOP`)).
-    pub fn draw(&self, words: &CanvasText, at: Pos2, text: Color32, weak: Color32) {
-        words.text(at, Align2::LEFT_TOP, self.title_text(), FontId::proportional(TITLE_SIZE), text);
-        if !self.subtitle.is_empty() {
-            words.text(
-                at + vec2(0.0, SUBTITLE_TOP),
-                Align2::LEFT_TOP,
-                self.subtitle,
-                FontId::proportional(SUBTITLE_SIZE),
-                weak,
-            );
-        }
+    /// Draw it in `rect` (of its [`size`](Self::size)).
+    pub fn draw(&self, ui: &Ui, words: &CanvasText, rect: Rect) {
+        let strong = ui.visuals().strong_text_color();
+        // Down by half a point: what's seen of the letters is then in the
+        // middle (their line has more room under them than over them).
+        let at = rect.left_center() + vec2(0.0, 0.5);
+        // The icon in a square of its own, so titles start alike whatever it
+        // is; its edge, not the room around it, above the pins' labels.
+        words.text(at + vec2(TITLE_SIZE / 2.0 - 1.0, 0.0), Align2::CENTER_CENTER, self.icon, FontId::proportional(TITLE_SIZE), strong);
+        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, self.text(), FontId::proportional(TITLE_SIZE), strong);
     }
+}
+
+fn text_width(painter: &egui::Painter, text: &str, size: f32) -> f32 {
+    painter.layout_no_wrap(text.to_owned(), FontId::proportional(size), Color32::WHITE).size().x
 }
 
 /// How opaque a greyed-out wire is (it touches no selected node).
 pub const DIMMED_WIRE: f32 = 0.22;
 /// How opaque a greyed-out pin is (no coloured wire is on it).
 pub const DIMMED_PIN: f32 = 0.35;
-/// How much thicker a wire on a selected node is drawn.
-pub const SELECTED_WIRE: f32 = 1.4;
+/// How much thicker a wire that stands out is drawn.
+pub const LIT_WIRE: f32 = 1.4;
+/// How opaque a wire is that neither stands out nor is greyed out: the
+/// nodes come first.
+pub const QUIET_WIRE: f32 = 0.6;
 
 /// `color` greyed out, `opacity` of it left: the weak text colour, faint
 /// (a colour already transparent stays so).
@@ -140,22 +149,56 @@ pub fn lit_pins(wires: &[CanvasWire], nodes: &[CanvasNode]) -> Option<HashSet<(u
     Some(lit)
 }
 
-/// Whether `wire` is greyed out: some of `nodes` are selected and neither
-/// of its ends is on one.
+/// Whether `wire` is greyed out: some of `nodes` are selected, neither of
+/// its ends is on one, and the view doesn't say it stands out.
 pub fn greyed_out(wire: &CanvasWire, nodes: &[CanvasNode]) -> bool {
     let on_selected = |end: &End| matches!(end, End::Pin { node, .. } if nodes.get(*node).is_some_and(|n| n.selected));
-    nodes.iter().any(|n| n.selected) && !on_selected(&wire.from) && !on_selected(&wire.to)
+    !wire.lit && nodes.iter().any(|n| n.selected) && !on_selected(&wire.from) && !on_selected(&wire.to)
 }
 
-/// A node's frame: the window colour, outlined; `selected` in the
-/// selection colour, `hovered` brighter.
+/// How `wire` is drawn, `stroke` its own: standing out on a selected node,
+/// on the one under the pointer (`hovered`) or if the view says so; greyed
+/// out if something else is selected; else quiet.
+fn wire_stroke(wire: &CanvasWire, nodes: &[CanvasNode], hovered: Option<usize>, stroke: Stroke, visuals: &egui::Visuals) -> Stroke {
+    let on = |end: &End| matches!(end, End::Pin { node, .. } if hovered == Some(*node) || nodes.get(*node).is_some_and(|n| n.selected));
+    if wire.lit || on(&wire.from) || on(&wire.to) {
+        Stroke::new(stroke.width * LIT_WIRE, opaque(stroke.color))
+    } else if greyed_out(wire, nodes) {
+        Stroke::new(stroke.width, dimmed(stroke.color, visuals, DIMMED_WIRE))
+    } else {
+        Stroke::new(stroke.width, stroke.color.gamma_multiply(QUIET_WIRE))
+    }
+}
+
+/// `share` of the way from the window's colour to the text's: shades that
+/// stand off the background in a dark theme and in a light one. Opaque
+/// (wires pass behind nodes).
+fn shade(visuals: &egui::Visuals, share: f32) -> Color32 {
+    visuals.window_fill.lerp_to_gamma(opaque(visuals.text_color()), share)
+}
+
+/// A node's box.
+pub fn node_fill(visuals: &egui::Visuals) -> Color32 {
+    shade(visuals, 0.12)
+}
+
+/// A node's heading, in its kind's colour if it has one.
+pub fn heading_fill(visuals: &egui::Visuals, tint: Option<Color32>) -> Color32 {
+    match tint {
+        Some(tint) => node_fill(visuals).lerp_to_gamma(tint, 0.38),
+        None => shade(visuals, 0.24),
+    }
+}
+
+/// A node's outline: faint (its box stands off the background by itself);
+/// `hovered` brighter, `selected` in the selection colour.
 pub fn node_stroke(visuals: &egui::Visuals, selected: bool, hovered: bool) -> Stroke {
     if selected {
         Stroke::new(2.5, visuals.selection.stroke.color)
     } else if hovered {
-        visuals.widgets.hovered.bg_stroke
+        Stroke::new(1.0, shade(visuals, 0.7))
     } else {
-        visuals.widgets.noninteractive.bg_stroke
+        Stroke::new(1.0, shade(visuals, 0.28))
     }
 }
 
@@ -357,6 +400,8 @@ pub struct CanvasWire {
     /// `None`: its output pin's colour, [`WIRE_WIDTH`] wide.
     pub stroke: Option<Stroke>,
     pub dashed: bool,
+    /// It stands out, whatever is selected (a transition being taken).
+    pub lit: bool,
 }
 
 impl CanvasWire {
@@ -367,6 +412,7 @@ impl CanvasWire {
             to: End::Pin { node: to.0, pin: to.1 },
             stroke: None,
             dashed: false,
+            lit: false,
         }
     }
 }
@@ -378,6 +424,9 @@ pub const WIRE_WIDTH: f32 = 1.8;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeFrame {
     pub fill: Color32,
+    /// Behind its header, across the box ([`heading_fill`]); none for a
+    /// node that's all one.
+    pub heading: Option<Color32>,
     pub stroke: Stroke,
     /// Corners; at least half the node's height makes it round.
     pub rounding: f32,
@@ -387,23 +436,25 @@ pub struct NodeFrame {
     /// circle smaller than its rows has them).
     pub top: f32,
     pub bottom: f32,
-    /// Between the header (when it has anything) and the first row.
+    /// Between the header (when it has anything) and the first row
+    /// (the heading's bottom, [`Self::top`] below the header, is in it).
     pub header_gap: f32,
 }
 
 impl NodeFrame {
-    /// The usual box: window colour, outlined, [`NODE_INSET`] at the sides,
+    /// The usual box: a solid card with a heading, [`NODE_INSET`] at the sides,
     /// [`TITLE_TOP`] above, so a [`NodeHeader`] puts the first row at
     /// [`HEADER_HEIGHT`].
     pub fn standard(visuals: &egui::Visuals, stroke: Stroke) -> Self {
         Self {
-            fill: visuals.window_fill,
+            fill: node_fill(visuals),
+            heading: Some(heading_fill(visuals, None)),
             stroke,
             rounding: NODE_ROUNDING,
             side: NODE_INSET,
             top: TITLE_TOP,
             bottom: 6.0,
-            header_gap: 4.0,
+            header_gap: TITLE_TOP + HEADING_GAP,
         }
     }
 }
@@ -739,6 +790,7 @@ impl GraphCanvas {
             let wire_slot = painter.add(Shape::Noop);
             // With a selection, the pins no coloured wire is on are greyed.
             let lit = lit_pins(wires, nodes);
+            let mut hovered = None;
             // Each node's pins (graph space) and looks, for the wires.
             let mut pins: Vec<(Vec<Pos2>, Vec<PinLook>)> = Vec::with_capacity(nodes.len());
             for (i, node) in nodes.iter().enumerate() {
@@ -748,6 +800,9 @@ impl GraphCanvas {
                 // The box as last drawn (its height may change below).
                 let sense = if node.movable { Sense::click_and_drag() } else { Sense::click() };
                 let response = ui.interact(Rect::from_min_size(node.pos, size), id, sense);
+                if response.contains_pointer() {
+                    hovered = Some(i); // (also on its buttons and pins)
+                }
                 let state = NodeState { selected: node.selected, hovered: response.hovered() };
                 let frame = viewer.frame(i, state, &visuals);
                 let backdrop = painter.add(Shape::Noop);
@@ -764,7 +819,10 @@ impl GraphCanvas {
                 viewer.header(i, &mut header, &words);
                 let taken = header.min_rect();
                 content = content.max(taken.width());
+                let mut heading = None;
                 if taken.height() > 0.0 {
+                    // As much room under the title as over it.
+                    heading = frame.heading.map(|fill| (fill, y + taken.height() + frame.top));
                     y += taken.height() + frame.header_gap;
                 }
                 let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
@@ -817,16 +875,18 @@ impl GraphCanvas {
                 };
                 sizes.insert(node.id, vec2(width, height));
                 let rect = Rect::from_min_size(node.pos, vec2(width, height));
-                painter.set(
-                    backdrop,
-                    egui::epaint::RectShape::new(
-                        rect,
-                        frame.rounding.min(height / 2.0),
-                        frame.fill,
-                        frame.stroke,
-                        egui::StrokeKind::Inside,
-                    ),
-                );
+                let rounding = frame.rounding.min(height / 2.0);
+                let mut backdrop_shapes = vec![Shape::rect_filled(rect, rounding, frame.fill)];
+                if let Some((fill, bottom)) = heading {
+                    // To its bottom if there's nothing under it: then it's round there too.
+                    let whole = node.inputs.max(node.outputs) == 0 && body.min_rect().height() <= 0.0;
+                    let bottom = if whole { rect.bottom() } else { bottom };
+                    let top = egui::CornerRadius::from(rounding);
+                    let corners = if whole { top } else { egui::CornerRadius { sw: 0, se: 0, ..top } };
+                    backdrop_shapes.push(Shape::rect_filled(Rect::from_min_max(rect.min, pos2(rect.right(), bottom)), corners, fill));
+                }
+                backdrop_shapes.push(Shape::rect_stroke(rect, rounding, frame.stroke, egui::StrokeKind::Inside));
+                painter.set(backdrop, Shape::Vec(backdrop_shapes));
                 let sides = inputs.iter().zip(&looks).enumerate().map(|(k, p)| (false, k, p));
                 for (output, k, (at, look)) in sides.chain(outputs.iter().zip(&out_looks).enumerate().map(|(k, p)| (true, k, p))) {
                     match &lit {
@@ -896,21 +956,18 @@ impl GraphCanvas {
                 }
             };
             let mut shapes = Vec::new();
-            // With nodes selected, the wires that don't touch one are greyed
-            // out: what the selection is wired to stands out.
+            // Those on the selection, or under the pointer, stand out, over the rest.
+            let mut over = Vec::new();
             for wire in wires {
                 let (Some((from, color)), Some((to, _))) = (end(wire.from, false), end(wire.to, true)) else { continue };
-                let mut stroke = wire
+                let own = wire
                     .stroke
                     .unwrap_or_else(|| Stroke::new(WIRE_WIDTH, color.unwrap_or(visuals.weak_text_color())));
-                if greyed_out(wire, nodes) {
-                    stroke.color = dimmed(stroke.color, &visuals, DIMMED_WIRE);
-                } else if nodes.iter().any(|n| n.selected) {
-                    stroke.width *= SELECTED_WIRE;
-                    stroke.color = opaque(stroke.color);
-                }
-                shapes.extend(curve(from, to, stroke, wire.dashed));
+                let stroke = wire_stroke(wire, nodes, hovered, own, &visuals);
+                let into = if stroke.width > own.width { &mut over } else { &mut shapes };
+                into.extend(curve(from, to, stroke, wire.dashed));
             }
+            shapes.append(&mut over);
             // The wire being dragged, from its pin to the pointer; let go on a
             // pin of the other side, it's reported.
             if let Some(from) = dragging_wire {
@@ -1140,7 +1197,7 @@ mod tests {
         let mut nodes: Vec<CanvasNode> = (0..3).map(|i| CanvasNode::new(egui::Id::NULL.with(i), Pos2::ZERO, 1, 1)).collect();
         let ab = CanvasWire::pins((0, 0), (1, 0));
         let bc = CanvasWire::pins((1, 0), (2, 0));
-        let lane = CanvasWire { from: End::At(Pos2::ZERO), to: End::Pin { node: 2, pin: 0 }, stroke: None, dashed: false };
+        let lane = CanvasWire { from: End::At(Pos2::ZERO), to: End::Pin { node: 2, pin: 0 }, stroke: None, dashed: false, lit: false };
         assert!(!greyed_out(&ab, &nodes) && !greyed_out(&lane, &nodes), "nothing selected: none");
         nodes[0].selected = true;
         assert!(!greyed_out(&ab, &nodes), "from the selected node");
@@ -1159,6 +1216,24 @@ mod tests {
         assert_eq!(lit, HashSet::from([(0, true, 0), (1, false, 0)]));
         nodes[0].selected = false;
         assert!(lit_pins(&[ab, bc], &nodes).is_none(), "nothing selected: no pin greyed");
+    }
+
+    #[test]
+    fn wires_under_the_pointer_or_said_to_stand_out() {
+        let mut nodes: Vec<CanvasNode> = (0..3).map(|i| CanvasNode::new(egui::Id::NULL.with(i), Pos2::ZERO, 1, 1)).collect();
+        let visuals = egui::Visuals::dark();
+        let own = Stroke::new(2.0, Color32::RED);
+        let (ab, bc) = (CanvasWire::pins((0, 0), (1, 0)), CanvasWire::pins((1, 0), (2, 0)));
+        let look = |wire: &CanvasWire, nodes: &[CanvasNode], hovered| wire_stroke(wire, nodes, hovered, own, &visuals);
+        let standing_out = Stroke::new(2.0 * LIT_WIRE, Color32::RED);
+        assert_eq!(look(&ab, &nodes, None), Stroke::new(2.0, Color32::RED.gamma_multiply(QUIET_WIRE)));
+        assert_eq!(look(&ab, &nodes, Some(0)), standing_out, "on the node under the pointer");
+        assert_eq!(look(&bc, &nodes, Some(0)).width, 2.0, "on another");
+        nodes[0].selected = true;
+        assert_eq!(look(&ab, &nodes, None), standing_out);
+        assert_eq!(look(&bc, &nodes, None).color, dimmed(Color32::RED, &visuals, DIMMED_WIRE));
+        assert_eq!(look(&bc, &nodes, Some(2)), standing_out, "looked at, though something else is selected");
+        assert_eq!(look(&CanvasWire { lit: true, ..bc }, &nodes, None), standing_out);
     }
 
     #[test]

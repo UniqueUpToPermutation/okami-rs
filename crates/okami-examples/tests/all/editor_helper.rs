@@ -219,11 +219,13 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
     shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascades = 1\n"}));
     shown.say(serde_json::json!({"type": "config", "file": "config/profiles/audio/cave.toml", "text": ""}));
-    shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
+    shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3\n[buses.music]\nicon = \"music\"\n"})); // (the device isn't the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
     let offered = |l: &serde_json::Value, component: &str, name: &str| is(l, "choices") && l["choices"][component]["name"][0] == name;
     output.wait_for(shown, "the new profile to choose", |l| offered(l, "RenderProfile", "low"));
     output.wait_for(shown, "an audio profile", |l| offered(l, "AudioProfile", "cave"));
+    let bus = output.wait_for(shown, "a sound's buses", |l| is(l, "choices") && l["choices"]["Sound"]["bus"] == serde_json::json!(["master", "music"]));
+    assert_eq!(bus["choice_icons"]["Sound"]["bus"], serde_json::json!({ "music": "music" }));
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");

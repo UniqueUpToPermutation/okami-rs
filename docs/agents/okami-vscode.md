@@ -849,7 +849,7 @@ in a project. Builds go to `target/<rel>` of the okami folder
   no preview): **an entity's behaviours** (`EntityView::behaviours`: the
   `Behaviour` component as a list, from `entityModel`'s `runs`
   (`sceneModel.behaviourRuns`, either form) and `behaviours`
-  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph, ✕, its variables (own values, ↺; the graph's
+  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph (right-click: Delete), its variables (own values, ↺; the graph's
   dimmed), one to add; a change is `behaviours { runs }`, written by
   `sceneEdits.js` as one `run = [...]` (numbers like the
   graph's); *Add component* offers `Behaviour` when the scene has some;
@@ -1108,9 +1108,9 @@ argument `{ project: { path }, content, file }`; hidden from the palette
     and lights have square pins. Hover: the type and what it is.
   - **Nodes look like the workstream viewer's** (owner: the same
     design; shared code in `okami_ui::canvas`): one box with no shadow, an
-    icon and the **op on top** (`mul`, `glow`), the stage it runs in under
-    it (`per pixel`; stages as written; none inside a function, whose
-    stages are its caller's; no empty line without one), pins on the box's
+    icon and the **op on top** (`mul`, `glow`), the stage it runs in after
+    it, smaller (`per pixel`; stages as written; none inside a function, whose
+    stages are its caller's), pins on the box's
     edge, each label as far from its pin as in the workstream viewer and
     the type icon inward of it. Icons: `symbol-method` built-in op,
     `symbol-namespace` function call or `for_each`, `symbol-constant`,
@@ -1866,7 +1866,7 @@ entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the
   `Graph::Gradient`), `draw_graph` samples it every other pixel and just
   before and at each key (a constant key's jump). `marks` is the helper's
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
-  colours as `Field::color` (`sceneModel.withColors`). While a key is
+  colours as `Field::color` and the ranges as `Field::range` (`sceneModel.withMarks`). While a key is
   dragged the track drawn is `dragged(…)`. A number's key dragged up or down
   (`KeyDrag { upright, by, raise }`) changes its value: `graph` still reads the row's own
   keys, so the scale holds; let go, `move_keys` asks for a `set_key` per number, then `move_keys` if
@@ -1990,7 +1990,7 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   It follows `sceneEditor.currentEditor()` like the Timeline: `scene
   { file, text, time, animation }` or `clear`.
 - **The graph is `GraphCanvas`**, its viewer `Viewer`: a node per state
-  (★ initial, its animations the subtitle), one input pin (entered), an
+  (a tab *Start* over the initial one, its animations under its rows; green while the preview is in it), one input pin (entered), an
   output row per transition leaving it (a selectable label: ⚡ trigger or
   *on finish*, the blend, ▸ its animation), wired to the target's input; an
   *any state* node for `from = "*"`, when there are any. Places are the
@@ -2020,6 +2020,8 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   transition's from, to, trigger or on finish, blend, animation, delete),
   whose `machine_edit`s come back to the panel. Undo/redo there go to the
   scene editor.
+- **The bar** is `graph_bar.rs`'s, which the Behaviours view shares: the one shown, + and a gear (its name, deleting it; a name
+  typed counts as the menu closes), and at the right fit and an ⓘ that says how the graph is used.
 - **The edits are the helper's** (okami-editor `scene/machines.rs`): a state renamed is renamed in its transitions and `initial`;
   deleted, its transitions go; a machine renamed or deleted takes its tables along.
 
@@ -2048,15 +2050,16 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
   hoisting writes it so), an action's first input its exec input, the
   catalogue's data pins after it, text pins (component, field, signal,
   animation, …) in the body; exec outputs then data outputs on the right.
-  Each kind has its icon and a strip of colour across the top. A `then`
-  list's order is drawn over the targets. Places are `[behaviours.<name>
+  Each kind has its icon and its heading's colour. A `then`
+  list's order is in its pin's tooltip (numbers over the targets were
+  removed: the owner, "get rid of them"). Places are `[behaviours.<name>
   .places]` (`name = [x, y]`); a node without one is laid out (`lay_out`:
   columns by exec depth from the events, each column wide enough for its
   nodes' inline ones, which stack left of their owner and `INLINE_DROP`
   below its top, under the exec wire coming in; a named value node (no
   exec wires) sits the same way by the action first reading it; nodes go
-  in the order they run, depth first, so a fan-out's `1` row is above its
-  `2` and a chain is level). Exec and data
+  in the order they run, depth first, so a fan-out's first row is above its
+  second and a chain is level). Exec and data
   colours follow the theme (`exec_color`, `data_color`). A drag writes the
   dragged node's place **and every laid-out node's**, so laying out again
   can't shift the ones not moved.
