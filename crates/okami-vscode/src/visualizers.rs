@@ -26,6 +26,8 @@ pub const COLLISION_TREES: &str = "collision_trees";
 pub const BOUNDS: &str = "bounds";
 /// The bounding volume tree it finds them with.
 pub const BOUNDS_TREE: &str = "bounds_tree";
+/// Which of its levels of detail each mesh is drawn as.
+pub const MESH_LEVELS: &str = "mesh_levels";
 
 impl Visualizers {
     pub fn has(&self, name: &str) -> bool {

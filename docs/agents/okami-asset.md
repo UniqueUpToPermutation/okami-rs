@@ -326,9 +326,18 @@ depend on this crate and find each other by its tags.
   (`tangents(positions, normals, uvs, indices)`: per-vertex tangents
   from the triangles' UVs, Lengyel's method; glTF's convention, bitangent
   = `cross(normal, tangent.xyz) * w`). The primitives compute theirs. The
-  `.mesh` format is 2 (tangents), and `MeshImporter::VERSION` 2 with it,
-  so content rebuilds every mesh: bump both together, or old compiled
-  meshes fail to load and draw nothing.
+  `.mesh` format is 3 (a table of levels), and `MeshImporter::VERSION` 4
+  with it, so content rebuilds every mesh: bump both together (and
+  `GltfImporter`'s and `GeneratorImporter`'s, which write meshes too), or
+  old compiled meshes fail to load and draw nothing.
+- `mesh/levels.rs`: levels of detail ([lod](../design/lod.md)):
+  `MeshGeometry::with_levels()` adds simpler versions (`Coarser`: other
+  indices into the same vertices, and an error in the mesh's units), by
+  meshoptimizer's Rust port (`meshopt-pure`, library name `meshoptimizer`,
+  called only here). Importers call it; `Mesh::levels` is the table, finest first, never
+  empty. The simplifier joins vertices by the exact bits of their
+  position, so `places` first gives those a rounding error apart one
+  place, or a seam cracks open. `levels = false` in `<file>.glb.toml` leaves them out.
 - `collision_mesh.rs`: `CollisionMesh { mesh: Arc<TriangleMesh> }`
   (okami-geometry's), data `()`: the front end is everything (no backend);
   `CollisionMesh::insert(registry, port, path, vertices, triangles)` builds

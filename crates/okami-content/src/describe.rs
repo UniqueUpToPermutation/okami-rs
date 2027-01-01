@@ -31,6 +31,7 @@ impl ImporterProperties for okami_asset::import::GltfImporter {
                 "Its images scaled down, keeping their shape, so neither side is longer than this (0: as they are). Uncompressed, a 2048² texture is 22 MB.",
             )
             .doc("mips", "Make each texture's smaller copies, for when it's drawn small (a third more memory).")
+            .doc("levels", "Make simpler versions of its meshes, drawn far away, where the difference can't be seen.")
             .editor("max_texture_size", PropertyEditor::Int { min: Some(0), max: Some(8192) })
     }
 }

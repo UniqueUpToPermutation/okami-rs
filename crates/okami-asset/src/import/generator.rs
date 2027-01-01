@@ -94,7 +94,7 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 14; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers; 14: copies' names, scenes read
+    const VERSION: u32 = 15; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers; 14: meshes' levels of detail; 15: copies' names, scenes read
     const READS: &'static [&'static str] = &["function.toml", "wgsl", "rs"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
@@ -342,7 +342,7 @@ impl Baker<'_> {
             }
             Split::Mesh(graph) => {
                 let geometry = self.mesh_plan(&graph).map_err(at)?.build().map_err(|e| at(ContentError::Invalid(e)))?;
-                let bytes = write_mesh(&geometry);
+                let bytes = write_mesh(&geometry.with_levels());
                 let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
                 self.cx.share(&path, bytes).map_err(at)?;
                 Built { part, kind: "mesh", path }

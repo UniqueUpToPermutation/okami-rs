@@ -5676,3 +5676,18 @@ Owner: "make it possible for generators to call single function rust files in th
 - **Owner** picked all six changes from a picture ([settings-look](../design/settings-look.md), "The scene editor's bars"), and asked for text that can be read.
 - **Seeing the scene from a side and changing a snap step take two clicks** now, in exchange for the room. Snapping on and off is still one.
 - **The bars are the theme's editor widget colours, the text brighter than the theme's**: it's read over a picture, not over the editor.
+
+## 2027-01-01: Levels of detail: simpler versions of every mesh, made by the build
+
+- **Owner** chose automatic levels per mesh, over clusters (Nanite: needs what the browser hasn't got) and levels made by hand
+  ([lod](../design/lod.md)).
+- **Owner:** "Is there not a rust version of the meshoptimizer?" There is: `meshopt-pure`, the same results as the C++ to the bit on
+  the chess set, as fast. Young, so pinned and called from one function.
+- **Chosen by error on the screen, from this frame alone**: no distances to set, no fading, no memory of the last frame, so the editor
+  and the picture tests always get the same picture.
+- **A shadow's level is its view's**, not the light's: what casts is what's seen.
+- **Vertices a rounding error apart are one place** to the simplifier. By exact bits, a sphere's seam (`sin(TAU)` isn't 0) opened
+  into cracks, seen first as light specks in the example's picture.
+- **Normals weigh as much as the surface** (1, not the 0.5 tried first): a third more triangles, and no blotches on tight bends.
+- **A skinned mesh's joints weigh in its levels**, as 8 signed sums of their weights: simplified by its rest pose alone, a straight tentacle lost the
+  rings it bends at. Found by the `tentacles` golden image, which wasn't accepted.

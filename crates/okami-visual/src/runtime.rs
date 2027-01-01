@@ -23,6 +23,10 @@
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
 //!
+//! [meshes]
+//! detail = 1.0                 # how fine far meshes are (docs/design/lod.md)
+//! smallest = 1.0               # pixels: what's smaller isn't drawn
+//!
 //! [antialiasing]               # docs/design/antialiasing.md
 //! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (several samples a pixel)
 //! samples = 4                  # how many: 2, 4 or 8 (the next lower there is, where the GPU lacks it)
@@ -34,7 +38,7 @@
 //!
 //! A profile (docs/design/profiles.md) is a file of its own,
 //! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
-//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain` and `antialiasing`.
+//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain`, `meshes` and `antialiasing`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -126,7 +130,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, MeshSettings, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -179,6 +183,11 @@ fn config_info() -> ConfigInfo {
     let terrain = infer_properties(&TerrainSettings::default())
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let meshes = infer_properties(&MeshSettings::default())
+        .doc("detail", "How fine far meshes are. At 1, a simpler version is drawn once it's about a pixel off, which can't be seen; at 2, half a pixel; at 0.5, two pixels, for a slow machine. 0: always every triangle.")
+        .doc("smallest", "What's smaller than this on the screen, in pixels, isn't drawn, nor its shadow. 0: everything is.")
+        .editor("detail", PropertyEditor::Float { min: Some(0.0), max: Some(4.0) })
+        .editor("smallest", PropertyEditor::Float { min: Some(0.0), max: Some(20.0) });
     let antialiasing = infer_properties(&AntialiasingSettings::default())
         .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: several samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
         .editor("mode", PropertyEditor::Choice { options: crate::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
@@ -194,6 +203,7 @@ fn config_info() -> ConfigInfo {
         .about("Shadows, antialiasing and render layers")
         .section("shadows", "Shadows", shadows)
         .section("terrain", "Terrain", terrain)
+        .section("meshes", "Meshes", meshes)
         .section("antialiasing", "Antialiasing", antialiasing)
         .section("corrections", "Corrections", corrections)
 }
@@ -217,6 +227,8 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
+    /// How fine far meshes are (`[meshes]` in `config/render.toml`).
+    pub meshes: MeshSettings,
     /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
     pub antialiasing: AntialiasingSettings,
     /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
@@ -237,6 +249,7 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            meshes: MeshSettings::default(),
             antialiasing: AntialiasingSettings::default(),
             corrections: Easing::default(),
             profiles: Profiles::default(),
@@ -254,6 +267,7 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
+    meshes: MeshSettings,
     antialiasing: AntialiasingSettings,
     corrections: Easing,
     /// (Here once: files of their own now.)
@@ -264,8 +278,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, antialiasing, corrections, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, meshes, antialiasing, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, meshes, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -274,7 +288,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, antialiasing: file.antialiasing };
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, meshes: file.meshes, antialiasing: file.antialiasing };
         if file.profiles.is_some() {
             return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
         }
@@ -289,8 +303,8 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
             return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
         }
-        let RenderOptions { shadows, terrain, antialiasing } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, antialiasing, corrections: file.corrections, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain, meshes, antialiasing } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, meshes, antialiasing, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
@@ -309,7 +323,7 @@ impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, antialiasing: self.antialiasing },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, meshes: self.meshes, antialiasing: self.antialiasing },
             profiles: self.profiles.clone(),
         }
     }

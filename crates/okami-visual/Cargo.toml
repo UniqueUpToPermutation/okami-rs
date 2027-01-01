@@ -136,6 +136,11 @@ test = true
 name = "terrain_paint"
 test = true
 
+# Levels of detail: a field of knots, far ones of fewer triangles (lod.md).
+[[example]]
+name = "lod"
+test = true
+
 # Grass, flowers and pebbles growing on a terrain (terrain-brushes.md §6).
 [[example]]
 name = "ground_cover"

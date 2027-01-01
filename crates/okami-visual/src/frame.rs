@@ -117,12 +117,12 @@ impl FrameInfo {
         self.cameras().fold(0, |mask, frustum| mask | 1 << frustum)
     }
 
-    /// The camera of view `view` that something seen by the frustums `seen`
+    /// The camera (its frustum's index) of view `view` that something seen by the frustums `seen`
     /// is drawn through: its layer's; the view's own if none of them sees it
     /// (it only casts shadows into the picture).
-    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> &FrustumInfo {
+    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> usize {
         let its = self.cameras().find(|&f| self.frustums[f].view == view && seen & (1 << f) != 0);
-        &self.frustums[its.unwrap_or(self.views[view].frustum)]
+        its.unwrap_or(self.views[view].frustum)
     }
 
     /// Those, by index.
@@ -202,6 +202,8 @@ pub struct FrameView {
     pub display: bool,
     /// How terrain is drawn in it: its scene's profile's.
     pub terrain: crate::TerrainSettings,
+    /// How meshes are: its scene's profile's.
+    pub meshes: crate::MeshSettings,
     /// How its edges are smoothed: its scene's profile's.
     pub antialiasing: crate::Antialiasing,
     /// How many samples a pixel of its HDR picture is drawn with: 1 but with
@@ -585,7 +587,7 @@ impl Block for Frame {
                         self.told_profiles.insert(name.to_owned());
                         match found {
                             None => log::warn!("render: no profile \"{name}\" (config/profiles/render/{name}.toml): the project's own settings are used"),
-                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows` and `terrain`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
+                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows`, `terrain`, `meshes` and `antialiasing`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
                         }
                     }
                     found.unwrap_or(&self.live.options)
@@ -755,6 +757,7 @@ impl Block for Frame {
                 display: !effects.is_empty() || antialiasing == crate::Antialiasing::Fxaa || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 effects,
                 terrain: options.terrain,
+                meshes: options.meshes,
                 antialiasing,
                 samples,
                 shadow,

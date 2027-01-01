@@ -470,10 +470,20 @@ fn mesh_backend(ctx: &RenderContext, geometry: &MeshGeometry, mesh: &Mesh) -> Re
     let buffer = |label, contents, usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
     };
+    // Every level's indices, one after another ([`Mesh::levels`]).
+    let all: Vec<u32>;
+    let index_data = match geometry.coarser() {
+        [] => indices,
+        coarser => {
+            all = indices.iter().chain(coarser.iter().flat_map(|l| &l.indices)).copied().collect();
+            &all
+        }
+    };
     Ok(MeshBackend {
         vertex_buffer: buffer("mesh vertices", vertices, wgpu::BufferUsages::VERTEX),
-        index_buffer: buffer("mesh indices", bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
+        index_buffer: buffer("mesh indices", bytemuck::cast_slice(index_data), wgpu::BufferUsages::INDEX),
         index_count: indices.len() as u32,
+        levels: mesh.levels.clone(),
         skinned,
         bounds: okami_geometry::Aabb::new(mesh.min, mesh.max),
     })
