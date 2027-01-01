@@ -172,6 +172,19 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         elements: Vec<CsgElement>,
     },
+    /// What the pointer is over in the Scene panel, outlined in the viewport:
+    /// an `entity` of the file's, or one a brush `made`; none of them,
+    /// nothing. The selection stays as it is.
+    Hover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<MadeRef>,
+        /// Everything the brush of `made`'s cell (or its chunk's generator)
+        /// made, whatever its name: the panel's row for a cell or chunk.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        group: bool,
+    },
     /// What the gizmo does: move, rotate or scale (`translate` to start),
     /// or no gizmo but the painting tool (`paint`).
     Gizmo { mode: GizmoMode },
@@ -1227,6 +1240,10 @@ mod tests {
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
         assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None, face: None, elements: vec![] });
+        let left: SceneCommand = serde_json::from_str(r#"{"type":"hover"}"#).unwrap();
+        assert_eq!(left, SceneCommand::Hover { entity: None, made: None, group: false });
+        let over: SceneCommand = serde_json::from_str(r#"{"type":"hover","entity":2}"#).unwrap();
+        assert_eq!(over, SceneCommand::Hover { entity: Some(2), made: None, group: false });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();
         assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None, face: None, elements: vec![] });
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();

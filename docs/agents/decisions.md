@@ -5492,3 +5492,12 @@ Owner: "make it possible for generators to call single function rust files in th
   shader can't come to differ over what the code means. The price: naga checks the types, so its errors speak of WGSL, and
   a few things rustc would refuse pass.
 - **Checked against rustc**: every function of the engine's, read from its text and interpreted, gives what the compiled one does.
+
+## 2027-01-01: Hovering in the Scene panel outlines in the viewport
+
+- **Owner:** "when I hover over an item in the scene panel, it highlights the object in the scene view".
+- **The panel is a webview now**: VS Code's tree views have no hover event. `resolveTreeItem` was the only other way: called once an item,
+  after the tooltip's delay, and never told when the pointer leaves. The page does by hand what the tree view gave (folding, keys,
+  dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
+- **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
+  among several selected. Hovering never selects nor moves the view.
