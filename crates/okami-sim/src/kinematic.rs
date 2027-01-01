@@ -1334,7 +1334,7 @@ mod tests {
             .map(|i| hill((i % 129) as f32 * 0.5 - 32.0, (i / 129) as f32 * 0.5 - 32.0) / size.y * 65535.0)
             .map(|h| h as u16)
             .collect();
-        let field = okami_geometry::HeightField::new(129, 129, heights.into(), size).unwrap();
+        let field = okami_geometry::HeightField::new(okami_geometry::Heights::new(129, 129, &heights).unwrap(), size).unwrap();
         let mut world = CollisionWorld::new();
         let mut delta = CollisionWorldDelta::new(Owner::Sim);
         delta.add_scene(LEVEL);

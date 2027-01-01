@@ -213,7 +213,9 @@ point| ..)`, `Game::edge_brush_type::<P>(..)`, answering an `Output`. A
 points joined to it; an `Edge` its ends, `middle`, `direction`, `length` and
 those sharing an end. Both are one implementation (`ElementBrushes<E>`, the
 data `Elements<E>`), keyed by the item's index (`MadeKey::Point`, `Edge`): a
-point taken out of a list renumbers those after it, whose brushes run again. The
+point taken out of a list renumbers those after it, whose brushes run again
+(unless points have lasting numbers, a channel `id`:
+[terrain-brushes](terrain-brushes.md) §6). The
 `fence` example has both. Not built: painting their numbers in the editor,
 and listing their types there.
 

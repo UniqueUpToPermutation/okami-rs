@@ -86,7 +86,7 @@ impl NodeHeader<'_> {
         // The icon in a square of its own, so titles start alike whatever it
         // is; its edge, not the room around it, above the pins' labels.
         words.text(at + vec2(TITLE_SIZE / 2.0 - 1.0, 0.0), Align2::CENTER_CENTER, self.icon, FontId::proportional(TITLE_SIZE), strong);
-        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, &self.text(), FontId::proportional(TITLE_SIZE), strong);
+        words.text(at + vec2(TITLE_SIZE + ICON_GAP, 0.0), Align2::LEFT_CENTER, self.text(), FontId::proportional(TITLE_SIZE), strong);
     }
 }
 

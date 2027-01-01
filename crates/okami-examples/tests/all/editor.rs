@@ -101,15 +101,8 @@ fn session() -> Session {
 /// (layers_are_edited_where_they_are_seen).
 fn project() -> PathBuf {
     let (from, to) = (okami_examples::project_dir("static_mesh"), PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_project"));
-    fn copy(from: &std::path::Path, to: &std::path::Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let (from, to) = (entry.as_ref().unwrap().path(), to.join(entry.unwrap().file_name()));
-            if from.is_dir() { copy(&from, &to) } else { std::fs::write(to, std::fs::read(from).unwrap()).unwrap() }
-        }
-    }
     for part in ["config", "content"] {
-        copy(&from.join(part), &to.join(part));
+        crate::copy(&from.join(part), &to.join(part));
     }
     std::fs::copy(from.join("okami.toml"), to.join("okami.toml")).unwrap();
     let config = to.join("config/render.toml");
@@ -120,7 +113,7 @@ fn project() -> PathBuf {
     std::fs::create_dir_all(to.join("config/profiles/render")).unwrap();
     std::fs::write(to.join("config/profiles/render/plain.toml"), "").unwrap();
     // Ground (terrain_is_picked_and_outlined).
-    copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
+    crate::copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
     let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nop = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
     std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
@@ -2095,7 +2088,7 @@ fn clicks_pick(session: &mut Session) {
 
 /// Ground is selected by a click, a box round all of it.
 fn terrain_is_picked_and_outlined(session: &mut Session) {
-    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
+    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(scene), Ok(1));
     session.select(None);
     session.home();
@@ -2317,7 +2310,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
     session.render().unwrap();
     assert!(session.picks.is_empty(), "not the file's grid: {:?}", session.picks);
-    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, name: "box".into() };
+    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, point: None, name: "box".into() };
     let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
     assert_eq!(*picked, made);
     {
@@ -2515,7 +2508,7 @@ fn the_view_flies(session: &mut Session) {
     switch(session, CameraController::Orbit);
 
     // Over ground: what's in the middle of the picture, on it.
-    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
+    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
                 [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 60, 0]\nrotation_degrees = [-60, 0, 0]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(land), Ok(2));
     session.home();

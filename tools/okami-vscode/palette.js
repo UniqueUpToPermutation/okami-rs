@@ -61,7 +61,7 @@ function allowedKinds(editor) {
  * @returns {string | null}
  */
 function paletteEmpty(editor, groups) {
-  if (!editor.paintBase) return "Select a grid or a CSG object.";
+  if (!editor.paintBase) return "Select a grid, a CSG object or a terrain.";
   if (editor.paintBase === "csg") {
     const faces = (editor.elements || []).filter((e) => typeof e.face === "string").length;
     if (!groups.some((g) => (g.items || []).length)) return "No face brushes: drop a material on a face, or add brush sets in Properties (Brush Sets).";
@@ -69,6 +69,11 @@ function paletteEmpty(editor, groups) {
     return faces
       ? "A face selected: click a brush (or press its number) to finish it with it, Ctrl/Cmd-click to take its brush away."
       : "Click a face, then a brush or its number. Hover a tile and press 1–9 to give it a number.";
+  }
+  if (editor.paintBase === "terrain") {
+    return groups.some((g) => (g.items || []).length)
+      ? null
+      : "A terrain: brush mode (B) sculpts it, with the tools in the viewport's toolbar. Its material has no layers to paint ([[layers]], in its generator), and nothing grows on it (Ground Cover, in Properties).";
   }
   if (editor.paintBase === "mesh") return "This mesh is in no CSG object: it has no brushes.";
   if (groups.length) return null;
@@ -187,6 +192,39 @@ function faceBrushOf(kind, file) {
     return { type: "material", material: path.startsWith(`${file}#`) ? path.slice(file.length) : path };
   }
   return null;
+}
+
+/** A terrain's palette's tile for the layer `name`. @param {string} name */
+const layerKind = (name) => `layer:${name}`;
+/** A terrain's palette's tile for the plant `name`. @param {string} name */
+const plantKind = (name) => `plant:${name}`;
+/** A terrain's palette's tile for what brush `number` of its `PointBrushes` places. @param {number} number */
+const placeKind = (number) => `place:${number}`;
+/** The tile that asks for another prefab to place. */
+const PLACE_MORE = "place:+";
+/** Whether a tile's kind is a terrain's. @param {string} kind */
+const isGroundKind = (kind) => /^(layer|plant|place):/.test(kind);
+/** The layer a tile's `kind` is, or null. @param {string} kind */
+const layerOf = (kind) => (kind.startsWith("layer:") ? kind.slice(6) : null);
+
+/**
+ * A terrain's palette: its material's layers (the helper's `paint_sets`' `layers`), in order, then
+ * what grows on it (its `plants`), then the prefabs placed on it (its `placed`), and a tile to add one.
+ * @param {{ groundLayers?: { name: string, image: string }[], groundPlants?: { name: string, image: string }[], groundPlaced?: { number: number, name: string, image: string }[], groundKind?: string | null, iconFile: (image: string) => string | null }} editor
+ * @param {Record<string, string>} keys @param {(file: string) => string} toSrc
+ */
+function layerGroups(editor, keys, toSrc) {
+  const tile = (/** @type {string} */ kind, /** @type {{ name: string, image: string }} */ { name, image }) => {
+    const file = editor.iconFile(image);
+    const key = Object.keys(keys).find((digit) => keys[digit] === kind) ?? null;
+    return { kind, label: name, image, src: file ? toSrc(file) : null, part: null, key, current: editor.groundKind === kind };
+  };
+  const more = { kind: PLACE_MORE, label: "add prefab…", image: null, src: null, part: null, key: null, current: false, add: true };
+  return [
+    { set: /** @type {string | null} */ ("layers"), builtIn: false, items: (editor.groundLayers || []).map((l) => tile(layerKind(l.name), l)) },
+    { set: /** @type {string | null} */ ("plants"), builtIn: false, items: (editor.groundPlants || []).map((p) => tile(plantKind(p.name), p)) },
+    { set: /** @type {string | null} */ ("placed"), builtIn: false, items: [...(editor.groundPlaced || []).map((p) => tile(placeKind(p.number), p)), more] },
+  ].filter((g) => g.items.length);
 }
 
 /** A part as four fractions (left, top, width, height), or null. @param {unknown} part */
@@ -317,13 +355,16 @@ function brushTile(text, generator, kind) {
   return match ? Number(match[1]) : null;
 }
 
-module.exports = {
+module.exports = { PLACE_MORE,
   DIGITS,
   paletteItems,
   paletteGroups,
   allowedKinds,
   paletteEmpty,
   csgGroups,
+  layerGroups,
+  layerOf,
+  isGroundKind,
   faceBrushOf,
   isFaceKind,
   assignKey,

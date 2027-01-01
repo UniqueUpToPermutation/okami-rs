@@ -29,6 +29,8 @@ okami-preview.workspace = true
 okami-vscode.workspace = true
 serde.workspace = true
 glam.workspace = true
+# Heightmaps sculpted: read from and written to 16-bit PNGs.
+image.workspace = true
 # Waveforms in the JSON lines: bytes as text.
 base64.workspace = true
 log.workspace = true

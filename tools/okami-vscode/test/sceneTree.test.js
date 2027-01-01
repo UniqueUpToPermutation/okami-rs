@@ -19,6 +19,7 @@ function load(editor) {
   const hub = { current: editor };
   const posted = [];
   const ran = [];
+  const registered = {};
   const view = {
     visible: true,
     webview: { cspSource: "", asWebviewUri: (uri) => uri, onDidReceiveMessage: messages.event, postMessage: (m) => posted.push(m) },
@@ -32,7 +33,7 @@ function load(editor) {
       registerWebviewViewProvider: (_id, provider) => (provider.resolveWebviewView(view), { dispose() {} }),
       showInformationMessage: (text) => ran.push(text),
     },
-    commands: { registerCommand: () => ({ dispose() {} }), executeCommand: async (...command) => ran.push(command) },
+    commands: { registerCommand: (name, does) => ((registered[name] = does), { dispose() {} }), executeCommand: async (...command) => ran.push(command) },
   };
   const sceneEditor = { currentEditor: () => hub.current, onDidChange: changed.event, onDidPick: picked.event, onDidSelect: selected.event };
   const original = Module._load;
@@ -49,7 +50,7 @@ function load(editor) {
     Module._load = original;
   }
   messages.fire({ type: "ready" });
-  return { hub, posted, ran, view, changed, picked, selected, visibility, say: messages.fire };
+  return { hub, posted, ran, registered, view, changed, picked, selected, visibility, say: messages.fire };
 }
 
 /** The scene with `entities`, as the helper would tell it. */
@@ -75,6 +76,7 @@ function editorOf(entities, more = {}) {
       editor.made = { ref, components: [] };
       asked.push(["made", ref]);
     },
+    select: (id) => asked.push(["select", id === null ? [] : [id], id]),
     selectMany: (ids, active) => {
       Object.assign(editor, { selection: ids, selected: active, made: null });
       asked.push(["select", ids, active]);
@@ -113,6 +115,25 @@ test("rows: entities under their parents, what brushes made under its grid, a gr
 test("what a grid's brushes made isn't shown under another entity that has its place now; a mark says so", () => {
   const rows = sceneRows(copyOf([["camera"], ["player 2", ["Server", "Disabled"]], [null, ["VoxelGrid"]]]).list(), [{ made: BOX }]);
   assert.deepStrictEqual(rows.map((r) => [r.label, r.description]), [["camera", undefined], ["player 2", "server, disabled"], ["entity 3", undefined]]);
+});
+
+const PINE = { grid: 0, point: 7, name: "pine" };
+const PLACED = [{ made: PINE }, { made: { ...PINE, name: "trunk" }, parent: "pine" }, { made: { ...PINE, point: 9 } }, { made: { ...PINE, point: 9, name: "trunk" }, parent: "pine" }];
+
+test("what's placed on a terrain is one group, each by its number with what it's made of; Delete takes its point", async () => {
+  const { editor, asked } = editorOf([["land", ["Terrain", "PointBrushes"]]], { madeList: PLACED });
+  const { posted, registered } = load(editor);
+  const { rows } = posted.find((m) => m.type === "tree");
+  const seen = rows.map((r) => `${"  ".repeat(r.depth)}${r.label} (${r.description})`);
+  assert.deepStrictEqual(seen, ["land (undefined)", "  placed (2)", "    pine 7 (made)", "      trunk 7 (made)", "    pine 9 (made)", "      trunk 9 (made)"]);
+  assert.strictEqual(new Set(rows.map((r) => r.id)).size, rows.length);
+  const { ICONS } = await import("../media/menuIcons.js");
+  for (const row of rows) assert.ok(ICONS[row.icon], row.icon);
+  await registered["okami.sceneDelete"]({ made: rows[4].made }); // (its row's button)
+  editor.made = { ref: PINE, components: [] };
+  await registered["okami.sceneDelete"]({ entity: undefined, made: undefined }); // (the key, on the one selected)
+  const edits = asked.filter(([what]) => what === "edit").map(([, changes]) => changes);
+  assert.deepStrictEqual(edits, [[{ change: "remove_point", entity: 0, point: 9 }], [{ change: "remove_point", entity: 0, point: 7 }]]);
 });
 
 test("the page has every icon a row can have", async () => {

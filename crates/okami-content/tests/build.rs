@@ -147,7 +147,7 @@ fn a_heightmap_is_not_a_texture() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.compiled, ["hills.heightmap.png", "hills.png"], "each once");
     let (map, _) = load::<HeightmapImporter>(&out, "hills.heightmap.png", &Default::default()).unwrap();
-    assert_eq!((map.width, map.height, map.heights()[5 * 2 + 3]), (5, 4, 30_002));
+    assert_eq!((map.heights().size().to_array(), map.heights().get(3, 2)), ([5, 4], 30_002));
     assert!(load::<TextureImporter>(&out, "hills.heightmap.png", &Default::default()).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

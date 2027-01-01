@@ -670,6 +670,14 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                 {
                     self.l.errors.push(GraphError::node(call, ops::no_picture(op)));
                 }
+                if wgsl_of(&term).is_some_and(|w| w.ground) {
+                    let wrong = match self.l.material.domain == ShaderKind::Terrain {
+                        false => Some("it reads a terrain's painted layers: only a material of the `terrain` domain can"),
+                        true if self.l.material.layers.is_empty() => Some("it reads the material's layers, and it has none: give its generator `[[layers]]`, each a `name` and a `color` texture"),
+                        true => None,
+                    };
+                    self.l.errors.extend(wrong.map(|message| GraphError::node(call, message)));
+                }
                 let args: Vec<Operand> = function.inputs.iter().map(|i| self.input(key, &i.name)).collect();
                 let at = match self.l.functions.iter().position(|f| f.wgsl == function.wgsl) {
                     Some(at) => at as u32,

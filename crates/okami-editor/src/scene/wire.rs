@@ -30,6 +30,7 @@ fn change(change: &EditChange) -> Result<Change, String> {
             Change::SetField { entity: SceneId(*entity), component: component.clone(), path: path.clone(), value }
         }
         EditChange::Remove { entity, component } => Change::Remove { entity: SceneId(*entity), component: component.clone() },
+        EditChange::RemovePoint { entity, point } => Change::RemovePoint { entity: SceneId(*entity), point: *point },
         EditChange::Spawn { id, name, parent, components, before } => {
             let components = components.iter().map(|c| Ok((c.name.clone(), table(&c.text).map_err(|err| named(&c.name, err))?)));
             let entity = Authored { name: name.clone(), parent: parent.map(SceneId), components: components.collect::<Result<_, String>>()? };

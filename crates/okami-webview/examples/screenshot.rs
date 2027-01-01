@@ -73,7 +73,7 @@ impl eframe::App for Shot {
         let Some(k) = self.frames.checked_sub(10) else { return };
         let (click, step) = ((k / 10) as usize, k % 10);
         let Some(&(pos, with)) = self.clicks.get(click) else {
-            if let (Some(pos), 0) = (self.hover, step) {
+            if let Some(pos) = self.hover.filter(|_| step == 0 && click == self.clicks.len()) {
                 input.events.push(egui::Event::PointerMoved(pos));
             }
             return;
@@ -109,7 +109,9 @@ impl eframe::App for Shot {
         let ctx = ui.ctx().clone();
         // Let the layout settle (sizes as drawn, the fit), then take a
         // screenshot of the next frame; the callback saves it and closes.
-        if self.frames == 30 + 10 * self.clicks.len() as u32 && !self.asked {
+        // (A tooltip takes half a second to come.)
+        let hovering = if self.hover.is_some() { 40 } else { 0 };
+        if self.frames == 30 + hovering + 10 * self.clicks.len() as u32 && !self.asked {
             self.asked = true;
             let out = self.out.clone();
             let close = ctx.clone();

@@ -28,8 +28,27 @@
 //! corners and edges of the pieces they were; those CSG made have none, so
 //! the set's own `brush`.
 //!
-//! Points and edges are known by their numbers, so when a mesh is given more
-//! or fewer, those after may be others, whose brushes run again.
+//! Points and edges are known by their places, so when a mesh is given more
+//! or fewer, those after may be others, whose brushes run again. Points with
+//! a channel [`ID`] are known by that instead ([`ElementId::Lasting`]): what
+//! one made stays its own whichever others come and go, and can have a
+//! [`BrushOverride`].
+//!
+//! **Beside a [`Terrain`] points are on it** (docs/design/terrain-brushes.md
+//! §6): x and z are where, y how high over the ground. When it's sculpted
+//! they go with it, and their brushes run. The engine's own type `prefab`
+//! ([`PrefabBrush`]) makes a prefab at each: trees, boulders.
+//!
+//! ```toml
+//! [entity.Points]                   # beside a Terrain
+//! positions = [[12.5, 0, -3], [20, 0, 4.2]]
+//! brush = [1, 1]
+//! channels.id = { type = "u32", values = [1, 2] }
+//! channels.rotation = { type = "vec3", values = [[0, 40, 0], [0, 310, 0]] }   # degrees
+//! channels.scale = { type = "vec3", values = [[1, 1, 1], [1.2, 1.2, 1.2]] }
+//! [entity.PointBrushes]
+//! palette.1 = { type = "prefab", prefab = "trees/oak.prefab.toml", spacing = 4.0 }
+//! ```
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -38,30 +57,100 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use glam::Vec3;
+use glam::{EulerRot, Quat, Vec3, Vec3Swizzles};
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Hidden, EvenDisabled, Query, Store};
+use okami_ecs::{Changed, Component, Entity, Hidden, EvenDisabled, Prefab, PrefabInstance, Query, Store};
 use okami_geometry::{ChannelValue, Channels, EdgeTopology, FaceTopology, Points};
+use okami_visual::{TextureCollection, Transform, okami_asset::Resource, terrain::Terrain};
 use serde::{Deserialize, Serialize};
 
 use crate::csg::{COMPOSITES_MADE, CompositesMade, FaceChange, HIDE_BRUSH_MADE, is_composed};
 
 use super::{
-    BRUSH, BrushMade, BrushOutputs, BrushSet, Cause, Data, DataChanges, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey, Output, Palette,
-    adopted,
-    data::{channel_values, walk},
+    BRUSH, BrushMade, BrushOutputs, BrushOverride, BrushSet, Cause, Data, DataChanges, Ground, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey,
+    Moved, Output, Palette, adopted,
+    data::{OverrideQuery, Overridden, walk},
 };
 
 /// Why a point's or an edge's brush runs.
 pub type ElementChange = FaceChange;
 
+/// The channel of points' lasting numbers (`u32`), each its own, from 1.
+pub const ID: &str = "id";
+/// The channel of how points are turned (`vec3`: degrees, as a `Transform`'s `rotation_degrees`).
+pub const ROTATION: &str = "rotation";
+/// The channel of how big points are (`vec3`).
+pub const SCALE: &str = "scale";
+
+/// How a point or an edge is known, from one step to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ElementId {
+    /// By its place: another, once one before it is gone.
+    Index(u32),
+    /// By the number it has in the channel [`ID`].
+    Lasting(u32),
+}
+
+/// The engine's own point brush type, `prefab`: a prefab at each point,
+/// turned and sized by its channels [`ROTATION`] and [`SCALE`]. A point that
+/// moves (the ground under it sculpted) takes it along: the same entities,
+/// with what was changed in them.
+///
+/// All but `prefab` and `lean` are what the scene editor places new ones by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrefabBrush {
+    /// Its path. (Loaded with the scene: [`ElementBrush::prefab`].)
+    pub prefab: String,
+    /// Tilted with the ground, as a boulder is; else upright.
+    pub lean: bool,
+    /// How far apart they're placed, in metres.
+    pub spacing: f32,
+    /// How big: from, to.
+    pub size: [f32; 2],
+    /// None are placed where the ground is steeper, in degrees.
+    pub steepest: f32,
+}
+
+impl Default for PrefabBrush {
+    fn default() -> Self {
+        Self { prefab: String::new(), lean: false, spacing: 3.0, size: [0.8, 1.2], steepest: 45.0 }
+    }
+}
+
+impl PrefabBrush {
+    /// Its name as a brush's `type`.
+    pub const TYPE: &str = "prefab";
+
+    /// `brush` as one (none: of another type, or a property isn't right).
+    pub fn of(brush: &ElementBrush) -> Option<Self> {
+        (brush.kind == Self::TYPE).then(|| Self::deserialize(toml::Value::Table(brush.properties.clone())).ok())?
+    }
+
+    /// What its prefab is called: what it makes is.
+    pub fn name(&self) -> &str {
+        let file = self.prefab.rsplit('/').next().unwrap_or_default();
+        file.split('.').next().unwrap_or_default()
+    }
+
+    fn run(&self, prefab: &Resource<Prefab>, point: &Point<'_>) -> Output {
+        let (name, at) = (self.name().to_owned(), point.placed(self.lean));
+        match point.change {
+            ElementChange::Created => Output::Replace(vec![MadeEntity::new(name).with(at).with(PrefabInstance::new(prefab.clone()))]),
+            _ => Output::Move(vec![(name, at)]),
+        }
+    }
+}
+
 /// A brush of a [`PointBrushes`] or an [`EdgeBrushes`]: its `type`, one of
-/// the game's, its other fields the type's properties.
+/// the game's or `prefab`, its other fields the type's properties.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "toml::Table", into = "toml::Table")]
 pub struct ElementBrush {
     pub kind: String,
     pub properties: toml::Table,
+    /// A [`PrefabBrush`]'s, held while the brush is there.
+    pub prefab: Option<Resource<Prefab>>,
 }
 
 impl TryFrom<toml::Table> for ElementBrush {
@@ -69,7 +158,11 @@ impl TryFrom<toml::Table> for ElementBrush {
 
     fn try_from(mut properties: toml::Table) -> Result<Self, String> {
         match properties.remove("type") {
-            Some(toml::Value::String(kind)) => Ok(Self { kind, properties }),
+            Some(toml::Value::String(kind)) => {
+                let path = properties.get("prefab").filter(|_| kind == PrefabBrush::TYPE).cloned();
+                let prefab = path.map(Resource::deserialize).transpose().map_err(|err: toml::de::Error| err.message().to_owned())?;
+                Ok(Self { kind, properties, prefab })
+            }
             Some(other) => Err(format!("a brush's `type` is a name, not {other}")),
             None => Err("a brush needs a `type` (one of the game's)".into()),
         }
@@ -77,7 +170,7 @@ impl TryFrom<toml::Table> for ElementBrush {
 }
 
 impl From<ElementBrush> for toml::Table {
-    fn from(ElementBrush { kind, mut properties }: ElementBrush) -> Self {
+    fn from(ElementBrush { kind, mut properties, .. }: ElementBrush) -> Self {
         properties.insert("type".into(), toml::Value::String(kind));
         properties
     }
@@ -119,14 +212,22 @@ pub trait Element: Copy + Default + Debug + PartialEq + Eq + Send + Sync + 'stat
     fn channels(data: &ElementData<Self>) -> &Channels;
     /// Whether there's such a one, all of it.
     fn exists(data: &ElementData<Self>, item: u32) -> bool;
-    /// Whether it's where it was, with the same beside it.
-    fn same(before: &ElementData<Self>, now: &ElementData<Self>, item: u32) -> bool;
+    /// Whether it's where it was (`was` its place before, `is` now), with the same beside it.
+    fn same(before: &ElementData<Self>, was: u32, now: &ElementData<Self>, is: u32) -> bool;
+    /// The lasting numbers it has, if any.
+    fn lasting(_points: &Points) -> Option<&[u32]> {
+        None
+    }
     /// Those beside each, in order.
     fn adjacent(data: &ElementData<Self>) -> Vec<Vec<u32>>;
     /// `item` (one that [`exists`](Self::exists)), with those of `near` beside it.
     fn seen<'a>(on: Entity, data: &'a ElementData<Self>, item: u32, change: ElementChange, near: &[u32]) -> Self::Seen<'a>;
-    fn key(item: u32) -> MadeKey;
-    fn item(key: &MadeKey) -> Option<u32>;
+    /// What a type of the engine's own makes (none: `brush` isn't one).
+    fn built_in(_brush: &super::Brush<toml::Table>, _prefab: Option<&Resource<Prefab>>, _seen: &Self::Seen<'_>) -> Option<Result<Output, String>> {
+        None
+    }
+    fn key(item: ElementId) -> MadeKey;
+    fn item(key: &MadeKey) -> Option<ElementId>;
 }
 
 /// The points of a mesh, as an [`Element`].
@@ -145,12 +246,37 @@ pub struct ElementData<E: Element> {
     pub brushes: Arc<BrushSet<toml::Table>>,
     /// The number of those that have none.
     pub default: u32,
+    /// What they're on: their y is over it.
+    pub ground: Option<Ground>,
+    /// The palette's prefabs, by number.
+    prefabs: Arc<BTreeMap<u32, Resource<Prefab>>>,
+    /// None: known by their places.
+    ids: Option<Arc<Ids>>,
     /// Worked out when first asked for.
     adjacent: Arc<OnceLock<Vec<Vec<u32>>>>,
     of: PhantomData<E>,
 }
 
 impl<E: Element> Component for ElementData<E> {}
+
+/// Items' lasting numbers, and which item has each.
+#[derive(Debug, PartialEq)]
+struct Ids {
+    of: Vec<ElementId>,
+    at: HashMap<u32, u32>,
+}
+
+impl Ids {
+    /// Of `numbers`; one that's 0, or another's already, is known by its place.
+    fn new(numbers: &[u32]) -> Self {
+        let mut at = HashMap::with_capacity(numbers.len());
+        let mut id = |(index, &number): (usize, &u32)| {
+            let index = index as u32;
+            if number == 0 || *at.entry(number).or_insert(index) != index { ElementId::Index(index) } else { ElementId::Lasting(number) }
+        };
+        Self { of: numbers.iter().enumerate().map(&mut id).collect(), at }
+    }
+}
 
 impl<E: Element> ElementData<E> {
     /// `set` over `points` and `edges`.
@@ -159,10 +285,32 @@ impl<E: Element> ElementData<E> {
         for (number, brush) in set.palette.iter() {
             brushes.set_with(number, &brush.kind, brush.properties.clone());
         }
-        Self { points, edges, brushes: Arc::new(brushes), default: set.brush, adjacent: Arc::default(), of: PhantomData }
+        let prefabs = set.palette.iter().filter_map(|(number, brush)| Some((number, brush.prefab.clone()?))).collect();
+        let ids = E::lasting(&points).map(|numbers| Arc::new(Ids::new(numbers)));
+        Self { points, edges, brushes: Arc::new(brushes), default: set.brush, ground: None, prefabs: Arc::new(prefabs), ids, adjacent: Arc::default(), of: PhantomData }
     }
 
-    /// `item`'s number: its own, or the set's (0: no brush, or no such item).
+    /// On `ground`: the points' y is over it.
+    pub fn on(mut self, ground: Option<Ground>) -> Self {
+        self.ground = ground;
+        self
+    }
+
+    /// How the item at place `index` is known.
+    pub fn id(&self, index: u32) -> ElementId {
+        self.ids.as_ref().and_then(|ids| ids.of.get(index as usize)).copied().unwrap_or(ElementId::Index(index))
+    }
+
+    /// Where `id` is, if it's there.
+    pub fn index(&self, id: ElementId) -> Option<u32> {
+        let index = match id {
+            ElementId::Index(index) => Some(index),
+            ElementId::Lasting(number) => self.ids.as_ref()?.at.get(&number).copied(),
+        };
+        index.filter(|&index| self.id(index) == id && (index as usize) < E::channels(self).items())
+    }
+
+    /// The number of the one at `item`: its own, or the set's (0: no brush, or no such item).
     pub fn number(&self, item: u32) -> u32 {
         if !E::exists(self, item) {
             return 0;
@@ -181,7 +329,17 @@ impl<E: Element> ElementData<E> {
     }
 
     fn at(&self, point: u32) -> Vec3 {
-        self.points.positions.get(point as usize).copied().unwrap_or_default()
+        let at = self.points.positions.get(point as usize).copied().unwrap_or_default();
+        match &self.ground {
+            Some(ground) => at + Vec3::Y * ground.height(at.xz()),
+            None => at,
+        }
+    }
+
+    /// Which way what point `point` is on faces (up, on nothing).
+    fn normal(&self, point: u32) -> Vec3 {
+        let at = self.points.positions.get(point as usize);
+        at.zip(self.ground.as_ref()).map_or(Vec3::Y, |(at, ground)| ground.normal(at.xz()))
     }
 
     /// Edge `edge`'s ends that are there.
@@ -202,7 +360,7 @@ pub struct Elements<E: Element>(PhantomData<E>);
 
 impl<E: Element> Data for Elements<E> {
     type View = ElementData<E>;
-    type Item = u32;
+    type Item = ElementId;
     type Properties = toml::Table;
     const CHANGES: Tag<DataChanges<Self>> = E::CHANGES;
 
@@ -210,42 +368,51 @@ impl<E: Element> Data for Elements<E> {
         &view.brushes
     }
 
-    fn number(view: &ElementData<E>, item: u32) -> u32 {
-        view.number(item)
+    fn number(view: &ElementData<E>, item: ElementId) -> u32 {
+        view.index(item).map_or(0, |index| view.number(index))
     }
 
-    fn numbered(view: &ElementData<E>) -> Vec<(u32, u32)> {
+    fn numbered(view: &ElementData<E>) -> Vec<(ElementId, u32)> {
         let all = 0..E::channels(view).items() as u32;
-        all.map(|item| (item, view.number(item))).filter(|&(_, number)| number != 0).collect()
+        all.map(|index| (view.id(index), view.number(index))).filter(|&(_, number)| number != 0).collect()
     }
 
-    fn diff(before: &ElementData<E>, now: &ElementData<E>) -> Vec<ItemChange<u32>> {
+    fn diff(before: &ElementData<E>, now: &ElementData<E>) -> Vec<ItemChange<ElementId>> {
         let same_mesh = before.points == now.points && before.edges == now.edges;
-        if same_mesh && before.default == now.default && before.brushes == now.brushes {
+        let same_ground = before.ground == now.ground;
+        if same_mesh && same_ground && before.default == now.default && before.brushes == now.brushes {
             return Vec::new();
         }
         let (old, new) = (E::channels(before), E::channels(now));
-        let same = |item| same_mesh || E::same(before, now, item) && channel_values(old, item) == channel_values(new, item);
-        (0..old.items().max(new.items()) as u32)
-            .filter_map(|item| {
-                let (was, is) = (before.number(item), now.number(item));
-                let there = (E::exists(before, item), E::exists(now, item));
-                let kept = there == (false, false)
-                    || there == (true, true) && before.brushes.brush(was) == now.brushes.brush(is) && same(item);
-                (!kept).then_some(ItemChange { item, was, now: is })
-            })
-            .collect()
+        let same = |was, is| {
+            (same_mesh || old.same_values(was, new, is, BRUSH)) && (same_mesh && same_ground || E::same(before, was, now, is))
+        };
+        let change = |id: ElementId| {
+            let (at, to) = (before.index(id).filter(|&i| E::exists(before, i)), now.index(id).filter(|&i| E::exists(now, i)));
+            let number = |view: &ElementData<E>, index: Option<u32>| index.map_or(0, |index| view.number(index));
+            let (was, is) = (number(before, at), number(now, to));
+            let kept = match (at, to) {
+                (None, None) => true,
+                (Some(at), Some(to)) => before.brushes.brush(was) == now.brushes.brush(is) && same(at, to),
+                _ => false,
+            };
+            (!kept).then_some(ItemChange { item: id, was, now: is })
+        };
+        let there = (0..new.items() as u32).map(|index| now.id(index));
+        let gone = (0..old.items() as u32).map(|index| before.id(index)).filter(|&id| now.index(id).is_none());
+        there.chain(gone).filter_map(change).collect()
     }
 
-    fn near(view: &ElementData<E>, item: u32, reach: u32, visit: &mut dyn FnMut(u32, u32)) {
-        walk(item, reach, |at| view.neighbours(at), visit);
+    fn near(view: &ElementData<E>, item: ElementId, reach: u32, visit: &mut dyn FnMut(ElementId, u32)) {
+        let Some(index) = view.index(item) else { return };
+        walk(index, reach, |at| view.neighbours(at), &mut |near, distance| visit(view.id(near), distance));
     }
 
-    fn key(item: u32) -> MadeKey {
+    fn key(item: ElementId) -> MadeKey {
         E::key(item)
     }
 
-    fn item(key: &MadeKey) -> Option<u32> {
+    fn item(key: &MadeKey) -> Option<ElementId> {
         E::item(key)
     }
 
@@ -260,9 +427,12 @@ impl<E: Element> Data for Elements<E> {
 pub struct Point<'a> {
     /// The entity with the mesh.
     pub on: Entity,
-    /// Its number.
+    /// Its place among them.
     pub index: u32,
+    /// Where it is (on a terrain: on the ground there, or as high over it as it says).
     pub position: Vec3,
+    /// Which way the ground it's on faces (up, if it's on none).
+    pub normal: Vec3,
     /// Why its brush runs.
     pub change: ElementChange,
     /// The points joined to it by an edge (none for a type of reach 0).
@@ -280,6 +450,15 @@ pub struct PointNeighbour {
 }
 
 impl Point<'_> {
+    /// Where something at it is: turned by its channel [`ROTATION`] and as
+    /// big as [`SCALE`] says; `lean`: tilted with the ground.
+    pub fn placed(&self, lean: bool) -> Transform {
+        let [x, y, z] = self.value::<Vec3>(ROTATION).unwrap_or_default().to_array().map(f32::to_radians);
+        let tilt = if lean { Quat::from_rotation_arc(Vec3::Y, self.normal) } else { Quat::IDENTITY };
+        let scale = self.value::<Vec3>(SCALE).filter(|scale| *scale != Vec3::ZERO).unwrap_or(Vec3::ONE);
+        Transform { translation: self.position, rotation: (tilt * Quat::from_euler(EulerRot::XYZ, x, y, z)).normalize(), scale }
+    }
+
     /// Its value in the channel `name` (none: no such channel, or of
     /// another type).
     pub fn value<T: ChannelValue>(&self, name: &str) -> Option<T> {
@@ -350,8 +529,27 @@ impl Element for AtPoints {
         (item as usize) < data.points.positions.len()
     }
 
-    fn same(before: &ElementData<Self>, now: &ElementData<Self>, item: u32) -> bool {
-        before.at(item) == now.at(item) && (before.edges == now.edges || before.neighbours(item) == now.neighbours(item))
+    fn same(before: &ElementData<Self>, was: u32, now: &ElementData<Self>, is: u32) -> bool {
+        let beside = || {
+            let ids = |view: &ElementData<Self>, item| view.neighbours(item).iter().map(|&near| view.id(near)).collect::<BTreeSet<_>>();
+            before.edges == now.edges && (before.edges.is_empty() || before.ids == now.ids) || ids(before, was) == ids(now, is)
+        };
+        before.at(was) == now.at(is) && before.normal(was) == now.normal(is) && beside()
+    }
+
+    fn lasting(points: &Points) -> Option<&[u32]> {
+        points.channels.get::<u32>(ID)
+    }
+
+    fn built_in(brush: &super::Brush<toml::Table>, prefab: Option<&Resource<Prefab>>, point: &Point<'_>) -> Option<Result<Output, String>> {
+        if *brush.kind != *PrefabBrush::TYPE {
+            return None;
+        }
+        let read = || {
+            let settings = PrefabBrush::deserialize(toml::Value::Table(brush.properties.clone())).map_err(|e| e.message().to_owned())?;
+            Ok(settings.run(prefab.ok_or("it names no `prefab`")?, point))
+        };
+        Some(read())
     }
 
     fn adjacent(data: &ElementData<Self>) -> Vec<Vec<u32>> {
@@ -366,16 +564,20 @@ impl Element for AtPoints {
     fn seen<'a>(on: Entity, data: &'a ElementData<Self>, item: u32, change: ElementChange, near: &[u32]) -> Point<'a> {
         let neighbour = |&index: &u32| PointNeighbour { index, position: data.at(index), brush: data.kind(index) };
         let neighbours = near.iter().map(neighbour).collect();
-        Point { on, index: item, position: data.at(item), change, neighbours, channels: &data.points.channels }
+        Point { on, index: item, position: data.at(item), normal: data.normal(item), change, neighbours, channels: &data.points.channels }
     }
 
-    fn key(point: u32) -> MadeKey {
-        MadeKey::Point { point }
+    fn key(point: ElementId) -> MadeKey {
+        match point {
+            ElementId::Index(point) => MadeKey::Point { point },
+            ElementId::Lasting(id) => MadeKey::PointId { id },
+        }
     }
 
-    fn item(key: &MadeKey) -> Option<u32> {
+    fn item(key: &MadeKey) -> Option<ElementId> {
         match key {
-            MadeKey::Point { point } => Some(*point),
+            MadeKey::Point { point } => Some(ElementId::Index(*point)),
+            MadeKey::PointId { id } => Some(ElementId::Lasting(*id)),
             _ => None,
         }
     }
@@ -395,9 +597,9 @@ impl Element for OnEdges {
     }
 
     /// (Those beside it are the same unless one of them changed: a change of its own.)
-    fn same(before: &ElementData<Self>, now: &ElementData<Self>, item: u32) -> bool {
-        let ends = |data: &ElementData<Self>| data.ends(item).map(|ends| ends.map(|point| data.at(point)));
-        ends(before) == ends(now)
+    fn same(before: &ElementData<Self>, was: u32, now: &ElementData<Self>, is: u32) -> bool {
+        let ends = |data: &ElementData<Self>, item| data.ends(item).map(|ends| ends.map(|point| data.at(point)));
+        ends(before, was) == ends(now, is)
     }
 
     fn adjacent(data: &ElementData<Self>) -> Vec<Vec<u32>> {
@@ -425,13 +627,14 @@ impl Element for OnEdges {
         Edge { on, index: item, ends: ends.map(|point| data.at(point)), change, neighbours, channels: &data.edges.channels }
     }
 
-    fn key(edge: u32) -> MadeKey {
+    fn key(edge: ElementId) -> MadeKey {
+        let (ElementId::Index(edge) | ElementId::Lasting(edge)) = edge;
         MadeKey::Edge { edge }
     }
 
-    fn item(key: &MadeKey) -> Option<u32> {
+    fn item(key: &MadeKey) -> Option<ElementId> {
         match key {
-            MadeKey::Edge { edge } => Some(*edge),
+            MadeKey::Edge { edge } => Some(ElementId::Index(*edge)),
             _ => None,
         }
     }
@@ -481,12 +684,15 @@ impl<E: Element> ElementTypes<E> {
 /// An entity's set, and the mesh data it's over (a CSG object made this
 /// step has none in the world yet).
 type HeardQuery<E> = Query<EvenDisabled<(Heard<Elements<E>>,)>>;
-type SetQuery<E> = Query<EvenDisabled<(ElementBrushes<E>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>)>>;
+type SetQuery<E> = Query<
+    EvenDisabled<(ElementBrushes<E>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>, Option<Terrain>, Option<TextureCollection>)>,
+>;
 
 /// Keeps every entity's points or edges with a brush set, and says which
 /// changed and which brushes that triggers: as a grid's
 /// [`DataKeeper`](super::DataKeeper), but of a CSG object's mesh made this
-/// very step, which isn't in the world yet.
+/// very step, which isn't in the world yet. Those beside a [`Terrain`] are on
+/// it: one whose heights haven't loaded waits for them, and they change with it.
 #[derive(Ports)]
 pub struct ElementKeeper<E: Element> {
     #[input]
@@ -495,6 +701,14 @@ pub struct ElementKeeper<E: Element> {
     pub points_changed: In<Changed<Points>>,
     #[input]
     pub edges_changed: In<Changed<EdgeTopology>>,
+    #[input]
+    pub terrain_changed: In<Changed<Terrain>>,
+    #[input]
+    pub textures_changed: In<Changed<TextureCollection>>,
+    #[input]
+    pub overrides_changed: In<Changed<BrushOverride>>,
+    #[input]
+    pub overrides: In<OverrideQuery>,
     #[input(requests = COMPOSITES_MADE)]
     pub composed: In<CompositesMade>,
     #[input]
@@ -509,6 +723,11 @@ pub struct ElementKeeper<E: Element> {
     pub write_heard: Out<Store<Heard<Elements<E>>>>,
     #[state]
     keeping: Keeping<Elements<E>>,
+    /// On ground that hasn't loaded.
+    #[state]
+    waiting: BTreeSet<Entity>,
+    #[state]
+    overridden: Overridden,
 }
 
 impl<E: Element> ElementKeeper<E> {
@@ -519,6 +738,10 @@ impl<E: Element> ElementKeeper<E> {
             sets_changed: In::default(),
             points_changed: In::default(),
             edges_changed: In::default(),
+            terrain_changed: In::default(),
+            textures_changed: In::default(),
+            overrides_changed: In::default(),
+            overrides: In::default(),
             composed: In::default(),
             sets: In::default(),
             made: In::default(),
@@ -526,6 +749,8 @@ impl<E: Element> ElementKeeper<E> {
             changes: Out::default(),
             write_heard: Out::default(),
             keeping: Keeping::new(reaches, 0),
+            waiting: BTreeSet::new(),
+            overridden: Overridden::default(),
         }
     }
 }
@@ -539,6 +764,14 @@ impl<E: Element> Block for ElementKeeper<E> {
         for changed in [sets.set(), sets.removed(), points.set(), points.removed(), edges.set(), edges.removed()] {
             sources.extend(changed);
         }
+        sources.append(&mut self.waiting);
+        // (Most terrains have no points on them.)
+        let (terrains, textures) = (io.read(self.terrain_changed), io.read(self.textures_changed));
+        if [terrains.set(), terrains.removed(), textures.set(), textures.removed()].iter().any(|changed| !changed.is_empty()) {
+            let sets = io.read(self.sets);
+            let changed = [terrains.set(), terrains.removed(), textures.set(), textures.removed()].into_iter().flatten();
+            sources.extend(changed.copied().filter(|&entity| sets.view().get(entity).is_some()));
+        }
         let mut out = DataChanges::default();
         if !sources.is_empty() {
             let (sets, heard) = (io.read(self.sets), io.read(self.heard));
@@ -546,11 +779,21 @@ impl<E: Element> Block for ElementKeeper<E> {
             let adopted = adopted::<Elements<E>>(&io.read(self.made));
             for &source in &sources {
                 let adopted = adopted.contains(&source);
-                let data = sets.get(source).and_then(|(set, points, edges, faces)| match composed.0.get(&source) {
+                let of = sets.get(source);
+                // What its points are on. (A terrain with no heights at all is none.)
+                let ground = of.and_then(|(_, _, _, _, terrain, textures)| {
+                    let (terrain, textures) = (terrain?, textures?);
+                    textures.height().is_some_and(|height| !height.file.is_failed()).then(|| Ground::new(terrain, textures))
+                });
+                if let Some(None) = ground {
+                    self.waiting.insert(source);
+                    continue;
+                }
+                let data = of.and_then(|(set, points, edges, faces, ..)| match composed.0.get(&source) {
                     Some(Some(composite)) => composite.mesh.as_ref().map(|mesh| ElementData::new(set, mesh.points.clone(), mesh.edges.clone())),
                     // (What an object no more had made goes from the world this step.)
                     Some(None) if is_composed(faces) => None,
-                    _ => Some(ElementData::new(set, points?.clone(), edges.cloned().unwrap_or_default())),
+                    _ => Some(ElementData::new(set, points?.clone(), edges.cloned().unwrap_or_default()).on(ground.flatten())),
                 });
                 let Some(now) = data else {
                     self.keeping.gone(source, adopted, &mut out);
@@ -559,6 +802,9 @@ impl<E: Element> Block for ElementKeeper<E> {
                 self.keeping.hear(source, &now, heard.get(source).map(|(Heard(before),)| before), adopted, &mut out);
                 io.write(self.write_heard).set(source, Heard(now));
             }
+        }
+        for (source, key) in self.overridden.changed(&io.read(self.overrides_changed), &io.read(self.overrides)) {
+            self.keeping.overridden(source, &key, &mut out);
         }
         self.keeping.finish(&mut out, !sources.is_empty());
         *io.write(self.changes) = out;
@@ -591,13 +837,14 @@ impl<E: Element> ElementRunner<E> {
     /// What `item`'s brush answers; nothing, said once, if it fails.
     fn run(&mut self, on: Entity, data: &ElementData<E>, item: u32, change: ElementChange) -> Output {
         let Some(brush) = data.brushes.brush(data.number(item)) else { return Output::Keep };
-        let result = match self.types.0.get(&brush.kind) {
+        let prefab = data.prefabs.get(&data.number(item));
+        let result = E::built_in(brush, prefab, &E::seen(on, data, item, change, &[])).unwrap_or_else(|| match self.types.0.get(&brush.kind) {
             Some((reach, run)) => {
                 let near = if *reach == 0 { &[] } else { data.neighbours(item) };
                 run(&brush.properties, &E::seen(on, data, item, change, near))
             }
             None => Err(format!("no {} brush type of that name (the game's: {:?})", E::NAME, self.types)),
-        };
+        });
         result.unwrap_or_else(|err| {
             self.warn(on, item, &brush.kind, &format!("`{}`: {err}", brush.kind));
             Output::Replace(Vec::new())
@@ -618,16 +865,17 @@ impl<E: Element> Block for ElementRunner<E> {
         for (on, delta) in &changes.deltas {
             let Some(data) = changes.now.get(on) else { continue };
             let changed = match delta {
-                super::DataDelta::Items(items) => items.iter().map(|c| (c.item, c.now)).filter(|&(_, number)| number != 0).collect(),
+                super::DataDelta::Items(items) => items.iter().map(|c| (c.item, c.now)).filter(|&(_, number)| number != 0).collect::<Vec<_>>(),
                 _ => Elements::<E>::numbered(data),
             };
             for (item, number) in changed.into_iter().filter(|&(_, number)| data.brushes.brush(number).is_none()) {
+                let item = data.index(item).unwrap_or_default();
                 self.warn(*on, item, &number.to_string(), &format!("its palette has no brush {number}"));
             }
         }
         // Each once, for the first of these that holds. (What's removed, the
         // spawner takes away.)
-        let mut runs: BTreeMap<(Entity, u32), ElementChange> = BTreeMap::new();
+        let mut runs: BTreeMap<(Entity, ElementId), ElementChange> = BTreeMap::new();
         for trigger in &changes.triggers {
             let change = match trigger.cause {
                 Cause::Removed { .. } => continue,
@@ -645,7 +893,15 @@ impl<E: Element> Block for ElementRunner<E> {
         let mut made = io.write(self.made);
         for ((on, item), change) in runs {
             let Some(data) = changes.now.get(&on) else { continue };
-            let Output::Replace(mut entities) = self.run(on, data, item, change) else { continue };
+            let Some(index) = data.index(item) else { continue };
+            let mut entities = match self.run(on, data, index, change) {
+                Output::Keep => continue,
+                Output::Move(to) => {
+                    made.push_move(Moved { grid: on, key: E::key(item), to });
+                    continue;
+                }
+                Output::Replace(entities) => entities,
+            };
             if hide.contains(&on) {
                 entities = entities.into_iter().map(|entity: MadeEntity| entity.with(Hidden {})).collect();
             }

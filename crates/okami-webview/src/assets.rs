@@ -595,6 +595,8 @@ pub fn kind_of(path: &str) -> String {
     let suffix = name.find('.').map_or("", |i| &name[i + 1..]);
     let kind = match suffix.rsplit('.').next().unwrap_or("") {
         "png" if suffix.ends_with("heightmap.png") => "heightmap",
+        "ktx2" if suffix.ends_with("weights.ktx2") => "weights",
+        "ktx2" if suffix.ends_with("density.ktx2") => "density",
         "png" | "jpg" | "jpeg" | "ktx2" | "hdr" | "exr" => "texture",
         "ttf" | "otf" => "font",
         "wav" | "ogg" | "mp3" | "flac" => "sound",

@@ -84,6 +84,7 @@ test("thumbnails come from the built folder, their index as the browser takes it
     "@thumbnails/f.png": "small",
   });
   assert.deepStrictEqual(content.readThumbnails(out).items, { "a.png": { file: "f.png", kind: "picture" } });
+  assert.deepStrictEqual([content.thumbnailDrawnFrom(out, "k"), content.thumbnailDrawnFrom(out, "@textures/1"), content.thumbnailDrawnFrom(root, "k")], ["f.png", null, null]);
   assert.strictEqual(Buffer.from(content.readAsset(root, out, "@thumbnails/f.png").data, "base64").toString(), "small");
   assert.strictEqual(Buffer.from(content.readAsset(root, out, "a.png").data, "base64").toString(), "source");
 });

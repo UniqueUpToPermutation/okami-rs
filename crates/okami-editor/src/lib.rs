@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod pictures;
 pub mod scene;
 pub mod thumbnails;
 
@@ -599,6 +600,12 @@ pub struct Session {
     /// The painted grid's brush sets, every time they're said
     /// (`paint_sets`), in order.
     pub paint_sets: Vec<Vec<String>>,
+    /// The layers the terrain is painted with, as last said.
+    pub ground_layers: Vec<String>,
+    /// What grows on it, likewise.
+    pub ground_plants: Vec<String>,
+    /// What can be placed on it, likewise.
+    pub ground_placed: Vec<okami_protocol::scene::PlacedBrush>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
     /// The modes the mesh it last named can be edited in (`paint_sets`' `modes`).
@@ -618,6 +625,7 @@ impl Session {
     pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
         let (project, clear_color, render_settings, configs) = editor_project(start, registry, out, false)?;
         let name = project.name().to_owned();
+        let content = project.content_dir();
         let mut runtime = Runtime::start(project, registry);
         if let Some(failure) = runtime.failed().first() {
             let message = failure.to_string();
@@ -631,7 +639,7 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), configs };
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), content, configs };
             let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
@@ -670,6 +678,9 @@ impl Session {
                 voxel_icons: Vec::new(),
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
+                ground_layers: Vec::new(),
+                ground_plants: Vec::new(),
+                ground_placed: Vec::new(),
                 paint_bases: Vec::new(),
                 paint_modes: Vec::new(),
                 brush_sets: Vec::new(),
@@ -734,7 +745,10 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base, modes } => {
+                SceneEvent::PaintSets { sets, base, layers, plants, placed, modes } => {
+                    self.ground_placed.clone_from(placed);
+                    self.ground_plants = plants.iter().map(|plant| plant.name.clone()).collect();
+                    self.ground_layers = layers.iter().map(|layer| layer.name.clone()).collect();
                     self.paint_modes.clone_from(modes);
                     self.paint_sets.push(sets.clone());
                     self.paint_bases.push(*base);

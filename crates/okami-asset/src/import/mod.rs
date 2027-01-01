@@ -7,6 +7,7 @@
 pub mod brushes;
 mod compile_context;
 mod context;
+pub mod density;
 pub mod engine;
 pub mod font;
 pub mod generator;
@@ -22,6 +23,7 @@ pub mod skeleton;
 pub mod sound;
 pub mod texture;
 mod unsaved;
+pub mod weights;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -32,6 +34,7 @@ use crate::Asset;
 pub use brushes::{BrushLibrary, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
+pub use density::{DensityImporter, DensityParams, read_density, write_density};
 pub use font::{FontImporter, FontParams};
 pub use generator::{Built, GeneratorBuild, GeneratorImporter, GeneratorParams, Generators};
 pub use gltf::{GltfImporter, GltfParams, Model};
@@ -45,6 +48,7 @@ pub use skeleton::{SkeletonImporter, SkeletonParams};
 pub use sound::{SoundImporter, SoundParams};
 pub use texture::{TextureImporter, TextureParams};
 pub use unsaved::{Unsaved, UnsavedFolder};
+pub use weights::{WeightsImporter, WeightsParams, read_weights, write_weights};
 
 /// Anything that can go wrong compiling or loading content.
 #[derive(Debug, thiserror::Error)]

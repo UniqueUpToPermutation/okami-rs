@@ -214,6 +214,7 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
                 graph,
                 layout: Vec::new(),
                 comments: Vec::new(),
+                layers: Vec::new(),
             };
             let (typed, _) = check_material_partly(&as_written, &library);
             let names = as_written.parameters.iter().map(|p| p.name.clone()).collect();

@@ -145,7 +145,7 @@ pub fn kind_of_op(op: &str) -> &'static str {
     match op {
         "material" => "material",
         "particles" => "particles",
-        "cube" | "quad" | "sphere" | "tube" => "mesh",
+        "cube" | "quad" | "sphere" | "tube" | "tuft" => "mesh",
         "brush_set" | "tileset" => "brushes",
         "entity" | "prefab" | "combine" | "attach" | "place" | "repeat" | "scatter" => "scene",
         _ => "texture",

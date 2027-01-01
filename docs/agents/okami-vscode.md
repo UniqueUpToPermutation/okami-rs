@@ -1417,6 +1417,27 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   that stops tells every tab, and the next tab starts another. Stopped
   with the extension (`stopAll` in `deactivate`). Tests:
   `test/sharedHelper.test.js` (a fake process).
+- **Sculpting** (brush mode with a terrain selected, `paint-allowed`'s
+  `base: "terrain"`): `#sculpt-tools` in the toolbar (raise, flatten,
+  smooth, noise; size, strength, softness), `[` and `]` the size, sent as
+  `sculpt { kind, radius, strength, softness }` and kept in the page's
+  state. It needs no brush types: the brush button shows once a terrain is
+  selected. A stroke can come in between an undo asked for and its answer:
+  `sceneSession.js` knows it by a step never seen. *Save As* sends `backup`
+  with `save_as`, so heightmaps go into their files, not beside it.
+  **Painting** is its fifth tool, with the layer chosen in the Brush
+  Palette (`paint_sets`' `layers`; tiles of kind `layer:<name>`,
+  `palette.layerGroups`; 1–9 as for brushes), sent as `sculpt { kind:
+  "paint", layer }`. A layer's picture is its texture's thumbnail, found
+  by the built file it was drawn from (`content.thumbnailDrawnFrom`).
+  **Planting** is the sixth, likewise: `paint_sets`' `plants` (the kinds of
+  its `GroundCover`), tiles `plant:<name>`, `sculpt { kind: "plant", plant }`.
+  **Placing** is the seventh: `paint_sets`' `placed` (the prefabs in its
+  `PointBrushes`), tiles `place:<number>`, and `place:+`, which asks for a
+  prefab and adds it to the palette (`addPlaced`). A prefab's spacing, sizes,
+  lean and steepest slope are rows in Properties (`withPlaced`). What's placed
+  is listed under the terrain in the Scene panel; Delete sends `remove_point`.
+
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged
   on arrival (`frame`); a `ResizeObserver` sends the size in device

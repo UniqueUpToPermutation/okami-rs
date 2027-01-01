@@ -232,6 +232,27 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
   `reshaped { entity, components }` (each its TOML), written into the
   scene (`tool edits`). Nothing hovered meanwhile.
+- `sculpt` (`Sculpt`, `blocks/sculpt.rs`): brush mode on a terrain
+  ([terrain-brushes](../design/terrain-brushes.md) §4). A left drag makes a
+  `Stroke` on the terrain's `TextureCollection`; the renderer mails the
+  heights back (`SCULPTED`), and a finished one is in its `SculptState`
+  (`count`, `done`) for `apply edits`. It also keeps every terrain's
+  `changed` heights as its scene's `pictures` say, the play's copy too. The
+  view and the gizmo leave left presses to it (`sculpted_terrain`).
+  Its tool `paint` is worked out in the block (`Painting`), no renderer
+  asked. Its edit can change the scene's `TextureCollection` too
+  (`StrokeDone::textures`). Ground never painted names a file that isn't
+  there yet: a `Resource` inserted by `pictures::unsaved` stands in, held
+  by `Sculpt` (and by `SceneFiles` for a backup's). What `apply edits` set
+  this step (`TEXTURES_SET`) `sculpt` leaves alone: its own write, from the
+  world as it was, would put the old component back.
+  `place` (`Placing`) adds points to the terrain's `Points` as it's dragged,
+  or with Ctrl/Cmd takes them away, with the overrides of theirs: an edit like
+  the element tools' (`reshaped`), no picture written. `scene/points.rs` has
+  what an edit does to points: `remove_point` (Delete on a placed thing), and
+  the gizmo on one, which changes its point, not an override (`point_moved`).
+  `await editor` holds undo, save, edits and ▶ while a stroke is on its way
+  (`waits_for_a_stroke`). `pictures.rs`: the PNGs read and written, backups.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
@@ -239,7 +260,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the gizmo asking the same function; what a brush made selected: the grid
   its `MadeRef` names, since the entity itself goes and comes as cells are
   painted), said with its sets as
-  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
+  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, `terrain`, none; held
   while the selection is marked again after an edit, or made again by its brush), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
@@ -671,6 +692,7 @@ What `apply edits` works on ([scene-session](../design/scene-session.md)):
 
 - `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
   (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
+- `SceneModel::pictures`: the heightmaps sculpted, the weights painted and the plants planted (`Picture`), by file; no part of the scene's text, nor of `SceneDiff`.
 - `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
 - `EditHistory`: those by step; edits with the last one's `step` join it.
 - `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the
