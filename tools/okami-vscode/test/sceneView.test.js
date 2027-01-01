@@ -102,7 +102,20 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(looks().at(-1), { type: "view", side: "top", split: true, wireframe: true });
   assert.ok(page.byId("pane-names").classList.contains("on") && !page.byId("side-top").classList.contains("on"));
   const playing = (on) => page.fire("window", "message", { data: { type: "event", event: { type: "playing", on } } });
+  // A bar's menu: one open at a time; a row picked, Escape or Play closes it.
+  const open = () => ["view-pop", "snap-pop", "more-pop"].filter((id) => page.byId(id).classList.contains("on"));
+  page.fire("view-menu", "click", {});
+  page.fire("snap-more", "click", {});
+  assert.deepStrictEqual(open(), ["snap-pop"]);
+  const escape = { key: "Escape", preventDefault() {}, stopImmediatePropagation() {} };
+  page.fire("window", "keydown", escape);
+  assert.deepStrictEqual(open(), []);
+  page.fire("more", "click", {});
+  page.fire("more-pop", "click", {});
+  assert.deepStrictEqual(open(), []);
+  page.fire("view-menu", "click", {});
   playing(true);
+  assert.deepStrictEqual(open(), []);
   assert.ok(!page.byId("pane-names").classList.contains("on") && page.byId("sides").classList.contains("locked"), "a play: one view");
   playing(false);
   assert.ok(page.byId("pane-names").classList.contains("on"), "four again");

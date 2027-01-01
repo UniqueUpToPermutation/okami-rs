@@ -1418,7 +1418,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   with the extension (`stopAll` in `deactivate`). Tests:
   `test/sharedHelper.test.js` (a fake process).
 - **Sculpting** (brush mode with a terrain selected, `paint-allowed`'s
-  `base: "terrain"`): `#sculpt-tools` in the toolbar (raise, flatten,
+  `base: "terrain"`): `#sculpt-tools` in the brush's bar (raise, flatten,
   smooth, noise; size, strength, softness), `[` and `]` the size, sent as
   `sculpt { kind, radius, strength, softness }` and kept in the page's
   state. It needs no brush types: the brush button shows once a terrain is
@@ -1466,7 +1466,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview
   turns to erasing and back without a move; not while playing; a badge
-  at the viewport's bottom right while painting (clear of the toolbar, top right, and the snap bar, bottom left; at most half the width, wrapping) says what a click does,
+  at the viewport's bottom while painting, over the brush's bar (`#bottom`, a column in the middle), says what a click does,
   Add / Replace / Erase, following the keys as the page sees them;
   `test/sceneView.test.js` runs the page on a fake DOM; keys reach the
   page only while the viewport has focus, as in any webview, so while
@@ -1479,12 +1479,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart; lit too while a
   camera is flown from the Timeline, and ends it);
-  **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
-  `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
+  **the bars** (settings-look.md, "The scene editor's bars"): `#views` top left,
+  `#playing` top middle (at the right in a narrow view), `#rest` ("…": `#dump`,
+  `#help`), `#tools` down the left (`#modes`, `#snap`), `#brush-bar` at the
+  bottom, there only when one of its groups is `on`; what a button opens is a
+  `.pop`, one open at a time (`showPop`);
+  **views** (`#view-menu`, which says the one chosen: `#side-free`, `-top`, `-front`, `-side`,
+  `#split`; and `#wireframe`; in the webview's state as `look`, sent as `view {
   side, split, wireframe }` on change and on `ready`; the sides locked while
   playing; `#pane-names` over the four panes; the camera button on a side goes
   to the free view first);
-  **snapping** (`#snap`: a magnet button and the translate / rotate° /
+  **snapping** (`#snap`: a magnet button and, in what `#snap-more` opens, the translate / rotate° /
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
@@ -1494,7 +1499,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   X-ray's and the modes' meanwhile) and sends the whole of what they say at
   each as `transform { phase, mode, axis, plane, local, amount }`; a press
   of a button, Enter, Space or Escape ends it, losing focus or a Ctrl/Cmd
-  shortcut cancels it; `#transform-mode`, bottom right, says it; the
+  shortcut cancels it; `#transform-mode`, at the bottom, says it; the
   helper's `transforming { on: false }`: nothing to transform, or over there;
   not while painting a grid (S, G and R do nothing); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
@@ -1574,7 +1579,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 - **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
   `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
-  §9 step 3; the scene editor's toolbar then shows object, face and
+  §9 step 3; the bar at the scene editor's bottom then shows object, face and
   vertex mode (`#csg-object`, `#csg-face`, `#csg-vertex`; Tab cycles
   them) and in vertex mode the X-ray toggle (`#csg-xray`, or X; on unless turned off),
   `csg_edit { mode, xray }` kept in the page's state, resent to a

@@ -79,6 +79,19 @@ The owner, of the generator graphs: "Those could use a similar visual refresh". 
   person moves it; a small graph isn't blown up.
 - **Bindings are cards** in the settings' two columns: a colour one swatch, a type only its icon (its name on hover). Errors are cards too.
 
+## The scene editor's bars
+
+Its one row of buttons had run out of room: a terrain's tools covered the view's, and in a narrow editor Play. The owner picked this from a picture,
+and said of the text: "it is very hard to read".
+
+- **A bar for each job, where it's looked for**: how the scene is shown, top left; Play, top middle, with its name; the gizmo's tools and the snapping
+  down the left; a brush's tools at the bottom, only while there's a brush; what's seldom used in "…", top right.
+- **Solid, never see-through**, and nothing written on the picture itself: text over a sky can't be read. 13 pixels at least, near white (near black in
+  a light theme), nothing greyed but what can't be used. Shortcuts' notes and menus' details may be 12.
+- **Names where there's room**: modes, views, steps. Tools that are only icons say what they do on hover.
+- **What a click does** is said over the brush's bar: a dot tells adding (blue), replacing (amber) and erasing (red).
+- **Narrow views**: Play goes to the right, then the names go, and the brush's bar wraps. No bar covers another from 420 pixels up.
+
 ## Menus and drop-downs
 
 The owner: the drop-downs look "kinda weak compared to vscode". Every one in the panels is drawn by `okami_ui`'s `menus.rs`, in the colours of VS

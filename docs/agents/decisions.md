@@ -5656,3 +5656,9 @@ Owner: "make it possible for generators to call single function rust files in th
   ([settings-look](../design/settings-look.md), "The generator inspector").
 - **A graph stays fitted until it's moved**: it was fitted once, in the small view VS Code opens with, and stayed tiny in the one it grew to.
 - **A vector parameter is a colour** in a material or texture; in an effect only if its name says so: gravity had a green swatch.
+
+## 2027-01-01: The scene editor's toolbar as bars
+
+- **Owner** picked all six changes from a picture ([settings-look](../design/settings-look.md), "The scene editor's bars"), and asked for text that can be read.
+- **Seeing the scene from a side and changing a snap step take two clicks** now, in exchange for the room. Snapping on and off is still one.
+- **The bars are the theme's editor widget colours, the text brighter than the theme's**: it's read over a picture, not over the editor.
