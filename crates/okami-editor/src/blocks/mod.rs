@@ -18,7 +18,7 @@
 //!                             redo → what differs, on the entities there are
 //!             save scene      `save`, `backup`: into the file, its comments kept
 //!             describe scene  tells VS Code what the scene is, then what changed
-//!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
+//!             gizmo           W/E/T, G/R/S, snapping, the pointer on the gizmo → Transforms;
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick

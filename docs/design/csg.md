@@ -529,7 +529,7 @@ the file's only grid).
 
 ### Brush mode is a toggle
 
-**B toggles brush mode**, apart from the gizmo's W/E/R. What it does
+**B toggles brush mode**, apart from the gizmo's W/E/T. What it does
 depends on the selected **brush base**:
 
 | Selected | Brush mode |

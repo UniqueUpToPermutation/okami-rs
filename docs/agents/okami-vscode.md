@@ -1421,11 +1421,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   frame, pointer capture during a drag, the wheel in lines: pixels / 100);
   Move / Rotate / Scale and Home as icon buttons (inline SVG in
   `currentColor`, so no font in the page's CSP; tooltips name them; also
-  W / E / R with no modifier; the mode kept in
+  W / E / T with no modifier; the mode kept in
   the webview's state and sent as `gizmo { mode }` again when a helper is
   `ready`, and remembered by the extension for a restart); **the
   painting tool** (**brush mode**: B or the brush button, a toggle apart
-  from W/E/R (csg.md §9), sent as `brush { on }`, kept in the webview's
+  from W/E/T (csg.md §9), sent as `brush { on }`, kept in the webview's
   state and remembered by the extension; it paints only while the
   helper's `paint_sets` names a grid `base` (`voxels`, `pixels`; through
   `paint-allowed`; `csg`: a CSG object, its geometry edited with the
@@ -1463,7 +1463,15 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
-  dragging; W / E / R ignore keys typed in the inputs); a status while the helper builds and starts, and *Restart the
+  dragging; the keys ignore what's typed in the inputs);
+  **transforming by keys** (G / R / S, as in Blender; `keyed`): the page
+  reads the keys (first, in the capture phase, so X and the digits aren't
+  X-ray's and the modes' meanwhile) and sends the whole of what they say at
+  each as `transform { phase, mode, axis, plane, local, amount }`; a press
+  of a button, Enter, Space or Escape ends it, losing focus or a Ctrl/Cmd
+  shortcut cancels it; `#transform-mode`, bottom right, says it; the
+  helper's `transforming { on: false }`: nothing to transform, or over there;
+  not while painting a grid (S, G and R do nothing); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
   a VS Code error notification (`notify.js`: shown if the text is still
   wrong a second later, once per error until it loads again).

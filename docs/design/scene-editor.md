@@ -149,7 +149,7 @@ okami-preview's, made generic over the commands (owner, 2026-12-05:
   the renderer's debug drawing, on top of everything: debug-draw.md;
   until 2026-12-10 on the CPU, over the read-back pixels) and hit-tests the pointer events
   the viewport sends, in three modes (`gizmo { mode }`; the tab's Move,
-  Rotate, Scale buttons, W/E/R): arrows along the world's axes to move,
+  Rotate, Scale buttons, W/E/T; or G/R/S at once, as in Blender, with an axis and a number): arrows along the world's axes to move,
   squares between them to move in two at once, a middle box to move in
   the plane facing the camera (owner 2026-12-05), rings around them to turn, handles along the entity's own axes to
   scale (and a middle box to scale evenly). A drag changes the entity in

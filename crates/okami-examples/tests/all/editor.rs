@@ -512,6 +512,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
     csg_geometry_edit_picks_elements(&mut session);
+    transformed_by_keys(&mut session);
     points_edges_and_faces_are_edited(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
@@ -1076,6 +1077,122 @@ fn meshes_of_no_object_are_edited(session: &mut Session) {
     assert_eq!(press(session, Vec3::new(2.0, 0.0, 2.0), 0.0).0, [element(ElementPart::Vertex(1))]);
     assert!(session.gizmo().is_none(), "no gizmo: nothing to write its moves to");
     assert_eq!(press(session, Vec3::new(0.0, 0.0, 2.0), 0.0).0, [element(ElementPart::Edge([0, 1]))]);
+
+    session.set_csg_edit(CsgMode::Object, false);
+    session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// G, R and S, as in Blender: what's selected moved, turned or scaled with
+/// no button held, along an axis, by a number; cancelled, back as it was.
+fn transformed_by_keys(session: &mut Session) {
+    use okami_protocol::scene::{CsgMode, KeyTransform, TransformAxis, TransformPhase};
+    use okami_visual::glam::{Quat, Vec3};
+    let place = |session: &Session| *session.world().get::<Transform>(session.entity(1).unwrap()).unwrap();
+    let hold = |mode| KeyTransform { mode, ..KeyTransform::default() };
+    let done = KeyTransform { phase: TransformPhase::Done, ..KeyTransform::default() };
+    let cancel = KeyTransform { phase: TransformPhase::Cancel, ..KeyTransform::default() };
+    let (x, y, z) = (Some(TransformAxis::X), Some(TransformAxis::Y), Some(TransformAxis::Z));
+    // (The cube turned a quarter round Y: its own X is the world's -Z.)
+    let scene = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n\
+                 [[entity]]\nname = \"thing\"\n[entity.Transform]\nrotation_degrees = [0, 90, 0]\n";
+    assert_eq!(session.scene(scene), Ok(2));
+    session.set_brush(false);
+    session.select(None);
+    session.home();
+    session.render().unwrap();
+    assert_eq!(session.transform(hold(GizmoMode::Translate)), [SceneEvent::Transforming { on: false }], "nothing selected");
+    session.select(Some(1));
+    session.set_snap(Snap { on: false, ..Snap::default() });
+    for _ in 0..3 {
+        session.render().unwrap();
+    }
+
+    // G X 2.5: as typed, whatever the pointer does; said once it's done.
+    let began = place(session);
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    session.pointer(pointer(PointerKind::Move, centre + Vec2::new(30.0, 0.0)));
+    assert_eq!(session.transform(hold(GizmoMode::Translate)), [SceneEvent::Moving { entity: 1 }]);
+    let keys = KeyTransform { axis: x, amount: Some(2.5), ..hold(GizmoMode::Translate) };
+    assert_eq!(session.transform(keys), []);
+    session.pointer(pointer(PointerKind::Move, centre));
+    assert_eq!(place(session).translation, Vec3::X * 2.5);
+    // The line it keeps to, right across the view.
+    session.render().unwrap();
+    let image = session.render().unwrap();
+    let png = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone()).unwrap();
+    png.save(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("keyed.png")).unwrap();
+    let view_proj = session.view().view_proj(WIDTH as f32 / HEIGHT as f32);
+    let clip = view_proj.project_point3(Vec3::X * -2.0);
+    let on_line = Vec2::new((clip.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y) * 0.5 * HEIGHT as f32);
+    let [r, g, b] = pixel(&image, on_line);
+    assert!(r > 100 && r > g * 2 && r > b * 2, "{:?}", [r, g, b]);
+    let said = session.transform(done);
+    assert!(matches!(said[..], [SceneEvent::Moved { entity: 1, translation: Some([2.5, 0.0, 0.0]), rotation_degrees: None, scale: None, .. }]), "{said:?}");
+
+    // Its own X, another axis's plane, and cancelled: back where it was.
+    let before = place(session);
+    session.transform(KeyTransform { local: true, ..keys });
+    assert!(place(session).translation.abs_diff_eq(Vec3::new(2.5, 0.0, -2.5), 1e-4), "{}", place(session).translation);
+    session.transform(KeyTransform { axis: y, plane: true, ..hold(GizmoMode::Translate) });
+    session.pointer(pointer(PointerKind::Move, centre + Vec2::new(25.0, 20.0)));
+    let moved = place(session).translation - before.translation;
+    assert!(moved.y.abs() < 1e-4 && moved.x > 0.1 && moved.z > 0.1, "on the ground: {moved}");
+    assert_eq!(session.transform(cancel), []);
+    assert_eq!(place(session), before);
+
+    // R Z 90, then S instead: from where it was; scaled twice by the pointer
+    // twice as far from its middle, along its own axes.
+    session.transform(KeyTransform { axis: z, amount: Some(90.0), ..hold(GizmoMode::Rotate) });
+    let turned = Quat::from_rotation_z(90f32.to_radians()) * before.rotation;
+    assert!(place(session).rotation.abs_diff_eq(turned, 1e-4) && place(session).translation == before.translation);
+    let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32).project_point3(before.translation);
+    let middle = Vec2::new((clip.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y) * 0.5 * HEIGHT as f32);
+    session.transform(cancel);
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(0.0, 20.0)));
+    session.transform(KeyTransform { axis: x, ..hold(GizmoMode::Scale) });
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(-40.0, 0.0)));
+    let now = place(session);
+    assert!(now.scale.abs_diff_eq(Vec3::new(2.0, 1.0, 1.0), 1e-3) && now.rotation == before.rotation, "{now:?}");
+    // R with the pointer: a quarter turn round the middle, seen as it goes.
+    session.transform(cancel);
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(30.0, 0.0)));
+    session.transform(hold(GizmoMode::Rotate));
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(21.0, -21.0)));
+    session.pointer(pointer(PointerKind::Move, middle + Vec2::new(0.0, -30.0)));
+    let about = Quat::from_axis_angle(-session.view().forward(), 90f32.to_radians());
+    assert!(place(session).rotation.angle_between(about * before.rotation) < 1e-2, "anticlockwise");
+    // The mouse gone, and back: it goes on. Done, it's the file's.
+    session.pointer(pointer(PointerKind::Leave, middle));
+    let said = session.transform(done);
+    assert!(matches!(said[..], [SceneEvent::Moved { rotation_degrees: Some(_), translation: None, .. }]), "{said:?}");
+    assert!(place(session) != began);
+
+    // Selected points: S Z 0 flattens them onto their middle's plane.
+    let mesh = "[entity.Points]\npositions = [[-1, 0, 1], [1, 0, 3]]\n";
+    assert_eq!(session.scene(&(scene.replace("rotation_degrees = [0, 90, 0]\n", "") + mesh)), Ok(2));
+    session.set_brush(true);
+    session.select(Some(1));
+    session.set_csg_edit(CsgMode::Point, true);
+    for _ in 0..6 {
+        session.render().unwrap();
+    }
+    session.pointer(pointer(PointerKind::Down, Vec2::splat(1.0)));
+    session.pointer(pointer(PointerKind::Move, Vec2::new(60.0, 60.0)));
+    session.pointer(pointer(PointerKind::Move, Vec2::new(WIDTH as f32 - 2.0, HEIGHT as f32 - 2.0)));
+    session.pointer(pointer(PointerKind::Up, Vec2::new(WIDTH as f32 - 2.0, HEIGHT as f32 - 2.0)));
+    for _ in 0..4 {
+        session.render().unwrap();
+    }
+    assert_eq!(session.picked_elements.last().map(Vec::len), Some(2), "both points");
+    session.transform(KeyTransform { axis: z, amount: Some(0.0), ..hold(GizmoMode::Scale) });
+    let said = session.transform(done);
+    let Some(SceneEvent::Reshaped { entity: 1, components, .. }) = said.first() else { panic!("{said:?}") };
+    let points: okami_geometry::Points = toml::from_str(&components[0].text).unwrap();
+    assert_eq!(points.positions[..], [Vec3::new(-1.0, 0.0, 2.0), Vec3::new(1.0, 0.0, 2.0)]);
 
     session.set_csg_edit(CsgMode::Object, false);
     session.set_brush(false);

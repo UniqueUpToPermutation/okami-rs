@@ -251,6 +251,9 @@ pub enum SceneCommand {
     /// How gizmo drags snap (on to start; Ctrl/Cmd held while dragging:
     /// the other way).
     Snap(Snap),
+    /// What's selected moved, turned or scaled by keys, as in Blender (G, R,
+    /// S), with no button held: see [`KeyTransform`].
+    Transform(KeyTransform),
     /// Look through the scene's camera (`on`; its first, as the playhead
     /// has it), or through the editor's orbit camera, from there. Turning,
     /// panning or zooming the view turns it off. Off to start.
@@ -354,6 +357,47 @@ impl TabEvent {
     pub fn global(event: SceneEvent) -> Self {
         Self { tab: String::new(), event }
     }
+}
+
+/// A transform by keys, as it is now, said whole at each key: begun by the
+/// first `hold`, which takes the gizmo's place, and worked out again from
+/// where it all was when another says something else. The pointer's moves
+/// drive it, unless there's an `amount`. Ended by `done` (said as a gizmo
+/// drag's end is: `moved`, `reshaped`) or `cancel` (all back where it was).
+/// [`SceneEvent::Transforming`] says when there's none.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyTransform {
+    pub phase: TransformPhase,
+    pub mode: GizmoMode,
+    /// Along (around) this axis only. None: moved facing the view, turned
+    /// around the way it looks, scaled evenly.
+    pub axis: Option<TransformAxis>,
+    /// Not `axis`, but the other two (Shift with its key).
+    pub plane: bool,
+    /// The axes the active entity's own (its key pressed twice), not the
+    /// world's. An entity is always scaled along its own.
+    pub local: bool,
+    /// Typed: world units, degrees or how many times as big. With no `axis`,
+    /// moved along X; of two axes, along the first.
+    pub amount: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformPhase {
+    #[default]
+    Hold,
+    Done,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformAxis {
+    X,
+    Y,
+    Z,
 }
 
 /// Gizmo drags in steps: a move in whole `translate`s along each axis, a
@@ -652,6 +696,10 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
+    /// Whether a transform by keys goes on ([`SceneCommand::Transform`]):
+    /// said when it ends unasked, or can't begin (nothing selected it can
+    /// move).
+    Transforming { on: bool },
     /// What the view looks through, said when it changes: the scene's
     /// camera (`through`) or the orbit camera, and whether the scene has
     /// a camera at all (`available`).
@@ -1058,6 +1106,9 @@ mod tests {
                 delta: 0.0
             })
         );
+        let turn: SceneCommand = serde_json::from_str(r#"{"type":"transform","mode":"rotate","axis":"z","amount":90}"#).unwrap();
+        let keys = KeyTransform { mode: GizmoMode::Rotate, axis: Some(TransformAxis::Z), amount: Some(90.0), ..KeyTransform::default() };
+        assert_eq!(turn, SceneCommand::Transform(keys));
         let space: SceneCommand = serde_json::from_str(r#"{"type":"pointer","kind":"down","x":3,"y":4,"space":true}"#).unwrap();
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();

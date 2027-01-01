@@ -411,10 +411,24 @@ camera of its own it's seen, hit and drawn through that one
 CSG picking go through the scene's camera whatever the layer. A `LayerCamera`'s
 camera is never the scene's (`View::find_camera`).
 
+**By keys** (`transform`: `KeyTransform`; G/R/S, as in Blender): the same
+`Drag`, with `keys` set and no handle: `GizmoState::hold_keys` begins it on
+what the gizmo is on (selected elements, or the active entity and the rest),
+from where the pointer was last seen, and changes its gizmo's mode and axes
+(the world's, or the entity's own) and handle (`Axis`; `Plane`; `Centre`:
+free) at each key. `Drag::keyed` works out the change from where it all was:
+the amount typed, or the pointer, snapped as a handle's. Free, a turn is
+around the way the view looks, a scale is how much further the pointer is
+from the middle. The pointer's other events are swallowed until `done`
+(`said`, as a drag let go) or `cancel` (the held transforms or meshes
+written back). In four panes it stays in the pane it began in
+(`PaneRouter::keys`). The axes it keeps to are drawn across the view
+(`Gizmo::guides`). `transforming { on: false }` only when it ends unasked.
+
 **Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
 selected (`SelectionState::elements`; an edge its two ends; faces are
 dragged by `elements`, above), `GizmoState::points` puts the gizmo of
-the mode (W/E/R) on their centre in the world, along the world's axes,
+the mode (W/E/T) on their centre in the world, along the world's axes,
 and holds each primitive they're of (`HeldPoints`: its mesh data then;
 its own space to the world and back). A
 drag is the same `Drag` (`points` set, `held` empty, `start` the

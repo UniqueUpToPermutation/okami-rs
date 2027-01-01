@@ -132,8 +132,8 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   edits();
   for (let i = 0; i < 4; i++) page.fire("window", "keydown", tab);
   assert.deepStrictEqual(edits(), ["point", "edge", "face", "object"], "Tab: each in turn");
-  page.fire("mesh-face", "click", {});
-  assert.deepStrictEqual(edits(), ["face"]);
+  for (const key of ["1", "2", "3"]) page.fire("window", "keydown", { ...tab, key });
+  assert.deepStrictEqual(edits(), ["point", "edge", "face"], "1, 2, 3");
   assert.ok(page.byId("mesh-xray").classList.contains("none"), "faces: no X-ray");
   mesh("object", "point", "edge");
   assert.deepStrictEqual(disabled(), ["face"], "lines: no faces");
@@ -289,6 +289,65 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   page.sent.length = 0;
   key("keydown", "Control", true);
   assert.deepStrictEqual(pointers(), []);
+});
+
+test("G, R and S transform what's selected, with an axis and a number, as in Blender", async () => {
+  const page = fakePage();
+  await import(`${pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href}?keyed`);
+  let stopped = 0;
+  const press = (key, more = {}) =>
+    page.fire("window", "keydown", {
+      key, code: "", repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: {}, preventDefault() {}, stopImmediatePropagation: () => (stopped += 1), ...more,
+    });
+  const keys = (text) => [...text].forEach((key) => press(key));
+  const said = () => page.sent.splice(0).filter((m) => m.command && m.command.type === "transform").map(({ command: { type, ...rest } }) => rest);
+  const free = { phase: "hold", mode: "translate", axis: null, plane: false, local: false };
+  said();
+  keys("x5");
+  assert.deepStrictEqual([said(), stopped], [[], 0], "nothing begun: no keys taken");
+  keys("gx-2.5");
+  const x = { ...free, axis: "x" };
+  assert.deepStrictEqual(said(), [free, x, x, { ...x, amount: -2 }, { ...x, amount: -2 }, { ...x, amount: -2.5 }]);
+  assert.strictEqual(stopped, 6, "no other shortcut has them");
+  assert.match(page.byId("transform-mode").textContent, /^Move X: -2.5 /);
+  press("Backspace");
+  press("Enter");
+  assert.deepStrictEqual(said(), [{ ...x, amount: -2 }, { phase: "done", mode: "translate" }]);
+  assert.ok(!page.byId("transform-mode").classList.contains("on"));
+  // An axis again: its own; again: none. Shift: the other two. R and S likewise.
+  keys("rzzz");
+  const turn = { ...free, mode: "rotate" };
+  assert.deepStrictEqual(said(), [turn, { ...turn, axis: "z" }, { ...turn, axis: "z", local: true }, turn]);
+  press("s");
+  press("Z", { shiftKey: true });
+  assert.match(page.byId("transform-mode").textContent, /^Scale XY /);
+  press("Escape");
+  const scale = { ...free, mode: "scale" };
+  assert.deepStrictEqual(said(), [scale, { ...scale, axis: "z", plane: true }, { phase: "cancel", mode: "scale" }]);
+  // Ctrl+S saves, no more; a click ends it, and isn't the viewport's.
+  press("s", { ctrlKey: true });
+  assert.deepStrictEqual(said(), []);
+  page.byId("viewport").contains = () => true;
+  const click = (button) => {
+    let mine = false;
+    page.fire("window", "pointerdown", { button, target: {}, stopImmediatePropagation: () => (mine = true) });
+    page.fire("window", "pointerup", { button, target: {}, stopImmediatePropagation() {} });
+    return mine;
+  };
+  press("g");
+  assert.ok(click(0));
+  press("g");
+  assert.ok(click(2));
+  assert.deepStrictEqual(said().map((t) => t.phase), ["hold", "done", "hold", "cancel"]);
+  assert.ok(!click(0), "the next is the viewport's");
+  // Nothing selected: the helper says it isn't on.
+  press("g");
+  page.fire("window", "message", { data: { type: "event", event: { type: "transforming", on: false } } });
+  assert.deepStrictEqual(said().map((t) => t.phase), ["hold", "cancel"]);
+  assert.ok(!click(0));
+  // The gizmo's modes: R is turning's now, T the scale gizmo.
+  press("t");
+  assert.ok(page.sent.some((m) => m.command && m.command.type === "gizmo" && m.command.mode === "scale"));
 });
 
 test("a game that asks has the cursor after a click: the mouse as how far it moved, Ctrl as a key", async () => {

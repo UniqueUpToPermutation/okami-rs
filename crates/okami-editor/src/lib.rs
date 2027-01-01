@@ -853,6 +853,15 @@ impl Session {
         self.command(SceneCommand::CsgEdit { mode, xray });
     }
 
+    /// What's selected transformed by keys (G, R, S), as they say now: what
+    /// the gizmo said of it, as [`pointer`](Self::pointer)'s.
+    pub fn transform(&mut self, keys: okami_protocol::scene::KeyTransform) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::Transform(keys));
+        said.into_iter()
+            .filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. } | SceneEvent::Reshaped { .. } | SceneEvent::Transforming { .. }))
+            .collect()
+    }
+
     pub fn set_snap(&mut self, snap: Snap) {
         self.command(SceneCommand::Snap(snap));
     }

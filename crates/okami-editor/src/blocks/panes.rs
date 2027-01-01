@@ -11,7 +11,7 @@
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Despawn, EditorOnly, Entity, Query, Spawn, Store};
-use okami_protocol::scene::{PointerKind, SceneCommand, ViewSide};
+use okami_protocol::scene::{PointerKind, SceneCommand, TransformPhase, ViewSide};
 use okami_visual::{Camera, PlacedCamera, Transform, View};
 
 use super::{EDITED, EditorTab, Edited, PANES, PANE_VIEWS, PerTab, SHOWN};
@@ -147,6 +147,8 @@ pub struct PaneRouter {
     active: ViewSide,
     /// A button is held: the pointer is that pane's until it's let go.
     held: bool,
+    /// A transform by keys goes on: likewise, until it's over.
+    keys: bool,
     /// The whole picture's.
     pub size: (u32, u32),
 }
@@ -163,7 +165,7 @@ impl PaneRouter {
         if split && !self.split {
             self.active = before.side;
         }
-        (self.side, self.split, self.wireframe, self.held) = (side, split, wireframe, false);
+        (self.side, self.split, self.wireframe, self.held, self.keys) = (side, split, wireframe, false, false);
         let now = self.now();
         (now.side, now.split) != (before.side, before.split)
     }
@@ -173,12 +175,15 @@ impl PaneRouter {
     /// that one from now on; the command, left as it was, is for the next
     /// step, once the tab's camera is there.
     pub fn route(&mut self, command: &mut SceneCommand) -> bool {
+        if let SceneCommand::Transform(keys) = command {
+            self.keys = keys.phase == TransformPhase::Hold;
+        }
         if !self.split {
             return true;
         }
         let (x, y, stays) = match command {
             // (Gone from the picture: from the pane it was in.)
-            SceneCommand::Pointer(p) => (&mut p.x, &mut p.y, self.held || p.kind == PointerKind::Leave),
+            SceneCommand::Pointer(p) => (&mut p.x, &mut p.y, self.held || self.keys || p.kind == PointerKind::Leave),
             SceneCommand::Place { x, y } => (x, y, false),
             _ => return true,
         };

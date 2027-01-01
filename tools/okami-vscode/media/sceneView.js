@@ -99,7 +99,13 @@ window.addEventListener("message", (e) => {
         ? "Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)"
         : "The scene has no camera to look through";
       return;
+    case "transforming":
+      // It's over, or there was nothing to transform (the helper told too: it may be over only here).
+      if (!event.on && keyed) endKeyed("cancel");
+      return;
     case "stopped":
+      keyed = null;
+      showKeyed();
       setCapture(false);
       showPlaying(false);
       through.classList.remove("on");
@@ -504,6 +510,15 @@ window.addEventListener("keydown", (e) => {
   const modes = editModes();
   if (!e.repeat) setCsgEdit(modes[(modes.indexOf(editMode()) + 1) % modes.length]);
 });
+// 1, 2 and 3: a mesh's points, edges and faces, as in Blender. (A CSG
+// object's face mode has its brushes on the number keys.)
+window.addEventListener("keydown", (e) => {
+  const next = { 1: "point", 2: "edge", 3: "face" }[e.key];
+  if (!next || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "mesh") return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  setCsgEdit(next);
+});
 // Face mode: a number key finishes the selected face with the palette's
 // brush of that number (the extension knows which).
 window.addEventListener("keydown", (e) => {
@@ -589,8 +604,115 @@ function gameKey(e) {
 window.addEventListener("keydown", gameKey, true);
 window.addEventListener("keyup", gameKey, true);
 
-// W, E, R as in most 3D editors, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
-const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale", b: "paint" });
+// ---- transforming by keys, as in Blender ------------------------------------------------
+//
+// G moves what's selected, R turns it, S scales it: at once, with the
+// pointer, no button held. X, Y or Z: along (around) that axis; again, its
+// own axis; a third time, free again; with Shift, the other two axes. A
+// number: that much. A click, Enter or Space: done; a right click or
+// Escape: back as it was. Another of G, R, S: that instead. The helper does
+// it (`transform`, all of it said at each key).
+
+const TRANSFORMS = /** @type {Record<string, string>} */ ({ g: "translate", r: "rotate", s: "scale" });
+/** What's being done (null: nothing). `text`: the number as typed. @type {{ mode: string, axis: string | null, plane: boolean, local: boolean, text: string } | null} */
+let keyed = null;
+const keyedBadge = /** @type {HTMLElement} */ (document.getElementById("transform-mode"));
+/** The number typed, if it's one yet. @param {string} text */
+function amountOf(text) {
+  const amount = /\d/.test(text) ? Number(text) : NaN;
+  return Number.isFinite(amount) ? { amount } : {};
+}
+function showKeyed() {
+  keyedBadge.classList.toggle("on", !!keyed);
+  if (!keyed) return;
+  const { mode, axis, plane, local, text } = keyed;
+  const what = { translate: "Move", rotate: "Rotate", scale: "Scale" }[mode];
+  const along = !axis ? "" : ` ${plane && mode !== "rotate" ? ["X", "Y", "Z"].filter((a) => a !== axis.toUpperCase()).join("") : axis.toUpperCase()}${local ? " (local)" : ""}`;
+  const unit = mode === "rotate" ? "°" : "";
+  keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}  ·  X Y Z: axis, a number: how much  ·  Enter or click: done, Esc: cancel`;
+}
+function sendKeyed() {
+  if (!keyed) return;
+  const { text, ...rest } = keyed;
+  send({ type: "transform", phase: "hold", ...rest, ...amountOf(text) });
+  showKeyed();
+}
+/** @param {"done" | "cancel"} phase */
+function endKeyed(phase) {
+  if (!keyed) return;
+  // (Where the pointer is now, first.)
+  if (pendingMove) pointer("move", pendingMove);
+  pendingMove = undefined;
+  send({ type: "transform", phase, mode: keyed.mode });
+  keyed = null;
+  showKeyed();
+}
+/** The number as `key` leaves it; null: not a key of a number's. @param {string} text @param {string} key */
+function typed(text, key) {
+  if (/^[0-9]$/.test(key)) return text + key;
+  if (key === "." || key === ",") return text.includes(".") ? text : `${text}.`;
+  if (key === "-") return text.startsWith("-") ? text.slice(1) : `-${text}`;
+  return key === "Backspace" ? text.slice(0, -1) : null;
+}
+// First, so that no other shortcut sees its keys (X is X-ray's, numbers modes').
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.target instanceof HTMLInputElement || play.classList.contains("on")) return;
+    const key = e.key.toLowerCase();
+    if (["control", "meta", "shift", "alt"].includes(key)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return endKeyed("cancel"); // VS Code's: undo, save...
+    const mode = TRANSFORMS[key];
+    if (!keyed && (!mode || e.shiftKey || e.repeat || paintingNow() || menu.classList.contains("on"))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!keyed) {
+      keyed = { mode, axis: null, plane: false, local: false, text: "" };
+      return sendKeyed();
+    }
+    if (key === "enter" || key === " ") return endKeyed("done");
+    if (key === "escape") return endKeyed("cancel");
+    const text = typed(keyed.text, e.key);
+    if (text !== null) keyed.text = text;
+    else if (e.repeat) return;
+    else if (mode) {
+      if (mode === keyed.mode) return;
+      keyed = { ...keyed, mode, text: "" };
+    } else if (key === "x" || key === "y" || key === "z") {
+      const again = keyed.axis === key && keyed.plane === e.shiftKey;
+      keyed = { ...keyed, axis: again && keyed.local ? null : key, plane: e.shiftKey && !(again && keyed.local), local: again && !keyed.local };
+    } else return;
+    sendKeyed();
+  },
+  true,
+);
+// A press ends it, wherever: in the viewport it does nothing else.
+/** The press that ended it is still held. */
+let keyedPress = false;
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    keyedPress = false;
+    if (!keyed) return;
+    endKeyed(e.button === 2 ? "cancel" : "done");
+    if (!viewport.contains(/** @type {Node} */ (e.target))) return;
+    keyedPress = true;
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+window.addEventListener(
+  "pointerup",
+  (e) => {
+    if (keyedPress) e.stopImmediatePropagation();
+    keyedPress = false;
+  },
+  true,
+);
+window.addEventListener("blur", () => endKeyed("cancel"));
+
+// W, E, T the gizmo's modes, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
+const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", t: "scale", b: "paint" });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement) return; // typing a step
