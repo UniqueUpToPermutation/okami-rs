@@ -99,7 +99,13 @@ window.addEventListener("message", (e) => {
         ? "Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)"
         : "The scene has no camera to look through";
       return;
+    case "transforming":
+      // It's over, or there was nothing to transform (the helper told too: it may be over only here).
+      if (!event.on && keyed) endKeyed("cancel");
+      return;
     case "stopped":
+      keyed = null;
+      showKeyed();
       setCapture(false);
       showPlaying(false);
       through.classList.remove("on");
@@ -404,62 +410,119 @@ function setBrush(on) {
   if (brush) sendPaint();
   showBrushTools();
 }
-/** B or the brush button: brush mode on or off (on only if the game has brush types). */
+/** Whether brush mode has anything to work on: the game's brush types, or a CSG object or a mesh selected. */
+const canBrush = () => kinds.length > 0 || brushBase === "csg" || brushBase === "mesh";
+/** B or the brush button: brush mode on or off. */
 function toggleBrush() {
-  setBrush(!brush && kinds.length > 0);
+  setBrush(!brush && canBrush());
 }
-/** The painting tools and the badge: only while clicks paint; a CSG object's modes while brush mode is on it. */
+/** The brush button: there only when brush mode can be turned on, or off. */
+function showBrushButton() {
+  document.querySelector('#modes button[data-mode="paint"]')?.classList.toggle("none", !brush && !canBrush());
+}
+/** The painting tools and the badge: only while clicks paint; a CSG object's or a mesh's modes while brush mode is on it. */
 function showBrushTools() {
   paintTools.classList.toggle("on", paintingNow());
-  csgTools.classList.toggle("on", csgNow());
+  csgTools.classList.toggle("on", csgNow() && brushBase === "csg");
+  meshTools.classList.toggle("on", csgNow() && brushBase === "mesh");
+  showBrushButton();
   showPaintMode();
 }
 
-// ---- a CSG object's modes ---------------------------------------------------------------
+// ---- geometry editing's modes -----------------------------------------------------------
 //
 // Brush mode on a CSG object: object mode (clicks select primitives, the
 // gizmo moves them), face mode (a press picks a face, its drag pushes it;
 // 1–9 finish it with the palette's brush of that number) or vertex mode
 // (a click picks a vertex, else an edge; a left drag a box of vertices;
-// X-ray, X: every vertex, seen or not); the toolbar's buttons, or Tab, cycle.
+// X-ray, X: every vertex, seen or not). On a mesh of its own (points,
+// edges, faces; in no CSG object): object mode, or its points, its edges or
+// its faces, each alone; a mode it has nothing for can't be chosen. The
+// toolbar's buttons, or Tab, cycle.
 
 const csgTools = /** @type {HTMLElement} */ (document.getElementById("csg-tools"));
+const meshTools = /** @type {HTMLElement} */ (document.getElementById("mesh-tools"));
 const CSG_MODES = ["object", "face", "vertex"];
-/** The mode, and vertex mode's X-ray (on unless turned off): kept across the page's reloads. */
+const MESH_MODES = ["object", "point", "edge", "face"];
+/** The modes in which X-ray matters. */
+const XRAY_MODES = ["vertex", "point", "edge"];
+/** The mode chosen for CSG objects, and the one for meshes; X-ray (on unless turned off): kept across the page's reloads. */
 let csgMode = CSG_MODES.includes((vscode.getState() || {}).csgMode) ? (vscode.getState() || {}).csgMode : "object";
+let meshMode = MESH_MODES.includes((vscode.getState() || {}).meshMode) ? (vscode.getState() || {}).meshMode : "object";
 let csgXray = (vscode.getState() || {}).csgXray !== false;
-/** Whether brush mode is on a CSG object, or a mesh of its own, now (not playing): they share the modes. */
+/** The modes the selected mesh has elements for (the helper's `paint_sets`' `modes`). */
+let meshModes = MESH_MODES;
+/** Whether brush mode is on a CSG object, or a mesh of its own, now (not playing). */
 const csgNow = () => brush && (brushBase === "csg" || brushBase === "mesh") && !play.classList.contains("on");
+/** The modes that can be chosen now. */
+const editModes = () => (brushBase === "mesh" ? MESH_MODES.filter((m) => meshModes.includes(m)) : CSG_MODES);
+/** The mode now: the one chosen; a mesh without such elements: its points. */
+function editMode() {
+  if (brushBase !== "mesh") return csgMode;
+  return meshModes.includes(meshMode) ? meshMode : meshModes.includes("point") ? "point" : "object";
+}
+/** The `csg_edit` last sent, as JSON. */
+let sentEdit = "";
+/** The buttons as the mode now has them, and the helper told of it if it's another. */
+function showEdit() {
+  const mode = editMode();
+  for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.classList.toggle("on", m === mode);
+  for (const m of MESH_MODES) {
+    const button = /** @type {HTMLButtonElement | null} */ (document.getElementById(`mesh-${m}`));
+    if (!button) continue;
+    button.classList.toggle("on", m === mode);
+    button.disabled = !meshModes.includes(m);
+  }
+  for (const id of ["csg-xray", "mesh-xray"]) {
+    const button = document.getElementById(id);
+    button?.classList.toggle("on", csgXray);
+    button?.classList.toggle("none", !XRAY_MODES.includes(mode));
+  }
+  const command = { type: "csg_edit", mode, xray: csgXray };
+  const text = JSON.stringify(command);
+  if (text === sentEdit) return;
+  sentEdit = text;
+  send(command);
+}
 /** @param {string} mode @param {boolean} xray */
 function setCsgEdit(mode, xray = csgXray) {
-  csgMode = mode;
+  if (!editModes().includes(mode)) return;
+  if (brushBase === "mesh") meshMode = mode;
+  else csgMode = mode;
   csgXray = xray;
-  vscode.setState({ ...(vscode.getState() || {}), csgMode, csgXray });
-  for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.classList.toggle("on", m === mode);
-  const xrayButton = document.getElementById("csg-xray");
-  xrayButton?.classList.toggle("on", xray);
-  xrayButton?.classList.toggle("none", mode !== "vertex");
-  send({ type: "csg_edit", mode, xray });
+  vscode.setState({ ...(vscode.getState() || {}), csgMode, meshMode, csgXray });
+  showEdit();
 }
 for (const m of CSG_MODES) document.getElementById(`csg-${m}`)?.addEventListener("click", () => setCsgEdit(m));
-document.getElementById("csg-xray")?.addEventListener("click", () => setCsgEdit(csgMode, !csgXray));
-// X: X-ray on and off, in vertex mode (where its button shows).
+for (const m of MESH_MODES) document.getElementById(`mesh-${m}`)?.addEventListener("click", () => setCsgEdit(m));
+for (const id of ["csg-xray", "mesh-xray"]) document.getElementById(id)?.addEventListener("click", () => setCsgEdit(editMode(), !csgXray));
+// X: X-ray on and off, in the modes where its button shows.
 window.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "x" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || csgMode !== "vertex") return;
+  if (e.key.toLowerCase() !== "x" || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || !XRAY_MODES.includes(editMode())) return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  setCsgEdit(csgMode, !csgXray);
+  setCsgEdit(editMode(), !csgXray);
 });
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !csgNow()) return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  if (!e.repeat) setCsgEdit(CSG_MODES[(CSG_MODES.indexOf(csgMode) + 1) % CSG_MODES.length]);
+  const modes = editModes();
+  if (!e.repeat) setCsgEdit(modes[(modes.indexOf(editMode()) + 1) % modes.length]);
+});
+// 1, 2 and 3: a mesh's points, edges and faces, as in Blender. (A CSG
+// object's face mode has its brushes on the number keys.)
+window.addEventListener("keydown", (e) => {
+  const next = { 1: "point", 2: "edge", 3: "face" }[e.key];
+  if (!next || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "mesh") return;
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  setCsgEdit(next);
 });
 // Face mode: a number key finishes the selected face with the palette's
 // brush of that number (the extension knows which).
 window.addEventListener("keydown", (e) => {
-  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "csg" || csgMode !== "face") return;
+  if (!/^[1-9]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !csgNow() || brushBase !== "csg" || editMode() !== "face") return;
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   vscode.postMessage({ type: "face-brush-key", digit: e.key });
@@ -504,9 +567,8 @@ function sendPaint() {
 /** @param {unknown} list */
 function setKinds(list) {
   kinds = Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
-  const button = document.querySelector('#modes button[data-mode="paint"]');
-  if (button) button.classList.toggle("none", kinds.length === 0);
-  if (brush && kinds.length === 0) setBrush(false);
+  if (brush && !canBrush()) setBrush(false);
+  showBrushButton();
 }
 paintRect.addEventListener("click", () => {
   painting = { ...painting, shape: painting.shape === "rect" ? "free" : "rect" };
@@ -542,8 +604,115 @@ function gameKey(e) {
 window.addEventListener("keydown", gameKey, true);
 window.addEventListener("keyup", gameKey, true);
 
-// W, E, R as in most 3D editors, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
-const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", r: "scale", b: "paint" });
+// ---- transforming by keys, as in Blender ------------------------------------------------
+//
+// G moves what's selected, R turns it, S scales it: at once, with the
+// pointer, no button held. X, Y or Z: along (around) that axis; again, its
+// own axis; a third time, free again; with Shift, the other two axes. A
+// number: that much. A click, Enter or Space: done; a right click or
+// Escape: back as it was. Another of G, R, S: that instead. The helper does
+// it (`transform`, all of it said at each key).
+
+const TRANSFORMS = /** @type {Record<string, string>} */ ({ g: "translate", r: "rotate", s: "scale" });
+/** What's being done (null: nothing). `text`: the number as typed. @type {{ mode: string, axis: string | null, plane: boolean, local: boolean, text: string } | null} */
+let keyed = null;
+const keyedBadge = /** @type {HTMLElement} */ (document.getElementById("transform-mode"));
+/** The number typed, if it's one yet. @param {string} text */
+function amountOf(text) {
+  const amount = /\d/.test(text) ? Number(text) : NaN;
+  return Number.isFinite(amount) ? { amount } : {};
+}
+function showKeyed() {
+  keyedBadge.classList.toggle("on", !!keyed);
+  if (!keyed) return;
+  const { mode, axis, plane, local, text } = keyed;
+  const what = { translate: "Translate", rotate: "Rotate", scale: "Scale" }[mode];
+  const along = !axis ? "" : ` ${plane && mode !== "rotate" ? ["X", "Y", "Z"].filter((a) => a !== axis.toUpperCase()).join("") : axis.toUpperCase()}${local ? " (local)" : ""}`;
+  const unit = mode === "rotate" ? "°" : "";
+  keyedBadge.textContent = `${what}${along}${text ? `: ${text}${unit}` : ""}`;
+}
+function sendKeyed() {
+  if (!keyed) return;
+  const { text, ...rest } = keyed;
+  send({ type: "transform", phase: "hold", ...rest, ...amountOf(text) });
+  showKeyed();
+}
+/** @param {"done" | "cancel"} phase */
+function endKeyed(phase) {
+  if (!keyed) return;
+  // (Where the pointer is now, first.)
+  if (pendingMove) pointer("move", pendingMove);
+  pendingMove = undefined;
+  send({ type: "transform", phase, mode: keyed.mode });
+  keyed = null;
+  showKeyed();
+}
+/** The number as `key` leaves it; null: not a key of a number's. @param {string} text @param {string} key */
+function typed(text, key) {
+  if (/^[0-9]$/.test(key)) return text + key;
+  if (key === "." || key === ",") return text.includes(".") ? text : `${text}.`;
+  if (key === "-") return text.startsWith("-") ? text.slice(1) : `-${text}`;
+  return key === "Backspace" ? text.slice(0, -1) : null;
+}
+// First, so that no other shortcut sees its keys (X is X-ray's, numbers modes').
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.target instanceof HTMLInputElement || play.classList.contains("on")) return;
+    const key = e.key.toLowerCase();
+    if (["control", "meta", "shift", "alt"].includes(key)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return endKeyed("cancel"); // VS Code's: undo, save...
+    const mode = TRANSFORMS[key];
+    if (!keyed && (!mode || e.shiftKey || e.repeat || paintingNow() || menu.classList.contains("on"))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!keyed) {
+      keyed = { mode, axis: null, plane: false, local: false, text: "" };
+      return sendKeyed();
+    }
+    if (key === "enter" || key === " ") return endKeyed("done");
+    if (key === "escape") return endKeyed("cancel");
+    const text = typed(keyed.text, e.key);
+    if (text !== null) keyed.text = text;
+    else if (e.repeat) return;
+    else if (mode) {
+      if (mode === keyed.mode) return;
+      keyed = { ...keyed, mode, text: "" };
+    } else if (key === "x" || key === "y" || key === "z") {
+      const again = keyed.axis === key && keyed.plane === e.shiftKey;
+      keyed = { ...keyed, axis: again && keyed.local ? null : key, plane: e.shiftKey && !(again && keyed.local), local: again && !keyed.local };
+    } else return;
+    sendKeyed();
+  },
+  true,
+);
+// A press ends it, wherever: in the viewport it does nothing else.
+/** The press that ended it is still held. */
+let keyedPress = false;
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    keyedPress = false;
+    if (!keyed) return;
+    endKeyed(e.button === 2 ? "cancel" : "done");
+    if (!viewport.contains(/** @type {Node} */ (e.target))) return;
+    keyedPress = true;
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+window.addEventListener(
+  "pointerup",
+  (e) => {
+    if (keyedPress) e.stopImmediatePropagation();
+    keyedPress = false;
+  },
+  true,
+);
+window.addEventListener("blur", () => endKeyed("cancel"));
+
+// W, E, T the gizmo's modes, B brush mode on and off (with no modifier: Ctrl/Cmd ones are VS Code's).
+const KEYS = /** @type {Record<string, string>} */ ({ w: "translate", e: "rotate", t: "scale", b: "paint" });
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target instanceof HTMLInputElement) return; // typing a step
@@ -556,7 +725,7 @@ window.addEventListener("keydown", (e) => {
 });
 setMode(mode);
 setBrush(brush);
-setCsgEdit(csgMode, csgXray);
+showEdit();
 
 // ---- the palette ------------------------------------------------------------------------
 //
@@ -583,6 +752,8 @@ window.addEventListener("message", (e) => {
   if (m && m.type === "paint-allowed") {
     allowedKinds = Array.isArray(m.kinds) ? m.kinds.filter((k) => typeof k === "string") : null;
     brushBase = typeof m.base === "string" ? m.base : null;
+    if (brushBase === "mesh") meshModes = Array.isArray(m.modes) ? m.modes : ["object"];
+    showEdit();
     showBrushTools();
   }
 });

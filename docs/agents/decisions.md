@@ -5358,3 +5358,25 @@ entity it's about, its state its own fields instead of a component beside it.
 - **Found on the way: a hit on a mesh named its triangle as the entity** (`Part::last`), so rays, clicks and bodies' contacts on CSG objects
   gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
 - **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
+
+## 2027-01-01: Points, edges and faces of a mesh of its own, each a mode
+
+- **Owner:** editor tools for entities with a point set, edges and faces, "very similar to the CSG tools except that they have distinct
+  modes for points, edges, and faces", none of them for what the entity hasn't got; only in brush mode, and not for what's part of a CSG.
+  Before, such a mesh had the CSG object's own face and vertex mode.
+- **The same blocks, two more `CsgMode`s** (`point`, `edge`): `paint_sets { base: "mesh", modes }` says which the mesh has. The page keeps
+  a mode for CSG objects and another for meshes, and sends the one that fits what's selected.
+- **A mesh of its own needn't be a solid** (`MeshData::moved`): a CSG primitive's edits are refused unless they leave one, which would
+  have refused every edit of points, lines and open surfaces. Only a face left without area is refused.
+- **The brush button no longer needs the game's brush types**: a CSG object or a mesh selected is enough.
+
+## 2027-01-01: Blender's keys: G, R and S, and 1, 2 and 3
+
+- **Owner:** 1/2/3 to switch between points, edges and faces, and G, R and S to move, rotate and scale, "followed by X, Y, or Z [...] and a
+  number input to specify an amount (optional)": "I want to emulate blender controls".
+- **R rotates, so the scale gizmo's key is T** (it was R). W and E still show the other two gizmos.
+- **The page keeps the keys, the helper the transform**: each key sends the whole of what's typed so far (`transform`), so the helper needs
+  no text editing, and a lost or repeated message can't leave the two apart. It's the gizmo's own drag with nothing held: the same snapping,
+  selection, undo and refusals.
+- **Digits keep their meaning where brushes have them**: painting a grid, and a CSG object's face mode, whose number keys finish a face.
+- **Losing focus cancels**: the page no longer hears Enter or Escape.

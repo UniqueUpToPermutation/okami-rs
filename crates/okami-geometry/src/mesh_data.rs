@@ -342,6 +342,41 @@ impl MeshData {
         Ok(mesh)
     }
 
+    /// With the points `moves` names moved to where it says: a mesh of its
+    /// own, which needn't be a solid (points alone, lines, an open surface).
+    /// Faces bent by it are split into triangles
+    /// ([`MeshShape::split_bent`]), unless the mesh has a hole or edges of no
+    /// face, which that can't keep: they stay bent. None: a place isn't
+    /// finite, a face would be left without area, or it isn't a mesh.
+    pub fn moved(&self, moves: impl IntoIterator<Item = (usize, Vec3)>) -> Option<Self> {
+        let mut positions = self.points.positions.to_vec();
+        for (point, to) in moves {
+            if !to.is_finite() {
+                return None;
+            }
+            if let Some(at) = positions.get_mut(point) {
+                *at = to;
+            }
+        }
+        let points = Points { positions: positions.into(), channels: self.points.channels.clone() };
+        let mesh = Self { points, edges: self.edges.clone(), faces: self.faces.clone() };
+        let (was, now) = (self.view().ok()?, mesh.view().ok()?);
+        let has_area = |mesh: MeshRef, face: u32| {
+            let outline = mesh.faces().loops(face).first().into_iter().flat_map(|&half| mesh.round(half));
+            let corners: Vec<DVec3> = outline.filter_map(|half| mesh.points().positions.get(mesh.from(half)? as usize)).map(|p| p.as_dvec3()).collect();
+            area_vector(corners.iter().copied()).length() > 1e-10
+        };
+        // (One that had none already doesn't stop the others.)
+        if (0..self.faces.len() as u32).any(|face| has_area(was, face) && !has_area(now, face)) {
+            return None;
+        }
+        let loose = (0..self.edges.len() as u32).any(|edge| now.face(edge * 2).is_none() && now.face(edge * 2 + 1).is_none());
+        if !loose && let Some((shape, made)) = now.shape().map(|shape| shape.split_bent()) && !made.is_empty() {
+            return self.reshaped(&shape, &made).ok();
+        }
+        Some(mesh)
+    }
+
     /// The three read together ([`MeshRef::new`]).
     pub fn view(&self) -> Result<MeshRef<'_>, MeshDataProblem> {
         MeshRef::new(&self.points, &self.edges, &self.faces)
@@ -987,5 +1022,25 @@ mod tests {
         let (face, t) = again.raycast(Vec3::new(1.5, 5.0, 0.0), Vec3::NEG_Y).unwrap();
         assert_eq!((face.primitive, made.polygons[face.face as usize].plane.normal.y, t), (7, 1.0, 4.5));
         assert_eq!(again.raycast(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y), None);
+    }
+
+    #[test]
+    fn meshes_that_are_no_solid_are_moved() {
+        let square = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let sheet = MeshData::from_loops(square.to_vec(), &[vec![vec![0, 1, 2, 3]]]).unwrap();
+        let along = sheet.moved([(2, Vec3::new(2.0, 2.0, 0.0))]).unwrap();
+        assert_eq!((along.points.positions[2], &along.faces), (Vec3::new(2.0, 2.0, 0.0), &sheet.faces), "still flat: still one face");
+        let bent = sheet.moved([(2, Vec3::ONE)]).unwrap();
+        assert_eq!((bent.faces.len(), bent.edges.len()), (2, 5), "bent: two triangles");
+        assert!(bent.view().is_ok());
+        assert!(sheet.moved([(2, Vec3::ZERO), (1, Vec3::ZERO), (3, Vec3::ZERO)]).is_none(), "no area left");
+        assert!(sheet.moved([(2, Vec3::NAN)]).is_none());
+        // Points alone, and lines.
+        let edges = EdgeTopology::from_pairs(&[[0, 1], [1, 2]]);
+        for edges in [EdgeTopology::default(), edges] {
+            let lines = MeshData { points: Points::new(square.to_vec()), faces: FaceTopology::none(&edges), edges };
+            let moved = lines.moved([(1, Vec3::Z), (9, Vec3::Z)]).unwrap();
+            assert_eq!((moved.points.positions[1], &moved.edges), (Vec3::Z, &lines.edges));
+        }
     }
 }

@@ -595,6 +595,8 @@ pub struct Session {
     pub paint_sets: Vec<Vec<String>>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
+    /// The modes the mesh it last named can be edited in (`paint_sets`' `modes`).
+    pub paint_modes: Vec<CsgMode>,
     /// The content brush sets it said, with their tiles' icons
     /// (`brush_sets`), in order.
     pub brush_sets: Vec<(Vec<okami_protocol::scene::VoxelSet>, Vec<okami_protocol::scene::VoxelIcon>)>,
@@ -663,6 +665,7 @@ impl Session {
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
                 paint_bases: Vec::new(),
+                paint_modes: Vec::new(),
                 brush_sets: Vec::new(),
                 threads,
                 stopped: false,
@@ -725,7 +728,8 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base } => {
+                SceneEvent::PaintSets { sets, base, modes } => {
+                    self.paint_modes.clone_from(modes);
                     self.paint_sets.push(sets.clone());
                     self.paint_bases.push(*base);
                 }
@@ -847,6 +851,15 @@ impl Session {
     /// Brush mode on a CSG object's mode, and vertex mode's X-ray.
     pub fn set_csg_edit(&mut self, mode: CsgMode, xray: bool) {
         self.command(SceneCommand::CsgEdit { mode, xray });
+    }
+
+    /// What's selected transformed by keys (G, R, S), as they say now: what
+    /// the gizmo said of it, as [`pointer`](Self::pointer)'s.
+    pub fn transform(&mut self, keys: okami_protocol::scene::KeyTransform) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::Transform(keys));
+        said.into_iter()
+            .filter(|e| matches!(e, SceneEvent::Moving { .. } | SceneEvent::Moved { .. } | SceneEvent::Reshaped { .. } | SceneEvent::Transforming { .. }))
+            .collect()
     }
 
     pub fn set_snap(&mut self, snap: Snap) {

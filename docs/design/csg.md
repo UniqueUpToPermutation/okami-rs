@@ -529,7 +529,7 @@ the file's only grid).
 
 ### Brush mode is a toggle
 
-**B toggles brush mode**, apart from the gizmo's W/E/R. What it does
+**B toggles brush mode**, apart from the gizmo's W/E/T. What it does
 depends on the selected **brush base**:
 
 | Selected | Brush mode |
@@ -608,6 +608,16 @@ is never written.
     (vertex dots, edge lines, a face tint); selected ones are drawn in
     yellow. Shift pans, as everywhere. Leaving geometry edit clears the
     elements.
+- **Meshes of no CSG object** (owner, 2027-01-01): brush mode on an entity
+  with mesh data of its own (`Points`, and maybe `EdgeTopology` and
+  `FaceTopology`) has the same tools in **object, point, edge and face
+  mode**, buttons of their own (`#mesh-tools`) or Tab: a click or a box takes only the
+  mode's elements (a box of edges: both ends in it, the middle in sight).
+  What it has none of can't be chosen (`paint_sets { modes }`). Points and
+  lines without faces are always drawn while edited: nothing else shows
+  them. X-ray in point and edge mode. Edits needn't leave a solid
+  (`MeshData::moved`): only a face left without area is refused; a bent face
+  splits, unless the mesh has holes or edges of no face.
 - **Push and pull** (step 4, built 2026-12-24; by dragging the face
   itself, owner, 2026-12-24, at first a one-arrow gizmo on the selected
   faces): in face mode a left press on a face (selecting it) and a drag

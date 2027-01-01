@@ -289,6 +289,21 @@ last one picked, and Properties shows it; dragging moves, turns (around
 the gizmo) or scales them all. Delete, copy, cut and duplicate take them
 all.
 
+What's selected (entities, or a mesh's points, edges or faces) can be
+moved by keys too, as in Blender: **G** moves it, **R** rotates it, **S**
+scales it, following the mouse with no button held.
+
+- **X**, **Y** or **Z** keeps to that axis; the same key again, to the
+  selected entity's own axis; a third time, to none. With Shift, to the
+  other two axes.
+- A number is how much: `G X 2.5` Enter moves by 2.5, `R Z 90` turns by
+  90°, `S 2` doubles. `-` changes its sign, Backspace takes a digit away.
+- A click, Enter or Space keeps it; a right click or Escape puts it all
+  back.
+
+W, E and T choose which gizmo is shown (move, rotate, scale). In brush
+mode, 1, 2 and 3 are a mesh's points, edges and faces.
+
 Delete (or Cmd/Ctrl+Backspace) deletes what's selected, in the scene
 editor or the Scene panel.
 

@@ -1421,17 +1421,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   frame, pointer capture during a drag, the wheel in lines: pixels / 100);
   Move / Rotate / Scale and Home as icon buttons (inline SVG in
   `currentColor`, so no font in the page's CSP; tooltips name them; also
-  W / E / R with no modifier; the mode kept in
+  W / E / T with no modifier; the mode kept in
   the webview's state and sent as `gizmo { mode }` again when a helper is
   `ready`, and remembered by the extension for a restart); **the
   painting tool** (**brush mode**: B or the brush button, a toggle apart
-  from W/E/R (csg.md §9), sent as `brush { on }`, kept in the webview's
+  from W/E/T (csg.md §9), sent as `brush { on }`, kept in the webview's
   state and remembered by the extension; it paints only while the
   helper's `paint_sets` names a grid `base` (`voxels`, `pixels`; through
   `paint-allowed`; `csg`: a CSG object, its geometry edited with the
   gizmo, what its face brushes made hidden, the palette saying so), the tools and badge shown only then, the Brush
   Palette saying "Select a grid to paint." otherwise (`paletteEmpty`);
-  the button shown only when `ready { voxel_kinds }` names some: the kind is picked in the Brush Palette
+  the button shown only when `ready { voxel_kinds }` names some, or a CSG object or a mesh is selected: the kind is picked in the Brush Palette
   view (no dropdown; the first kind until then), a replace toggle and a
   rectangle toggle (`shape`; Shift while dragging raises it into a box,
   the badge says so) beside the
@@ -1463,7 +1463,15 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
-  dragging; W / E / R ignore keys typed in the inputs); a status while the helper builds and starts, and *Restart the
+  dragging; the keys ignore what's typed in the inputs);
+  **transforming by keys** (G / R / S, as in Blender; `keyed`): the page
+  reads the keys (first, in the capture phase, so X and the digits aren't
+  X-ray's and the modes' meanwhile) and sends the whole of what they say at
+  each as `transform { phase, mode, axis, plane, local, amount }`; a press
+  of a button, Enter, Space or Escape ends it, losing focus or a Ctrl/Cmd
+  shortcut cancels it; `#transform-mode`, bottom right, says it; the
+  helper's `transforming { on: false }`: nothing to transform, or over there;
+  not while painting a grid (S, G and R do nothing); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
   a VS Code error notification (`notify.js`: shown if the text is still
   wrong a second later, once per error until it loads again).
@@ -1533,6 +1541,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `csg_edit { mode, xray }` kept in the page's state, resent to a
   new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
   away); `editor.csgMode`, `editor.csgGeometry` (face or vertex);
+  a mesh of no CSG object (`base: mesh`) shows `#mesh-tools` instead:
+  object, point, edge and face mode and X-ray, the modes `paint_sets {
+  modes }` leaves out disabled and passed by by Tab; its mode is kept apart
+  from a CSG object's (`meshMode`, `csgMode`), and `showEdit` sends the one
+  that fits what's selected when it changes;
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes

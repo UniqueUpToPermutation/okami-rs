@@ -201,6 +201,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   click or a box selects just that, a Ctrl/Cmd click adds or takes away,
   a Ctrl/Cmd box adds, with Alt takes away; another kind selected keeps
   only its elements; any other pick or `select` sets them anew; said in `picked { elements }`, the entities unchanged).
+  On a mesh of its own (`BrushBase::Mesh`, `edited_mesh`) the modes are
+  `point`, `edge` and `face` (`mesh_modes`: those it has, said in
+  `paint_sets { modes }` by `paint`); `elements` picks and boxes the mode's alone
+  (`CsgMode::selects`, `boxes`), draws points and lines that have no faces
+  itself, and it and `gizmo` move points by `MeshData::moved`, which needs
+  no solid. Written (`mesh_said`): only the components it has.
   `selection` follows `brush` and `csg_edit` too: in geometry edit a
   selected primitive becomes its object (`csg_holding`), out of it the
   elements go; in brush mode no face is selected (object mode: the
@@ -405,10 +411,24 @@ camera of its own it's seen, hit and drawn through that one
 CSG picking go through the scene's camera whatever the layer. A `LayerCamera`'s
 camera is never the scene's (`View::find_camera`).
 
+**By keys** (`transform`: `KeyTransform`; G/R/S, as in Blender): the same
+`Drag`, with `keys` set and no handle: `GizmoState::hold_keys` begins it on
+what the gizmo is on (selected elements, or the active entity and the rest),
+from where the pointer was last seen, and changes its gizmo's mode and axes
+(the world's, or the entity's own) and handle (`Axis`; `Plane`; `Centre`:
+free) at each key. `Drag::keyed` works out the change from where it all was:
+the amount typed, or the pointer, snapped as a handle's. Free, a turn is
+around the way the view looks, a scale is how much further the pointer is
+from the middle. The pointer's other events are swallowed until `done`
+(`said`, as a drag let go) or `cancel` (the held transforms or meshes
+written back). In four panes it stays in the pane it began in
+(`PaneRouter::keys`). The axes it keeps to are drawn across the view
+(`Gizmo::guides`). `transforming { on: false }` only when it ends unasked.
+
 **Geometry edit's gizmo** (csg.md §9 step 5): with vertices or edges
 selected (`SelectionState::elements`; an edge its two ends; faces are
 dragged by `elements`, above), `GizmoState::points` puts the gizmo of
-the mode (W/E/R) on their centre in the world, along the world's axes,
+the mode (W/E/T) on their centre in the world, along the world's axes,
 and holds each primitive they're of (`HeldPoints`: its mesh data then;
 its own space to the world and back). A
 drag is the same `Drag` (`points` set, `held` empty, `start` the

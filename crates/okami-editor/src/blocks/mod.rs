@@ -18,7 +18,7 @@
 //!                             redo → what differs, on the entities there are
 //!             save scene      `save`, `backup`: into the file, its comments kept
 //!             describe scene  tells VS Code what the scene is, then what changed
-//!             gizmo           W/E/R, snapping, the pointer on the gizmo → Transforms;
+//!             gizmo           W/E/T, G/R/S, snapping, the pointer on the gizmo → Transforms;
 //!                             `moving`/`moved`; drawn on top
 //!             view            the orbit camera (turn, pan, zoom, Home, through) →
 //!                             the editor's camera; clicks and drops → a pick
@@ -626,24 +626,30 @@ impl Block for EditorParallel {
 }
 
 /// The mesh data `mesh` geometry edit made of an entity (its place in the
-/// file `index`), as `reshaped` says it.
+/// file `index`), as `reshaped` says it: what it has of points, edges and faces.
 pub(crate) fn mesh_said(index: usize, mesh: &okami_geometry::MeshData, more: bool) -> okami_protocol::scene::SceneEvent {
     let text = |name: &str, value: Result<toml::Value, toml::ser::Error>| {
         let table = value.ok().and_then(|value| value.as_table().cloned()).unwrap_or_default();
         ComponentText { name: name.into(), text: component_lines(&table) }
     };
-    let components = vec![
-        text("Points", toml::Value::try_from(&mesh.points)),
-        text("EdgeTopology", toml::Value::try_from(&mesh.edges)),
-        text("FaceTopology", toml::Value::try_from(&mesh.faces)),
-    ];
+    let mut components = vec![text("Points", toml::Value::try_from(&mesh.points))];
+    if !mesh.edges.is_empty() {
+        components.push(text("EdgeTopology", toml::Value::try_from(&mesh.edges)));
+    }
+    if !mesh.faces.is_empty() {
+        components.push(text("FaceTopology", toml::Value::try_from(&mesh.faces)));
+    }
     okami_protocol::scene::SceneEvent::Reshaped { entity: index, components, more }
 }
 
-/// Whether the file gives its entity `index` a mesh: geometry edit's to change.
-pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize) -> bool {
+/// Whether the file gives its entity `index` all of `mesh` it has (points,
+/// edges, faces): geometry edit's to change.
+pub(crate) fn mesh_in_file(scene: &EditedSceneState, index: usize, mesh: &okami_geometry::MeshData) -> bool {
     let entity = scene.scene().get(crate::scene::SceneId(index as u32));
-    entity.is_ok_and(|entity| entity.component("FaceTopology").is_some())
+    entity.is_ok_and(|entity| {
+        let has = |name: &str| entity.component(name).is_some();
+        has("Points") && (mesh.edges.is_empty() || has("EdgeTopology")) && (mesh.faces.is_empty() || has("FaceTopology"))
+    })
 }
 
 /// The editor workstream's Begin: see the [module docs](self). None of it

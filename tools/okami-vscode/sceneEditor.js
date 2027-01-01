@@ -63,6 +63,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   voxelSets: { name: string, kinds: string[], grids?: string[] }[],
  *   paintSets: string[],
  *   paintBase: string | null,
+ *   paintModes: string[],
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
@@ -312,8 +313,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     face: null,
     // The CSG elements selected in geometry edit (the helper said them: `picked`).
     elements: [],
-    // Brush mode on a CSG object's mode (the page's `csg_edit`): object,
-    // face or vertex; `csgGeometry` face or vertex.
+    // Geometry editing's mode (the page's `csg_edit`): a CSG object's object,
+    // face or vertex, a mesh's object, point, edge or face; `csgGeometry` any but object.
     csgMode: "object",
     csgGeometry: false,
     // Everything brushes made in the file's grids (the helper's `made`):
@@ -328,6 +329,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     // What brush mode works on (the helper's `paint_sets`' `base`: the
     // selected grid's `voxels` or `pixels`; null: nothing to paint).
     paintBase: null,
+    // The modes the selected mesh can be edited in (`modes`).
+    paintModes: [],
     // The brush type the painting tool paints now (the page's `paint`).
     paintKind: null,
     // Chosen in the palette: the page paints with it (and turns to painting).
@@ -502,7 +505,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     // Required here: contentPanel and this file reach each other.
     require("./contentPanel")
       .showContent(context, dir, log, rel, path.posix.dirname(file) === "." ? "" : path.posix.dirname(file), undefined, { inside: file, show })
-      // Showing it the first time focuses it: the keys back to the editor (W/E/R).
+      // Showing it the first time focuses it: the keys back to the editor (W/E/T).
       .then(() => show && vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup"))
       .catch((/** @type {any} */ err) => log.appendLine(`content browser: ${err}`));
   };
@@ -716,14 +719,15 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
             if (current === editor) changed.fire(undefined);
             break;
           }
           case "paint_sets":
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
             editor.paintBase = typeof event.base === "string" ? event.base : null;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+            editor.paintModes = Array.isArray(event.modes) ? event.modes.filter((m) => typeof m === "string") : [];
+            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -907,7 +911,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase });
+        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
         start();
         return;
       case "restart":
@@ -1067,25 +1071,25 @@ async function saveDump(scene, text, warnings) {
 const ICONS = [
   [
     "translate",
-    "Move along an axis (W)",
+    "Move along an axis (W; G moves at once, with the pointer, as in Blender)",
     // Four arrows out from the middle.
     `<svg viewBox="0 0 16 16"><path d="M8 1.5v13M1.5 8h13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3.5 6l-2 2 2 2M12.5 6l2 2-2 2"/></svg>`,
   ],
   [
     "rotate",
-    "Turn around an axis (E)",
+    "Turn around an axis (E; R turns at once)",
     // Most of a circle, an arrowhead at its end.
     `<svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.4 1.6v2.9H9.5"/></svg>`,
   ],
   [
     "scale",
-    "Scale along its axes, or evenly from the middle (R)",
+    "Scale along its axes, or evenly from the middle (T; S scales at once)",
     // A small box in a corner, an arrow out to the opposite corner.
     `<svg viewBox="0 0 16 16"><rect x="1.5" y="8.5" width="6" height="6"/><path d="M7.5 8.5l7-7M10 1.5h4.5V6"/></svg>`,
   ],
   [
     "paint",
-    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); nothing selected, clicks select",
+    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a CSG object or a mesh, edit its points, edges and faces; nothing selected, clicks select",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],
@@ -1094,13 +1098,16 @@ const ICONS = [
 const RECT_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 3.5h9v7h-9z" stroke-dasharray="2 1.5"/><path d="M10.5 10.5l4 4M14.5 11v3.5H11"/></svg>`;
 /** CSG object mode's icon: a box whole, an arrow at its corner. */
 const CSG_OBJECT_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5"/></svg>`;
-/** Geometry edit's icon: a box's edges, its corners as dots. */
 /** Face mode's icon: a box, its top filled. */
 const CSG_FACE_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM7.5 8v5" opacity=".55"/><path d="M2.5 5.5l5-2.5 5 2.5-5 2.5z" fill="currentColor" fill-opacity=".6"/></svg>`;
 /** X-ray's icon: an eye. */
 const CSG_XRAY_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>`;
 /** Vertex mode's icon: a box's edges, its corners as dots. */
 const CSG_GEOMETRY_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" stroke-dasharray="1.5 1.2"/><circle cx="2.5" cy="5.5" r="1.3"/><circle cx="12.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></svg>`;
+/** A mesh's points' icon: a box's corners as dots, its edges faint. */
+const MESH_POINT_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" opacity=".3"/><g fill="currentColor"><circle cx="2.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="3" r="1.3"/><circle cx="12.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="2.5" cy="10.5" r="1.3"/><circle cx="12.5" cy="10.5" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></g></svg>`;
+/** Its edges' icon: a box faint, one of its edges thick. */
+const MESH_EDGE_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5" opacity=".45"/><path d="M7.5 8v5" stroke-width="2.8"/></svg>`;
 /** The painting tool's replace toggle's icon: two arrows round a square. */
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
 /** The snap button's icon: a horseshoe magnet. */
@@ -1207,16 +1214,16 @@ function pageHtml(webview, media) {
   button:disabled:hover { background: var(--vscode-button-secondaryBackground); }
   button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   #modes { display: flex; gap: 1px; margin-right: 6px; }
-  /* Painting: no paint button for a game without brush types, the kind and replace only while painting. */
+  /* Painting: no brush button while brush mode has nothing to work on, the kind and replace only while painting. */
   #modes button[data-mode="paint"].none { display: none; }
-  #csg-xray.none { display: none; }
-  #paint-tools, #csg-tools { display: none; gap: 1px; margin-right: 6px; }
-  #paint-tools.on, #csg-tools.on { display: flex; }
+  #csg-xray.none, #mesh-xray.none { display: none; }
+  #paint-tools, #csg-tools, #mesh-tools { display: none; gap: 1px; margin-right: 6px; }
+  #paint-tools.on, #csg-tools.on, #mesh-tools.on { display: flex; }
   /* What a click does while painting (the keys held), bottom right: the toolbar is top right, the snap
      bar bottom left; at most half the width, wrapping, so it reaches neither however narrow the view. */
-  #paint-mode { display: none; position: absolute; right: 6px; bottom: 6px; max-width: 50%; text-align: right; padding: 3px 10px;
+  #paint-mode, #transform-mode { display: none; position: absolute; right: 6px; bottom: 6px; max-width: 50%; text-align: right; padding: 3px 10px;
                 border-radius: 2px; font-size: 12px; pointer-events: none; color: #fff; background: rgba(40, 150, 200, 0.85); }
-  #paint-mode.on { display: block; }
+  #paint-mode.on, #transform-mode.on { display: block; }
   #paint-mode.replace { background: rgba(200, 150, 30, 0.9); }
   #paint-mode.erase { background: rgba(200, 50, 40, 0.9); }
   #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
@@ -1269,9 +1276,10 @@ function pageHtml(webview, media) {
 <div id="viewport"><img id="view" alt=""></div>
 <div id="pane-names">${SIDES.map(([, name]) => `<span>${name}</span>`).join("")}</div>
 <div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
+<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><div id="mesh-tools"><button id="mesh-object" title="Object mode (Tab cycles the modes): click entities to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="mesh-point" title="Points (1; Tab cycles the modes): click a point to select it, Ctrl/Cmd-click for more; drag a box to select the points in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Points">${MESH_POINT_ICON}</button><button id="mesh-edge" title="Edges, if it has any (2; Tab cycles the modes): click an edge to select it, Ctrl/Cmd-click for more; drag a box to select the edges in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Edges">${MESH_EDGE_ICON}</button><button id="mesh-face" title="Faces, if it has any (3; Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners" aria-label="Faces">${CSG_FACE_ICON}</button><button id="mesh-xray" class="none" title="X-ray (X): every point and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button></div>
 <div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
 <div id="paint-mode"></div>
+<div id="transform-mode"></div>
 <div id="context-menu" role="menu"></div>
 <div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
 <script type="module" nonce="${nonce}" src="${script}"></script>
