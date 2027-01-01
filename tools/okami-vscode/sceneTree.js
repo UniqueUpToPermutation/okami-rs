@@ -9,13 +9,14 @@
 // (reparent; onto the empty space below: to the top) are asked of the
 // helper, one Ctrl+Z each in the scene editor (sceneSession.js).
 // Under a voxel grid, what its brushes made (the helper's `made`), a group
-// per cell or chunk, greyed: not the file's, but selecting one selects it
+// per cell or chunk (on a terrain, one for all that's placed), greyed: not the file's, but selecting one selects it
 // (`select { made }`), and its first edit writes an override.
 "use strict";
 
 const vscode = require("vscode");
 const crypto = require("crypto");
 const sceneEditor = require("./sceneEditor");
+const sceneEdits = require("./sceneEdits");
 const { subtree, uniqueName } = require("./entityTree");
 const { sceneRows, entityId, madeId } = require("./sceneRows");
 
@@ -34,8 +35,9 @@ const COMMANDS = {
 
 /**
  * What a command is given: a row's menu (its `data-vscode-context`) or
- * button, the entity it's on; else (the title bar, a key) nothing of ours.
- * @typedef {{ entity?: unknown } | undefined} Given
+ * button, the entity it's on, or what's placed on a terrain (`made`); else
+ * (the title bar, a key) nothing of ours.
+ * @typedef {{ entity?: unknown, made?: import("./sceneModel").MadeRef } | undefined} Given
  */
 /** @param {Given} given @returns {number | null} */
 const givenEntity = (given) => (given && typeof given.entity === "number" ? given.entity : null);
@@ -134,7 +136,8 @@ function register(context, log) {
   /** Delete `ids` and everything under them. */
   const remove = async (/** @type {number[]} */ ids) => {
     const done = await sceneEditor.currentEditor()?.run((session) =>
-      session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => ({ change: "despawn", entity }))),
+      // (What's placed on a terrain: its point, or it would be made again.)
+      session.edit((copy) => copy.tops(ids.filter((id) => copy.entities.has(id))).map((entity) => sceneEdits.placedPoint(copy, entity) ?? { change: "despawn", entity })),
     );
     if (done) choose(null);
   };
@@ -167,7 +170,7 @@ function register(context, log) {
         editor?.showProperties();
         return;
       case "command":
-        if (Object.hasOwn(COMMANDS, message.command)) await vscode.commands.executeCommand(COMMANDS[message.command], { entity: message.entity });
+        if (Object.hasOwn(COMMANDS, message.command)) await vscode.commands.executeCommand(COMMANDS[message.command], { entity: message.entity, ...(message.made ? { made: message.made } : {}) });
         return;
       case "drop":
         if (Array.isArray(message.entities)) await reparent(message.entities, typeof message.parent === "number" ? message.parent : null);
@@ -233,6 +236,14 @@ function register(context, log) {
       if (await sceneEditor.currentEditor()?.run((session) => session.edit(() => [change]))) choose(entity);
     }),
     vscode.commands.registerCommand("okami.sceneDelete", async (/** @type {Given} */ given) => {
+      // Something placed on a terrain: its point of it.
+      const editor = sceneEditor.currentEditor();
+      const made = given?.made ?? (givenEntity(given) === null ? editor?.made?.ref : undefined);
+      if (editor && made && made.point !== undefined) {
+        const change = { change: "remove_point", entity: made.grid, point: made.point };
+        if (await editor.run((session) => session.edit(() => [change]))) choose(null);
+        return;
+      }
       const indices = chosenAll(given);
       if (!indices.length) return;
       /** @type {Set<number>} */

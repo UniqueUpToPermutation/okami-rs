@@ -318,7 +318,7 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
   the shared `Arc<TriangleMesh>` the asset's front end holds
   (`NodeCollider::Asset`), or, for `Terrain` (`shape = "terrain"`), the
-  ground of the entity's `Terrain` (a `HeightField`; `waiting` while its
+  ground of the entity's `Terrain` and `TextureCollection` (a `HeightField`, a new one when the heights are changed; `waiting` while its
   heightmap loads; design/terrain.md §6). `Collider` isn't `Copy` (the mesh's
   `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
@@ -557,6 +557,14 @@ taken from `COMPOSITES_MADE`, so all is in the step it's composed in. Types:
 `Output::Keep`; `BrushTypes::points`, `edges`). Items are told by index
 (`MadeKey::Point`, `Edge`); no overrides, and dumps leave them out, as faces'
 (`MadeKey::is_of_mesh`).
+
+Points with the channel `id` have lasting numbers instead (`ElementId::Lasting`,
+`MadeKey::PointId`), and can be overridden (`BrushOverride` with `point = N`).
+Beside a `Terrain` a point's y is its height over the ground (`brush/ground.rs`,
+`Ground`): nothing is made until the heights are loaded, and a point runs again
+when the ground under it changed. The engine's type `prefab` (`PrefabBrush`)
+then answers `Output::Move`: the same entities, put where they are now by the
+spawner. Design: design/terrain-brushes.md §6.
 
 `mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
 of the entities that have one: in the world a step after the data.

@@ -36,6 +36,8 @@ class SceneSession {
     this.nextStep = 1;
     /** @type {{ key: string, step: number, time: number } | null} */
     this.drag = null;
+    /** The steps it's been at: one it hasn't is an edit's, whatever's waited for. @type {Set<number>} */
+    this.seen = new Set();
     /** What's waited for. @type {{ wants: string[], done: (event: any) => void, kind: string } | null} */
     this.waiting = null;
     /** @type {Promise<any>} */
@@ -65,11 +67,14 @@ class SceneSession {
   /** An event of the helper's. @param {any} event */
   event(event) {
     const waiting = this.waiting;
-    const answers = waiting !== null && waiting.wants.includes(event.type);
+    // A stroke just let go (sculpting) can come in before the undo asked for.
+    const stray = event.type === "scene_changed" && waiting?.kind === "history" && Number.isFinite(event.step) && !this.seen.has(event.step);
+    const answers = waiting !== null && waiting.wants.includes(event.type) && !stray;
     switch (event.type) {
       case "scene_opened":
         this.copy = new SceneCopy(event);
         this.at = event.step ?? null;
+        this.seen = new Set(this.at === null ? [] : [this.at]);
         // Opened with a backup's edits: they aren't in the file.
         this.savedAt = null;
         this.drag = null;
@@ -78,10 +83,11 @@ class SceneSession {
       case "scene_changed": {
         if (!this.copy) break;
         const step = event.step ?? null;
-        const history = waiting?.kind === "history";
+        const history = waiting?.kind === "history" && !stray;
         // (A file read again has the same number each time.)
         const made = !history && step !== null && (step !== this.at || waiting?.kind === "reload");
         this.at = step;
+        if (step !== null) this.seen.add(step);
         this.copy.changed(event);
         this.listener.onTold(false);
         if (made) this.listener.onStep();
@@ -191,9 +197,9 @@ class SceneSession {
     this.savedAt = this.at;
   }
 
-  /** Write it into `file`, its edits still unsaved. Whether it was. @param {string} file */
-  async backup(file) {
-    return (await this.ask("backup", () => ({ type: "backup", file }), ["saved", "save_failed"], FILE_MS))?.type === "saved";
+  /** Write it into `file`, its edits still unsaved (`saveAs`: a scene of its own, not a backup). Whether it was. @param {string} file @param {boolean} [saveAs] */
+  async backup(file, saveAs = false) {
+    return (await this.ask("backup", () => ({ type: "backup", file, ...(saveAs ? { save_as: true } : {}) }), ["saved", "save_failed"], FILE_MS))?.type === "saved";
   }
 }
 

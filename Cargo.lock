@@ -3025,6 +3025,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "fdsm",
+ "flate2",
  "glam 0.34.2",
  "gltf",
  "image",
@@ -3185,6 +3186,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "glam 0.34.2",
+ "image",
  "log",
  "okami-animation",
  "okami-audio",

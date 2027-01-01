@@ -8,7 +8,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use okami_block::{Delivery, MailReceiver, MailSender};
-use okami_visual::{DEPTH, DEPTH_READ, DepthRead, DepthRequest, Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible};
+use okami_visual::{DEPTH, DEPTH_READ, DepthRead, DepthRequest, Gpu, IdRegion, OffscreenTarget, PICK, PICKED, PickRequest, Picked, RenderParallel, Target, Visible, terrain::{SCULPTED, Sculpted}};
 use image::{Rgba, RgbaImage};
 
 use super::{Example, GOLDEN_FPS, Simulation};
@@ -56,6 +56,9 @@ pub struct Headless<E: Example> {
     sim: Simulation<E>,
     pick: MailSender<PickRequest>,
     picked: MailReceiver<Picked>,
+    /// None: no terrain among its kinds.
+    sculpted: Option<MailReceiver<Sculpted>>,
+    frame: u64,
     depth: MailSender<DepthRequest>,
     depth_read: MailReceiver<DepthRead>,
 }
@@ -83,6 +86,7 @@ impl<E: Example> Headless<E> {
         let mut sim = Simulation::<E>::new(target);
         let pick = sim.engine.sender_tag(PICK).expect("the render workstream has an id pass");
         let picked = sim.engine.listen_tag(PICKED, Delivery::Queue(16)).expect("the id pass answers");
+        let sculpted = sim.engine.listen_tag(SCULPTED, Delivery::Queue(16)).ok();
         let depth = sim.engine.sender_tag(DEPTH).expect("it's asked for depths too");
         let depth_read = sim.engine.listen_tag(DEPTH_READ, Delivery::Queue(16)).expect("and answers");
 
@@ -98,7 +102,17 @@ impl<E: Example> Headless<E> {
             }
         }
         sim.draw();
-        Self { gpu, offscreen, named, sim, pick, picked, depth, depth_read }
+        Self { gpu, offscreen, named, sim, pick, picked, sculpted, frame: frames, depth, depth_read }
+    }
+
+    /// One more frame, after `change` to the example: what strokes on the
+    /// ground came to in it.
+    pub fn next_frame(&mut self, change: impl FnOnce(&mut E)) -> Vec<Sculpted> {
+        change(&mut self.sim.example);
+        self.frame += 1;
+        self.sim.step(self.frame as f64 / GOLDEN_FPS);
+        self.sim.draw();
+        std::iter::from_fn(|| self.sculpted.as_ref()?.try_recv()).collect()
     }
 
     /// The example, to know its entities.
@@ -147,6 +161,33 @@ impl<E: Example> Headless<E> {
         let terrain = render.get(parallel.terrain.expect("a terrain kind")).expect("its terrain renderer");
         let prep = render.get(terrain.prep).expect("its prep");
         render.read(prep.list).expect("its output").instances(0)
+    }
+
+    /// How many sections of ground were sent to the GPU in the last frame.
+    pub fn sections_sent(&self) -> usize {
+        let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");
+        let parallel = render.parallel::<RenderParallel>().expect("a render workstream");
+        let terrain = render.get(parallel.terrain.expect("a terrain kind")).expect("its terrain renderer");
+        let brush = render.get(terrain.brush).expect("its brush");
+        render.read(brush.grounds).expect("its output").sections_sent
+    }
+
+    /// And of paint.
+    pub fn painted_sent(&self) -> usize {
+        let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");
+        let parallel = render.parallel::<RenderParallel>().expect("a render workstream");
+        let terrain = render.get(parallel.terrain.expect("a terrain kind")).expect("its terrain renderer");
+        let brush = render.get(terrain.brush).expect("its brush");
+        render.read(brush.grounds).expect("its output").painted_sent
+    }
+
+    /// How many sections of plants were sent to the GPU in the last frame.
+    pub fn plants_sent(&self) -> usize {
+        let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");
+        let parallel = render.parallel::<RenderParallel>().expect("a render workstream");
+        let terrain = render.get(parallel.terrain.expect("a terrain kind")).expect("its terrain renderer");
+        let cover = render.get(terrain.cover).expect("its cover");
+        *render.read(cover.sent).expect("its output")
     }
 
     /// How many sprites the camera's passes drew in the last frame.

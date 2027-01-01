@@ -39,6 +39,7 @@ pub(crate) mod data;
 mod dim;
 pub mod elements;
 mod grid;
+mod ground;
 mod made;
 mod paint;
 mod set;
@@ -67,10 +68,11 @@ pub use dim::{Dim, Pixels, Voxels};
 pub use grid::{Grid, MAX_CHUNK, Painted, PaintedPixels, PaintedVoxels, PixelGrid, VoxelCells, VoxelGrid, VoxelHit};
 pub(crate) use paint::{GRID_SIGNALS, GridSignals};
 pub use paint::{GridSignal, PaintGrids};
-pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, BrushOutputs, BrushOutputLinks};
+pub use ground::Ground;
+pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, Moved, BrushOutputs, BrushOutputLinks};
 pub use elements::{
-    AtPoints, Edge, EdgeBrushes, EdgeNeighbour, Element, ElementBrush, ElementBrushes, ElementChange, ElementTypes, Elements, MeshBrushBlocks, OnEdges,
-    Point, PointBrushes, PointNeighbour,
+    AtPoints, Edge, EdgeBrushes, EdgeNeighbour, Element, ElementBrush, ElementBrushes, ElementChange, ElementId, ID, ROTATION, SCALE, ElementTypes, Elements, MeshBrushBlocks,
+    OnEdges, Point, PointBrushes, PointNeighbour, PrefabBrush,
 };
 pub use set::{Brush, BrushSet, BrushSets, MATERIAL_BRUSHES, Palette};
 
@@ -240,6 +242,9 @@ pub enum Output {
     Keep,
     /// These, in place of what it made before.
     Replace(Vec<MadeEntity>),
+    /// What it made before, moved: each entity, by its name, now there. They
+    /// stay the same entities, with whatever was changed in them.
+    Move(Vec<(String, okami_visual::Transform)>),
 }
 
 /// A brush type made of a function: what it answers to an event.
@@ -274,8 +279,10 @@ impl<D: Dim> Block for FnBrush<D> {
             if matches!(event.change, Change::Remove { .. }) {
                 continue;
             }
-            if let Output::Replace(entities) = (self.make)(event) {
-                made.push(event.made(entities));
+            match (self.make)(event) {
+                Output::Keep => {}
+                Output::Replace(entities) => made.push(event.made(entities)),
+                Output::Move(to) => made.push_move(Moved { grid: event.grid, key: event.made(Vec::new()).key, to }),
             }
         }
     }

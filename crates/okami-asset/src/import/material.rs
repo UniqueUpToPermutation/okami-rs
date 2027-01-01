@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CompileContext, ContentError, Importer, LoadContext, check_path, shader};
 use crate::{
-    BlendMode, Material, MaterialData, ParamValue, TextureFilter,
+    BlendMode, GroundLayer, Material, MaterialData, ParamValue, TextureFilter,
     graph::{self, CompiledMaterial, Constant, FunctionSource, FunctionText, GraphError, Library, MaterialGraph},
 };
 
@@ -79,6 +79,21 @@ pub(crate) struct MaterialFile {
     /// A graph material's: the slots of its parameters that aren't smooth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     at_once: Vec<String>,
+    /// A terrain's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    layers: Vec<LayerFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerFile {
+    name: String,
+    color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    normal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface: Option<String>,
+    scale: f32,
 }
 
 impl MaterialFile {
@@ -86,7 +101,8 @@ impl MaterialFile {
         let text = std::str::from_utf8(bytes).map_err(|err| ContentError::Invalid(format!("not UTF-8: {err}")))?;
         let file: Self = toml::from_str(text).map_err(|err| ContentError::Invalid(err.message().to_owned()))?;
         check_path(&file.shader)?;
-        for texture in file.textures.iter().filter(|t| !t.is_empty()) {
+        let layered = file.layers.iter().flat_map(|l| [Some(&l.color), l.normal.as_ref(), l.surface.as_ref()]).flatten();
+        for texture in file.textures.iter().filter(|t| !t.is_empty()).chain(layered) {
             check_path(texture)?;
         }
         for (name, value) in file.defaults.iter().chain(&file.instance) {
@@ -142,6 +158,11 @@ fn compile_with(
         parameters: BTreeMap::new(),
         instance: BTreeMap::new(),
         at_once: Vec::new(),
+        layers: material
+            .layers
+            .iter()
+            .map(|l| LayerFile { name: l.name.clone(), color: l.color.clone(), normal: l.normal.clone(), surface: l.surface.clone(), scale: l.scale })
+            .collect(),
     };
     // Textures by slot; one without a default is "" (white), and trailing
     // ones are left out.
@@ -270,6 +291,16 @@ impl Importer for MaterialImporter {
         }
         for field in &file.at_once {
             material = material.with_at_once(field);
+        }
+        for layer in &file.layers {
+            let other = |path: &Option<String>| path.as_ref().map(|path| cx.load(path)).transpose();
+            material.layers.push(GroundLayer {
+                name: layer.name.clone(),
+                color: cx.load(&layer.color)?,
+                normal: other(&layer.normal)?,
+                surface: other(&layer.surface)?,
+                scale: layer.scale,
+            });
         }
         let data = material.data();
         Ok((material, data))

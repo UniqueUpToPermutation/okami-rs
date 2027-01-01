@@ -5359,6 +5359,60 @@ entity it's about, its state its own fields instead of a component beside it.
   gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
 - **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
 
+## 2027-01-01: A terrain's heights are a `TextureCollection` beside it
+
+- **Owner's design**: a data type for brushes holding textures with what they're for, and a terrain brush that can make a small section again
+  ([terrain-brushes](../design/terrain-brushes.md)). `Terrain.heightmap` is gone; a scene with it says so (`unknown field`).
+- **Shared sections, compared by pointer**, not a list of edits: an edit list must reach every reader once and in order, and a world gone back to
+  (`Snapshot`) would have to undo it. Two collections can always be compared.
+- **The textures are sent from the render workstream**, by `TerrainBrush`, since GPU handles stay there. The delta carries the component, whose
+  sections are `Arc`s, so nothing is copied on the way.
+- **Slopes' smaller levels come from the 16-bit floats of the level above**, no longer from exact ones, so that a part made again is the same to the bit.
+- **No keeper in the sim yet**, though planned for this step: nothing there makes anything of sections until trees do.
+- A `RenderSet` can now have 30 components.
+
+## 2027-01-01: Sculpting: the GPU works strokes out, the scene holds the heights
+
+- **Owner:** keep the heights on the GPU and edit them with compute shaders, reading back. Read back as one paints, not at the save: the pointer's ray, culling and
+  Play need them.
+- **A stroke is data on the `TextureCollection`**, every dab so far, not edits mailed beside the deltas: one way in, in order, and a renderer that
+  missed a step (none was due) catches up by itself.
+- **What comes back is the whole `Heights`**, sharing the sections that are the same: as cheap as a list of sections, and nothing to put together.
+- **The heights are in `SceneModel`** (`pictures`), so undo, redo, VS Code's list and the unsaved mark needed nothing new. They're in no
+  scene's text, so the model carries them over when its file is read again.
+- **Undone to the first heights, a save puts the first bytes back**: a PNG encoded again would differ though its picture doesn't.
+- **Commands wait for a stroke in `await editor`**, one place, rather than in each block that takes them.
+- **Dabs by distance, not by time**: a stroke is the same at any frame rate. Held still it does nothing more.
+
+## 2027-01-01: Painted ground: layers by number, four a section, on the CPU
+
+- **Layers are a list** (`[[generators.<g>.layers]]`), not a table by name: the first is the ground nobody has painted, so order means something.
+- **Read by a function (`engine:functions/layers`), not a new op**: a WGSL function can already have several outputs, and the graph, the inspector and the compiler needed nothing more.
+- **What paint's numbers mean is on the texture**, not in `BrushSets` as first drawn: the renderer needs it and doesn't know okami-sim.
+- **Numbers and weights in one picture**, not two: an importer gets one file, and one without the other is no use.
+- **Painting isn't a compute shader**: every section's four must agree with its neighbours' before a sample is written, little is written, and nothing is worked out from it.
+- **Each section has its own border samples**: shared ones would mean two things where fours differ. Tested: the picture is that of sections with the same four.
+- **Textures copied into arrays on the GPU**, twice the memory while both are held, rather than baked as arrays: a layer stays an ordinary texture, that other materials can use and the preview draws.
+- **Ctrl paints the first layer** instead of fading the chosen one: ground that's all one layer has nothing to fade to.
+
+## 2027-01-01: Paint is a KTX2 texture, in sections of 8 × 8 cells
+
+- **Owner:** the layers' numbers needn't be at the weights' resolution. Sections went from 32 to 8 cells: the limit of four layers is then a few metres' matter,
+  for 27% more samples and the same work a pixel. Two numbers a sample, blended by hand, would read up to eight layers a pixel.
+- **KTX2, not PNG** (owner): four channels are kept as they are, and the numbers have a place of their own. No old paint was to be kept, so PNGs of paint aren't read.
+- **Compressed by zlib**, which the format allows: mostly one layer, it packs well. `flate2` was compiled already (for PNGs), and is pure Rust, unlike zstd. Built textures stay uncompressed, to load fast.
+- **Heightmaps stay 16-bit PNGs**: other programs make and edit those, and they're compiled to our own format anyway.
+
+## 2027-01-01: Ground cover: what grows is the scene's, placed by a compute shader every frame
+
+- **Nothing per plant is kept**: a hash of each cell of a grid says where a plant stands, so it's the same one every frame, sculpted ground moves it, and only painted density is stored.
+- **`GroundCover` beside `Terrain`**, not `grows` in the material's layers, as first drawn: two scenes with one ground can grow different things.
+- **It grows by layer, and painting changes that**, rather than painting saying how much: grass follows a path painted later.
+- **One indirect draw a kind and camera**, recorded in the render bundles like the other draws: the CPU never learns how many there are. Room for every cell in reach is set aside, so nothing checks for too many.
+- **A grid cell each, no clumps or blue noise**: even enough, and a cell needs to know nothing of its neighbours.
+- **No shadows, no picking**: it would be drawn again for every cascade, and a click on grass is meant for the ground.
+- **An op `tuft`** rather than a mesh file: content made here is made by generators, and grass wanted one.
+
 ## 2027-01-01: Points, edges and faces of a mesh of its own, each a mode
 
 - **Owner:** editor tools for entities with a point set, edges and faces, "very similar to the CSG tools except that they have distinct
@@ -5478,6 +5532,21 @@ entity it's about, its state its own fields instead of a component beside it.
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
 
+## 2027-01-01: Trees and boulders are points of the terrain
+
+- **Owner:** "I think that this should show up as point data on the entity it is painted onto." So nothing new holds them: the
+  terrain's own `Points`, with `PointBrushes` beside it, in the scene file and Properties like any mesh's.
+- **Beside a `Terrain`, a point's y is its height over the ground**, rather than in the world with a flag saying so: sculpting then
+  changes no data of the points, and undoing a stroke brings nothing of theirs back.
+- **Lasting numbers are a channel (`id`), only for points that have it.** Meshes' points stay known by their place: an edit of
+  geometry has no use for them, and would have to keep them up.
+- **`Output::Move` names entities and says where they are**, not by how much: the same answer twice is the same place, so the
+  gizmo, which has moved the tree already, and the brush agree.
+- **The gizmo changes the point**, not an override: a tree moved still stands on the ground when it's sculpted.
+- **No keeper of sections**: each point asks whether the ground under it changed, a few reads. Looking up which are in a changed
+  section can come when it's measured to matter.
+- **The spacing between two kinds is the lesser one's**: bushes stand between trees.
+
 ## 2027-01-01: Hovering in the Scene panel outlines in the viewport
 
 - **Owner:** "when I hover over an item in the scene panel, it highlights the object in the scene view".
@@ -5486,6 +5555,15 @@ entity it's about, its state its own fields instead of a component beside it.
   dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
 - **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
   among several selected. Hovering never selects nor moves the view.
+
+## 2027-01-01: The renderer takes what's asked of it in the step it's asked for
+
+- **Found by CI**: the editor's frames stopped for two seconds while flying, on a busy machine. What to draw
+  (`TargetMail::Draw`) is mailed just before the delta that wakes the renderer, whose step began long before, so `Target`
+  found it a step later: always one behind. A step that began late took two at once, the next found none, drew nothing and
+  answered nobody, and the editor waited out its `RENDER_TIMEOUT`.
+- **`Target` takes all its mail that has come**, as `AwaitDebugDraw` does (a wait of zero), until there's none: a wait
+  raises what a step may take only once it has taken what was there when it began.
 
 ## 2027-01-01: Mesh tools, and extruding half of a cut face
 

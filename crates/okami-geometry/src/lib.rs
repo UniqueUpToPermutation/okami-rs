@@ -33,6 +33,8 @@
 //!   only by applying a [`CollisionWorldDelta`] (everything named by entity;
 //!   only assets shared), with an [`Owner`] per node who alone may move it.
 //!   Each scene answers as a [`Collider`] ([`SceneRef`]).
+//! - [`Heights`]: a grid of heights in shared sections, cheap to copy and to
+//!   change a part of: a terrain's ([`HeightField`] collides with them).
 //! - [`Channels`]: named arrays of values, one per item (a point's normal, a
 //!   face's brush number); each a [`Channel`] of a [`ChannelKind`].
 //! - Mesh data: [`Points`], [`EdgeTopology`] (half-edges) and
@@ -58,6 +60,7 @@ mod csg_mesh;
 mod frustum;
 mod gjk;
 mod height_field;
+mod heights;
 mod mesh;
 mod mesh_data;
 mod mesh_edit;
@@ -75,6 +78,7 @@ pub use contact::{CAST_TOLERANCE, CastHit, Closest, Contact, closest, contact, i
 pub use convex::{Convex, Placed};
 pub use frustum::{Containment, Frustum};
 pub use height_field::HeightField;
+pub use heights::{Heights, SECTION};
 pub use mesh::{MeshError, TriangleMesh};
 pub use mesh_data::{EdgeTopology, FaceTopology, MeshData, MeshDataProblem, MeshRef, Points};
 pub use mesh_edit::{MeshEdit, MeshEditProblem, MeshSelection};

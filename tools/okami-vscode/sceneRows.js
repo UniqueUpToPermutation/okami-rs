@@ -1,6 +1,7 @@
 // @ts-check
 // The Scene panel's rows, in order: the scene's entities by `parent`, and
-// under a grid what its brushes made, a group per cell or chunk. No
+// under a grid what its brushes made, a group per cell or chunk (on a
+// terrain, one for all that's placed). No
 // `vscode` here.
 "use strict";
 
@@ -8,7 +9,7 @@ const { entityIcon } = require("./sceneModel");
 const { hierarchy } = require("./entityTree");
 
 /** The components whose brushes make entities. */
-const GRIDS = ["VoxelGrid", "PixelGrid"];
+const GRIDS = ["VoxelGrid", "PixelGrid", "PointBrushes"];
 /** Who shares an entity (okami-ecs `marks.rs`), in words: what's under it goes by it too. */
 const MARKS = { Server: "server", Client: "client", Disabled: "disabled" };
 
@@ -26,10 +27,10 @@ const MARKS = { Server: "server", Client: "client", Disabled: "disabled" };
 
 /** An entity's row. @param {number} entity */
 const entityId = (entity) => `entity ${entity}`;
-/** Which cell's or chunk's a made entity is, in its grid. @param {MadeRef} ref */
-const groupId = (ref) => (ref.cell ? `${ref.grid}/cell ${ref.cell.join(",")}` : `${ref.grid}/chunk ${(ref.chunk || []).join(",")} ${ref.generator || ""}`);
+/** Which cell's or chunk's a made entity is, in its grid; what's placed on a terrain is one group. @param {MadeRef} ref */
+const groupId = (ref) => (ref.point !== undefined ? `${ref.grid}/placed` : ref.cell ? `${ref.grid}/cell ${ref.cell.join(",")}` : `${ref.grid}/chunk ${(ref.chunk || []).join(",")} ${ref.generator || ""}`);
 /** A made entity's row. @param {MadeRef} ref */
-const madeId = (ref) => `${groupId(ref)}/${ref.name}`;
+const madeId = (ref, name = ref.name) => `${groupId(ref)}/${ref.point !== undefined ? `${ref.point}/` : ""}${name}`;
 
 /**
  * @param {import("./entityTree").ListedEntity[]} list
@@ -77,24 +78,26 @@ function sceneRows(list, madeList) {
   };
   const group = (/** @type {string} */ id, /** @type {{ made: MadeRef, parent?: string }[]} */ items, /** @type {number} */ depth) => {
     const { made } = items[0];
+    const placed = made.point !== undefined;
     const at = (made.cell || made.chunk || []).join(", ");
     rows.push({
       id,
       depth,
-      label: made.cell ? `cell ${at}` : `chunk ${at}`,
-      icon: made.cell ? "symbol-array" : "layers",
-      tooltip: made.cell ? `What the brush of cell ${at} made` : `What ${made.generator} made for chunk ${at}`,
-      description: made.cell ? "made" : `made by ${made.generator}`,
+      label: placed ? "placed" : made.cell ? `cell ${at}` : `chunk ${at}`,
+      icon: placed ? "location" : made.cell ? "symbol-array" : "layers",
+      tooltip: placed ? "What's placed on it: its points (Points), each made by its brush (PointBrushes)" : made.cell ? `What the brush of cell ${at} made` : `What ${made.generator} made for chunk ${at}`,
+      description: placed ? `${new Set(items.map((i) => i.made.point)).size}` : made.cell ? "made" : `made by ${made.generator}`,
       children: true,
       folded: true,
       made,
       group: true,
     });
-    /** By the name of what they're under (none listed: the group). @type {Map<string | undefined, typeof items>} */
+    /** By the row of what they're under (none listed: the group). @type {Map<string | undefined, typeof items>} */
     const under = new Map();
-    const names = new Set(items.map((i) => i.made.name));
+    const ids = new Set(items.map((i) => madeId(i.made)));
     for (const item of items) {
-      const parent = item.parent !== undefined && names.has(item.parent) ? item.parent : undefined;
+      const above = item.parent === undefined ? undefined : madeId(item.made, item.parent);
+      const parent = above !== undefined && ids.has(above) ? above : undefined;
       under.set(parent, [...(under.get(parent) ?? []), item]);
     }
     const add = (/** @type {string | undefined} */ parent, /** @type {number} */ depth) => {
@@ -102,15 +105,15 @@ function sceneRows(list, madeList) {
         rows.push({
           id: madeId(made),
           depth,
-          label: made.name,
+          label: placed ? `${made.name} ${made.point}` : made.name,
           icon: "symbol-misc",
           tooltip: `${made.name}: made by the brush (not in the file). An edit writes an override.`,
           description: "made",
-          children: under.has(made.name),
+          children: under.has(madeId(made)),
           folded: true,
           made,
         });
-        add(made.name, depth + 1);
+        add(madeId(made), depth + 1);
       }
     };
     add(undefined, depth + 1);

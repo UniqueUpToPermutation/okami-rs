@@ -1,0 +1,26 @@
+[generators.grass]
+# Blades of grass, swaying: dark at the root, each patch of the field a little
+# another green. Lit as the ground is (a tuft's normals are up).
+
+[generators.grass.parameters]
+root = { type = "vec3", default = [0.025, 0.05, 0.01] }
+tip  = { type = "vec3", default = [0.2, 0.3, 0.07] }
+dry  = { type = "vec3", default = [0.34, 0.31, 0.12] }
+
+[generators.grass.nodes]
+# How far up the blade: 0 at the root.
+up    = { op = "sub", a = 1.0, b = "uv.y" }
+# Wind: waves going over the field, moving what's high on the blade.
+phase = { op = "add", a = { op = "mul", a = "time", b = 1.8 }, b = { op = "dot", a = "world_position", b = [0.35, 0.0, 0.22] } }
+gust  = { op = "mul", a = { op = "sin", x = "phase" }, b = { op = "mul", a = 0.07, b = { op = "mul", a = "up", b = "up" } } }
+field = { op = "engine:functions/fbm", p = { op = "mul", a = "world_position.xz", b = 0.13 } }
+green = { op = "mix", a = "tip", b = "dry", t = { op = "smoothstep", low = 0.45, high = 0.75, x = "field.value" } }
+blade = { op = "mix", a = "root", b = "green", t = "up" }
+lit   = { op = "engine:functions/cook_torrance", base_color = { op = "mul", a = "blade", b = "vertex_color.rgb" }, roughness = 0.9 }
+
+[generators.grass.outputs.material]
+op = "material"
+domain = "mesh"
+double_sided = true
+offset = { op = "vec3", x = "gust", y = 0.0, z = { op = "mul", a = "gust", b = 0.5 } }
+color = "lit"

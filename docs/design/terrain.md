@@ -18,20 +18,24 @@ chosen per patch, on the CPU, and smoothed in the vertex shader. Agreed with the
 ## 1. In a scene
 
 ```toml
+[entity.TextureCollection]
+textures.height = { file = "terrain/hills.heightmap.png", use = "height" }
 [entity.Terrain]
-heightmap = "terrain/hills.heightmap.png"
 material = "terrain/ground.material.toml#ground.material"   # domain = "terrain"
 size = [1024.0, 1024.0]   # across (x) and down (z); default 1000 × 1000
 height = 160.0            # white's, over black's; default 100
 detail = 1.0              # how far each level of detail reaches; at least 1
 ```
 
+- **`TextureCollection`** (okami-visual `src/textures.rs`) has the heights, as they are in the file until they're changed
+  ([terrain-brushes](terrain-brushes.md) §2). A `Terrain` without one beside it isn't drawn.
 - **`Terrain`** is a component (okami-visual `src/terrain/`): its middle is at the entity, the heightmap's black at the entity's
   height, all of it moved, turned and scaled by the entity's transform.
 - **A heightmap is an asset** (okami-asset `Heightmap`): a grey picture named `<name>.heightmap.png`, 16 bits a pixel (8 make visible
   steps), from 2 × 2, any size the GPU takes a texture of. **Its pixels are vertices**: 1025 × 1025 makes 1024 × 1024 cells. The size
   in the world is the `Terrain`'s. A file is taken by the importer with the longest suffix that fits, so it isn't a texture too.
-  From Rust: `Heightmap::from_fn`, and `Heightmap::height(at)` for how high the ground is somewhere.
+  From Rust: `Heightmap::from_fn`. How high the ground is somewhere: `TextureCollection::heights()`, then `between(at)`, in cells;
+  `edit_heights` changes them.
 - **The material** is a graph of the domain `terrain`: `uv` goes 0..1 over the whole terrain, `world_normal` is the ground's per
   pixel, and the rest is as for a mesh. Tiling textures use `world_position`. Not `blend`ed: such a terrain isn't drawn (a warning).
   It has no `offset` output.
@@ -44,7 +48,7 @@ A patch is **a grid of 32 × 32 quads** (`PATCH`), the same one at every level. 
 **Choosing** (`patches.rs::select`, on the CPU, for each camera): walk down from the top.
 
 - A node whose box is outside the camera's frustum is left out, with everything in it; once one is wholly inside, what's in it isn't
-  tested any more. Boxes are as high as the ground in them (`HeightTree`, made when the heightmap loads).
+  tested any more. Boxes are as high as the ground in them (`HeightTree`, made when the heightmap loads, and kept right as it's changed).
 - A node nearer to the eye than the level below reaches is split into its four children; else it's drawn. A level reaches
   `5 · detail · 32 · 2^L` cells, twice as far as the one below.
 
@@ -97,7 +101,7 @@ VS Code's preview shows a terrain material on a few hills.
 shape = "terrain"   # the ground of the Terrain beside it
 ```
 
-- **One ground, said once**: the collider takes the heightmap, `size` and `height` of the `Terrain` on its entity, so what's stood on is what's
+- **One ground, said once**: the collider takes the heights of the `TextureCollection` and the `size` and `height` of the `Terrain` on its entity, so what's stood on is what's
   drawn. It's set again when they change, and waits for a heightmap still loading. Everything collision does is the same as for any
   collider: characters, rays, clicks, layers, and the entity's transform.
 - **`HeightField`** (okami-geometry) is what it is in the collision world: the heightmap's own heights, shared, not copied, and no tree. Which
@@ -115,7 +119,7 @@ VS Code's *Colliders* visualizer draws it as at most 64 lines each way.
 1. **Heightmaps, patches, culling, an example.** Built. Examples: `cargo run -p okami-visual --example terrain`, `cargo run -p okami-examples -- terrain`.
 2. **Shadows and picking** (§5). Built.
 3. **Collision** (§6). Built. okami-demos' `terrain` scene walks over it.
-4. **Editing in VS Code.** Sculpting; painting materials (weights per cell).
+4. **Editing in VS Code.** Sculpting, painting materials, foliage: [terrain-brushes](terrain-brushes.md) (sculpting, painting and ground cover built; trees next).
 
 ## Open
 

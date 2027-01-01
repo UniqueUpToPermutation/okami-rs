@@ -34,6 +34,8 @@
 //! | [`Shader`]: its [`ShaderKind`] | [`ShaderData`]: WGSL | generated from a material's graph (`@shaders/<key>`, [`import::ShaderImporter`]) |
 //! | [`Mesh`]: counts, bounds | [`MeshGeometry`] | a generator's mesh output (`.gen.toml`, [`import::GeneratorImporter`]) → binary `@meshes/<key>.mesh` ([`import::MeshImporter`]), or code ([`Mesh::insert`]) |
 //! | [`Heightmap`]: its heights | [`HeightmapData`]: levels of detail, slopes, a quadtree | `.heightmap.png` ([`import::HeightmapImporter`]), or code ([`Heightmap::insert`]) |
+//! | [`Weights`]: how much of which layer is where on a terrain | `()` | `.weights.ktx2` ([`import::WeightsImporter`]), or code ([`Weights::insert`]) |
+//! | [`Density`]: how much of each kind of plant grows where on a terrain | `()` | `.density.ktx2` ([`import::DensityImporter`]), or code ([`Density::insert`]) |
 //! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
@@ -54,6 +56,7 @@
 extern crate self as okami_asset;
 
 mod collision_mesh;
+mod density;
 pub mod env_brdf;
 mod font;
 pub mod functions;
@@ -72,12 +75,14 @@ mod skeleton;
 mod sound;
 mod texture;
 mod transform;
+mod weights;
 
 pub use collision_mesh::CollisionMesh;
+pub use density::{Density, MAX_PLANTS, UNPAINTED};
 pub use font::{Font, FontData};
-pub use heightmap::{HeightTree, Heightmap, HeightmapData};
+pub use heightmap::{HeightPyramid, HeightTree, Heightmap, HeightmapData};
 pub use key::AssetKey;
-pub use material::{BlendMode, Material, MaterialData, ParamValue, TextureFilter};
+pub use material::{BlendMode, GroundLayer, GroundLayerData, MAX_LAYERS, Material, MaterialData, ParamValue, TextureFilter};
 pub use mesh::{Mesh, MeshGeometry};
 pub use message::{ContentPort, Contents, LoadRequest, Loaded, Release, Settle};
 pub use particles::{ParticleSystem, ParticleSystemData};
@@ -88,5 +93,6 @@ pub use skeleton::{Skeleton, SkeletonData};
 pub use sound::SoundClip;
 pub use texture::{Texture, TextureData, TextureDimension, TextureFormat};
 pub use transform::Transform;
+pub use weights::{Tip, WEIGHTS_SIDE, WeightSection, Weights};
 // The maths types in front ends (mesh bounds, rest poses, parameters).
 pub use glam;

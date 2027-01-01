@@ -122,14 +122,21 @@ function element(row) {
     e.dataset.vscodeContext = JSON.stringify({ webviewSection: "sceneEntity", entity: row.entity });
     const actions = document.createElement("span");
     actions.className = "actions";
-    actions.append(action("add", "Add Child Entity", "addChild", row.entity), action("trash", "Delete Entity", "delete", row.entity));
+    actions.append(action("add", "Add Child Entity", "addChild", { entity: row.entity }), action("trash", "Delete Entity", "delete", { entity: row.entity }));
+    e.append(actions);
+  } else if (row.made && !row.group && row.made.point !== undefined) {
+    // Placed on a terrain: its point can be taken away.
+    e.dataset.vscodeContext = JSON.stringify({ webviewSection: "scenePlaced", made: row.made });
+    const actions = document.createElement("span");
+    actions.className = "actions";
+    actions.append(action("trash", "Take Away", "delete", { made: row.made }));
     e.append(actions);
   }
   return e;
 }
 
-/** A button on a row. @param {string} icon @param {string} title @param {string} command @param {number} entity */
-function action(icon, title, command, entity) {
+/** A button on a row. @param {string} icon @param {string} title @param {string} command @param {{ entity?: number, made?: import("../sceneModel").MadeRef }} on */
+function action(icon, title, command, on) {
   const button = document.createElement("button");
   button.innerHTML = ICONS[icon];
   button.title = title;
@@ -137,7 +144,7 @@ function action(icon, title, command, entity) {
   button.setAttribute("aria-label", title);
   button.addEventListener("click", (e) => {
     e.stopPropagation();
-    vscode.postMessage({ type: "command", command, entity });
+    vscode.postMessage({ type: "command", command, ...on });
   });
   button.addEventListener("dblclick", (e) => e.stopPropagation());
   return button;

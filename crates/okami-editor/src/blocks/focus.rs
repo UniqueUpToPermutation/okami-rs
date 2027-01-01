@@ -9,6 +9,7 @@ use okami_sim::{CsgComposite, brush::BrushMade};
 use okami_visual::{
     PlacedCamera,
     TextString,
+    TextureCollection,
     glam::{Mat4, Vec3},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -33,7 +34,7 @@ pub type Seen = Query<(
 )>;
 
 /// Ground, and CSG objects' solids, and where they are.
-pub type Surfaces = Query<(WorldTransform, Option<Terrain>, Option<CsgComposite>)>;
+pub type Surfaces = Query<(WorldTransform, Option<Terrain>, Option<TextureCollection>, Option<CsgComposite>)>;
 
 /// What a scene shows, for [`focus`].
 #[derive(Default)]
@@ -66,16 +67,15 @@ impl Things {
             let sprite = sprite.filter(|_| !icons.contains(&entity));
             things.boxes.extend(own_boxes(world, mesh, skinned, sprite, text, string, None));
         }
-        for (_, (world, terrain, solid)) in surfaces.view().iter().filter(|&(entity, _)| shown(entity)) {
+        for (_, (world, terrain, textures, solid)) in surfaces.view().iter().filter(|&(entity, _)| shown(entity)) {
             let world = world.matrix();
             if let Some(solid) = solid {
                 things.solids.push((solid.clone(), world.inverse()));
             }
-            if let Some(terrain) = terrain {
-                let map = &terrain.heightmap;
-                things.loading |= !map.is_loaded() && !map.is_failed();
+            if let (Some(terrain), Some(textures)) = (terrain, textures) {
+                things.loading |= textures.height().is_some_and(|map| !map.file.is_loaded() && !map.file.is_failed());
                 let size = Vec3::new(terrain.size.x, terrain.height, terrain.size.y);
-                let ground = map.get().and_then(|map| HeightField::new(map.width, map.height, map.shared_heights(), size));
+                let ground = textures.heights().and_then(|heights| HeightField::new(heights.clone(), size));
                 things.grounds.extend(ground.zip(Placement::new(world)));
             }
         }
@@ -144,6 +144,7 @@ pub fn focus(things: &Things, camera: &PlacedCamera, aspect: f32) -> Option<f32>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use okami_geometry::Heights;
     use okami_visual::Camera;
 
     /// At the origin, level, looking along −Z.
@@ -183,7 +184,7 @@ mod tests {
     #[test]
     fn ground_is_where_it_is_looked_at_or_below() {
         // 100 across, flat at 0, the camera 3 over it.
-        let ground = || HeightField::new(2, 2, vec![0u16; 4].into(), Vec3::new(100.0, 10.0, 100.0)).unwrap();
+        let ground = || HeightField::new(Heights::new(2, 2, &[0; 4]).unwrap(), Vec3::new(100.0, 10.0, 100.0)).unwrap();
         let below = Placement::new(Mat4::from_translation(Vec3::NEG_Y * 3.0)).unwrap();
         let things = Things { grounds: vec![(ground(), below)], ..Things::default() };
         let down = PlacedCamera::looking_at(Camera::default(), Vec3::ZERO, Vec3::new(0.0, -3.0, -4.0));

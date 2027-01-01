@@ -30,7 +30,7 @@ use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
 use rayon::prelude::*;
 
 use crate::{
-    DebugDraw, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextString,
+    DebugDraw, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
     frame::{FRAME, FrameInfo},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
@@ -367,6 +367,8 @@ pub struct BoundsTree {
     #[input]
     pub terrain_changes: In<Changed<Terrain>>,
     #[input]
+    pub texture_changes: In<Changed<TextureCollection>>,
+    #[input]
     pub draws: In<MeshQuery>,
     #[input]
     pub skinned: In<SkinnedQuery>,
@@ -407,12 +409,13 @@ impl Block for BoundsTree {
         let (terrain_changes, terrains, heightmaps) = (io.read(self.terrain_changes), io.read(self.terrains), io.read(self.heightmaps));
         let (terrains, heightmaps) = (terrains.view(), heightmaps.view());
 
+        let texture_changes = io.read(self.texture_changes);
         let changed = both(&moved).chain(both(&mesh_draws)).chain(both(&skinned_draws));
-        let changed = changed.chain(both(&sprite_draws)).chain(both(&text_draws)).chain(both(&strings)).chain(both(&terrain_changes));
+        let changed = changed.chain(both(&sprite_draws)).chain(both(&text_draws)).chain(both(&strings)).chain(both(&terrain_changes)).chain(both(&texture_changes));
         let assets = (meshes.iter().map(|(key, mesh)| (Source::Mesh(key), mesh_fingerprint(mesh.bounds))))
             // A font's layout is shared (an `Arc`): a new one, a new font.
             .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)))
-            .chain(heightmaps.iter().map(|(key, map)| (Source::Heightmap(key), Arc::as_ptr(&map.tree) as u64)));
+            .chain(heightmaps.iter().map(|(key, map)| (Source::Heightmap(key), Arc::as_ptr(&map.pyramid) as u64)));
         let world = |t: Option<Cow<'_, WorldTransform>>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
         let parents = io.read(self.parents);
@@ -449,12 +452,15 @@ impl Block for BoundsTree {
                     None => drawn.wait(Source::Font(font)),
                 }
             }
-            if let Some((terrain, transform, _)) = terrains.get(entity) {
-                let key = terrain.heightmap.key();
+            if let Some((terrain, textures, transform, _)) = terrains.get(entity)
+                && let Some(texture) = textures.height()
+            {
+                let key = texture.file.key();
                 match heightmaps.get(key) {
-                    Some(map) => {
+                    Some(file) => {
                         let ground = terrain.ground(world(transform));
-                        drawn.add(ground.bounds(&map.tree).repaired().transformed(ground.world), Some(Source::Heightmap(key)));
+                        let bounds = ground.within(texture.changed().unwrap_or(&file.now).range());
+                        drawn.add(bounds.repaired().transformed(ground.world), Some(Source::Heightmap(key)));
                     }
                     None => drawn.wait(Source::Heightmap(key)),
                 }

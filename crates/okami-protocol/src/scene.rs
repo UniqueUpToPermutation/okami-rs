@@ -41,6 +41,9 @@ pub enum EditChange {
         value: Option<String>,
     },
     Remove { entity: u32, component: String },
+    /// What's placed on a terrain (a tree): the point of its `Points` whose
+    /// lasting number is `point`, and the overrides of what it made.
+    RemovePoint { entity: u32, point: u32 },
     /// A new entity, before the scene's `before` (none: last). `id`: its
     /// number, for the edit's other changes to name it: one no entity ever
     /// had (none: the next).
@@ -135,8 +138,14 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
     },
-    /// Write the scene into `file`, still unsaved in its own.
-    Backup { file: String },
+    /// Write the scene into `file`, still unsaved in its own. `save_as`: a
+    /// scene of its own, not a backup: the heightmaps changed are written
+    /// into their files, as by a save (else kept beside `file`).
+    Backup {
+        file: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        save_as: bool,
+    },
     /// Do `changes` to the scene, all or none ([`SceneEvent::Refused`]).
     /// Edits after one another with the same `step` (a value dragged) are
     /// undone as one.
@@ -235,6 +244,8 @@ pub enum SceneCommand {
         #[serde(default)]
         shape: PaintShape,
     },
+    /// The tip brush mode sculpts a terrain with (docs/design/terrain-brushes.md).
+    Sculpt(SculptTip),
     /// The pointer over the viewport, in the frame's pixels.
     Pointer(Pointer),
     /// A key over the viewport while the scene plays: the game's. `key` is
@@ -548,6 +559,73 @@ pub enum BrushBase {
     /// An entity with mesh data of its own, of no CSG object: its points,
     /// edges and faces selected (and its mesh edited, if the file has it).
     Mesh,
+    /// A terrain: its heights sculpted, its ground painted ([`SceneCommand::Sculpt`]).
+    Terrain,
+}
+
+/// What a terrain's sculpting tool does where its tip goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SculptKind {
+    /// Up (Ctrl/Cmd held at the press: down).
+    #[default]
+    Raise,
+    /// Towards the height where the stroke began.
+    Flatten,
+    Smooth,
+    /// Uneven.
+    Noise,
+    /// Not its heights: the ground is the tip's `layer` (Ctrl/Cmd held at the press: the
+    /// material's first layer again).
+    Paint,
+    /// What grows on it: more of the tip's `plant` (Ctrl/Cmd held at the press: less).
+    Plant,
+    /// Things on it: trees, boulders, each a prefab at a point of its
+    /// `Points`, made by the brush `brush` of its `PointBrushes` (Ctrl/Cmd
+    /// held at the press: that brush's are taken away).
+    Place,
+}
+
+/// The sculpting tool and its tip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SculptTip {
+    pub kind: SculptKind,
+    /// In the terrain's units (metres).
+    pub radius: f32,
+    /// 0 to 1.
+    pub strength: f32,
+    /// How much of the radius it fades out over: 0 none, 1 all.
+    pub softness: f32,
+    /// What `paint` paints: one of the terrain's material's layers, by name.
+    pub layer: String,
+    /// What `plant` plants: one of the kinds of the terrain's `GroundCover`, by name.
+    pub plant: String,
+    /// What `place` places: the number of one of the brushes of its `PointBrushes`.
+    pub brush: u32,
+}
+
+impl Default for SculptTip {
+    fn default() -> Self {
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new(), plant: String::new(), brush: 0 }
+    }
+}
+
+impl SculptTip {
+    /// Within what a tip can be (what isn't a number: the usual).
+    pub fn sane(self) -> Self {
+        let usual = Self::default();
+        let within = |x: f32, usual: f32, least: f32, most: f32| if x.is_finite() { x.clamp(least, most) } else { usual };
+        Self {
+            kind: self.kind,
+            radius: within(self.radius, usual.radius, 0.01, 10_000.0),
+            strength: within(self.strength, usual.strength, 0.0, 1.0),
+            softness: within(self.softness, usual.softness, 0.0, 1.0),
+            layer: self.layer,
+            plant: self.plant,
+            brush: self.brush,
+        }
+    }
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.
@@ -883,6 +961,15 @@ pub enum SceneEvent {
         sets: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<BrushBase>,
+        /// A terrain's: its material's layers, in order, which it's painted with.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<GroundLayer>,
+        /// And what grows on it (its `GroundCover`'s kinds), each with its mesh's content path.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        plants: Vec<GroundLayer>,
+        /// And what can be placed on it: its `PointBrushes`' prefabs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        placed: Vec<PlacedBrush>,
         /// A mesh of its own (`base` [`BrushBase::Mesh`]): the modes it can
         /// be edited in: object and point, edge and face if it has any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -928,6 +1015,23 @@ pub struct VoxelIcon {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<[f32; 4]>,
+}
+
+/// One of a terrain's material's layers ([`SceneEvent::PaintSets`]): its name, and its
+/// colours' content path (a picture, or a generator's output).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroundLayer {
+    pub name: String,
+    pub image: String,
+}
+
+/// A brush that places a prefab on a terrain ([`SceneEvent::PaintSets`]):
+/// its number, and its prefab's name and content path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedBrush {
+    pub number: u32,
+    pub name: String,
+    pub image: String,
 }
 
 /// A brush set ([`SceneEvent::Ready`]): its name and brush types, in order.
@@ -1114,7 +1218,7 @@ impl CsgMode {
 
 /// What a brush made (brushes.md §7): the file's entity of its grid (`grid`), and what an override of it
 /// names: its cell (a brush's) or its chunk and generator (a chunk
-/// generator's), and the name its maker gave it.
+/// generator's), or its point's lasting number, and the name its maker gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeRef {
     pub grid: usize,
@@ -1126,6 +1230,9 @@ pub struct MadeRef {
     pub chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<String>,
+    /// The lasting number of the point it was made at (`grid`'s `Points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<u32>,
     pub name: String,
 }
 
@@ -1233,6 +1340,8 @@ mod tests {
         );
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"vertex","xray":true}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
+        let sculpt: SceneCommand = serde_json::from_str(r#"{"type":"sculpt","kind":"smooth","radius":3}"#).unwrap();
+        assert_eq!(sculpt, SceneCommand::Sculpt(SculptTip { kind: SculptKind::Smooth, radius: 3.0, ..SculptTip::default() }));
         let tool: SceneCommand = serde_json::from_str(r#"{"type":"mesh_tool","tool":"loop_cut"}"#).unwrap();
         assert_eq!(tool, SceneCommand::MeshTool { tool: MeshTool::LoopCut });
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();

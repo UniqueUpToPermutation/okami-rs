@@ -27,7 +27,7 @@ fn scale(v: &[f32; 3]) -> Value {
 /// still says the same `f32`; positions to a millionth, whole ones as
 /// integers. (Any coarser, a slanted face of four corners or more would be
 /// bent when read again, and split by the next edit.)
-fn tidy(value: &mut Value, positions: bool) {
+pub(super) fn tidy(value: &mut Value, positions: bool) {
     match value {
         Value::Float(x) => {
             let short: f64 = (*x as f32).to_string().parse().unwrap_or(*x);
@@ -84,6 +84,10 @@ pub fn values(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
 
 /// The overrides a stroke left nothing to override: gone with it.
 pub fn gone(scene: &SceneModel, event: &SceneEvent) -> Vec<Change> {
+    if let SceneEvent::Reshaped { entity, components, .. } = event {
+        let points = components.iter().find(|c| c.name == "Points").and_then(|c| toml::from_str(&c.text).ok());
+        return points.map(|points| super::points::orphans(scene, SceneId(*entity as u32), &points)).unwrap_or_default();
+    }
     let SceneEvent::VoxelsPainted { gone, grid, .. } = event else { return Vec::new() };
     let ids = gone.iter().filter(|&i| i != grid).map(|&i| SceneId(i as u32));
     ids.filter(|&id| scene.get(id).is_ok()).map(Change::Despawn).collect()

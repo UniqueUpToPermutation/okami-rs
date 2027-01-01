@@ -7,7 +7,7 @@ use okami_ecs::{Children, Entity, Parent, Query, WorldTransform};
 use okami_geometry::{CsgOp, EdgeTopology, Points};
 use okami_sim::{Collider, Collider2D, Csg, CsgComposite, effective_collider, flattened, visualizers::draw_collider};
 use okami_visual::{
-    CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString,
+    CameraQuery, DebugDraw, LayerCameraQuery, Layers, TextString, TextureCollection,
     glam::{Mat4, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
@@ -47,7 +47,7 @@ type Meshes = Query<(Points, EdgeTopology, Option<WorldTransform>, Option<Csg>, 
 /// CSG objects: their primitives, what they make, where they are.
 type CsgObjects = Query<(Csg, Option<Children>, Option<CsgComposite>, Option<WorldTransform>)>;
 /// Colliders, 3D or 2D, where they are, and the ground beside them.
-type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>)>;
+type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>, Option<TextureCollection>)>;
 /// What draws a mesh, a sprite, text or ground, and where.
 type Drawn = Query<(
     WorldTransform,
@@ -231,7 +231,9 @@ impl Block for Outline {
                 continue;
             }
             // Its collider: a trigger's always, as nothing else says how far it reaches.
-            let collider = colliders.get(entity).and_then(|(solid, flat, at, ground)| Some((effective_collider(solid, flat)?, at, ground)));
+            let collider = colliders.get(entity).and_then(|(solid, flat, at, terrain, textures)| {
+                Some((effective_collider(solid, flat)?, at, terrain.zip(textures.and_then(TextureCollection::heights))))
+            });
             if let Some(((collider, flat), at, ground)) = collider.filter(|((c, _), ..)| c.trigger || boxes.is_empty()) {
                 let at = at.map_or(Mat4::IDENTITY, |w| w.matrix());
                 draw_collider(draw.layer(root, layer_of(entity)), &collider, ground, if flat { flattened(at) } else { at });

@@ -20,6 +20,7 @@
 //! workstream isn't the runtime's (which joins its threads when it stops):
 //! the module starts it and lets it end with the process (or with stdin).
 
+use okami_visual::okami_asset::{Density, Weights};
 use std::{
     io::{BufRead, Write},
     sync::{
@@ -115,6 +116,8 @@ pub fn add_editor(
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
     port::<Heightmap>(engine, &load);
+    port::<Weights>(engine, &load);
+    port::<Density>(engine, &load);
     port::<SoundClip>(engine, &load);
 
     let sounds = engine.workstreams().any(|(_, label)| *label == *okami_audio::scene::WORKSTREAM);
@@ -125,6 +128,7 @@ pub fn add_editor(
         sounds,
         icons: look.icons,
         layers: render.stack.layers().into(),
+        content: run.content,
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
@@ -156,6 +160,8 @@ pub struct EditorRun {
     pub pace: Pace,
     /// The game's, for what's played.
     pub controllers: Controllers,
+    /// The project's content folder.
+    pub content: std::path::PathBuf,
     /// The project's settings files.
     pub configs: crate::EditorConfigs,
 }
@@ -252,7 +258,7 @@ impl Module for EditorModule {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
-            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), configs: io.configs };
+            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
             let editor = add_editor(&mut engine, viewport, None, &io.render, look, run)?;
             let shots = crate::thumbnails::add_shots(&mut engine, thumbnails, io.quit)?;
             let ports = okami_preview::viewport::render_ports(&engine, render)?;
@@ -275,7 +281,7 @@ impl Module for EditorModule {
 
         // Content and the sim (its play) are configured already: the
         // editor loads through one, and plays on the other's world.
-        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), configs: io.configs };
+        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
         let editor =
             add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render, EditorLook::editing(io.clear_color), run)?;
         let id = editor.id;

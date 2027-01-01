@@ -506,7 +506,7 @@
         },
         {
           "command": "okami.sceneDelete",
-          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
+          "when": "webviewId == 'okami.scene' && (webviewSection == 'sceneEntity' || webviewSection == 'scenePlaced')",
           "group": "1_edit@3"
         },
         {

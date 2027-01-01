@@ -366,6 +366,9 @@ pub struct GizmoBlock {
     pub grids: In<super::paint::Grids>,
     #[input]
     pub pixel_grids: In<super::paint::PixelGrids>,
+    /// What brush mode sculpts ([`super::sculpt`]), likewise.
+    #[input]
+    pub terrains: In<super::sculpt::Terrains>,
     #[input]
     pub marks: In<Query<(Selected,)>>,
     /// CSG objects: in geometry edit on one the gizmo is on the selected
@@ -571,7 +574,10 @@ impl GizmoState {
     /// How `entity` is named to the editor: its place in the file, or (one
     /// a brush made) its grid's and which.
     fn named(scene: &Scene, entity: Entity) -> Option<(usize, Option<MadeRef>)> {
-        if let Some((_, Some(index), _)) = scene.selected.view().get(entity) {
+        // (Of a prefab a brush placed: its own instance's, not the file's.)
+        if let Some((_, Some(index), _)) = scene.selected.view().get(entity)
+            && Some(index.instance) == scene.edited.root
+        {
             return Some((index.index as usize, None));
         }
         let made = super::made_ref(&scene.edited, scene.indices, scene.mades.view().get(entity)?.0)?;
@@ -907,7 +913,8 @@ impl Block for GizmoBlock {
             let selections = selections.view();
             let painting = geometry
                 || state.brush
-                    && super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents, selections.get(tab).and_then(|(_, s, _)| s)).is_some();
+                    && (super::paint::brush_grid(&edited, &io.read(self.grids), &io.read(self.pixel_grids), &io.read(self.marks), &parents, selections.get(tab).and_then(|(_, s, _)| s)).is_some()
+                        || super::sculpt::sculpted_terrain(edited.root, &io.read(self.marks), &parents, &io.read(self.terrains)).is_some());
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
             let (elements, file) = selections.get(tab).map_or((None, None), |(_, s, file)| (s.map(SelectionState::elements), file));
             let (elements, file) = (elements.unwrap_or_default(), file.filter(|_| geometry && !phase.playing()));

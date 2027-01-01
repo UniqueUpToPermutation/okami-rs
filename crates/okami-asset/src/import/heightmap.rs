@@ -36,9 +36,9 @@ impl Importer for HeightmapImporter {
         let image = image::load_from_memory(source).map_err(|err| ContentError::Invalid(err.to_string()))?.into_luma16();
         let map = Heightmap::new(image.width(), image.height(), image.into_raw()).map_err(ContentError::Invalid)?;
         let mut out = MAGIC.to_vec();
-        out.extend(map.width.to_le_bytes());
-        out.extend(map.height.to_le_bytes());
-        out.extend(map.heights().iter().flat_map(|h| h.to_le_bytes()));
+        let heights = map.heights();
+        out.extend(heights.size().to_array().iter().flat_map(|n| n.to_le_bytes()));
+        out.extend(heights.iter().flat_map(|h| h.to_le_bytes()));
         Ok(out)
     }
 
@@ -69,7 +69,7 @@ mod tests {
         let mut bytes = Vec::new();
         image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
         let (map, data) = import::<HeightmapImporter>(&bytes, &HeightmapParams::default(), &LoadContext::default()).unwrap();
-        assert_eq!((map.width, map.height, map.heights()[6]), (5, 3, 1008));
+        assert_eq!((map.heights().size().to_array(), map.heights().get(1, 1)), ([5, 3], 1008));
         assert_eq!(data, map.data());
         assert!(HeightmapImporter::compile(b"no picture", &HeightmapParams::default()).is_err());
         assert!(HeightmapImporter::load(b"OKHM\x02\0", &LoadContext::default()).is_err());
