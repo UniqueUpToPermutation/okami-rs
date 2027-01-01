@@ -207,7 +207,7 @@ impl Block for TerrainPrep {
                 // the camera's that sees the shadows, so that what casts them is
                 // the ground drawn, vertex for vertex, not one that sticks out
                 // of it here and there.
-                let from = if camera.cascade.is_some() { frame.seen_from(camera.view, seen) } else { camera };
+                let from = if camera.cascade.is_some() { &frame.frustums[frame.seen_from(camera.view, seen)] } else { camera };
                 let Some(eye) = ground.eye(&textures.tree, from.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
                 self.patches.clear();
                 let frustum = frame.visibility.cull.then_some(&camera.frustum);

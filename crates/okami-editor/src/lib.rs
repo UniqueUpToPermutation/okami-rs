@@ -1136,7 +1136,7 @@ mod tests {
         assert_eq!((&line["settings"][0]["file"], &line["settings"][0]["path"][0]), (&"config/render.toml".into(), &"shadows".into()));
         let pages: Vec<_> = line["configs"].as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["title"].as_str().unwrap())).collect();
         assert_eq!(pages, [("audio", "Audio Settings"), ("pulse", "Pulse Settings"), ("render", "Renderer Settings")], "a game's own module's too");
-        let last = &line["settings"][2];
+        let last = line["settings"].as_array().unwrap().iter().find(|s| s["path"][0] == "antialiasing").unwrap();
         assert_eq!((&last["path"][0], &last["properties"][0]["options"]), (&"antialiasing".into(), &serde_json::json!(["none", "fxaa", "msaa"])));
         assert_eq!((&last["properties"][1]["name"], &last["properties"][1]["options"]), (&"samples".into(), &serde_json::json!([2, 4, 8])));
     }

@@ -32,6 +32,7 @@ use rayon::prelude::*;
 use crate::{
     DebugDraw, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
     frame::{FRAME, FrameInfo},
+    levels::Lenses,
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -110,7 +111,7 @@ pub struct SceneBounds {
 struct Entry {
     proxy: ProxyId,
     /// Its box as it is (the tree's is enlarged, so that a small move
-    /// changes nothing in it): only to be shown.
+    /// changes nothing in it): for how big it looks, and to be shown.
     aabb: Aabb,
     sources: Sources,
     /// The tree it's in: its scene's (`None`: the top's).
@@ -204,6 +205,11 @@ impl SceneBounds {
     /// a root itself), in no order.
     pub fn boxes(&self) -> impl Iterator<Item = (Entity, Option<Entity>, Aabb)> + '_ {
         self.entries.iter().map(|(&entity, entry)| (entity, entry.scene, entry.aabb))
+    }
+
+    /// `entity`'s own box.
+    pub fn aabb(&self, entity: Entity) -> Option<Aabb> {
+        self.entries.get(&entity).map(|entry| entry.aabb)
     }
 
     /// `entity`'s box in its tree (enlarged: see [`DynamicTree`]).
@@ -503,6 +509,16 @@ impl Visible {
         self.masks.get(entity.index() as usize).copied().unwrap_or(0)
     }
 
+    /// Leave out what's too small on the screen to be worth drawing
+    /// ([`MeshSettings::smallest`](crate::MeshSettings)).
+    fn leave_out_small(&mut self, bounds: &SceneBounds, lenses: &Lenses) {
+        for (entity, _, aabb) in bounds.boxes() {
+            if let Some(mask) = self.masks.get_mut(entity.index() as usize).filter(|mask| **mask != 0) {
+                *mask = lenses.big_enough(&aabb, *mask);
+            }
+        }
+    }
+
     /// Whether frustum `f` sees `entity`.
     pub fn sees(&self, f: usize, entity: Entity) -> bool {
         f < MAX_FRUSTUMS && self.mask(entity) & (1 << f) != 0
@@ -656,7 +672,11 @@ impl Block for Visibility {
             .world()
             .into_iter()
             .flat_map(|world| drawn_entities(world).map(|(entity, root)| (entity, root, frame.layers.of(world, entity))));
-        visible.compute(&io.read(self.bounds), &frustums, frame.visibility.cull, entities, &mut self.scratch);
+        let bounds = io.read(self.bounds);
+        visible.compute(&bounds, &frustums, frame.visibility.cull, entities, &mut self.scratch);
+        if frame.visibility.cull && frame.views.iter().any(|v| v.meshes.smallest > 0.0) {
+            visible.leave_out_small(&bounds, &Lenses::new(frame));
+        }
     }
 }
 
@@ -668,13 +688,28 @@ fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Ent
     world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
+/// *Mesh levels*' tints, by level: an eighth of a turn of hue each, from green.
+const LEVEL_TINTS: [glam::Vec4; okami_asset::mesh::MAX_LEVELS] = [
+    glam::Vec4::new(0.2, 1.0, 0.3, 1.0),
+    glam::Vec4::new(0.7, 1.0, 0.15, 1.0),
+    glam::Vec4::new(1.0, 0.85, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.5, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.15, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.1, 0.5, 1.0),
+    glam::Vec4::new(0.75, 0.15, 1.0, 1.0),
+    glam::Vec4::new(0.4, 0.3, 1.0, 1.0),
+];
+
 /// Draws what's culled by, while VS Code's Debugging tab has it on: *Culling
 /// bounds* (or [`VisibilitySettings::show_bounds`]), every entity's own box
 /// in green; *Culling bounds (TLAS)* (or [`VisibilitySettings::show_tree`]),
 /// the bounding volume tree: its leaves, those boxes enlarged, in yellow,
 /// and every branch tinted by its height (blue low, magenta high). And,
 /// whenever the scene has a [`CullCamera`](crate::CullCamera), the
-/// frustum it culls with, in orange. As debug drawing (output tag
+/// frustum it culls with, in orange. *Mesh levels*: a box round each mesh
+/// the first camera showing it draws, tinted by its level of detail
+/// (docs/design/lod.md): green as it is, through yellow to red and violet
+/// for the coarsest. As debug drawing (output tag
 /// [`BOUNDS_DRAW`], drawn with the sim's).
 #[derive(Ports, Default)]
 pub struct ShowBounds {
@@ -684,8 +719,19 @@ pub struct ShowBounds {
     pub bounds: In<SceneBounds>,
     #[inbox(requests = VISUALIZERS)]
     pub chosen: Inbox<Visualizers>,
+    #[input(requests = VISIBLE)]
+    pub visible: In<Visible>,
+    #[input]
+    pub draws: In<crate::MeshQuery>,
+    #[input]
+    pub skinned: In<crate::SkinnedQuery>,
+    #[input]
+    pub meshes: In<Assets<crate::MeshBackend>>,
     #[output(provides = BOUNDS_DRAW)]
     pub draw: Out<DebugDraw>,
+    /// Which scene each entity is in.
+    #[input]
+    pub parents: In<okami_ecs::ParentQuery>,
     #[state]
     shown: Visualizers,
 }
@@ -709,6 +755,25 @@ impl Block for ShowBounds {
         }
         let show_bounds = frame.visibility.show_bounds || self.shown.has(visualizers::BOUNDS);
         let show_tree = frame.visibility.show_tree || self.shown.has(visualizers::BOUNDS_TREE);
+        if self.shown.has(visualizers::MESH_LEVELS) {
+            let (meshes, draws, skinned) = (io.read(self.meshes), io.read(self.draws), io.read(self.skinned));
+            let (bounds, visible, parents) = (io.read(self.bounds), io.read(self.visible), io.read(self.parents));
+            let (meshes, parents) = (meshes.view(), parents.view());
+            let lenses = Lenses::new(frame);
+            let world = |w: Option<Cow<'_, WorldTransform>>| w.map_or(Mat4::IDENTITY, |w| w.matrix());
+            let fixed: Vec<_> = draws.view().iter().map(|(e, (draw, at, _))| (e, draw.mesh.key(), world(at))).collect();
+            let bending: Vec<_> = skinned.view().iter().map(|(e, (draw, at, _, _))| (e, draw.mesh.key(), world(at))).collect();
+            for (entity, mesh, world) in fixed.into_iter().chain(bending) {
+                // (A scene shown by several cameras has one drawing: the first's.)
+                let seen = visible.mask(entity) & frame.camera_frustums();
+                let (Some(mesh), Some(aabb)) = (meshes.get(mesh), bounds.aabb(entity)) else { continue };
+                if seen != 0 {
+                    lenses.choose(mesh, world, seen.isolate_lowest_one(), |level, _| {
+                        draw.scene(parents.scene_of(entity)).aabb(aabb.min, aabb.max, LEVEL_TINTS[usize::from(level)]);
+                    });
+                }
+            }
+        }
         if !show_bounds && !show_tree {
             return;
         }

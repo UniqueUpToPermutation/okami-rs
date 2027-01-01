@@ -10,11 +10,15 @@ use crate::{
     MaterialBackend, MeshBackend, MeshQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, MESH_DRAWS},
     frame::{FRAME, FrameInfo},
+    levels::Lenses,
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
 /// Bind group of the per-instance parameter segment (`instances`).
 const INSTANCE_PARAMS_GROUP: u32 = 2;
+
+/// A mesh, and which of its levels of detail.
+type Level = (AssetKey, u8);
 
 /// Matches the fixed part of `InstanceIn` in `prelude.wgsl`.
 #[repr(C)]
@@ -92,7 +96,7 @@ pub struct MeshPrep {
     pub list: Out<DrawList>,
     /// This frame's instances (buffers reused from frame to frame).
     #[state]
-    instances: Option<InstanceBatches<AssetKey, AssetKey, InstanceRaw>>,
+    instances: Option<InstanceBatches<AssetKey, Level, InstanceRaw>>,
 }
 
 #[okami_block::block]
@@ -113,6 +117,7 @@ impl Block for MeshPrep {
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
         let wanted = frame.all_frustums();
+        let lenses = Lenses::new(frame);
         for (entity, (draw, transform, values)) in draws.view().iter() {
             let seen = visible.mask(entity) & wanted;
             if seen == 0 {
@@ -122,8 +127,6 @@ impl Block for MeshPrep {
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Mesh) else { continue };
             let Some(mesh) = meshes.get(mesh_key).filter(|m| !m.skinned) else { continue };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key =
-                BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: mesh_key };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let at = SortPoint { center: world.transform_point3(mesh.bounds.center()), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
             let instance = InstanceRaw {
@@ -132,7 +135,11 @@ impl Block for MeshPrep {
                 param_slot: 0, // assigned in upload
                 entity: crate::draws::entity_id(entity),
             };
-            instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            // Once for each level of detail its frustums want: nearly always one.
+            lenses.choose(mesh, world, seen, |level, frustums| {
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: (mesh_key, level) };
+                instances.push(key, at, instance, frustums, |out| material.pack_instance(values, out));
+            });
         }
         instances.upload(frame);
         if instances.batches().is_empty() {
@@ -140,12 +147,12 @@ impl Block for MeshPrep {
         }
 
         list.vertex_buffer(1, instances.instance_buffer());
-        let mut current: Option<BatchKey<AssetKey, AssetKey>> = None;
+        let mut current: Option<BatchKey<AssetKey, Level>> = None;
         for batch in instances.batches() {
             let key = batch.key;
             // Lookups can't fail: the loop above skipped what's missing,
             // and the world doesn't change during the step.
-            let (material, mesh) = (&materials.get(key.material).unwrap(), meshes.get(key.mesh).unwrap());
+            let (material, mesh) = (&materials.get(key.material).unwrap(), meshes.get(key.mesh.0).unwrap());
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             }
@@ -153,12 +160,12 @@ impl Block for MeshPrep {
                 list.pipeline(&material.pipelines);
                 list.bind_group(1, &material.bind_group);
             }
-            if current.is_none_or(|c| c.mesh != key.mesh) {
+            if current.is_none_or(|c| c.mesh.0 != key.mesh.0) {
                 list.vertex_buffer(0, &mesh.vertex_buffer);
                 list.index_buffer(&mesh.index_buffer);
             }
             current = Some(key);
-            list.draw_indexed(0..mesh.index_count, batch.instances.clone());
+            list.draw_indexed(mesh.levels[usize::from(key.mesh.1)].indices.clone(), batch.instances.clone());
         }
         instances.list_blended(&mut list);
     }

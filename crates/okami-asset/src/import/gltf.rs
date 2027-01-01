@@ -55,11 +55,13 @@ pub struct GltfParams {
     pub max_texture_size: u32,
     /// Its textures' mip chains (smaller copies for when they're drawn small).
     pub mips: bool,
+    /// Its meshes get levels of detail (simpler versions, drawn far away).
+    pub levels: bool,
 }
 
 impl Default for GltfParams {
     fn default() -> Self {
-        Self { max_texture_size: 1024, mips: true }
+        Self { max_texture_size: 1024, mips: true, levels: true }
     }
 }
 
@@ -96,7 +98,7 @@ impl Importer for GltfImporter {
     const CONFIG: &'static str = "gltf.toml";
     const EXTENSIONS: &'static [&'static str] = &["glb", "gltf"];
     const OUTPUT: &'static str = "model";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2; // 2: levels of detail
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
 
@@ -109,21 +111,27 @@ impl Importer for GltfImporter {
         let buffers = buffers(&file)?;
         let mut parts = Vec::new();
 
-        // Meshes: a part per primitive.
+        // Meshes: a part per primitive, made (levels and all) in parallel.
         let mut drawn: HashMap<usize, Vec<(String, Option<usize>)>> = HashMap::new();
-        for mesh in file.meshes() {
-            for primitive in mesh.primitives() {
-                if primitive.mode() != Mode::Triangles {
-                    continue;
-                }
-                let part = format!("mesh.{}.{}", mesh.index(), primitive.index());
-                let geometry = read_primitive(&primitive, &buffers).map_err(|err| invalid(format!("`#{part}`: {err}")))?;
-                let bytes = write_mesh(&MeshGeometry::Static(geometry));
-                let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
-                cx.share(&path, bytes)?;
-                drawn.entry(mesh.index()).or_default().push((part.clone(), primitive.material().index()));
-                parts.push((part, path));
-            }
+        let primitives: Vec<_> = file
+            .meshes()
+            .flat_map(|mesh| mesh.primitives().map(move |primitive| (mesh.index(), primitive)).collect::<Vec<_>>())
+            .filter(|(_, primitive)| primitive.mode() == Mode::Triangles)
+            .collect();
+        let meshes: Vec<Result<Vec<u8>, String>> = primitives
+            .par_iter()
+            .map(|(_, primitive)| {
+                let geometry = MeshGeometry::Static(read_primitive(primitive, &buffers)?);
+                Ok(write_mesh(&if params.levels { geometry.with_levels() } else { geometry }))
+            })
+            .collect();
+        for ((mesh, primitive), bytes) in primitives.iter().zip(meshes) {
+            let part = format!("mesh.{mesh}.{}", primitive.index());
+            let bytes = bytes.map_err(|err| invalid(format!("`#{part}`: {err}")))?;
+            let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
+            cx.share(&path, bytes)?;
+            drawn.entry(*mesh).or_default().push((part.clone(), primitive.material().index()));
+            parts.push((part, path));
         }
 
         // Textures, made in parallel (each image once per colour space).
@@ -263,6 +271,7 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &[Vec<u8>]) -> Resul
     let mut mesh = MeshData {
         vertices: positions.iter().zip(&normals).zip(&uvs).map(|((&p, &n), &uv)| Vertex::new(p, n, uv)).collect(),
         indices,
+        coarser: Vec::new(),
     };
     match tangents {
         Some(tangents) if tangents.len() == mesh.vertices.len() => {

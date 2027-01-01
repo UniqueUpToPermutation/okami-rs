@@ -10,6 +10,7 @@ use crate::{
     Gpu, MaterialBackend, MeshBackend, SkeletonBackend, SkinnedQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, SKINNED_DRAWS},
     frame::{FRAME, FrameInfo},
+    levels::Lenses,
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
@@ -17,6 +18,9 @@ use crate::{
 const JOINTS_GROUP: u32 = 2;
 /// Bind group of the per-instance parameter segment (`instances`).
 const INSTANCE_PARAMS_GROUP: u32 = 3;
+
+/// A mesh, and which of its levels of detail.
+type Level = (AssetKey, u8);
 
 /// Matches the fixed part of `InstanceIn` in `prelude.wgsl`.
 #[repr(C)]
@@ -112,7 +116,7 @@ impl JointBuffer {
 
 /// What the block keeps from frame to frame: buffers and scratch space.
 struct Buffers {
-    instances: InstanceBatches<AssetKey, AssetKey, InstanceRaw>,
+    instances: InstanceBatches<AssetKey, Level, InstanceRaw>,
     joints: JointBuffer,
     joint_matrices: Vec<Mat4>,
     model_space: Vec<Mat4>,
@@ -179,6 +183,7 @@ impl Block for SkinnedPrep {
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
         let wanted = frame.all_frustums();
+        let lenses = Lenses::new(frame);
         for (entity, (draw, transform, pose, values)) in draws.view().iter() {
             let seen = visible.mask(entity) & wanted;
             if seen == 0 {
@@ -195,8 +200,6 @@ impl Block for SkinnedPrep {
             let pose = pose.as_deref().map_or(&[][..], |p| p.joints());
             skeleton.skeleton.skinning_matrices(pose, &mut b.model_space, &mut b.joint_matrices);
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key =
-                BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: mesh_key };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             // (Its rest pose's middle, as its culling box.)
             let at = SortPoint { center: world.transform_point3(mesh.bounds.center()), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
@@ -207,7 +210,11 @@ impl Block for SkinnedPrep {
                 param_slot: 0, // assigned in upload
                 entity: crate::draws::entity_id(entity),
             };
-            b.instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            // Once for each level of detail its frustums want: nearly always one.
+            lenses.choose(mesh, world, seen, |level, frustums| {
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: (mesh_key, level) };
+                b.instances.push(key, at, instance, frustums, |out| material.pack_instance(values, out));
+            });
         }
         b.instances.upload(frame);
         b.joints.upload(context.gpu(), &b.joint_matrices);
@@ -217,11 +224,11 @@ impl Block for SkinnedPrep {
 
         list.bind_group(JOINTS_GROUP, &b.joints.bind_group);
         list.vertex_buffer(1, b.instances.instance_buffer());
-        let mut current: Option<BatchKey<AssetKey, AssetKey>> = None;
+        let mut current: Option<BatchKey<AssetKey, Level>> = None;
         for batch in b.instances.batches() {
             let key = batch.key;
             // Lookups can't fail: the loop above skipped what's missing.
-            let (material, mesh) = (materials.get(key.material).unwrap(), meshes.get(key.mesh).unwrap());
+            let (material, mesh) = (materials.get(key.material).unwrap(), meshes.get(key.mesh.0).unwrap());
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, b.instances.segment(batch.segment));
             }
@@ -229,12 +236,12 @@ impl Block for SkinnedPrep {
                 list.pipeline(&material.pipelines);
                 list.bind_group(1, &material.bind_group);
             }
-            if current.is_none_or(|c| c.mesh != key.mesh) {
+            if current.is_none_or(|c| c.mesh.0 != key.mesh.0) {
                 list.vertex_buffer(0, &mesh.vertex_buffer);
                 list.index_buffer(&mesh.index_buffer);
             }
             current = Some(key);
-            list.draw_indexed(0..mesh.index_count, batch.instances.clone());
+            list.draw_indexed(mesh.levels[usize::from(key.mesh.1)].indices.clone(), batch.instances.clone());
         }
         b.instances.list_blended(&mut list);
     }

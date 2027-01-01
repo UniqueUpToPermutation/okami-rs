@@ -2391,6 +2391,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshopt-pure"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "442047e34b8a2b5bde280628982846bb867daafd034257a8bf12f83d3f64bacb"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3030,6 +3036,7 @@ dependencies = [
  "gltf",
  "image",
  "ktx2",
+ "meshopt-pure",
  "naga",
  "okami-animation",
  "okami-block",

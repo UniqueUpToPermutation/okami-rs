@@ -171,6 +171,18 @@ impl DrawList {
             .sum()
     }
 
+    /// How many triangles a pass drawing `view` draws of its indexed draws,
+    /// for statistics and tests.
+    pub fn triangles(&self, view: usize) -> u64 {
+        self.commands
+            .iter()
+            .map(|c| match c {
+                Command::DrawIndexed { indices, instances } => indices.len() as u64 / 3 * instances.get(view).len() as u64,
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// Empty it for this frame's draws (keeping its memory).
     pub(crate) fn clear(&mut self) {
         self.commands.clear();

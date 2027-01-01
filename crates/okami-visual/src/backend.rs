@@ -76,7 +76,10 @@ impl ShaderBackend {
 pub struct MeshBackend {
     pub(crate) vertex_buffer: wgpu::Buffer,
     pub(crate) index_buffer: wgpu::Buffer,
+    /// Its finest level's: the index buffer's first.
     pub(crate) index_count: u32,
+    /// Its levels of detail, finest first (never empty).
+    pub(crate) levels: Vec<okami_asset::mesh::MeshLevel>,
     /// Skinned vertices (for skinned draws), or static ones.
     pub skinned: bool,
     /// The smallest box holding every vertex, in the mesh's own space (in

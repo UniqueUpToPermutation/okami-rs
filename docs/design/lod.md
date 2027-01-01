@@ -1,6 +1,6 @@
 # Levels of detail
 
-Status: **draft** (2027-01-01), nothing built. §9 has what the owner decides.
+Status: **steps 1 and 2 built** (2027-01-01): every mesh's levels, and choosing between them. The rest is a draft; §9 has what's open.
 
 The owner: "I also want to start work on an LOD system. Help me design it?"
 
@@ -26,8 +26,8 @@ Terrain has levels of its own ([terrain](terrain.md) §2) and ground cover thins
 | | For | Who makes it | Step |
 |---|---|---|---|
 | **A mesh's levels** | any mesh: the same shape with fewer triangles | the content build, by itself | 1, 2 |
-| **Visible ranges** | swapping *things*: a tree's leaves for a card, a house's furniture for nothing | the scene's author | 3 |
-| **Impostors** | a whole tree as one picture | a bake | 5 |
+| **Visible ranges** (not built) | swapping *things*: a tree's leaves for a card, a house's furniture for nothing | the scene's author | 3 |
+| **Impostors** (not built) | a whole tree as one picture | a bake | 5 |
 
 The first needs nothing of anyone and can't be seen, so it's first. It can't do everything: a tree's leaves are thousands of separate cards, and a
 simplifier has little to merge in those. That's what the other two are for.
@@ -40,15 +40,23 @@ same place, from the same `Mesh`.
 ## 3. Making a mesh's levels
 
 **In the content build**, for every mesh it writes (a glTF's, a generator's), static and skinned: each level has half the triangles of the one
-before, until halving no longer works or few are left. For each: its triangles, and **its error**: how far its surface is from the original's, in the
-mesh's own units.
+before, until halving no longer works or few are left (64 triangles, 8 levels). Each is made from the mesh itself, not from the level before, so
+errors don't add up. For each: its triangles, and **its error**: how far its surface is from the original's, in the mesh's own units.
+
+**The error is an estimate, not a promise.** It's an average, weighed by area, around the worst place, as the quadrics give it. A small
+spike can be further off than it says, so "less than a pixel" is right for nearly everything, not for every pixel.
 
 - **One set of vertices.** A level is only other indices into it, so levels cost at most as many indices again as the mesh has, and nothing else. (Halving:
   ½ + ¼ + ⅛ … < 1.) Skinning works unchanged. The vertices are sorted with the coarsest level's first, so a far mesh reads a short stretch of the buffer.
-- **Normals count.** The simplifier weighs how far normals move too, or a smooth piece turns faceted long before its outline changes.
-- **The simplifier: meshoptimizer** (Rust crate `meshopt` 0.7, which holds version 1.3; MIT), what Godot uses too. It's C++, compiled by the crate's build
-  script, so a C++ compiler is needed: one more than Rust's own linker on Linux, and there already on Windows (Visual Studio's tools) and macOS (Xcode's). Left out of the
-  browser build, which only reads what was built. The other way is writing our own (§9, O2).
+- **Normals count.** The simplifier weighs how far normals move too, or a smooth piece turns faceted long before its outline changes. Where the texture goes counts as well.
+- **Joints count**, for a skinned mesh. At rest a tentacle is a straight tube and the rings along it look needless; without them it can't bend (the first version's `tentacles` example showed it). A skeleton has more joints than the
+  simplifier takes numbers, so each vertex gets 8 sums of its joints' weights with fixed signs: vertices moved differently get different sums. An error is then also how far a pose could carry the surface from where it belongs.
+- **Seams stay closed.** Along a texture's seam each place has two vertices, which the simplifier keeps together only if they're in the *very* same place. A tube closed with
+  `sin(TAU)` misses by a rounding error, and cracks opened in the first version, so vertices within a hundred-thousandth of the mesh's size count as one place (`places`).
+- **The simplifier: meshoptimizer**, what Godot uses too, in Rust: the crate `meshopt-pure` 1.3 (MIT, no dependencies), so no C++ compiler is needed and it builds for the browser. On the
+  chess set's 15 meshes it gave the same triangles and errors as the C++, to the bit, as fast. It's young (first published in October 2026), so its version is pinned and one
+  function calls it (okami-asset `mesh/levels.rs`).
+  It collapses edges, the cheapest first, by Garland and Heckbert's quadrics (1997), and only onto vertices that are there already, which is why one set of vertices will do.
 
 The compiled `.mesh` gets a table (version 3), and the front end the same, for blocks that choose:
 
@@ -57,7 +65,7 @@ pub struct Mesh { /* ... */ pub levels: Vec<MeshLevel> }        // finest first,
 pub struct MeshLevel { pub indices: Range<u32>, pub error: f32 } // the first's error is 0
 ```
 
-`MeshGeometry` made in code (CSG objects, `Mesh::insert`) has one level. A setting turns levels off for a file (`levels = false` in `<file>.glb.toml`).
+`MeshGeometry` made in code (CSG objects, `Mesh::insert`) has one level, unless it asks (`with_levels()`). A setting turns levels off for a file (`levels = false` in `<file>.glb.toml`).
 
 ## 4. Choosing one
 
@@ -72,7 +80,7 @@ sets distances mesh by mesh, and the lens (a sniper's scope), the window's size 
 
 - **No blending, no memory.** A change of less than a pixel needs no fade. And as the choice depends only on this frame, the editor (which
   draws only when something changes), a picture test and a step gone back to all get the same picture. Nothing flickers at a border for
-  long enough to see: both sides of it are within a pixel of right.
+  long enough to see: both sides of it are about a pixel from right at most.
 - **For each view its own**: the four panes of the editor, a mirror, a second player.
 - **A shadow uses the level of the view it's for**, never the light's: terrain showed why ([terrain](terrain.md) §5). If what casts the shadow isn't what's in the picture, a surface
   shades itself in specks. `FrameInfo::seen_from` says already which camera that is. Later, far cascades may go coarser, up to what their bias hides.
@@ -84,7 +92,7 @@ One setting, as terrain has, and a profile can change it:
 ```toml
 # config/render.toml
 [meshes]
-detail = 1.0      # 2: half a pixel off at most; 0.5: two pixels, for a slow machine
+detail = 1.0      # 2: half a pixel off; 0.5: two pixels, for a slow machine; 0: every mesh as it is
 smallest = 1.0    # what's smaller on the screen, in pixels, isn't drawn; 0: everything is
 ```
 
@@ -99,8 +107,8 @@ Little moves. `Visibility` already says which frustums see an entity; a batch al
   want, with those frustums' bits: nearly always once. Then `draw_indexed(level.indices, …)`. The passes don't know.
 - **Draw calls** grow: what was one batch of 1,600 bishops is five, one for each level in sight. At most the number of levels a mesh, never one an entity.
 - **`smallest`** is `Visibility`'s, which sets the masks.
-- **Seeing it**: a visualizer *Mesh levels* in the Debugging tab, each entity's box tinted by its level, and the number of triangles drawn. The inspector's preview of a mesh
-  gets a slider through its levels, with their triangles.
+- **Seeing it**: a visualizer *Mesh levels* in the Debugging tab, each entity's box tinted by its level. Not built yet: the number of triangles drawn, and a slider through a mesh's
+  levels in the inspector's preview.
 
 ## 6. Visible ranges
 
@@ -140,19 +148,24 @@ Ground cover itself can use its mesh's levels: two indirect draws a kind, near a
 
 ## 8. Steps
 
-1. **Levels in the build**: the simplifier, `.mesh` version 3, `Mesh::levels`. *Done when:* every level of the chess set passes `check`, its error grows from level to level, and building
+1. **Levels in the build** (built): the simplifier, `.mesh` version 3, `Mesh::levels`. *Done when:* every level of the chess set passes `check`, its error grows from level to level, and building
    it takes at most a few seconds more.
-2. **Choosing**: §4 and §5, `[meshes]` in Renderer Settings, the visualizer, an example (`lod`: a field of one model). *Done when:* with levels and without, the example's picture is the same within
+2. **Choosing** (built): §4 and §5, `[meshes]` in Renderer Settings, the visualizer, an example (`lod`: a field of one model). *Done when:* with levels and without, the example's picture is the same within
    a small limit, its shadows have no specks, and it draws under a tenth of the triangles. Other examples' golden images are looked at again.
 3. **`VisibleRange`**, and okami-demos' trees using it. *Done when:* a tree changes at the same place for its picture and its shadow.
 4. **Woods, measured** (§7), and ground cover's levels.
 5. **Impostors**: a tree drawn from many sides into one texture, by the renderer itself (as thumbnails are), and a material that picks the nearest view.
 
+**Measured** (the `lod` example, 900 knots of 24,576 triangles, 640 × 360): 323,330 of 20,496,386 triangles drawn for the camera, 1/63, and under a tenth in every cascade. 0.2% of
+the pixels have a colour that isn't within a pixel of there in the picture with every triangle.
+
+The `chess` example through its camera, 1600 × 900: 1.3% of the pixels differ by more than 8 of 255 from the picture with every triangle, 0.14% by more than 32.
+
 ## 9. Open
 
-- **O1. Levels per mesh, or clusters?** Proposed: levels per mesh (§2).
-- **O2. meshoptimizer, or our own simplifier?** Proposed: meshoptimizer. Our own (Garland and Heckbert's quadrics, 1997) is a good thing to learn from, as the BVH and GJK were, and needs no C++.
-  But what's hard is the rest: seams in the UVs, hard edges, borders, slivers. Both can come behind the same function.
+- **O1. Levels per mesh, or clusters?** Decided (owner, 2027-01-01): levels per mesh, made automatically (§2).
+- **O2. meshoptimizer, or our own simplifier?** meshoptimizer, in its Rust port (the owner asked for one, 2027-01-01). Our own is a good thing to learn from, as the BVH and GJK were, but what's hard
+  is the rest: seams in the UVs, hard edges, borders, slivers. It could come behind the same function.
 - **O3. Ranges in metres, or by size on the screen** (Unity's way: "from 10% of the height down")? Proposed: metres, as ground cover's `distance`: easier to picture, and the lens and scale are counted in.
 - **O4. Fading at a range's ends**: once step 3 can be looked at.
 - **O5. Levels made by hand** (a modeller's own `_LOD1`): `VisibleRange` does it. Reading them from a glTF's names, or its `MSFT_lod`, when someone has such a file.

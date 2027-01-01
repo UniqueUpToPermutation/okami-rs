@@ -133,6 +133,9 @@ ktx2 = "0.5"
 flate2 = "1.1"
 # Sound files decoded when content is built; pure Rust. (MPL-2.0: free to use beside code of any licence.)
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis", "mp3", "flac"] }
+# Levels of detail, when content is built (okami-asset `mesh/levels.rs`, the only
+# user): meshoptimizer 1.3 in Rust, no C++. Pinned: it's young (2026-10).
+meshopt-pure = { version = "=1.3.0", default-features = false }
 # glTF scenes (okami-asset's importer): the JSON and accessors read; images
 # and buffers are read through the build's context, so no "import" feature.
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
