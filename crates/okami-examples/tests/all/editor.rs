@@ -512,6 +512,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_faces_picked(&mut session);
     csg_brush_mode_hides_what_faces_made(&mut session);
     csg_geometry_edit_picks_elements(&mut session);
+    points_edges_and_faces_are_edited(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
     icons_show(&mut session);
@@ -1078,6 +1079,138 @@ fn meshes_of_no_object_are_edited(session: &mut Session) {
 
     session.set_csg_edit(CsgMode::Object, false);
     session.set_brush(false);
+    session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// Points, edges and faces of meshes of no CSG object, each edited in a
+/// mode of its own, and only those a mesh has: points alone, lines, a
+/// surface open all round (no solid).
+fn points_edges_and_faces_are_edited(session: &mut Session) {
+    use okami_protocol::scene::{CsgMode, ElementPart};
+    use okami_visual::glam::Vec3;
+    let corners = [Vec3::new(-2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, -2.0), Vec3::new(-2.0, 0.0, -2.0)];
+    let sheet = MeshData::from_loops(corners.to_vec(), &[vec![vec![0, 1, 2, 3]]]).unwrap();
+    let component = |name: &str, text: String| format!("[entity.{name}]\n{text}\n");
+    let points = component("Points", toml::to_string(&sheet.points).unwrap());
+    let edges = component("EdgeTopology", toml::to_string(&sheet.edges).unwrap());
+    let faces = component("FaceTopology", toml::to_string(&sheet.faces).unwrap());
+    let open = |session: &mut Session, mesh: &str| {
+        let scene = format!(
+            "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n\
+             [[entity]]\nname = \"mesh\"\n[entity.Transform]\n{mesh}"
+        );
+        assert_eq!(session.scene(&scene), Ok(2));
+        session.select(None);
+        session.home();
+        session.set_brush(true);
+        session.select(Some(1));
+        settle(session);
+        assert_eq!(session.paint_bases.last(), Some(&Some(BrushBase::Mesh)));
+    };
+    fn settle(session: &mut Session) {
+        for _ in 0..6 {
+            session.render().unwrap();
+        }
+    }
+    let at = |session: &Session, p: Vec3| {
+        let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32) * p.extend(1.0);
+        Vec2::new((clip.x / clip.w + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y / clip.w) * 0.5 * HEIGHT as f32)
+    };
+    // A left press at `from`, dragged to `to`: what's selected after, and what was said.
+    let drag = |session: &mut Session, from: Vec2, to: Vec2| {
+        session.picked_elements.clear();
+        let mut said = session.pointer(pointer(PointerKind::Down, from));
+        if from != to {
+            said.extend(session.pointer(pointer(PointerKind::Move, from.midpoint(to))));
+            said.extend(session.pointer(pointer(PointerKind::Move, to)));
+        }
+        said.extend(session.pointer(pointer(PointerKind::Up, to)));
+        settle(session);
+        let parts: Vec<ElementPart> = session.picked_elements.last().cloned().unwrap_or_default().into_iter().map(|e| e.part).collect();
+        (parts, said)
+    };
+    let click = |session: &mut Session, p: Vec3| {
+        let at = at(session, p);
+        drag(session, at, at).0
+    };
+    let mode = |session: &mut Session, mode| {
+        session.set_csg_edit(mode, false);
+        settle(session);
+    };
+    // What the gizmo's blue arrow pulled towards the eye says.
+    let pull = |session: &mut Session| {
+        let gizmo = session.gizmo().expect("a gizmo on what's selected");
+        let (from, end) = gizmo.line(2).unwrap();
+        let tip = from.lerp(end, 0.8);
+        let to = at(session, gizmo.origin + Vec3::Z * (gizmo.along(Vec3::Z, tip).unwrap() + 1.0));
+        let (_, said) = drag(session, tip, to);
+        let Some(SceneEvent::Reshaped { entity: 1, components, more: false }) = said.last().cloned() else { panic!("moved: {said:?}") };
+        components
+    };
+    let names = |components: &[okami_protocol::scene::ComponentText]| components.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let corner = |components: &[okami_protocol::scene::ComponentText], i: usize| {
+        let points: okami_geometry::Points = toml::from_str(&components[0].text).unwrap();
+        points.positions[i]
+    };
+
+    // Points alone: no edges or faces to edit, seen though nothing draws them.
+    open(session, &points);
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point]);
+    mode(session, CsgMode::Point);
+    assert_eq!(click(session, corners[1]), [ElementPart::Vertex(1)]);
+    let components = pull(session);
+    assert_eq!(names(&components), ["Points"], "nothing it hasn't got");
+    assert!((corner(&components, 1).z - 3.0).abs() < 0.05 && corner(&components, 0) == corners[0], "{components:?}");
+    for none in [CsgMode::Edge, CsgMode::Face] {
+        mode(session, none);
+        assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "{none:?}");
+    }
+
+    // Lines: a point's mode takes only points, an edge's only edges.
+    open(session, &format!("{points}{edges}"));
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge]);
+    mode(session, CsgMode::Point);
+    assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "an edge, in point mode");
+    mode(session, CsgMode::Edge);
+    assert_eq!(click(session, corners[0] + Vec3::X * 0.05).len(), 1, "at a corner, an edge in edge mode");
+    // (Its gizmo is where the next click goes: cleared first.)
+    assert_eq!(drag(session, Vec2::splat(4.0), Vec2::splat(4.0)).0, []);
+    assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [ElementPart::Edge([0, 1])]);
+    let components = pull(session);
+    assert_eq!(names(&components), ["Points", "EdgeTopology"]);
+    assert!((corner(&components, 0).z - 3.0).abs() < 0.05 && (corner(&components, 1).z - 3.0).abs() < 0.05, "both its ends");
+
+    // An open surface: a box of edges, a face pushed, a corner bending it.
+    open(session, &format!("{points}{edges}{faces}"));
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge, CsgMode::Face]);
+    mode(session, CsgMode::Edge);
+    let (low, high) = (at(session, Vec3::new(-2.6, 0.0, 2.6)), at(session, Vec3::new(2.6, 0.0, -1.0)));
+    assert_eq!(drag(session, low, high).0, [ElementPart::Edge([0, 1])], "both ends in the box");
+    mode(session, CsgMode::Face);
+    let middle = at(session, Vec3::ZERO);
+    let (picked, said) = drag(session, middle, middle - Vec2::new(0.0, 30.0));
+    assert!(matches!(picked[..], [ElementPart::Face(_)]), "{picked:?}");
+    let Some(SceneEvent::Reshaped { components, .. }) = said.last() else { panic!("pushed: {said:?}") };
+    let pushed = mesh_of(components);
+    assert!(pushed.points.positions.iter().all(|p| p.y > 0.3) && pushed.faces.len() == 1, "up, though no solid: {pushed:?}");
+
+    // Its edges and faces gone from the file: their modes too.
+    open(session, &points);
+    assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point]);
+    mode(session, CsgMode::Point);
+    let drawn = session.render().unwrap();
+    let clip = at(session, corners[1]);
+    let white = pixel(&drawn, clip);
+    assert!(white.iter().take(3).all(|&c| c > 120), "a point drawn, with nothing else to show it: {white:?}");
+
+    // Out of brush mode, nothing of it is edited.
+    session.set_brush(false);
+    settle(session);
+    assert_eq!(click(session, corners[1]), []);
+    session.set_csg_edit(CsgMode::Object, false);
     session.select(None);
     session.picks.clear();
     session.picked_faces.clear();

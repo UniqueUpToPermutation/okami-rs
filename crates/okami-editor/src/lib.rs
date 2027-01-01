@@ -595,6 +595,8 @@ pub struct Session {
     pub paint_sets: Vec<Vec<String>>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
+    /// The modes the mesh it last named can be edited in (`paint_sets`' `modes`).
+    pub paint_modes: Vec<CsgMode>,
     /// The content brush sets it said, with their tiles' icons
     /// (`brush_sets`), in order.
     pub brush_sets: Vec<(Vec<okami_protocol::scene::VoxelSet>, Vec<okami_protocol::scene::VoxelIcon>)>,
@@ -663,6 +665,7 @@ impl Session {
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
                 paint_bases: Vec::new(),
+                paint_modes: Vec::new(),
                 brush_sets: Vec::new(),
                 threads,
                 stopped: false,
@@ -725,7 +728,8 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base } => {
+                SceneEvent::PaintSets { sets, base, modes } => {
+                    self.paint_modes.clone_from(modes);
                     self.paint_sets.push(sets.clone());
                     self.paint_bases.push(*base);
                 }

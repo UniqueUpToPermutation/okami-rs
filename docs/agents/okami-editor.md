@@ -201,6 +201,12 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   click or a box selects just that, a Ctrl/Cmd click adds or takes away,
   a Ctrl/Cmd box adds, with Alt takes away; another kind selected keeps
   only its elements; any other pick or `select` sets them anew; said in `picked { elements }`, the entities unchanged).
+  On a mesh of its own (`BrushBase::Mesh`, `edited_mesh`) the modes are
+  `point`, `edge` and `face` (`mesh_modes`: those it has, said in
+  `paint_sets { modes }` by `paint`); `elements` picks and boxes the mode's alone
+  (`CsgMode::selects`, `boxes`), draws points and lines that have no faces
+  itself, and it and `gizmo` move points by `MeshData::moved`, which needs
+  no solid. Written (`mesh_said`): only the components it has.
   `selection` follows `brush` and `csg_edit` too: in geometry edit a
   selected primitive becomes its object (`csg_holding`), out of it the
   elements go; in brush mode no face is selected (object mode: the

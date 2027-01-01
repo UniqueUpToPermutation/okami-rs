@@ -4,7 +4,7 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::MadeRef;
 use okami_sim::brush::BrushMade;
-use okami_geometry::{EdgeTopology, FaceTopology, MeshData, MeshRef, MeshShape, Points};
+use okami_geometry::{EdgeTopology, FaceTopology, MeshData, MeshShape, Points};
 use okami_protocol::scene::{
     CsgElement, ElementPart, GizmoMode, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, Snap, TabCommand, TabEvent,
 };
@@ -42,8 +42,10 @@ struct HeldPoints {
     /// Its place in the file.
     index: usize,
     start: MeshData,
-    /// That as corners and faces, and its own space → the world and back.
-    start_mesh: MeshShape,
+    /// A CSG primitive: that as corners and faces, which a drag must leave
+    /// a solid. None: a mesh of its own, which needn't be one.
+    solid: Option<MeshShape>,
+    /// Its own space → the world and back.
     to_world: Mat4,
     to_local: Mat4,
     /// The vertices moved (the selected ones, an edge's two ends).
@@ -52,8 +54,21 @@ struct HeldPoints {
     now: MeshData,
 }
 
+impl HeldPoints {
+    /// Its mesh as the drag began, the points `moves` names moved (none: that leaves no mesh).
+    fn moved(&self, moves: impl Iterator<Item = (usize, Vec3)>) -> Option<MeshData> {
+        match &self.solid {
+            Some(solid) => {
+                let (mesh, split) = solid.moved(moves).settled().ok()?;
+                self.start.reshaped(&mesh, &split).ok()
+            }
+            None => self.start.moved(moves),
+        }
+    }
+}
+
 /// Meshes: where they are in their object, their object.
-type Meshes = Query<(Points, EdgeTopology, FaceTopology, Option<Transform>, Option<Parent>)>;
+type Meshes = Query<(Points, Option<EdgeTopology>, Option<FaceTopology>, Option<Transform>, Option<Parent>)>;
 
 /// A gizmo handle being dragged.
 #[derive(Debug, Clone)]
@@ -291,53 +306,57 @@ impl GizmoState {
     /// corners as if they were selected; a press on the face itself, off
     /// the gizmo, is still `elements`' push along its normal. Only a mesh the
     /// file gives: others' are only selected.
-    fn points(&self, scene: &Scene, elements: &[CsgElement], file: &EditedSceneState, shapes: &Meshes) -> Option<(Gizmo, Vec<HeldPoints>)> {
+    fn points(&self, scene: &Scene, elements: &[CsgElement], file: &EditedSceneState, shapes: &Meshes, csgs: &Query<(okami_sim::Csg,)>) -> Option<(Gizmo, Vec<HeldPoints>)> {
         let (shapes, worlds) = (shapes.view(), scene.worlds.view());
         let mut held: Vec<HeldPoints> = Vec::new();
-        for element in elements.iter().filter(|element| super::mesh_in_file(file, element.entity)) {
+        for element in elements {
             let Some(entity) = scene.edited.entity(scene.indices, element.entity) else { continue };
             let Some((points, edges, faces, transform, parent)) = shapes.get(entity) else { continue };
-            let vertices: Vec<usize> = match &element.part {
-                ElementPart::Vertex(v) => vec![*v as usize],
-                ElementPart::Edge([a, b]) => vec![*a as usize, *b as usize],
-                // Its corners, numbered as the primitive's mesh has them.
-                ElementPart::Face(name) => {
-                    let (Some(face), Ok(mesh)) = (faces.find(name), MeshRef::new(points, edges, faces)) else { continue };
-                    mesh.half_edges(face).filter_map(|half| mesh.from(half)).map(|point| point as usize).collect()
-                }
-            };
-            let held = match held.iter_mut().position(|h| h.entity == entity) {
-                Some(at) => &mut held[at],
+            let at = match held.iter().position(|h| h.entity == entity) {
+                Some(at) => at,
                 None => {
+                    let edges = edges.cloned().unwrap_or_default();
+                    let faces = faces.cloned().unwrap_or_else(|| FaceTopology::none(&edges));
+                    let start = MeshData { points: points.clone(), edges, faces };
+                    if !super::mesh_in_file(file, element.entity, &start) {
+                        continue;
+                    }
+                    let Ok(mesh) = start.view() else { continue };
+                    let solid = match super::hide_made::csg_object(entity, scene.parents, csgs) {
+                        Some(_) => match mesh.shape() {
+                            Some(shape) => Some(shape),
+                            None => continue,
+                        },
+                        None => None,
+                    };
                     let object = parent.and_then(|p| worlds.get(p.get())).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
                     let to_world = object * transform.map_or(Mat4::IDENTITY, Transform::to_matrix);
                     let to_local = to_world.inverse();
                     if !to_local.is_finite() {
                         continue;
                     }
-                    let start = MeshData { points: points.clone(), edges: edges.clone(), faces: faces.clone() };
-                    let Some(start_mesh) = start.view().ok().and_then(|mesh| mesh.shape()) else { continue };
-                    held.push(HeldPoints {
-                        entity,
-                        index: element.entity,
-                        now: start.clone(),
-                        start,
-                        start_mesh,
-                        to_world,
-                        to_local,
-                        vertices: Vec::new(),
-                    });
-                    held.last_mut()?
+                    held.push(HeldPoints { entity, index: element.entity, now: start.clone(), start, solid, to_world, to_local, vertices: Vec::new() });
+                    held.len() - 1
+                }
+            };
+            let held = &mut held[at];
+            let vertices: Vec<usize> = match &element.part {
+                ElementPart::Vertex(v) => vec![*v as usize],
+                ElementPart::Edge([a, b]) => vec![*a as usize, *b as usize],
+                // Its corners, numbered as the mesh has them.
+                ElementPart::Face(name) => {
+                    let (Some(face), Ok(mesh)) = (held.start.faces.find(name), held.start.view()) else { continue };
+                    mesh.half_edges(face).filter_map(|half| mesh.from(half)).map(|point| point as usize).collect()
                 }
             };
             for v in vertices {
-                if v < held.start_mesh.vertices.len() && !held.vertices.contains(&v) {
+                if v < held.start.points.positions.len() && !held.vertices.contains(&v) {
                     held.vertices.push(v);
                 }
             }
         }
         let points: Vec<Vec3> =
-            held.iter().flat_map(|h| h.vertices.iter().map(|&v| h.to_world.transform_point3(h.start_mesh.vertices[v]))).collect();
+            held.iter().flat_map(|h| h.vertices.iter().map(|&v| h.to_world.transform_point3(h.start.points.positions[v]))).collect();
         if points.is_empty() {
             return None;
         }
@@ -549,15 +568,14 @@ impl GizmoState {
             let mut made = Vec::with_capacity(points.len());
             for held in points.iter() {
                 let moves = held.vertices.iter().map(|&v| {
-                    let world = held.to_world.transform_point3(held.start_mesh.vertices[v]);
+                    let world = held.to_world.transform_point3(held.start.points.positions[v]);
                     (v, held.to_local.transform_point3(apply(world)))
                 });
-                let settled = held.start_mesh.moved(moves).settled().ok();
-                let Some(settled) = settled.and_then(|(mesh, split)| held.start.reshaped(&mesh, &split).ok()) else {
+                let Some(mesh) = held.moved(moves) else {
                     self.drag = Some(drag);
                     return None;
                 };
-                made.push(settled);
+                made.push(mesh);
             }
             for (held, mesh) in points.iter_mut().zip(made) {
                 held.now = mesh;
@@ -680,7 +698,7 @@ impl Block for GizmoBlock {
             let found = if phase.playing() || painting { None } else { state.find(&scene) };
             let (elements, file) = selections.get(tab).map_or((None, None), |(_, s, file)| (s.map(SelectionState::elements), file));
             let (elements, file) = (elements.unwrap_or_default(), file.filter(|_| geometry && !phase.playing()));
-            let points = file.and_then(|file| state.points(&scene, elements, file, &shapes));
+            let points = file.and_then(|file| state.points(&scene, elements, file, &shapes, &io.read(self.csgs)));
             // A drag of vertices goes on only while they're what's selected.
             if state.drag.as_ref().is_some_and(|d| d.points.is_some()) && points.is_none() {
                 state.drag = None;
@@ -717,8 +735,12 @@ impl Block for GizmoBlock {
                             events.extend(state.drag_to(drag, at, &mut moves));
                             for held in state.drag.iter().filter(|drag| drag.moved).flat_map(|drag| drag.points.iter().flatten()) {
                                 io.write(self.points).set(held.entity, held.now.points.clone());
-                                io.write(self.edges).set(held.entity, held.now.edges.clone());
-                                io.write(self.faces).set(held.entity, held.now.faces.clone());
+                                if !held.now.edges.is_empty() {
+                                    io.write(self.edges).set(held.entity, held.now.edges.clone());
+                                }
+                                if !held.now.faces.is_empty() {
+                                    io.write(self.faces).set(held.entity, held.now.faces.clone());
+                                }
                             }
                             taken = true;
                         } else if !state.pressed {

@@ -5329,3 +5329,14 @@ entity it's about, its state its own fields instead of a component beside it.
   okami-visual's hills, made of `fbm`, are other hills.
 - **Not a hash of `fract`s** (Hoskins'), first tried: Metal may fuse a multiply and an add, and what that rounds differently grows too.
 - `#[material_functions]` takes a little more Rust for it: `^`, `>>`, `wrapping_add`, `wrapping_mul`, `bits(x)`.
+
+## 2027-01-01: Points, edges and faces of a mesh of its own, each a mode
+
+- **Owner:** editor tools for entities with a point set, edges and faces, "very similar to the CSG tools except that they have distinct
+  modes for points, edges, and faces", none of them for what the entity hasn't got; only in brush mode, and not for what's part of a CSG.
+  Before, such a mesh had the CSG object's own face and vertex mode.
+- **The same blocks, two more `CsgMode`s** (`point`, `edge`): `paint_sets { base: "mesh", modes }` says which the mesh has. The page keeps
+  a mode for CSG objects and another for meshes, and sends the one that fits what's selected.
+- **A mesh of its own needn't be a solid** (`MeshData::moved`): a CSG primitive's edits are refused unless they leave one, which would
+  have refused every edit of points, lines and open surfaces. Only a face left without area is refused.
+- **The brush button no longer needs the game's brush types**: a CSG object or a mesh selected is enough.

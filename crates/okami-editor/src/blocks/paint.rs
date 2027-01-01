@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, Query, PrefabIndex, Store, WorldTransform};
 use okami_protocol::scene::{
-    BrushBase, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
+    BrushBase, CsgMode, PaintShape, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent, VoxelIcon, VoxelSet,
 };
 use okami_sim::brush::{BrushOverride, BrushSets, PaintedVoxels, PixelGrid, VoxelGrid, VoxelHit};
 use okami_visual::okami_asset::{Resource, import::{BrushLibrary, LoadContext}};
@@ -412,7 +412,7 @@ pub struct Paint {
 #[derive(Clone, Default)]
 pub struct PaintState {
     /// What brush mode works on, and its sets, as last said.
-    said_sets: Option<(Option<BrushBase>, Vec<String>)>,
+    said_sets: Option<(Option<BrushBase>, Vec<String>, Vec<CsgMode>)>,
     /// Brush mode is on (B): the tool paints whenever a grid is selected.
     brush: bool,
     kind: Option<String>,
@@ -796,16 +796,23 @@ impl Paint {
             let (grids, pixel_grids) = (io.read(self.grids), io.read(self.pixel_grids));
             let target = brush_grid(&edited, &grids, &pixel_grids, &io.read(self.selected), &io.read(self.parents), selection);
             let brushes_of = |e: Entity| io.read(self.brushes).view().get(e).map(|(b,)| b.clone()).unwrap_or_default();
+            // A mesh of its own: the modes it can be edited in.
+            let mut modes = Vec::new();
             let (base, brushes) = match target {
                 Some((e, _)) if grids.view().get(e).is_some() => (Some(BrushBase::Voxels), brushes_of(e)),
                 Some((e, _)) => (Some(BrushBase::Pixels), brushes_of(e)),
                 None => {
                     let (selected, parents, csgs) = (io.read(self.selected), io.read(self.parents), io.read(self.csgs));
                     let csg = super::hide_made::brush_csg(edited.root, &selected, &parents, &csgs);
-                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &io.read(self.pointed));
+                    let pointed = io.read(self.pointed);
+                    let mesh = || super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &pointed);
                     match csg {
                         Some(object) => (Some(BrushBase::Csg), brushes_of(object)),
-                        None => (mesh().map(|_| BrushBase::Mesh), BrushSets::default()),
+                        None => {
+                            let mesh = mesh();
+                            modes = mesh.map(|e| super::hide_made::mesh_modes(e, &pointed)).unwrap_or_default();
+                            (mesh.map(|_| BrushBase::Mesh), BrushSets::default())
+                        }
                     }
                 }
             };
@@ -817,9 +824,11 @@ impl Paint {
                 self.say_content_sets(&brushes, events);
             }
             let sets = brushes.sets;
-            if !catching_up && state.said_sets.as_ref() != Some(&(base, sets.clone())) {
-                state.said_sets = Some((base, sets.clone()));
-                events.push(SceneEvent::PaintSets { sets, base });
+            let said = (base, sets, modes);
+            if !catching_up && state.said_sets.as_ref() != Some(&said) {
+                let (base, sets, modes) = said.clone();
+                state.said_sets = Some(said);
+                events.push(SceneEvent::PaintSets { sets, base, modes });
             }
         }
         let pointers = io.read(self.pointer);

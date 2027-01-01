@@ -86,6 +86,8 @@ pub struct Outline {
     pub meshes: In<Meshes>,
     #[input]
     pub csg_objects: In<CsgObjects>,
+    #[input]
+    pub pointed: In<super::hide_made::Pointed>,
     /// The tabs' views: in geometry edit, a selected CSG object gets no box
     /// (its elements are what's edited), only its cutters.
     #[input]
@@ -187,6 +189,7 @@ impl Block for Outline {
         let selected = io.read(self.selected);
         let (meshes, objects) = (io.read(self.meshes), io.read(self.csg_objects));
         let (meshes, objects) = (meshes.view(), objects.view());
+        let pointed = io.read(self.pointed);
         let mut draw = io.write(self.draw);
         // CSG objects with something of theirs selected: (object, its scene).
         let mut csg = Vec::new();
@@ -216,6 +219,11 @@ impl Block for Outline {
                 }
             }
             let boxes = self.drawn_boxes(io, entity);
+            // A point set whose points are being edited: `elements` draws them.
+            let points = pointed.view().get(entity).is_some_and(|(points, ..)| !points.positions.is_empty());
+            if geometry && selected.active && points && boxes.is_empty() {
+                continue;
+            }
             match boxes[..] {
                 [one] => {
                     layer.box_lines_width(one, OUTLINE_WIDTH, color);

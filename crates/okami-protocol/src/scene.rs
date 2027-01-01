@@ -182,6 +182,11 @@ pub enum SceneCommand {
     /// answered by [`SceneEvent::VoxelsPainted`]. Nothing selected, or
     /// something else: nothing changes, clicks select.
     Brush { on: bool },
+    /// Brush mode on a mesh of its own ([`BrushBase::Mesh`]): points, edges
+    /// or faces, each a mode picking (a click, a box) only its own, of those
+    /// it has ([`SceneEvent::PaintSets`]'s `modes`), or the entity whole
+    /// (object mode); dragged and moved as a CSG object's are.
+    ///
     /// Brush mode on a CSG object (csg.md §9): its [`CsgMode`] (Tab cycles
     /// them in the page): object mode (clicks select whole primitives, the
     /// gizmo moves them), face mode (a press picks the face seen under the
@@ -191,7 +196,7 @@ pub enum SceneCommand {
     /// takes away; a left drag a box selecting the vertices inside it,
     /// Ctrl/Cmd adding, Ctrl/Cmd+Alt taking away). Said in `picked {
     /// elements }`; what a click would pick drawn. `xray`, in vertex mode
-    /// (on unless said otherwise): every vertex drawn and picked, seen or
+    /// and a mesh's points and edges (on unless said otherwise): every vertex drawn and picked, seen or
     /// not (else only those in sight).
     CsgEdit {
         #[serde(default)]
@@ -638,8 +643,8 @@ pub enum SceneEvent {
         made: Option<MadeRef>,
     },
     /// Geometry edit changed an entity's mesh (csg.md §9: its vertices or
-    /// edges moved, a face of it pushed): its mesh data's components now,
-    /// whole, for the editor to write. One per entity, all but the last
+    /// edges moved, a face of it pushed): its mesh data's components now
+    /// (those it has: a point set's, its points alone), whole, for the editor to write. One per entity, all but the last
     /// `more`: one edit.
     Reshaped {
         entity: usize,
@@ -723,6 +728,10 @@ pub enum SceneEvent {
         sets: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<BrushBase>,
+        /// A mesh of its own (`base` [`BrushBase::Mesh`]): the modes it can
+        /// be edited in: object and point, edge and face if it has any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modes: Vec<CsgMode>,
     },
     /// Content brush sets the painted grid names (a generator's `brushes`
     /// output, docs/design/content-brushes.md), loaded: each its brushes'
@@ -873,7 +882,8 @@ fn yes() -> bool {
     true
 }
 
-/// Brush mode on a CSG object's modes ([`SceneCommand::CsgEdit`]).
+/// Geometry editing's modes ([`SceneCommand::CsgEdit`]): a CSG object's
+/// are object, face and vertex; a mesh of its own's object, point, edge and face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CsgMode {
@@ -884,6 +894,10 @@ pub enum CsgMode {
     Face,
     /// Vertices and edges.
     Vertex,
+    /// Points alone.
+    Point,
+    /// Edges alone.
+    Edge,
 }
 
 impl CsgMode {
@@ -898,7 +912,15 @@ impl CsgMode {
             CsgMode::Object => false,
             CsgMode::Face => matches!(part, ElementPart::Face(_)),
             CsgMode::Vertex => !matches!(part, ElementPart::Face(_)),
+            CsgMode::Point => matches!(part, ElementPart::Vertex(_)),
+            CsgMode::Edge => matches!(part, ElementPart::Edge(_)),
         }
+    }
+
+    /// Whether a left drag is a box selecting what's inside it, and X-ray
+    /// reaches what's out of sight: modes of vertices or edges.
+    pub fn boxes(self) -> bool {
+        matches!(self, CsgMode::Vertex | CsgMode::Point | CsgMode::Edge)
     }
 }
 

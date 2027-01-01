@@ -1431,7 +1431,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `paint-allowed`; `csg`: a CSG object, its geometry edited with the
   gizmo, what its face brushes made hidden, the palette saying so), the tools and badge shown only then, the Brush
   Palette saying "Select a grid to paint." otherwise (`paletteEmpty`);
-  the button shown only when `ready { voxel_kinds }` names some: the kind is picked in the Brush Palette
+  the button shown only when `ready { voxel_kinds }` names some, or a CSG object or a mesh is selected: the kind is picked in the Brush Palette
   view (no dropdown; the first kind until then), a replace toggle and a
   rectangle toggle (`shape`; Shift while dragging raises it into a box,
   the badge says so) beside the
@@ -1533,6 +1533,11 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `csg_edit { mode, xray }` kept in the page's state, resent to a
   new helper; pointer messages carry `alt` (a Ctrl/Cmd+Alt box takes
   away); `editor.csgMode`, `editor.csgGeometry` (face or vertex);
+  a mesh of no CSG object (`base: mesh`) shows `#mesh-tools` instead:
+  object, point, edge and face mode and X-ray, the modes `paint_sets {
+  modes }` leaves out disabled and passed by by Tab; its mode is kept apart
+  from a CSG object's (`meshMode`, `csgMode`), and `showEdit` sends the one
+  that fits what's selected when it changes;
   leaving them clears the elements; in face mode 1–9 in the viewport
   post `face-brush-key`, the extension applying the brush with that
   number (`paletteKeys`) to the selected face): its face brushes
