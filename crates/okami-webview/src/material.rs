@@ -1090,7 +1090,7 @@ impl MaterialInspector {
             if !outputs.is_empty() {
                 let shown = |name: &str, kind: &str| format!("{}  ·  {kind}", output_name(name, kind));
                 let kind = outputs.iter().find(|o| o.name == output).map_or("", |o| o.kind.as_str());
-                egui::ComboBox::from_id_salt("generator-output")
+                okami_ui::drop_down("generator-output")
                     .selected_text(shown(&output, kind))
                     .show_ui(ui, |ui| {
                         for o in &outputs {
@@ -1190,7 +1190,7 @@ impl MaterialInspector {
                 Mode::Authored => "Authored".to_owned(),
                 Mode::Compiled(k) => format!("Compiled: {}", stages.get(k).map_or("", String::as_str)),
             };
-            egui::ComboBox::from_id_salt("graph-mode")
+            okami_ui::drop_down("graph-mode")
                 .selected_text(name(mode))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut mode, Mode::Authored, name(Mode::Authored));

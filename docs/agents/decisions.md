@@ -5547,6 +5547,54 @@ Owner: "make it possible for generators to call single function rust files in th
   a few things rustc would refuse pass.
 - **Checked against rustc**: every function of the engine's, read from its text and interpreted, gives what the compiled one does.
 
+## 2027-01-02: Settings pages: less text, two columns
+
+- **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
+  the audio page first.
+- **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Described sections no longer fold**: a heading and space, as the rest of the page.
+- **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.
+
+## 2027-01-02: Components are deleted from a right-click
+
+- **Owner:** "remove the "x" button and change deletion to right click on component -> delete". Behaviours an entity runs go the same way.
+- **Properties has the settings pages' look** ([design/settings-look.md](../design/settings-look.md)): cards, and the same two columns all down.
+
+## 2027-01-02: A bus has an icon, and sounds choose theirs from a list
+
+- **Owner:** "Bus should be a drop down menu, and I would like it if we could have icons for each bus."
+- **`icon` is in `config/audio.toml`** with the rest of the bus, which the audio engine reads and ignores: whoever opens the project sees the same.
+- **A profile can't change it** for one of the project's buses: a profile is about how things sound.
+
+## 2027-01-02: Properties' controls suit what they hold
+
+- **Owner:** "Yes, build all four": axis colours, a wide colour swatch, sliders for fields with a range, units
+  ([design/settings-look.md](../design/settings-look.md)).
+- **Units by the field's name**, not a mark of their own: `_degrees` and `_db` say it already, in files too. `Camera.fov_y` (radians) has none.
+- **The picker's numbers are linear**, 0 to 1, not egui's 0 to 255: with the boxes gone, it's where one reads what the file says.
+
+## 2027-01-02: The Timeline, quieter
+
+- **Owner:** "can you also work on making the timeline prettier too?"
+- **One ground, and a faint grid at the ruler's numbers**, for stripes over rows of two shades: a plaid that fought the keys.
+- **One bar**; an animation's name, length, autoplay, the frame rate and deleting it are behind a gear: set once, and the name was there twice.
+- **Names as in Properties** (`Intensity`, its unit left off), with the value at the playhead beside them.
+- **A track with neither a curve nor a gradient is a soft bar** from its first key to its last: it looked empty.
+
+## 2027-01-01: The node graphs' look
+
+- **Owner:** "Yup. Go ahead", to nodes as solid cards, softer wires, a Start mark, and one calm toolbar ([design/settings-look.md](../design/settings-look.md)).
+- **Done in the canvas**, so every graph view changes at once; a view only chooses a heading's colour.
+- **The wires on the node under the pointer stand out**, as the selection's do: which goes where is seen without clicking.
+- **States can be dragged**: the design said so, but the view never let its nodes move.
+
+## 2027-01-01: Menus as VS Code's
+
+- **Owner:** "the styling on all of the drop down menus looks kinda weak compared to vscode."
+- **By egui's style providers** (its `experimental` feature, in the workspace's `egui`): they're told where a button is, so a button in a menu is
+  drawn as a row without each menu saying so. An ordinary style can't: its hover colour would be every button's.
+- **VS Code's default colours, fixed**: the panels don't follow the editor's theme in anything else either, only dark or light.
+
 ## 2027-01-01: Trees and boulders are points of the terrain
 
 - **Owner:** "I think that this should show up as point data on the entity it is painted onto." So nothing new holds them: the

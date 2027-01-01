@@ -9,7 +9,7 @@
 //!   of its owner, wired to that pin (named `owner.pin`).
 //! - **Exec pins** (triangles): an action's input, an event's or action's
 //!   `then` (a branch's `else` too); a `then` naming several actions has
-//!   several wires, numbered in the order they run.
+//!   several wires, run in the order its tooltip says.
 //! - **Data pins** (circles): a value's inputs and outputs. An input not
 //!   wired shows what it is: a constant, a variable, `self`, `parent`.
 //!   Names (a signal, a component, an animation) are listed under the pins.
@@ -50,15 +50,18 @@ use okami_behaviour::{
 };
 use okami_ui::{
     canvas::{
-        CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SelectMode, node_stroke,
+        CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, HEADER_HEIGHT, NodeFrame, NodeHeader, NodeState, PinLook,
+        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SelectMode, heading_fill, node_stroke,
     },
     icons,
 };
 use okami_protocol::scene::{BehaviourBlock, BehaviourChoice, BehaviourPin, EditChange};
 use serde::{Deserialize, Serialize};
 
-use crate::history::{self, HistoryRequest};
+use crate::{
+    graph_bar::{BarAction, Kind, graph_bar, graph_bar_end},
+    history::{self, HistoryRequest},
+};
 
 /// Exec wires and pins: plain, but clear of the background either way.
 fn exec_color(visuals: &egui::Visuals) -> Color32 {
@@ -78,7 +81,7 @@ const INLINE_WIDTH: f32 = 200.0;
 const INLINE_ROW: f32 = 115.0;
 /// How far below its owner's top an inline node starts: under the exec wire
 /// coming into the owner (its first row), so the wire never runs across it.
-const INLINE_DROP: f32 = 68.0;
+const INLINE_DROP: f32 = HEADER_HEIGHT + ROW_HEIGHT + 9.0;
 
 /// What the extension posts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -293,7 +296,7 @@ impl Node {
             "on_collision" => ("collision".into(), "begins to touch".into(), vec![]),
             "on_mouse_move" => ("mouse move".into(), "what it points at".into(), vec![]),
             // Its `then` is when it's over.
-            _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time, then goes on".into(), vec![]),
+            _ if self.info.is_some_and(|i| i.waits) => (op.into(), "takes time".into(), vec![]),
             _ => (self.info.map_or(op, |i| i.label()).into(), String::new(), vec![]),
         }
     }
@@ -375,7 +378,8 @@ pub struct BehavioursApp {
     /// The behaviour shown, by name.
     shown_name: Option<String>,
     shown: Shown,
-    name_edit: String,
+    /// Its name as being typed, in the gear's menu.
+    name_edit: Option<String>,
     canvas: GraphCanvas,
     places: Vec<Pos2>,
     settled: Vec<Pos2>,
@@ -433,7 +437,7 @@ impl BehavioursApp {
             error: None,
             shown_name: None,
             shown: Shown::default(),
-            name_edit: String::new(),
+            name_edit: None,
             canvas: GraphCanvas::new("okami-behaviours").with_wiring().with_drag_select(),
             places: Vec::new(),
             settled: Vec::new(),
@@ -451,6 +455,7 @@ impl BehavioursApp {
             Ok(BehavioursMessage::Scene { file, revision, text, entities }) => {
                 if self.file.as_deref() != Some(file.as_str()) {
                     self.fit_pending = true;
+                    self.name_edit = None;
                     self.selected.clear();
                     self.shown_name = None;
                 }
@@ -486,7 +491,7 @@ impl BehavioursApp {
             return;
         }
         self.shown_name = Some(name.clone());
-        self.name_edit = name.clone();
+        self.name_edit = None;
         self.selected.clear();
         self.fit_pending = true;
         self.shown = self.build(&name);
@@ -536,7 +541,6 @@ impl BehavioursApp {
             self.fit_pending = true;
             self.selected.clear();
         }
-        self.name_edit = self.shown_name.clone().unwrap_or_default();
         self.shown = self.shown_name.as_ref().map(|n| self.build(n)).unwrap_or_default();
         let nodes = &self.shown.nodes;
         self.selected.retain(|s| nodes.iter().any(|n| &n.path == s));
@@ -1321,44 +1325,28 @@ impl BehavioursApp {
     }
 
     fn bar(&mut self, ui: &mut Ui) {
+        const KIND: Kind = Kind { name: "behaviour", delete: "Entities running it stop" };
         ui.horizontal(|ui| {
             let names = self.names();
-            let mut picked = None;
-            egui::ComboBox::from_id_salt("okami-behaviour")
-                .selected_text(self.shown_name.clone().unwrap_or_else(|| "No behaviour".into()))
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        if ui.selectable_label(self.shown_name.as_ref() == Some(name), name).clicked() {
-                            picked = Some(name.clone());
-                        }
-                    }
-                });
-            if let Some(name) = picked {
-                self.pick(name);
+            match (graph_bar(ui, &KIND, self.shown_name.as_deref(), &names, &mut self.name_edit), self.shown_name.clone()) {
+                (Some(BarAction::Pick(name)), _) => self.pick(name),
+                (Some(BarAction::Add), _) => self.add_behaviour(),
+                (Some(BarAction::Rename(to)), Some(name)) => self.rename_behaviour(&name, &to),
+                (Some(BarAction::Delete), Some(name)) => self.delete_behaviour(&name),
+                _ => {}
             }
-            if ui.button(icons::ADD.to_string()).on_hover_text("Add a behaviour").clicked() {
-                self.add_behaviour();
+            if self.shown_name.is_some() {
+                self.fit_pending |= graph_bar_end(
+                    ui,
+                    &[
+                        ("Right-click", "add a node"),
+                        ("Drag from a pin", "wire it to another"),
+                        ("Drag the background", "select nodes (Shift adds)"),
+                        ("Right-drag, or scroll", "move the view"),
+                        ("Delete", "delete the selected nodes"),
+                    ],
+                );
             }
-            let Some(shown) = self.shown_name.clone() else { return };
-            let field = ui.add(egui::TextEdit::singleline(&mut self.name_edit).desired_width(120.0)).on_hover_text("Its name");
-            if field.lost_focus() {
-                let to = self.name_edit.trim().to_owned();
-                if !to.is_empty() && to != shown && !names.contains(&to) {
-                    self.rename_behaviour(&shown, &to);
-                } else {
-                    self.name_edit = shown.clone();
-                }
-            }
-            let delete = ui.button(icons::TRASH.to_string()).on_hover_text("Delete this behaviour (entities running it stop)");
-            if delete.clicked() {
-                self.delete_behaviour(&shown);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("⛶").on_hover_text("Show the whole behaviour").clicked() {
-                    self.fit_pending = true;
-                }
-                ui.weak("Right-click: add a node · drag a pin: wire · drag: select · right-drag: pan");
-            });
         });
     }
 
@@ -1388,21 +1376,16 @@ impl BehavioursApp {
             .collect();
         let exec_color = exec_color(ui.visuals());
         let mut wires = Vec::new();
-        // Where to number a `then`'s wires (more than one: the order they run).
-        let mut numbers: Vec<(usize, usize, usize)> = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             for (k, pin) in node.exec_outputs().iter().enumerate() {
                 let targets = node.targets(pin);
-                for (order, target) in targets.iter().enumerate() {
+                for target in &targets {
                     if let Some(&t) = index.get(target.as_str())
                         && nodes[t].exec_in()
                     {
                         let mut wire = CanvasWire::pins((i, k), (t, 0));
                         wire.stroke = Some(Stroke::new(2.2, exec_color));
                         wires.push(wire);
-                        if targets.len() > 1 {
-                            numbers.push((t, order + 1, i));
-                        }
                     }
                 }
             }
@@ -1432,7 +1415,7 @@ impl BehavioursApp {
             }
         }
         let variables: Vec<String> = self.shown.variables.iter().map(|(n, _)| n.clone()).collect();
-        let mut viewer = Viewer { nodes, selected: &self.selected, variables: &variables, numbers: &numbers, actions: Vec::new() };
+        let mut viewer = Viewer { nodes, selected: &self.selected, variables: &variables, actions: Vec::new() };
         let response = self.canvas.show(ui, &mut canvas_nodes, &wires, &mut viewer);
         let actions = std::mem::take(&mut viewer.actions);
         for (place, node) in self.places.iter_mut().zip(&canvas_nodes) {
@@ -1503,13 +1486,10 @@ struct Viewer<'a> {
     selected: &'a BTreeSet<String>,
     /// The behaviour's variables' names.
     variables: &'a [String],
-    /// (node, its place in a `then`, the node whose `then` it is).
-    numbers: &'a [(usize, usize, usize)],
     actions: Vec<Action>,
 }
 
-/// An event's colour, an action's, a value's.
-/// A node's colour (the strip over it): events red, actions blue, values
+/// A node's colour (its heading's): events red, actions blue, values
 /// green; a variable's nodes, getting or setting, purple.
 fn tint(node: &Node) -> Color32 {
     match node.kind() {
@@ -1541,11 +1521,7 @@ fn icon(node: &Node) -> char {
 impl CanvasViewer for Viewer<'_> {
     fn frame(&mut self, node: usize, state: NodeState, visuals: &egui::Visuals) -> NodeFrame {
         let mut frame = NodeFrame::standard(visuals, node_stroke(visuals, state.selected, state.hovered));
-        if self.nodes[node].inline() {
-            // A shade off the usual box, opaque: wires pass behind nodes
-            // (`faint_bg_color` is see-through).
-            frame.fill = frame.fill.lerp_to_gamma(visuals.text_color(), 0.03);
-        }
+        frame.heading = Some(heading_fill(visuals, Some(tint(&self.nodes[node]))));
         frame
     }
 
@@ -1554,7 +1530,7 @@ impl CanvasViewer for Viewer<'_> {
         let (title, subtitle, _) = n.title();
         let header = NodeHeader { icon: icon(n), title: &title, subtitle: &subtitle };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
-        header.draw(words, rect.min, ui.visuals().text_color(), ui.visuals().weak_text_color());
+        header.draw(ui, words, rect);
     }
 
     fn input(&mut self, node: usize, input: usize, wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
@@ -1581,7 +1557,22 @@ impl CanvasViewer for Viewer<'_> {
         let exec = n.exec_outputs();
         if output < exec.len() {
             words.label(ui, exec[output], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
-            return PinLook::filled(PinShape::Triangle, exec_color(ui.visuals())).with_tip("Drag to an action: it runs next");
+            let look = PinLook::filled(PinShape::Triangle, exec_color(ui.visuals()));
+            // Several run in order, which their wires don't say.
+            let runs: Vec<String> = n
+                .targets(exec[output])
+                .iter()
+                .filter_map(|t| self.nodes.iter().find(|n| n.path == *t))
+                .enumerate()
+                .map(|(i, n)| {
+                    let (title, subtitle, _) = n.title();
+                    format!("{}. {}", i + 1, NodeHeader { icon: icon(n), title: &title, subtitle: &subtitle }.text())
+                })
+                .collect();
+            return match runs.len() {
+                0 | 1 => look.with_tip("Drag to an action: it runs next"),
+                _ => look.with_tip(format!("Runs, in order:\n{}", runs.join("\n"))),
+            };
         }
         words.label(ui, n.data_outputs()[output - exec.len()], FontId::proportional(PIN_LABEL_SIZE), ui.visuals().text_color());
         PinLook::filled(PinShape::Circle, data_color(ui.visuals())).with_tip("Drag to a value input")
@@ -1598,20 +1589,7 @@ impl CanvasViewer for Viewer<'_> {
     }
 
     fn decorate(&mut self, node: usize, rect: egui::Rect, ui: &mut Ui, words: &CanvasText) {
-        // Its kind's colour, a strip across its top.
-        let strip = egui::Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(rect.width() - 2.0, 3.0));
-        ui.painter().rect_filled(strip, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, tint(&self.nodes[node]));
-        // A `then`'s order, over its right corner (one label per owner).
-        let orders: Vec<String> = self
-            .numbers
-            .iter()
-            .filter(|(t, ..)| *t == node)
-            .map(|&(_, order, owner)| if self.numbers.iter().filter(|(t, ..)| *t == node).count() > 1 { format!("{order} · {}", self.nodes[owner].title().0) } else { order.to_string() })
-            .collect();
         let font = egui::FontId::proportional(11.0);
-        if !orders.is_empty() {
-            words.text(rect.right_top() + vec2(-4.0, -8.0), egui::Align2::RIGHT_BOTTOM, orders.join(", "), font.clone(), ui.visuals().weak_text_color());
-        }
         // Its comment, over its left corner (in full in Properties).
         if let Some(comment) = self.nodes[node].comment() {
             let line = comment.lines().next().unwrap_or_default();
@@ -1640,13 +1618,14 @@ impl CanvasViewer for Viewer<'_> {
         for group in groups {
             if group == "Variables" {
                 // Each variable's get and set nodes.
-                ui.menu_button(group, |ui| {
+                okami_ui::submenu(ui, group, |ui| {
                     if ui.button(format!("{} New variable", icons::ADD)).on_hover_text("A node reading a new variable (name it and give it a starting value in Properties)").clicked() {
                         self.actions.push(Action::NewVariable(at));
                         ui.close();
                     }
                     for var in self.variables {
                         ui.horizontal(|ui| {
+                            ui.add_space(8.0);
                             ui.label(RichText::new(var).monospace());
                             if ui.button("Get").on_hover_text(format!("A node reading {var}")).clicked() {
                                 self.actions.push(Action::Variable(var.clone(), false, at));
@@ -1661,7 +1640,7 @@ impl CanvasViewer for Viewer<'_> {
                 });
                 continue;
             }
-            ui.menu_button(group, |ui| {
+            okami_ui::submenu(ui, group, |ui| {
                 for op in all.iter().copied().filter(|o| o.group == group && o.op != "set_var") {
                     if ui.button(op.label()).on_hover_text(op.doc).clicked() {
                         self.actions.push(Action::Add(op, at));

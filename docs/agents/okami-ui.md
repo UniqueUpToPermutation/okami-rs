@@ -57,8 +57,11 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
   `DIMMED_WIRE` opacity, owner 2026-12-23), in every view, a wire's own
   stroke too; and so are the pins no coloured wire is on (`lit_pins`,
   `PinLook::dimmed`, `DIMMED_PIN`); the wires on the selection are drawn
-  `SELECTED_WIRE` times thicker and opaque (`opaque`: a wire
+  `LIT_WIRE` times thicker and opaque (`opaque`: a wire
   coloured by the half-transparent weak text colour too).
+  So are the wires on the node under the pointer, and those the view says
+  stand out (`CanvasWire::lit`: a transition being taken); with nothing
+  selected the rest are quiet (`QUIET_WIRE`; all of it in `wire_stroke`).
   - **The model:** `show(ui, &mut [CanvasNode], &[CanvasWire], &mut dyn
     CanvasViewer) -> CanvasResponse`. A `CanvasNode` is an id (keeps its
     measured size across frames and rebuilds), a top-left `pos` (dragging
@@ -67,8 +70,10 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
     closed lane's title bar) to another, its stroke given or its output
     pin's colour.
   - **The viewer** (`CanvasViewer`) says what's in each node: `frame`
-    (`NodeFrame`: fill, stroke, rounding, `side`/`top`/`bottom` margins;
-    `standard` is the shared box), `header`, `input`/`output` (a row's
+    (`NodeFrame`: fill, `heading` (behind the header; `heading_fill`, in a
+    kind's colour or none), stroke, rounding, `side`/`top`/`bottom` margins;
+    `standard` is the shared box: a solid card, `node_fill`, its shades
+    mixed from the theme's window and text colours, so they show in a light one too), `header`, `input`/`output` (a row's
     content, laid out from the edge inward, returning its `PinLook`:
     circle, square or triangle, filled or hollow, a tooltip), `body`,
     `decorate` (over the node once its box is known), `background` (lanes,
@@ -99,8 +104,9 @@ The patch editor (egui-snarl) and the `okami` desktop app were removed on
     into a slot reserved under the nodes, once the pins are placed.
   - **The shared look:** sizes (`TITLE_SIZE`, `SUBTITLE_SIZE`,
     `PIN_LABEL_SIZE`, `PIN_RADIUS`, `NODE_ROUNDING`, `PAD`; `NODE_INSET`,
-    pin centre to label and title indent; `TITLE_TOP`, `SUBTITLE_TOP`,
-    `HEADER_HEIGHT`, `ROW_HEIGHT`), `NodeHeader { icon, title, subtitle }`,
+    pin centre to label and title indent; `TITLE_TOP`, `TITLE_HEIGHT`,
+    `HEADER_HEIGHT`, `ROW_HEIGHT`), `NodeHeader { icon, title, subtitle }` (one
+    line, the subtitle after the title, in the middle of a heading a little taller than a row),
     `node_stroke`, `CanvasText` (sharp text on the zoomed scene; `label`
     allocates the zoom-1 size and draws it sharp; `wrapped`, `selectable`:
     never an egui text widget in a node, it blurs zoomed in), `draw_curve`, `line`,
