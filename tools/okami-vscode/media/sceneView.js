@@ -115,6 +115,9 @@ window.addEventListener("message", (e) => {
       setFlying({ speed: event.speed }, false);
       if (inFlight) sendFlight();
       return;
+    case "tool_refused":
+      showToolNote(typeof event.message === "string" ? event.message : "");
+      return;
     case "transforming":
       // It's over, or there was nothing to transform (the helper told too: it may be over only here).
       if (!event.on && keyed) endKeyed("cancel");
@@ -609,6 +612,7 @@ function showBrushTools() {
   sculptTools.classList.toggle("on", sculptingNow());
   showBrushButton();
   showPaintMode();
+  showElementTools();
 }
 
 // ---- geometry editing's modes -----------------------------------------------------------
@@ -660,6 +664,7 @@ function showEdit() {
     button?.classList.toggle("on", csgXray);
     button?.classList.toggle("none", !XRAY_MODES.includes(mode));
   }
+  showElementTools();
   const command = { type: "csg_edit", mode, xray: csgXray };
   const text = JSON.stringify(command);
   if (text === sentEdit) return;
@@ -701,6 +706,55 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
   setCsgEdit(next);
 });
+// ---- the tools on what's selected ---------------------------------------------------------
+//
+// Cutting and joining the vertices, edges or faces selected, in a CSG object
+// and in a mesh of its own alike: the helper does it (`mesh_tool`), selects
+// what it made, or says why it can't (`tool_refused`). Each tool shows in
+// the modes that select what it needs.
+
+const elementTools = /** @type {HTMLElement} */ (document.getElementById("element-tools"));
+/** Each tool's key (a capital: with Shift) and modes. @type {Record<string, { key: string, modes: string[] }>} */
+const TOOLS = {
+  subdivide: { key: "d", modes: ["vertex", "edge", "face"] },
+  loop_cut: { key: "l", modes: ["vertex", "edge"] },
+  connect: { key: "j", modes: ["vertex", "point"] },
+  inset: { key: "i", modes: ["face"] },
+  merge: { key: "m", modes: ["vertex", "point", "edge"] },
+  dissolve: { key: "D", modes: ["vertex", "point", "edge"] },
+};
+/** Whether `tool` can be used now. @param {string} tool */
+const toolNow = (tool) => csgNow() && TOOLS[tool].modes.includes(editMode());
+function showElementTools() {
+  for (const tool of Object.keys(TOOLS)) document.getElementById(`tool-${tool}`)?.classList.toggle("none", !toolNow(tool));
+  elementTools.classList.toggle("on", csgNow() && editMode() !== "object");
+}
+const toolNote = /** @type {HTMLElement} */ (document.getElementById("tool-note"));
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let toolNoteGoes;
+/** Why a tool did nothing, a moment (none: gone). @param {string} [message] */
+function showToolNote(message = "") {
+  clearTimeout(toolNoteGoes);
+  toolNote.textContent = message;
+  toolNote.classList.toggle("on", !!message);
+  if (message) toolNoteGoes = setTimeout(showToolNote, 4000);
+}
+/** @param {string} tool */
+function applyTool(tool) {
+  showToolNote();
+  send({ type: "mesh_tool", tool });
+}
+for (const tool of Object.keys(TOOLS)) document.getElementById(`tool-${tool}`)?.addEventListener("click", () => toolNow(tool) && applyTool(tool));
+window.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target instanceof HTMLInputElement) return;
+  // (By Shift, not by the letter's case: Caps Lock changes that.)
+  const key = e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase();
+  const tool = Object.keys(TOOLS).find((t) => TOOLS[t].key === key);
+  if (!tool || !toolNow(tool)) return;
+  e.preventDefault();
+  applyTool(tool);
+});
+
 // Face mode: a number key finishes the selected face with the palette's
 // brush of that number (the extension knows which).
 window.addEventListener("keydown", (e) => {

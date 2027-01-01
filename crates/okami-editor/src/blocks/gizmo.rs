@@ -50,6 +50,8 @@ struct HeldPoints {
     to_local: Mat4,
     /// The vertices moved (the selected ones, an edge's two ends).
     vertices: Vec<usize>,
+    /// The face they're all the corners of, if that's what is selected.
+    face: Option<u32>,
     /// As the drag has made it.
     now: MeshData,
 }
@@ -64,6 +66,13 @@ impl HeldPoints {
             }
             None => self.start.moved(moves),
         }
+    }
+
+    /// The selected face moved by `offset` (world) as an extrusion, if that's
+    /// what it is ([`MeshData::extrudes`]); within: none, if it leaves no mesh.
+    fn extruded(&self, offset: Vec3) -> Option<Option<MeshData>> {
+        let (face, offset) = (self.face?, self.to_local.transform_vector3(offset));
+        self.start.extrudes(face, offset).then(|| self.start.extruded(face, offset, self.solid.is_some()))
     }
 }
 
@@ -472,7 +481,8 @@ impl GizmoState {
     /// Geometry edit's gizmo: on the selected vertices (an edge's two ends,
     /// a face's corners) at their centre in the world, along the world's
     /// axes; and the primitives they're of. A face's gizmo moves its
-    /// corners as if they were selected; a press on the face itself, off
+    /// corners as if they were selected (one of the two a cut made, moved off
+    /// its plane: extruded); a press on the face itself, off
     /// the gizmo, is still `elements`' push along its normal. Only a mesh the
     /// file gives: others' are only selected.
     fn points(&self, scene: &Scene, elements: &[CsgElement], file: &EditedSceneState, shapes: &Meshes, csgs: &Query<(okami_sim::Csg,)>) -> Option<(Gizmo, Vec<HeldPoints>)> {
@@ -504,7 +514,7 @@ impl GizmoState {
                     if !to_local.is_finite() {
                         continue;
                     }
-                    held.push(HeldPoints { entity, index: element.entity, now: start.clone(), start, solid, to_world, to_local, vertices: Vec::new() });
+                    held.push(HeldPoints { entity, index: element.entity, now: start.clone(), start, solid, to_world, to_local, vertices: Vec::new(), face: None });
                     held.len() - 1
                 }
             };
@@ -515,6 +525,7 @@ impl GizmoState {
                 // Its corners, numbered as the mesh has them.
                 ElementPart::Face(name) => {
                     let (Some(face), Ok(mesh)) = (held.start.faces.find(name), held.start.view()) else { continue };
+                    held.face = (elements.len() == 1).then_some(face);
                     mesh.half_edges(face).filter_map(|half| mesh.from(half)).map(|point| point as usize).collect()
                 }
             };
@@ -775,7 +786,8 @@ impl GizmoState {
                     let world = held.to_world.transform_point3(held.start.points.positions[v]);
                     (v, held.to_local.transform_point3(apply(world)))
                 });
-                let Some(mesh) = held.moved(moves) else {
+                let extruded = if let Change::Move(offset) = change { held.extruded(offset) } else { None };
+                let Some(mesh) = extruded.unwrap_or_else(|| held.moved(moves)) else {
                     self.drag = Some(drag);
                     return None;
                 };

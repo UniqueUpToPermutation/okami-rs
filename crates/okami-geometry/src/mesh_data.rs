@@ -172,6 +172,11 @@ impl FaceTopology {
         fits
     }
 
+    /// Whether its faces have names (else they go by number).
+    pub fn has_names(&self) -> bool {
+        !self.names.is_empty()
+    }
+
     /// What face `face` is called: its name, or its number if it has none.
     pub fn name(&self, face: u32) -> String {
         self.names.get(face as usize).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| face.to_string())

@@ -23,14 +23,23 @@ fn scale(v: &[f32; 3]) -> Value {
     if x == y && y == z { x } else { Value::Array(vec![x, y, z]) }
 }
 
-/// The numbers in `value` as a person would write them: rounded if they're
-/// lengths, else each as short as still says the same `f32`.
-pub(super) fn tidy(value: &mut Value, lengths: bool) {
+/// The numbers in `value` as a person would write them: each as short as
+/// still says the same `f32`; positions to a millionth, whole ones as
+/// integers. (Any coarser, a slanted face of four corners or more would be
+/// bent when read again, and split by the next edit.)
+pub(super) fn tidy(value: &mut Value, positions: bool) {
     match value {
-        Value::Float(x) if lengths => *value = number(*x as f32),
-        Value::Float(x) => *x = (*x as f32).to_string().parse().unwrap_or(*x),
-        Value::Array(items) => items.iter_mut().for_each(|item| tidy(item, lengths)),
-        Value::Table(table) => table.iter_mut().for_each(|(_, item)| tidy(item, lengths)),
+        Value::Float(x) => {
+            let short: f64 = (*x as f32).to_string().parse().unwrap_or(*x);
+            let rounded = (short * 1e6).round() / 1e6;
+            match positions {
+                false => *x = short,
+                true if rounded.fract() == 0.0 && rounded.abs() < 1e9 => *value = Value::Integer(rounded as i64),
+                true => *x = rounded,
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| tidy(item, positions)),
+        Value::Table(table) => table.iter_mut().for_each(|(_, item)| tidy(item, positions)),
         _ => {}
     }
 }
@@ -112,4 +121,16 @@ pub fn keys(scene: &SceneModel, event: &SceneEvent, at: &At) -> Option<Vec<Chang
         Change::Key(KeyEdit { animation, entity: name.to_owned(), field, time: at.time, value })
     };
     Some(keyed.map(key).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_are_written_short_but_near_enough() {
+        let mut value = "positions = [[0.33333334, 1.0, 0.1], [-2.0, 1000.1, 0.25]]".parse::<Table>().unwrap();
+        value.iter_mut().for_each(|(_, value)| tidy(value, true));
+        assert_eq!(value.to_string().trim(), "positions = [[0.333333, 1, 0.1], [-2, 1000.1, 0.25]]");
+    }
 }

@@ -885,6 +885,13 @@ impl Session {
         self.command(SceneCommand::CsgEdit { mode, xray });
     }
 
+    /// A tool used on the elements selected: what it said (`reshaped`, one per
+    /// mesh, or `tool_refused`).
+    pub fn mesh_tool(&mut self, tool: okami_protocol::scene::MeshTool) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::MeshTool { tool });
+        said.into_iter().filter(|e| matches!(e, SceneEvent::Reshaped { .. } | SceneEvent::ToolRefused { .. })).collect()
+    }
+
     /// What's selected transformed by keys (G, R, S), as they say now: what
     /// the gizmo said of it, as [`pointer`](Self::pointer)'s.
     pub fn transform(&mut self, keys: okami_protocol::scene::KeyTransform) -> Vec<SceneEvent> {

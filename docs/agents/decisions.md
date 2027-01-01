@@ -5627,3 +5627,18 @@ Owner: "make it possible for generators to call single function rust files in th
   answered nobody, and the editor waited out its `RENDER_TIMEOUT`.
 - **`Target` takes all its mail that has come**, as `AwaitDebugDraw` does (a wait of zero), until there's none: a wait
   raises what a step may take only once it has taken what was there when it began.
+
+## 2027-01-01: Mesh tools, and extruding half of a cut face
+
+- **Owner** asked for a subdivide tool (two edges selected, the face between them cut), for moving one of the two halves to be an
+  extrusion, in the CSG editor and the mesh editor alike, and for "a few other tools that could be useful". "The implementation of these
+  tools will be shared between both": functions of `MeshData` (okami-geometry `mesh_edit.rs`), one block (`elements`), one toolbar group.
+  Only what's checked after differs: a CSG piece must be a solid.
+- **Loops of points while editing, not half-edges in place**: topologies are made whole (data-and-brushes.md §2), and a loop is easy to
+  cut. `MeshData::from_loops` finds the edges again.
+- **Extrusion is told from the geometry** (a face beside it in its plane), not remembered from the cut: it's the same after saving,
+  undoing, or for faces made by hand. Only when it leaves the plane: sliding a cut along stays possible.
+- **The corners' ways**: along the plane of the face across the side and of the wall, so neither bends and no needless triangles appear.
+- **Positions are written to a millionth** (a ten-thousandth before): a slanted face of four corners or more read back rounded was further
+  off its plane than a face may be, and the next edit split it into triangles.
+- **Shift+D, not Ctrl+X, dissolves**, and D subdivides: Ctrl/Cmd keys are VS Code's.

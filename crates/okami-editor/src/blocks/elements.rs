@@ -6,8 +6,8 @@ use std::{borrow::Cow, collections::HashMap};
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, PrefabIndex, Query, QueryView, Store, WorldTransform};
-use okami_geometry::{CsgPolygon, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, MeshShape, Points};
-use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, Pointer, PointerButton, PointerKind, SceneEvent, TabEvent};
+use okami_geometry::{CsgPolygon, CsgSolid, EdgeTopology, FaceId, FaceTopology, MeshData, MeshEdit, MeshEditProblem, MeshSelection, MeshShape, Points};
+use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, MeshTool, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, TabCommand, TabEvent};
 use okami_sim::{Csg, CsgComposite};
 use okami_visual::{
     DebugDraw, PlacedCamera,
@@ -16,8 +16,8 @@ use okami_visual::{
 };
 
 use super::{
-    EDITED, PANES, Panes, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, EditedSceneState, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
-    SIZE, Selected, SelectionState, ViewState,
+    COMMANDS, EDITED, PANES, Panes, ELEMENT_ASK, ELEMENT_PICKED, EditorTab, Edited, EditedSceneState, ElementAsk, ElementHow, ElementPick, GizmoState, PLAY_PHASE, POINTER_LEFT, PerTab, Play,
+    SIZE, Selected, SelectionState, ViewState, commands_for,
 };
 use crate::camera::CLICK_SLOP;
 
@@ -137,7 +137,11 @@ impl FaceDrag {
             distance = (distance / step).round() * step;
         }
         let (face, distance) = (self.face as usize, distance / self.per_unit);
-        let now = if self.solid {
+        // One of the two a cut made: walls between it and the other.
+        let offset = self.start_shape.face_frame(face).map_or(Vec3::ZERO, |(_, normal)| normal * distance);
+        let now = if self.start.extrudes(self.face, offset) {
+            self.start.extruded(self.face, offset, self.solid)
+        } else if self.solid {
             self.start_shape.push(face, distance).and_then(|(shape, made)| self.start.reshaped(&shape, &made).ok())
         } else {
             self.start_shape.pushed(face, distance).and_then(|corners| self.start.moved(corners))
@@ -171,6 +175,9 @@ pub struct ElementsState {
     rect: Option<(Vec2, Vec2)>,
     /// A face pressed in face mode: dragged, it's pushed.
     drag: Option<FaceDrag>,
+    /// Tools asked for (`mesh_tool`), one a step: the next works on what the
+    /// last left.
+    tools: Vec<MeshTool>,
 }
 
 impl okami_ecs::Component for ElementsState {}
@@ -198,7 +205,10 @@ type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgC
 /// selected in yellow. In face mode a left drag from a face pushes it
 /// along its normal, the opposite side staying put, snapped to the
 /// move step (`snap`, Ctrl/Cmd inverts), `moving` said once and `reshaped`
-/// when it's let go. A face seen head-on is pushed by dragging up.
+/// when it's let go. A face seen head-on is pushed by dragging up. One with
+/// another beside it in its plane (a cut's two) is extruded
+/// ([`MeshData::extruded`]). A `mesh_tool` ([`MeshTool`]) cuts or joins
+/// what's selected, and what it made is selected.
 ///
 /// Picked on the CPU, not by the renderer's ID pass (only the object
 /// matters, and hovering needs an answer every step), only what's in
@@ -222,6 +232,8 @@ type MeshItem = (Points, Option<EdgeTopology>, Option<FaceTopology>, Option<CsgC
 /// its own needn't be one ([`MeshData::moved`]).
 #[derive(Ports, Default)]
 pub struct Elements {
+    #[input(requests = COMMANDS)]
+    pub commands: In<Vec<TabCommand>>,
     #[input(requests = ELEMENT_ASK)]
     pub ask: In<PerTab<ElementAsk>>,
     #[input(requests = POINTER_LEFT)]
@@ -273,7 +285,7 @@ impl Block for Elements {
         let (asks, pointers, sizes, edited_all) = (io.read(self.ask), io.read(self.pointers), io.read(self.size), io.read(self.edited));
         let (tabs, selected, parents, csgs) = (io.read(self.tabs), io.read(self.selected), io.read(self.parents), io.read(self.csgs));
         let (meshes, entities) = (io.read(self.meshes), io.read(self.entities));
-        let (meshes, pointed) = (meshes.view(), io.read(self.pointed));
+        let (meshes, pointed, commands) = (meshes.view(), io.read(self.pointed), io.read(self.commands));
         let mut picks = PerTab::new();
         let mut events = Vec::new();
         for (tab, (EditorTab { id }, view, selection, gizmo, state, scene)) in tabs.view().iter() {
@@ -290,9 +302,14 @@ impl Block for Elements {
             }
             let edited = edited_all.get(&tab).copied().unwrap_or_default();
             let on = on_now(view, &play, id);
+            state.tools.extend(commands_for(&commands, id).filter_map(|command| match command {
+                SceneCommand::MeshTool { tool } => Some(*tool),
+                _ => None,
+            }));
             let object = super::hide_made::edited_mesh(edited.root, &selected, &parents, &csgs, &pointed).filter(|_| on);
             let (Some(object), Some(view), Some(root)) = (object, view, edited.root) else {
                 state.drag = None;
+                state.tools.clear();
                 io.write(self.states).set(tab, state);
                 continue;
             };
@@ -365,6 +382,34 @@ impl Block for Elements {
                     PointerKind::Down | PointerKind::Wheel => {}
                 }
             }
+            if state.drag.is_none() && !state.tools.is_empty() {
+                let tool = state.tools.remove(0);
+                let chosen = selection.map(SelectionState::elements).unwrap_or_default();
+                let find = |index| edited.entity(&entities, index);
+                let in_object = |entity| super::hide_made::csg_object(entity, &parents, &csgs).is_some();
+                match scene.ok_or_else(String::new).and_then(|scene| use_tool(tool, mode, chosen, scene, &meshes, find, in_object)) {
+                    Ok(made) => {
+                        let count = made.len();
+                        let mut elements = Vec::new();
+                        for (i, (index, entity, edit)) in made.into_iter().enumerate() {
+                            events.push(TabEvent::new(id.clone(), super::mesh_said(index, &edit.mesh, i + 1 < count)));
+                            elements.extend(made_parts(&edit, mode).into_iter().map(|part| CsgElement { entity: index, part }));
+                            io.write(self.points).set(entity, edit.mesh.points);
+                            if !edit.mesh.edges.is_empty() {
+                                io.write(self.edges).set(entity, edit.mesh.edges);
+                            }
+                            if !edit.mesh.faces.is_empty() {
+                                io.write(self.faces).set(entity, edit.mesh.faces);
+                            }
+                        }
+                        picks.insert(tab, ElementPick { elements, how: ElementHow::Replace });
+                    }
+                    Err(why) => {
+                        let message = format!("{}: {why}", tool.title());
+                        events.push(TabEvent::new(id.clone(), SceneEvent::ToolRefused { message }));
+                    }
+                }
+            }
             // While a box or a face is dragged nothing is hovered.
             let hover = state.pointer.filter(|_| state.rect.is_none() && state.drag.is_none()).and_then(|at| pick(&sight, at, mode));
 
@@ -406,6 +451,85 @@ impl Block for Elements {
 /// `csg_edit` in face or vertex mode, not playing.
 fn on_now(view: Option<&ViewState>, play: &Play, id: &str) -> bool {
     view.is_some_and(|v| v.painting() && v.geometry()) && !play.of(id).playing()
+}
+
+/// `tool` used on the elements selected: each mesh it changed, its place in
+/// the file, itself, and how it is now. All or none of them: why not, else.
+fn use_tool(
+    tool: MeshTool,
+    mode: CsgMode,
+    elements: &[CsgElement],
+    file: &EditedSceneState,
+    meshes: &QueryView<'_, MeshItem>,
+    find: impl Fn(usize) -> Option<Entity>,
+    in_object: impl Fn(Entity) -> bool,
+) -> Result<Vec<(usize, Entity, MeshEdit)>, String> {
+    // Each mesh's (as it is, not as its object is composed: a step behind).
+    let mut chosen: Vec<(usize, Entity, MeshData, MeshSelection)> = Vec::new();
+    for element in elements {
+        let at = match chosen.iter().position(|(index, ..)| *index == element.entity) {
+            Some(at) => at,
+            None => {
+                let Some(entity) = find(element.entity) else { continue };
+                let Some((points, edges, faces, ..)) = meshes.get(entity) else { continue };
+                let edges = edges.cloned().unwrap_or_default();
+                let faces = faces.cloned().unwrap_or_else(|| FaceTopology::none(&edges));
+                let mesh = MeshData { points: points.clone(), edges, faces };
+                if !super::mesh_in_file(file, element.entity, &mesh) {
+                    return Err("the game makes this mesh, not the scene".into());
+                }
+                chosen.push((element.entity, entity, mesh, MeshSelection::default()));
+                chosen.len() - 1
+            }
+        };
+        let (_, _, mesh, selection) = &mut chosen[at];
+        match &element.part {
+            ElementPart::Vertex(point) => selection.points.push(*point),
+            ElementPart::Edge(ends) => selection.edges.push(*ends),
+            ElementPart::Face(name) => selection.faces.extend(mesh.faces.find(name)),
+        }
+    }
+    chosen.sort_by_key(|(index, ..)| *index);
+    // (Points made one in a mesh, and one alone in another: that one stays.)
+    if tool == MeshTool::Merge && chosen.len() > 1 {
+        chosen.retain(|(_, _, _, selection)| selection.points.len() + selection.edges.len() * 2 > 1);
+    }
+    if chosen.is_empty() {
+        let needs = match tool {
+            MeshTool::Inset => MeshEditProblem::NoFace,
+            MeshTool::Subdivide if mode == CsgMode::Face => MeshEditProblem::NoFace,
+            MeshTool::Connect | MeshTool::Merge => MeshEditProblem::NoPoints,
+            MeshTool::Subdivide | MeshTool::LoopCut | MeshTool::Dissolve => MeshEditProblem::NoEdge,
+        };
+        return Err(needs.to_string());
+    }
+    let used = chosen.into_iter().map(|(index, entity, mesh, selection)| {
+        let solid = in_object(entity);
+        let edit = match tool {
+            MeshTool::Subdivide => mesh.subdivided(&selection, solid),
+            MeshTool::LoopCut => mesh.loop_cut(&selection, solid),
+            MeshTool::Connect => mesh.connected(&selection, solid),
+            MeshTool::Inset => mesh.inset(&selection, solid),
+            MeshTool::Merge => mesh.merged(&selection, solid),
+            MeshTool::Dissolve => mesh.dissolved(&selection, solid),
+        };
+        Ok((index, entity, edit.map_err(|problem| problem.to_string())?))
+    });
+    used.collect()
+}
+
+/// What a tool made that `mode` selects: in vertex mode its edges, or its
+/// points if it made none.
+fn made_parts(edit: &MeshEdit, mode: CsgMode) -> Vec<ElementPart> {
+    let points = || edit.points.iter().copied().map(ElementPart::Vertex).collect();
+    let edges = || edit.edges.iter().copied().map(ElementPart::Edge).collect();
+    match mode {
+        CsgMode::Object => Vec::new(),
+        CsgMode::Face => edit.faces.iter().cloned().map(ElementPart::Face).collect(),
+        CsgMode::Edge => edges(),
+        CsgMode::Vertex if !edit.edges.is_empty() => edges(),
+        CsgMode::Vertex | CsgMode::Point => points(),
+    }
 }
 
 /// Mesh data geometry edit works on: a CSG object's child's, or an entity's own.
