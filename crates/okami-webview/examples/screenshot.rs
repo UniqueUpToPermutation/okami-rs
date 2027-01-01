@@ -16,6 +16,7 @@
 //!
 //! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
 //! behaviours) zooms in on that point before the clicks. `right=x,y` is a right-click.
+//! `theme=light`, with any view: as in a light VS Code theme.
 //!
 //! `material` takes what `okami-content-builder --inspect` prints; `graph`
 //! an `EngineGraph` as JSON (what the extension's snapshot carries);
@@ -236,7 +237,7 @@ fn main() {
     });
     let clicks = rest
         .iter()
-        .filter(|a| !["zoom=", "size=", "scale="].iter().any(|name| a.starts_with(name)))
+        .filter(|a| !["zoom=", "size=", "scale=", "theme="].iter().any(|name| a.starts_with(name)))
         .filter_map(|a| {
             let (at, with) = match a.strip_prefix("right=") {
                 Some(at) => (at, egui::PointerButton::Secondary),
@@ -247,7 +248,11 @@ fn main() {
         })
         .collect();
     let shot = Shot { view, out: out.into(), frames: 0, asked: false, clicks, zoom };
+    let light = rest.iter().any(|a| a == "theme=light");
     eframe::run_native("screenshot", options, Box::new(move |cx| {
+        if light {
+            cx.egui_ctx.set_theme(egui::Theme::Light);
+        }
         cx.egui_ctx.set_zoom_factor(scale);
         Ok(Box::new(shot))
     })).expect("runs");

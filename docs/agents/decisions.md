@@ -5511,3 +5511,10 @@ entity it's about, its state its own fields instead of a component beside it.
 - **One bar**; an animation's name, length, autoplay, the frame rate and deleting it are behind a gear: set once, and the name was there twice.
 - **Names as in Properties** (`Intensity`, its unit left off), with the value at the playhead beside them.
 - **A track with neither a curve nor a gradient is a soft bar** from its first key to its last: it looked empty.
+
+## 2027-01-01: The node graphs' look
+
+- **Owner:** "Yup. Go ahead", to nodes as solid cards, softer wires, a Start mark, and one calm toolbar ([design/settings-look.md](../design/settings-look.md)).
+- **Done in the canvas**, so every graph view changes at once; a view only chooses a heading's colour.
+- **The wires on the node under the pointer stand out**, as the selection's do: which goes where is seen without clicking.
+- **States can be dragged**: the design said so, but the view never let its nodes move.

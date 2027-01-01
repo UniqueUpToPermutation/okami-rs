@@ -299,6 +299,7 @@ impl GraphView {
                     to: end(edge.to_id.as_deref(), edge.to, true),
                     stroke: Some(Stroke::new(if highlight { 3.0 } else { 1.6 }, color)),
                     dashed: edge.kind != EdgeKind::Port,
+                    lit: false,
                 }
             })
             .collect();
@@ -934,7 +935,7 @@ impl CanvasViewer for BlockViewer<'_> {
         if contains > 0 && chevron(ui, Rect::from_min_size(rect.min, vec2(CHEVRON, CHEVRON)), &block.id, "Show the blocks in it") {
             self.opened = Some((block.id.clone(), true));
         }
-        header.draw(words, rect.min, ui.visuals().text_color(), ui.visuals().weak_text_color());
+        header.draw(words, rect.min, ui.visuals());
     }
 
     fn input(&mut self, node: usize, input: usize, _wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {

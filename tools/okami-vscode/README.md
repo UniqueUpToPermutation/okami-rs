@@ -371,12 +371,12 @@ on a Mac) while dragging to do the opposite.
 ## State Machines
 
 The **State Machines** tab (in the bottom panel, beside the Timeline) shows
-the open scene's state machines as a graph: a box per state (★ the one it
+the open scene's state machines as a graph: a box per state (a *Start* tab on the one it
 starts in, the animations it plays under its name), a row per transition
 leaving it (its trigger, or *on finish*, and how long it blends), wired to
-the state it goes to. Pick a machine in the bar; ＋ adds one, the field
-renames it, the bin deletes it. Right-click the background to add a state,
-a state to make it the initial one, add a transition from it or delete it;
+the state it goes to. Pick a machine in the bar; ＋ adds one, the gear
+renames or deletes it. Right-click the background to add a state,
+a state to start there, add a transition from it or delete it;
 drag states to arrange them. Click a state or a transition to edit it in
 Properties.
 
@@ -395,8 +395,8 @@ time: a node per node of the graph (events red, actions blue, values
 green), the exec wires (grey, numbered when one `then` runs several in
 order) and the data wires (blue). Values written inside a node's pin (an
 inline `{ op = ... }`) show as their own nodes left of it. Pick a
-behaviour in the bar; ＋ adds one, the field renames it (entities using it
-follow), the bin deletes it. Nodes have no names: each is titled by what
+behaviour in the bar; ＋ adds one, the gear renames it (entities using it
+follow) or deletes it. Nodes have no names: each is titled by what
 it does to what (the signal, the animation, the variable); give one a
 comment in Properties to say why it's there. Variables are nodes:
 *New variable* (right-click the background, *Variables*) adds one and a

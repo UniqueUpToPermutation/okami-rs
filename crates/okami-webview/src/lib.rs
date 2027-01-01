@@ -37,6 +37,7 @@ pub mod brush_sets;
 mod code_text;
 pub mod content;
 pub mod entity;
+mod graph_bar;
 pub mod history;
 pub mod inside;
 pub mod inspect;

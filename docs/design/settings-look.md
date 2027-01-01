@@ -45,3 +45,13 @@ component -> delete".
 - **A folded component says what it is** beside its name (`Summary`): of what the file writes, its colours, its words and assets, its first
   number or vector (a `Transform`'s place). A ⚠ if something in it is wrong: a word it can't be, a file that's gone. Nothing in it is by component.
 - **Ideas not built:** tinted icons, folding away defaults, bigger previews.
+
+## The node graphs
+
+One canvas draws them all (`okami_ui::canvas`), so the Behaviours, State Machines, material and workstream graphs share it.
+
+- **A node is a solid card** with a heading: in Behaviours in its kind's colour, elsewhere a lighter shade. Outlines are faint but for the
+  selected node's.
+- **Wires are quiet**, but for those on the selected node or the one under the pointer.
+- **A machine's first state has a tab, *Start***; the one a preview is in is green.
+- **One bar** (`graph_bar.rs`), as the Timeline's: the name once, renaming and deleting behind a gear, how to use the graph in an ⓘ.

@@ -2360,6 +2360,7 @@ impl CanvasViewer for Viewer<'_> {
             // A note: tinted, a thin outline.
             let thin = Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.5));
             return NodeFrame {
+                heading: None,
                 fill: visuals.window_fill.lerp_to_gamma(Color32::from_rgb(232, 196, 92), 0.16),
                 stroke: if state.selected { stroke } else { thin },
                 top: 6.0,
@@ -2421,7 +2422,7 @@ impl CanvasViewer for Viewer<'_> {
         let mut open = None;
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            header.draw(words, rect.min, text, weak);
+            header.draw(words, rect.min, ui.visuals());
             let tip = with_errors(&view.tip, &view.errors);
             if !tip.is_empty() {
                 response.on_hover_text(tip);

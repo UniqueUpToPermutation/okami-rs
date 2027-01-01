@@ -51,14 +51,17 @@ use okami_behaviour::{
 use okami_ui::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SelectMode, node_stroke,
+        PIN_LABEL_SIZE, PinRef, PinShape, ROW_HEIGHT, SUBTITLE_TOP, SelectMode, heading_fill, node_stroke,
     },
     icons,
 };
 use okami_protocol::scene::{BehaviourBlock, BehaviourChoice, BehaviourPin, EditChange};
 use serde::{Deserialize, Serialize};
 
-use crate::history::{self, HistoryRequest};
+use crate::{
+    graph_bar::{BarAction, Kind, graph_bar, graph_bar_end},
+    history::{self, HistoryRequest},
+};
 
 /// Exec wires and pins: plain, but clear of the background either way.
 fn exec_color(visuals: &egui::Visuals) -> Color32 {
@@ -375,7 +378,8 @@ pub struct BehavioursApp {
     /// The behaviour shown, by name.
     shown_name: Option<String>,
     shown: Shown,
-    name_edit: String,
+    /// Its name as being typed, in the gear's menu.
+    name_edit: Option<String>,
     canvas: GraphCanvas,
     places: Vec<Pos2>,
     settled: Vec<Pos2>,
@@ -433,7 +437,7 @@ impl BehavioursApp {
             error: None,
             shown_name: None,
             shown: Shown::default(),
-            name_edit: String::new(),
+            name_edit: None,
             canvas: GraphCanvas::new("okami-behaviours").with_wiring().with_drag_select(),
             places: Vec::new(),
             settled: Vec::new(),
@@ -451,6 +455,7 @@ impl BehavioursApp {
             Ok(BehavioursMessage::Scene { file, revision, text, entities }) => {
                 if self.file.as_deref() != Some(file.as_str()) {
                     self.fit_pending = true;
+                    self.name_edit = None;
                     self.selected.clear();
                     self.shown_name = None;
                 }
@@ -486,7 +491,7 @@ impl BehavioursApp {
             return;
         }
         self.shown_name = Some(name.clone());
-        self.name_edit = name.clone();
+        self.name_edit = None;
         self.selected.clear();
         self.fit_pending = true;
         self.shown = self.build(&name);
@@ -536,7 +541,6 @@ impl BehavioursApp {
             self.fit_pending = true;
             self.selected.clear();
         }
-        self.name_edit = self.shown_name.clone().unwrap_or_default();
         self.shown = self.shown_name.as_ref().map(|n| self.build(n)).unwrap_or_default();
         let nodes = &self.shown.nodes;
         self.selected.retain(|s| nodes.iter().any(|n| &n.path == s));
@@ -1321,44 +1325,28 @@ impl BehavioursApp {
     }
 
     fn bar(&mut self, ui: &mut Ui) {
+        const KIND: Kind = Kind { name: "behaviour", delete: "Entities running it stop" };
         ui.horizontal(|ui| {
             let names = self.names();
-            let mut picked = None;
-            egui::ComboBox::from_id_salt("okami-behaviour")
-                .selected_text(self.shown_name.clone().unwrap_or_else(|| "No behaviour".into()))
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        if ui.selectable_label(self.shown_name.as_ref() == Some(name), name).clicked() {
-                            picked = Some(name.clone());
-                        }
-                    }
-                });
-            if let Some(name) = picked {
-                self.pick(name);
+            match (graph_bar(ui, &KIND, self.shown_name.as_deref(), &names, &mut self.name_edit), self.shown_name.clone()) {
+                (Some(BarAction::Pick(name)), _) => self.pick(name),
+                (Some(BarAction::Add), _) => self.add_behaviour(),
+                (Some(BarAction::Rename(to)), Some(name)) => self.rename_behaviour(&name, &to),
+                (Some(BarAction::Delete), Some(name)) => self.delete_behaviour(&name),
+                _ => {}
             }
-            if ui.button(icons::ADD.to_string()).on_hover_text("Add a behaviour").clicked() {
-                self.add_behaviour();
+            if self.shown_name.is_some() {
+                self.fit_pending |= graph_bar_end(
+                    ui,
+                    &[
+                        ("Right-click", "add a node"),
+                        ("Drag from a pin", "wire it to another"),
+                        ("Drag the background", "select nodes (Shift adds)"),
+                        ("Right-drag, or scroll", "move the view"),
+                        ("Delete", "delete the selected nodes"),
+                    ],
+                );
             }
-            let Some(shown) = self.shown_name.clone() else { return };
-            let field = ui.add(egui::TextEdit::singleline(&mut self.name_edit).desired_width(120.0)).on_hover_text("Its name");
-            if field.lost_focus() {
-                let to = self.name_edit.trim().to_owned();
-                if !to.is_empty() && to != shown && !names.contains(&to) {
-                    self.rename_behaviour(&shown, &to);
-                } else {
-                    self.name_edit = shown.clone();
-                }
-            }
-            let delete = ui.button(icons::TRASH.to_string()).on_hover_text("Delete this behaviour (entities running it stop)");
-            if delete.clicked() {
-                self.delete_behaviour(&shown);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("⛶").on_hover_text("Show the whole behaviour").clicked() {
-                    self.fit_pending = true;
-                }
-                ui.weak("Right-click: add a node · drag a pin: wire · drag: select · right-drag: pan");
-            });
         });
     }
 
@@ -1508,8 +1496,7 @@ struct Viewer<'a> {
     actions: Vec<Action>,
 }
 
-/// An event's colour, an action's, a value's.
-/// A node's colour (the strip over it): events red, actions blue, values
+/// A node's colour (its heading's): events red, actions blue, values
 /// green; a variable's nodes, getting or setting, purple.
 fn tint(node: &Node) -> Color32 {
     match node.kind() {
@@ -1541,11 +1528,7 @@ fn icon(node: &Node) -> char {
 impl CanvasViewer for Viewer<'_> {
     fn frame(&mut self, node: usize, state: NodeState, visuals: &egui::Visuals) -> NodeFrame {
         let mut frame = NodeFrame::standard(visuals, node_stroke(visuals, state.selected, state.hovered));
-        if self.nodes[node].inline() {
-            // A shade off the usual box, opaque: wires pass behind nodes
-            // (`faint_bg_color` is see-through).
-            frame.fill = frame.fill.lerp_to_gamma(visuals.text_color(), 0.03);
-        }
+        frame.heading = Some(heading_fill(visuals, Some(tint(&self.nodes[node]))));
         frame
     }
 
@@ -1554,7 +1537,10 @@ impl CanvasViewer for Viewer<'_> {
         let (title, subtitle, _) = n.title();
         let header = NodeHeader { icon: icon(n), title: &title, subtitle: &subtitle };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
-        header.draw(words, rect.min, ui.visuals().text_color(), ui.visuals().weak_text_color());
+        // Nothing under the title: it's in the middle of the heading, which is as tall
+        // either way, so a row of nodes' wires are level.
+        let down = if subtitle.is_empty() { SUBTITLE_TOP / 2.0 - 1.0 } else { 0.0 };
+        header.draw(words, rect.min + vec2(0.0, down), ui.visuals());
     }
 
     fn input(&mut self, node: usize, input: usize, wired: bool, ui: &mut Ui, words: &CanvasText) -> PinLook {
@@ -1598,9 +1584,6 @@ impl CanvasViewer for Viewer<'_> {
     }
 
     fn decorate(&mut self, node: usize, rect: egui::Rect, ui: &mut Ui, words: &CanvasText) {
-        // Its kind's colour, a strip across its top.
-        let strip = egui::Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(rect.width() - 2.0, 3.0));
-        ui.painter().rect_filled(strip, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, tint(&self.nodes[node]));
         // A `then`'s order, over its right corner (one label per owner).
         let orders: Vec<String> = self
             .numbers

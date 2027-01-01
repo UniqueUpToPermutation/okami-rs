@@ -2,12 +2,12 @@
 //! Code's bottom panel, in a tab of its own beside the Timeline. It shows
 //! one state machine of the active scene editor's `.scene.toml` at a time
 //! on the graph canvas the other graph views use
-//! ([`okami_ui::canvas::GraphCanvas`]): a node per state (★ when initial,
-//! its animations under its name), an output row per transition leaving
+//! ([`okami_ui::canvas::GraphCanvas`]): a node per state (a tab *Start* on the
+//! initial one; its animations under its name), an output row per transition leaving
 //! it (its trigger, or *on finish*; its blend; its own animation) wired to
 //! its target; a node *any state* for the transitions from any.
 //!
-//! - The bar: pick a machine, add (＋), rename (its name's field), delete;
+//! - The bar (`graph_bar`): pick a machine, add (＋), behind a gear rename and delete;
 //!   **Preview**: ▶ plays the machine from its initial state in the scene
 //!   editor's viewport (this view runs it, `MachinePlayer`, and sends what
 //!   to show each frame: `layers`); a button per trigger, live when the
@@ -35,13 +35,17 @@ use okami_protocol::scene::ShownLayer;
 use okami_ui::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, NodeFrame, NodeHeader, NodeState, PinLook,
-        PinShape, ROW_HEIGHT, node_stroke,
+        NODE_INSET, PinShape, ROW_HEIGHT, SUBTITLE_SIZE, heading_fill, node_stroke,
     },
     icons,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::history::{self, HistoryRequest};
+use crate::{
+    graph_bar::{BarAction, Kind, graph_bar, graph_bar_end},
+    history::{self, HistoryRequest},
+    settings_ui::icon_button,
+};
 
 /// Where a new state goes when it has no `place`: one after another.
 const STEP: f32 = 240.0;
@@ -134,8 +138,8 @@ pub struct MachinesApp {
     built: Result<Vec<Machine>, String>,
     /// The machine shown, by name.
     shown: Option<String>,
-    /// Its name as being typed.
-    name_edit: String,
+    /// Its name as being typed, in the gear's menu.
+    name_edit: Option<String>,
     canvas: GraphCanvas,
     /// Each node's place (the shown machine's states, then *any state*).
     places: Vec<Pos2>,
@@ -169,7 +173,7 @@ impl MachinesApp {
             clips: Vec::new(),
             built: Ok(Vec::new()),
             shown: None,
-            name_edit: String::new(),
+            name_edit: None,
             canvas: GraphCanvas::new("okami-machines"),
             places: Vec::new(),
             settled: Vec::new(),
@@ -187,6 +191,7 @@ impl MachinesApp {
             Ok(MachinesMessage::Scene { file, text, time, animation }) => {
                 if self.file.as_deref() != Some(file.as_str()) {
                     self.fit_pending = true;
+                    self.name_edit = None;
                     self.selected = None;
                     self.stop_preview();
                 }
@@ -210,8 +215,8 @@ impl MachinesApp {
             return;
         }
         self.stop_preview();
-        self.shown = Some(name.clone());
-        self.name_edit = name;
+        self.shown = Some(name);
+        self.name_edit = None;
         self.selected = None;
         self.fit_pending = true;
         self.lay_out();
@@ -260,7 +265,6 @@ impl MachinesApp {
             self.shown = names.first().cloned();
             self.fit_pending = true;
         }
-        self.name_edit = self.shown.clone().unwrap_or_default();
         self.lay_out();
         // A preview of a machine that changed: on from the same state, if
         // it's still there.
@@ -468,48 +472,38 @@ impl MachinesApp {
     }
 
     fn bar(&mut self, ui: &mut Ui) {
+        const KIND: Kind = Kind { name: "state machine", delete: "With its states and transitions" };
         ui.horizontal(|ui| {
             let names = self.machine_names();
-            let mut picked = None;
-            egui::ComboBox::from_id_salt("okami-machine")
-                .selected_text(self.shown.clone().unwrap_or_else(|| "No machine".into()))
-                .show_ui(ui, |ui| {
-                    for name in &names {
-                        if ui.selectable_label(self.shown.as_ref() == Some(name), name).clicked() {
-                            picked = Some(name.clone());
-                        }
-                    }
-                });
-            if let Some(name) = picked {
-                self.pick(name);
-            }
-            if ui.button(icons::ADD.to_string()).on_hover_text("Add a state machine").clicked() {
-                let name = Self::unique(&names, "machine");
-                self.shown = Some(name.clone());
-                self.edit(MachineEdit::AddMachine { name });
-            }
-            if let Some(shown) = self.shown.clone() {
-                let field = ui.add(egui::TextEdit::singleline(&mut self.name_edit).desired_width(120.0)).on_hover_text("Its name");
-                if field.lost_focus() && self.name_edit.trim() != shown && !self.name_edit.trim().is_empty() {
-                    let to = self.name_edit.trim().to_owned();
-                    if !names.contains(&to) {
-                        self.shown = Some(to.clone());
-                        self.edit(MachineEdit::RenameMachine { name: shown.clone(), to });
-                    } else {
-                        self.name_edit = shown.clone();
-                    }
+            match (graph_bar(ui, &KIND, self.shown.as_deref(), &names, &mut self.name_edit), self.shown.clone()) {
+                (Some(BarAction::Pick(name)), _) => self.pick(name),
+                (Some(BarAction::Add), _) => {
+                    let name = Self::unique(&names, "machine");
+                    self.shown = Some(name.clone());
+                    self.edit(MachineEdit::AddMachine { name });
                 }
-                if ui.button(icons::TRASH.to_string()).on_hover_text("Delete this machine, its states and transitions").clicked() {
+                (Some(BarAction::Rename(to)), Some(name)) => {
+                    self.shown = Some(to.clone());
+                    self.edit(MachineEdit::RenameMachine { name, to });
+                }
+                (Some(BarAction::Delete), Some(name)) => {
                     self.stop_preview();
-                    self.edit(MachineEdit::DeleteMachine { name: shown });
+                    self.edit(MachineEdit::DeleteMachine { name });
                 }
+                _ => {}
+            }
+            if self.shown.is_some() {
                 ui.separator();
                 self.preview_bar(ui);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⛶").on_hover_text("Show the whole machine").clicked() {
-                        self.fit_pending = true;
-                    }
-                });
+                self.fit_pending |= graph_bar_end(
+                    ui,
+                    &[
+                        ("Right-click", "add a state, or a transition from one"),
+                        ("Drag a state", "move it"),
+                        ("Double-click a state", "its settings; in a preview, enter it"),
+                        ("Scroll, or drag", "move the view"),
+                    ],
+                );
             }
         });
     }
@@ -519,17 +513,17 @@ impl MachinesApp {
         let playable = self.machine(&shown).is_some_and(|m| !m.states.is_empty());
         match self.preview.clone() {
             None => {
-                let start = ui.add_enabled(playable, egui::Button::new("▶ Preview"));
+                let start = ui.add_enabled(playable, egui::Button::new(format!("{} Preview", icons::PLAY)));
                 if start.on_hover_text("Play the machine from its initial state in the scene editor").clicked() {
                     self.start_preview();
                 }
             }
             Some(preview) => {
-                if ui.button("■").on_hover_text("Stop: the scene editor shows the Timeline's playhead again").clicked() {
+                if icon_button(ui, icons::STOP, None).on_hover_text("Stop: the scene editor shows the Timeline's playhead again").clicked() {
                     self.stop_preview();
                     return;
                 }
-                if ui.button("⟲").on_hover_text("From the initial state again").clicked() {
+                if icon_button(ui, icons::REFRESH, None).on_hover_text("From the initial state again").clicked() {
                     self.start_preview();
                 }
                 let Some(machine) = self.machine(&preview.machine).cloned() else { return };
@@ -552,7 +546,7 @@ impl MachinesApp {
                     .fold(0.0, f32::max);
                 let (rect, _) = ui.allocate_exact_size(vec2(widest, ui.spacing().interact_size.y), Sense::hover());
                 ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, status, font, color);
-                ui.weak("▶ on a transition takes it");
+                ui.weak("Click ▶ on a transition to take it");
             }
         }
     }
@@ -597,6 +591,7 @@ impl MachinesApp {
                 let selected = self.selected == Some(Selection::State(name.to_owned()));
                 CanvasNode {
                     selected,
+                    movable: true,
                     min_size: vec2(150.0, 0.0),
                     ..CanvasNode::new(
                         egui::Id::unique(("okami-machine-state", &shown, name)),
@@ -607,16 +602,18 @@ impl MachinesApp {
                 }
             })
             .collect();
-        let accent = Color32::from_rgb(120, 200, 120);
+        let accent = PLAYING;
         let mut wires = Vec::new();
         for (n, out) in leaving.iter().enumerate() {
             for (k, &i) in out.iter().enumerate() {
                 let Some(to) = node_of(&transitions[i].to).filter(|&to| to < states.len()) else { continue };
                 let mut wire = CanvasWire::pins((n, k), (to, 0));
                 if running == Some(i) {
-                    wire.stroke = Some(Stroke::new(3.0, accent));
+                    wire.stroke = Some(Stroke::new(2.2, accent));
+                    wire.lit = true;
                 } else if self.selected == Some(Selection::Transition(i)) {
-                    wire.stroke = Some(Stroke::new(2.5, ui.visuals().selection.stroke.color));
+                    wire.stroke = Some(Stroke::new(1.8, ui.visuals().selection.stroke.color));
+                    wire.lit = true;
                 }
                 wires.push(wire);
             }
@@ -742,6 +739,11 @@ enum Action {
     Take(usize),
 }
 
+/// What the preview is in, and the transition it's taking.
+const PLAYING: Color32 = Color32::from_rgb(120, 200, 120);
+/// The state a machine starts in.
+const START: Color32 = Color32::from_rgb(80, 130, 210);
+
 /// The room a transition's ▶ takes in its row, previewing or not.
 const TAKE_WIDTH: f32 = 22.0;
 
@@ -803,34 +805,42 @@ impl Viewer<'_> {
 
 impl CanvasViewer for Viewer<'_> {
     fn frame(&mut self, node: usize, state: NodeState, visuals: &egui::Visuals) -> NodeFrame {
-        let mut stroke = node_stroke(visuals, state.selected, state.hovered);
+        let mut frame = NodeFrame::standard(visuals, node_stroke(visuals, state.selected, state.hovered));
         if self.current == Some(self.name(node)) {
-            stroke = Stroke::new(3.0, self.accent);
-        }
-        let mut frame = NodeFrame::standard(visuals, stroke);
-        if node >= self.states.len() {
-            // A shade off, opaque: wires pass behind nodes.
-            frame.fill = frame.fill.lerp_to_gamma(visuals.text_color(), 0.03);
+            frame.heading = Some(heading_fill(visuals, Some(self.accent)));
+            frame.stroke = Stroke::new(2.5, self.accent);
+        } else if node >= self.states.len() {
+            // Not a state: no heading.
+            frame.heading = None;
         }
         frame
     }
 
     fn header(&mut self, node: usize, ui: &mut Ui, words: &CanvasText) {
         let name = self.name(node);
-        let title = match (node < self.states.len(), self.initial == Some(name)) {
-            (false, _) => "any state".to_owned(),
-            (true, true) => format!("★ {name}"),
-            (true, false) => name.to_owned(),
+        let (icon, title) = match node < self.states.len() {
+            false => (icons::ARROW_SWAP, "Any state"),
+            true if self.current == Some(name) => (icons::PLAY, name),
+            true => (icons::by_name("circle-large").unwrap_or(icons::CIRCLE_FILLED), name),
         };
         let subtitle = match self.subtitles.get(node) {
             Some(s) if !s.is_empty() => s.clone(),
             Some(_) => "no animations".to_owned(),
             None => "transitions from every state".to_owned(),
         };
-        let header = NodeHeader { icon: icons::CIRCLE_FILLED, title: &title, subtitle: &subtitle };
-        let (text, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
+        let header = NodeHeader { icon, title, subtitle: &subtitle };
         let (rect, _) = ui.allocate_exact_size(header.size(ui.painter()), Sense::hover());
-        header.draw(words, rect.min, text, weak);
+        header.draw(words, rect.min, ui.visuals());
+    }
+
+    /// Where the machine starts: a tab on top of that state.
+    fn decorate(&mut self, node: usize, rect: egui::Rect, ui: &mut Ui, words: &CanvasText) {
+        if node >= self.states.len() || self.initial != Some(self.name(node)) {
+            return;
+        }
+        let tab = egui::Rect::from_min_size(rect.left_top() + vec2(NODE_INSET, -17.0), vec2(46.0, 17.0));
+        ui.painter().rect_filled(tab, egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, START);
+        words.text(tab.center(), egui::Align2::CENTER_CENTER, "Start", egui::FontId::proportional(SUBTITLE_SIZE), Color32::WHITE);
     }
 
     fn input(&mut self, _node: usize, _input: usize, _wired: bool, ui: &mut Ui, _words: &CanvasText) -> PinLook {
@@ -897,7 +907,7 @@ impl CanvasViewer for Viewer<'_> {
     fn node_menu(&mut self, node: usize, _at: Pos2, ui: &mut Ui) {
         let name = self.name(node).to_owned();
         if node < self.states.len() {
-            if self.initial != Some(name.as_str()) && ui.button("★ Make initial").clicked() {
+            if self.initial != Some(name.as_str()) && ui.button(format!("{} Start here", icons::PLAY)).clicked() {
                 self.actions.push(Action::SetInitial(name.clone()));
                 ui.close();
             }
@@ -987,6 +997,40 @@ duration = 1.0
         let ctx = egui::Context::default();
         run(&mut app, &ctx);
         assert!(requests(&mut app).iter().any(|r| r["type"] == "select" && r["item"].is_null()), "nothing selected");
+    }
+
+    /// A state dragged by its heading moves, and its place is written once it's let go.
+    #[test]
+    fn a_state_dragged_is_placed() {
+        let mut app = MachinesApp::new();
+        scene(&mut app, SCENE);
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
+        let frame = |app: &mut MachinesApp, events| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        // Where the first state's corner is on the screen: the view shows all of both, centred.
+        let view = app.canvas.view_rect();
+        let scale = screen.width() / view.width();
+        let at = screen.center() + (app.places[0] + vec2(40.0, 10.0) - view.center()) * scale;
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut app, vec![button(at, true)]);
+        for k in 1..=5 {
+            frame(&mut app, vec![egui::Event::PointerMoved(at + vec2(0.0, 10.0 * k as f32))]);
+        }
+        requests(&mut app);
+        frame(&mut app, vec![button(at + vec2(0.0, 50.0), false)]);
+        frame(&mut app, Vec::new());
+        assert!(app.places[0].y > 21.0, "{:?}", app.places);
+        let sent = requests(&mut app);
+        let places: Vec<_> = sent.iter().filter(|r| r["type"] == "machine_edit").collect();
+        assert_eq!(places.len(), 1, "one edit: {sent:?}");
     }
 
     #[test]

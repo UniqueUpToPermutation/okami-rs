@@ -1973,7 +1973,7 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   It follows `sceneEditor.currentEditor()` like the Timeline: `scene
   { file, text, time, animation }` or `clear`.
 - **The graph is `GraphCanvas`**, its viewer `Viewer`: a node per state
-  (★ initial, its animations the subtitle), one input pin (entered), an
+  (a tab *Start* over the initial one, its animations the subtitle; green while the preview is in it), one input pin (entered), an
   output row per transition leaving it (a selectable label: ⚡ trigger or
   *on finish*, the blend, ▸ its animation), wired to the target's input; an
   *any state* node for `from = "*"`, when there are any. Places are the
@@ -2003,6 +2003,8 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   transition's from, to, trigger or on finish, blend, animation, delete),
   whose `machine_edit`s come back to the panel. Undo/redo there go to the
   scene editor.
+- **The bar** is `graph_bar.rs`'s, which the Behaviours view shares: the one shown, + and a gear (its name, deleting it; a name
+  typed counts as the menu closes), and at the right fit and an ⓘ that says how the graph is used.
 - **The edits are the helper's** (okami-editor `scene/machines.rs`): a state renamed is renamed in its transitions and `initial`;
   deleted, its transitions go; a machine renamed or deleted takes its tables along.
 
@@ -2031,7 +2033,7 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
   hoisting writes it so), an action's first input its exec input, the
   catalogue's data pins after it, text pins (component, field, signal,
   animation, …) in the body; exec outputs then data outputs on the right.
-  Each kind has its icon and a strip of colour across the top. A `then`
+  Each kind has its icon and its heading's colour. A `then`
   list's order is drawn over the targets. Places are `[behaviours.<name>
   .places]` (`name = [x, y]`); a node without one is laid out (`lay_out`:
   columns by exec depth from the events, each column wide enough for its
