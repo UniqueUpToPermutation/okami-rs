@@ -558,6 +558,14 @@ taken from `COMPOSITES_MADE`, so all is in the step it's composed in. Types:
 (`MadeKey::Point`, `Edge`); no overrides, and dumps leave them out, as faces'
 (`MadeKey::is_of_mesh`).
 
+Points with the channel `id` have lasting numbers instead (`ElementId::Lasting`,
+`MadeKey::PointId`), and can be overridden (`BrushOverride` with `point = N`).
+Beside a `Terrain` a point's y is its height over the ground (`brush/ground.rs`,
+`Ground`): nothing is made until the heights are loaded, and a point runs again
+when the ground under it changed. The engine's type `prefab` (`PrefabBrush`)
+then answers `Output::Move`: the same entities, put where they are now by the
+spawner. Design: design/terrain-brushes.md §6.
+
 `mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
 of the entities that have one: in the world a step after the data.
 

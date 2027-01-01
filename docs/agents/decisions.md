@@ -5531,3 +5531,18 @@ entity it's about, its state its own fields instead of a component beside it.
   requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
+
+## 2027-01-01: Trees and boulders are points of the terrain
+
+- **Owner:** "I think that this should show up as point data on the entity it is painted onto." So nothing new holds them: the
+  terrain's own `Points`, with `PointBrushes` beside it, in the scene file and Properties like any mesh's.
+- **Beside a `Terrain`, a point's y is its height over the ground**, rather than in the world with a flag saying so: sculpting then
+  changes no data of the points, and undoing a stroke brings nothing of theirs back.
+- **Lasting numbers are a channel (`id`), only for points that have it.** Meshes' points stay known by their place: an edit of
+  geometry has no use for them, and would have to keep them up.
+- **`Output::Move` names entities and says where they are**, not by how much: the same answer twice is the same place, so the
+  gizmo, which has moved the tree already, and the brush agree.
+- **The gizmo changes the point**, not an override: a tree moved still stands on the ground when it's sculpted.
+- **No keeper of sections**: each point asks whether the ground under it changed, a few reads. Looking up which are in a changed
+  section can come when it's measured to matter.
+- **The spacing between two kinds is the lesser one's**: bushes stand between trees.

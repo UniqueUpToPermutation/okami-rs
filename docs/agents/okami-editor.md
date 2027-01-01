@@ -246,6 +246,11 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   by `Sculpt` (and by `SceneFiles` for a backup's). What `apply edits` set
   this step (`TEXTURES_SET`) `sculpt` leaves alone: its own write, from the
   world as it was, would put the old component back.
+  `place` (`Placing`) adds points to the terrain's `Points` as it's dragged,
+  or with Ctrl/Cmd takes them away, with the overrides of theirs: an edit like
+  the element tools' (`reshaped`), no picture written. `scene/points.rs` has
+  what an edit does to points: `remove_point` (Delete on a placed thing), and
+  the gizmo on one, which changes its point, not an override (`point_moved`).
   `await editor` holds undo, save, edits and ▶ while a stroke is on its way
   (`waits_for_a_stroke`). `pictures.rs`: the PNGs read and written, backups.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step

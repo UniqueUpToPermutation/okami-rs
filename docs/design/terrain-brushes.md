@@ -1,6 +1,6 @@
 # Terrain brushes: sculpting, painting, foliage
 
-Draft, 2027-01-01; steps 1–4 built (§8): heights, sculpting, painting, ground cover. Step 4 of [terrain](terrain.md), on the brush model of
+Draft, 2027-01-01; built (§8): heights, sculpting, painting, ground cover, trees and boulders. Step 4 of [terrain](terrain.md), on the brush model of
 [data-and-brushes](data-and-brushes.md). What's still the owner's to decide: §9.
 
 ## Owner's brief (2027-01-01)
@@ -85,7 +85,7 @@ One side has the **newest** of each texture, and each section a revision that sa
 - `ColliderChanges` in the sim: a new `HeightField` over the same tiles.
 
 **Not built: the keeper and `Over::Section`.** Nothing in the sim makes anything of sections yet, so it would have run for nobody. It comes with the first that
-does: trees following the ground (step 5), or a game's own brush over sections.
+does, a game's own brush over sections. (Trees don't: they're points, whose own keeper asks the ground where it is, §6.)
 
 It makes no entities. What's to be registered is a brush type like any other (`Over::Section`), so a game can have its own over the same data: a
 river following the low ground, snow that lies where it's flat.
@@ -208,6 +208,21 @@ Otherwise than first drawn here:
 
 ### Trees and boulders: painted points
 
+Built (step 5). They're point data on the terrain they're painted onto (owner, 2027-01-01: "this should show up as point data on the entity it is painted onto"): its `Points`, and what each makes, its `PointBrushes`:
+
+```toml
+[entity.PointBrushes]            # beside the Terrain
+palette.1 = { type = "prefab", prefab = "trees/oak.prefab.toml", spacing = 4.0, size = [0.8, 1.2], lean = false, steepest = 45.0 }
+[entity.Points]
+positions = [[12.5, 0, -3], [20, 0, 4.2]]                       # across it, and how high over the ground
+brush = [1, 1]
+channels.id = { type = "u32", values = [1, 2] }                 # which it is, for good
+channels.rotation = { type = "vec3", values = [[0, 40, 0], [0, 310, 0]] }   # degrees
+channels.scale = { type = "vec3", values = [[1, 1, 1], [1.1, 1.1, 1.1]] }
+```
+
+`prefab` is the engine's own point brush type (`PrefabBrush`); a game's own types work on a terrain too. `spacing`, `size` and `steepest` are only what the tool places by: changed, nothing placed already moves.
+
 A density (a texture, or gaussians) is wrong here: which trees there are would follow from it, so a change near by could take away one moved by hand. The tool places the
 trees themselves:
 
@@ -215,11 +230,13 @@ trees themselves:
   `Points` with `PointBrushes` ([data-and-brushes](data-and-brushes.md) §3): a point's brush makes an entity from a prefab.
 - **A point is where it is on the surface, not in the world.** On terrain: x and z across it, and its height **over the ground** (usually 0). Its
   height in the world is worked out. When sections change, the points in them are looked up again and what they made is **moved**: the same entities, with what was changed in them. This needs
-  a third answer of a brush's beside `Keep` and `Replace`: `Move`.
+  a third answer of a brush's beside `Keep` and `Replace`: `Move` (`Output::Move`: its entities, by name, and where each is now). The points' keeper (`ElementKeeper`) has the ground in its view of
+  the data, and asks each point whether the ground under it changed: a few reads each, so sections aren't looked up by point.
 - **Edited like any entity.** The gizmo on a tree changes its point: along the ground its place, up and down its height over it. Deleting it deletes the point. Anything deeper (a material of its own) is a
-  `BrushOverride`.
+  `BrushOverride`, which goes with the ground too unless it has a `Transform` of its own.
 - **Points need ids that last** (a channel `id`). Today they're known by their index, and one taken out renumbers those after it, which would put
-  overrides on other trees.
+  overrides on other trees. Built: points without the channel are known by their place, as before (`ElementId`, `MadeKey::PointId`); `point = 7` in a `BrushOverride`. A number is never given again while a
+  point or an override has it.
 - **Too steep** after sculpting: it stays. Taking away what somebody placed isn't the tool's to do; a command can, when asked.
 - **Leaning with the slope** or upright: a setting of the brush (boulders lean, trees don't).
 
@@ -231,7 +248,7 @@ it's measured.
 
 ## 7. In VS Code
 
-B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants (trees: step 5); *Plant* makes more of one grow, or less with Ctrl/Cmd. The tip is drawn on the ground. *Add
+B on a selected terrain, as on a grid. The toolbar: the tools, and size, strength, softness (`[` and `]`). The Brush Palette: the terrain's layers, then its plants, then the prefabs placed on it and a tile to add one; *Plant* makes more of one grow, or less with Ctrl/Cmd, *Place* puts the prefab chosen under the tip, or takes it away. A prefab's spacing, sizes, lean and steepest slope are in Properties, on the terrain's `PointBrushes`; what's placed is listed in the Scene panel under the terrain, and Delete takes one away. The tip is drawn on the ground. *Add
 Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a running helper doesn't see a file new in the content folder.
 
 ## 8. Steps
@@ -241,7 +258,7 @@ Entity ▸ Terrain*, making flat ground and its pictures, is still to come: a ru
 2. **Sculpting**: the shaders, reading back, undo, save, the tools in VS Code. Built, but for *Add Entity ▸ Terrain*. *Done when:* a stroke undone gives the file back byte for byte.
 3. **Layers and painting.** Texture arrays, the function `layers`, numbers and weights. Built. *Done when:* sections with different fours side by side show no seam.
 4. **Ground cover**, from the layers and painted density. Built. *Done when:* only painted sections are sent, and plants painted while running are those painted from the start.
-5. **Trees**: the keeper of sections (§3), lasting ids for points, `Move`, points on the ground, the tool.
+5. **Trees**: lasting ids for points, `Move`, points on the ground, the tool. Built, without the keeper of sections (§3). *Done when:* sculpting under trees moves them, the same entities, and erasing one leaves the others' changes theirs.
 
 ## 9. Open
 
