@@ -119,11 +119,13 @@ impl Block for MeshPrep {
         let offsets = offsets.view();
         let wanted = frame.all_frustums();
         let lenses = Lenses::new(frame);
-        for (entity, (draw, transform, values)) in draws.view().iter() {
+        let view = draws.view();
+        for &entity in draws.entities() {
             let seen = visible.any(entity) & wanted;
             if seen == 0 {
                 continue;
             }
+            let Some((draw, transform, values)) = view.get(entity) else { continue };
             let (mesh_key, material_key) = (draw.mesh.key(), draw.material.key());
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Mesh) else { continue };
             let Some(mesh) = meshes.get(mesh_key).filter(|m| !m.skinned) else { continue };

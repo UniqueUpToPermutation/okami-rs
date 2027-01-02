@@ -109,12 +109,14 @@ impl Block for TextPrep {
         let visible = io.read(self.visible);
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
-        for (entity, (draw, string, transform, values)) in draws.view().iter() {
+        let view = draws.view();
+        for &entity in draws.entities() {
             // Text is drawn by the cameras' passes only.
             let seen = visible.any(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
+            let Some((draw, string, transform, values)) = view.get(entity) else { continue };
             let (font_key, material_key) = (draw.font.key(), draw.material.key());
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Text) else {
                 continue;

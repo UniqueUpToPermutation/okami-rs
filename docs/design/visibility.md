@@ -294,6 +294,10 @@ walks the tree once per view (rayon, the views side by side) and outputs
 - **an entity not in the tree is visible to every view** (one waiting
   for its mesh or font), so a kind without bounds is never culled.
 
+Only what a walk hits is looked at, and what has no box: `Everything` keeps
+which entities there are to draw, their scenes, layers and ranges, and is made again only
+when those change (2027-01-02, [lod](lod.md) §8).
+
 A query takes a fully inside node's subtree whole (no more plane tests),
 skips an outside one, and tests the children of one that crosses a plane.
 

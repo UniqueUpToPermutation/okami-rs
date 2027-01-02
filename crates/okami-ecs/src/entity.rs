@@ -236,6 +236,8 @@ pub(crate) struct Entities {
     generations: Vec<u32>,
     held: Vec<Held>,
     count: usize,
+    /// Another with every other set of them.
+    shape: u64,
 }
 
 impl Entities {
@@ -255,6 +257,7 @@ impl Entities {
         self.held[i] = held;
         self.generations[i] = entity.generation;
         self.count += 1;
+        self.shape = crate::storage::stamp();
     }
 
     /// Hold another world's `entity` here, as it is there.
@@ -300,6 +303,7 @@ impl Entities {
         }
         self.held[i] = Held::No;
         self.count -= 1;
+        self.shape = crate::storage::stamp();
         true
     }
 
@@ -312,6 +316,11 @@ impl Entities {
 
     pub fn len(&self) -> usize {
         self.count
+    }
+
+    /// While it's the same, so are they.
+    pub fn shape(&self) -> u64 {
+        self.shape
     }
 
     /// Every entity here, in index order.

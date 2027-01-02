@@ -4,8 +4,8 @@
 use okami_asset::Transform;
 use okami_block::{Block, Child, In, Io, LateScope, Nothing, Out, Ports, Registrar, Workstream};
 use okami_ecs::{
-    Children, Component, ComponentError, ComponentRegistry, DatabaseDelta, DynamicDelta, Ecs, Entity, Name, Parent,
-    PropagateTransforms, Query, Spawn, Store, Without, World, WorldTransform,
+    Children, Component, ComponentError, ComponentRegistry, DatabaseDelta, Disabled, DynamicDelta, Ecs, Entity, Name, Parent,
+    PropagateTransforms, Query, Spawn, Store, With, Without, World, WorldTransform,
 };
 use glam::Vec3;
 
@@ -427,4 +427,80 @@ fn a_querys_matches_by_scene() {
     assert_eq!(grouped, [(a, vec![a, a_child, a_grandchild]), (b, vec![b, b_child])], "each scene's, in order");
     let in_b: Vec<Entity> = view.in_scene(b).map(|(e, _)| e).collect();
     assert_eq!(in_b, [b, b_child]);
+}
+
+/// Numbers that look random, the same every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+/// One change of any kind to one of `entities`.
+fn change_something(world: &mut World, entities: &mut Vec<Entity>, dice: &mut Dice) {
+    let pick = |dice: &mut Dice, entities: &[Entity]| entities[dice.roll(entities.len())];
+    if entities.len() < 30 {
+        entities.push(world.spawn());
+    }
+    let (e, other) = (pick(dice, entities), pick(dice, entities));
+    match dice.roll(9) {
+        0..=2 => drop(world.insert(e, at(dice.roll(50) as f32))),
+        3 => drop(world.remove::<Transform>(e)),
+        4 | 5 => drop(world.insert(e, Parent::new(other))),
+        6 => drop(world.remove::<Parent>(e)),
+        7 if dice.roll(3) == 0 => drop(world.despawn(e)),
+        7 => drop(world.insert(e, Disabled {})),
+        _ => drop(world.remove::<Disabled>(e)),
+    }
+    entities.retain(|&e| world.contains(e));
+}
+
+#[test]
+fn what_moved_ends_up_where_going_through_everything_puts_it() {
+    let ecs = Ecs::new();
+    let mut ws = propagating(&ecs, Slide::default());
+    let (mut entities, mut dice) = (Vec::new(), Dice(7));
+    for round in 0..600 {
+        for _ in 0..dice.roll(4) {
+            change_something(&mut ecs.world_mut(), &mut entities, &mut dice);
+        }
+        ws.step();
+        let mut world = ecs.world_mut();
+        let placed = |world: &World| entities.iter().map(|&e| world.get::<WorldTransform>(e).copied()).collect::<Vec<_>>();
+        let now = placed(&world);
+        okami_ecs::propagate_transforms(&mut world);
+        assert_eq!(now, placed(&world), "round {round}");
+    }
+}
+
+#[test]
+fn a_query_kept_lists_what_a_new_one_does() {
+    fn same<Q: okami_ecs::QueryData>(kept: &mut Query<Q>, ecs: &Ecs, round: usize) {
+        kept.refresh_from(ecs);
+        let mut new = Query::<Q>::default();
+        new.refresh_from(ecs);
+        assert_eq!(kept.entities(), new.entities(), "round {round}");
+    }
+    let ecs = Ecs::new();
+    let (mut entities, mut dice) = (Vec::new(), Dice(3));
+    let (mut transforms, mut roots, mut free, mut all) = <(
+        Query<(Transform,)>,
+        Query<(Transform, Without<Parent>)>,
+        Query<(Without<Transform>, Option<Parent>)>,
+        Query<okami_ecs::EvenDisabled<(Transform, With<Parent>)>>,
+    )>::default();
+    for round in 0..3000 {
+        change_something(&mut ecs.world_mut(), &mut entities, &mut dice);
+        if dice.roll(10) == 0 {
+            let excluded: Vec<Entity> = entities.iter().copied().filter(|_| dice.roll(4) == 0).collect();
+            ecs.world_mut().exclude_scenes(excluded);
+        }
+        same(&mut transforms, &ecs, round);
+        same(&mut roots, &ecs, round);
+        same(&mut free, &ecs, round);
+        same(&mut all, &ecs, round);
+    }
 }

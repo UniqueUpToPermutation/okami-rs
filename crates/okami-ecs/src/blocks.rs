@@ -3,15 +3,17 @@
 
 use std::any::{Any, TypeId};
 
+use bumpalo::collections::CollectIn;
 use okami_block::{
     AnyPort, Block, Child, InterfaceKind, Io, LateScope, MergeMode, Phase, Phased, Ports, Registrar, Unlinked,
 };
+use rayon::prelude::*;
 
 use crate::{
     Ecs,
     changed::{ChangedInfo, ChangedKind, TakeFn},
     delta::{DeltaInfo, DeltaKind},
-    query::{QueryInfo, QueryKind, RefreshFn},
+    query::{QueryInfo, QueryKind, Refresh},
     store::{ApplyFn, Resolve, Stage, StoreInfo, StoreKind},
 };
 
@@ -96,6 +98,9 @@ fn in_work(pin: &Unlinked) -> bool {
     pin.phase == Some(Phase::Parallel)
 }
 
+/// From how many entities on listing queries' matches side by side is worth handing out.
+const SIDE_BY_SIDE: usize = 2000;
+
 /// Applies (database load) or collects into (database store) a type-erased delta.
 type DeltaFn = fn(&mut dyn Any, &mut crate::World);
 
@@ -112,7 +117,9 @@ type DeltaFn = fn(&mut dyn Any, &mut crate::World);
 ///    previous step's writes, the deltas just applied).
 /// 3. Refreshes the queries: one output per query type that blocks in the
 ///    Parallel phase read (`In<Query<..>>`), so they all see the world as
-///    it was at the start of the step.
+///    it was at the start of the step. A query whose matches can't have
+///    changed keeps its list (nothing it asks about was added to or taken
+///    from an entity); the others are listed side by side.
 ///
 /// It's added by itself, after the workstream's own blocks, and wired to
 /// them by what they declare: its pins are made for them.
@@ -121,7 +128,7 @@ pub struct DatabaseLoad {
     ecs: Ecs,
     incoming: Vec<(AnyPort, DeltaFn)>,
     changed: Vec<(AnyPort, TakeFn)>,
-    outputs: Vec<(AnyPort, RefreshFn)>,
+    outputs: Vec<(AnyPort, Refresh)>,
 }
 
 impl DatabaseLoad {
@@ -206,8 +213,16 @@ impl Block for DatabaseLoad {
             }
         }
         let world = self.ecs.world();
-        for &(port, refresh) in &self.outputs {
-            refresh(&mut *io.write_any(port), &self.ecs, &world);
+        let stale = self.outputs.iter().filter_map(|&(port, refresh)| {
+            let mut query = io.write_any(port);
+            (refresh.is_stale)(&mut *query, &self.ecs, &world).then_some((query, refresh.list))
+        });
+        let mut stale = stale.collect_in::<bumpalo::collections::Vec<_>>(io.scratch());
+        if world.len() < SIDE_BY_SIDE {
+            stale.iter_mut().for_each(|(query, list)| list(&mut **query, &world));
+        } else {
+            let world = &*world;
+            stale.par_iter_mut().for_each(|(query, list)| list(&mut **query, world));
         }
     }
 }

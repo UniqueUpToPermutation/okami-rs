@@ -141,7 +141,7 @@ pub use ticks::{TICKS, Tick};
 pub use post::{PostEffect, PostEffects, PostProcess, PostQuery, ViewEffect};
 pub use tonemap::{Present, TonemapPass};
 pub use visibility::{
-    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,
+    BOUNDS, BOUNDS_DRAW, BoundsTree, Drawn, Everything, MAX_FRUSTUMS, SKINNED_MARGIN, SceneBounds, SeenBy, ShowBounds, Source,
     Sources, VISIBLE, Visibility, VisibilityScratch, VisibilitySettings, Visible, mesh_bounds,
 };
 pub use params::{Param, ParamInfo, ParamKind, ParamType};

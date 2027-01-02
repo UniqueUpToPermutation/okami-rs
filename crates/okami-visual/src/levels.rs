@@ -115,7 +115,7 @@ impl<'a> Lenses<'a> {
     /// The camera something seen by the frustums `seen` is judged by in
     /// frustum `f`. A shadow is cast by what's in the picture, so as fine:
     /// a surface other than the one drawn would shade it in specks.
-    fn camera(&self, f: usize, seen: u64) -> usize {
+    pub(crate) fn camera(&self, f: usize, seen: u64) -> usize {
         let info = &self.frame.frustums[f];
         if info.cascade.is_none() { f } else { self.frame.seen_from(info.view, seen) }
     }
@@ -138,35 +138,18 @@ impl<'a> Lenses<'a> {
         by_level.into_iter().enumerate().filter(|&(_, frustums)| frustums != 0).for_each(|(level, frustums)| each(level as u8, frustums));
     }
 
-    /// How much each of the frustums `seen` sees of `entity`, by its
-    /// [`VisibleRange`] and those above it: `each(frustum, how much)`, `None` nothing.
-    /// Not called at all without any range.
-    pub(crate) fn in_range(&self, world: &World, entity: Entity, seen: u64, mut each: impl FnMut(usize, Option<Fade>)) {
-        // (Nearly nothing has one: then no frustum is looked at.)
-        if world.all_marked_by::<VisibleRange>(entity).next().is_none() {
-            return;
-        }
-        for f in bits(seen) {
-            let detail = self.frame.views[self.frame.frustums[f].view].meshes.detail;
-            let lens = &self.of[self.camera(f, seen)];
-            let fade = world.all_marked_by::<VisibleRange>(entity).try_fold(Fade::WHOLE, |least, ranged| {
-                let Some(range) = world.get::<VisibleRange>(ranged) else { return Some(least) };
-                let (at, scale) = VisibleRange::measured_from(world, ranged);
-                let away = if detail <= 0.0 { 0.0 } else { lens.distance_to(at) / (scale * detail) };
-                Some(least.least(range.seen_from(away)?))
-            });
-            each(f, fade);
-        }
+    /// How much `camera` (its frustum) sees of `ranged` by its own [`VisibleRange`]. `None`: nothing.
+    pub(crate) fn seen_of(&self, world: &World, ranged: Entity, camera: usize) -> Option<Fade> {
+        let Some(range) = world.get::<VisibleRange>(ranged) else { return Some(Fade::WHOLE) };
+        let detail = self.frame.views[self.frame.frustums[camera].view].meshes.detail;
+        let (at, scale) = VisibleRange::measured_from(world, ranged);
+        range.seen_from(if detail <= 0.0 { 0.0 } else { self.of[camera].distance_to(at) / (scale * detail) })
     }
 
-    /// Those of `seen` in which something in `bounds` is big enough to be drawn.
-    pub(crate) fn big_enough(&self, bounds: &Aabb, seen: u64) -> u64 {
-        bits(seen)
-            .filter(|&f| {
-                let smallest = self.frame.views[self.frame.frustums[f].view].meshes.smallest;
-                smallest <= 0.0 || self.of[self.camera(f, seen)].pixels_at(bounds) * bounds.size().length() >= smallest
-            })
-            .fold(0, |mask, f| mask | 1 << f)
+    /// Whether something in `bounds` is big enough to be drawn, seen by `camera` (its frustum).
+    pub(crate) fn big_enough(&self, bounds: &Aabb, camera: usize) -> bool {
+        let smallest = self.frame.views[self.frame.frustums[camera].view].meshes.smallest;
+        smallest <= 0.0 || self.of[camera].pixels_at(bounds) * bounds.size().length() >= smallest
     }
 }
 

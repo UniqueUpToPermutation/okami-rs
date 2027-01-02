@@ -11,7 +11,7 @@ use okami_block::{
 use glam::Mat4;
 use serde::{Deserialize, Serialize};
 
-use crate::{Component, Entity, Query, Store, Without, World, store::StoreInfo};
+use crate::{Changed, Component, Entity, Query, Store, World, store::StoreInfo};
 
 /// An entity's name, as a scene file gives it: how game blocks find
 /// "cube" (`Query<(Name, ..)>`). Not unique: two instances of a scene
@@ -169,9 +169,6 @@ impl WorldTransform {
 
 impl Component for WorldTransform {}
 
-/// [`PropagateTransforms`]'s query for roots without a transform.
-pub type Groups = Query<(Children, Without<Parent>, Without<Transform>)>;
-
 /// Works out where everything is in the world: each entity's position,
 /// rotation and scale relative to its parent (`Transform`), combined down
 /// the hierarchy into where it ends up (`WorldTransform`), which is what
@@ -203,22 +200,24 @@ pub type Groups = Query<(Children, Without<Parent>, Without<Transform>)>;
 /// hierarchy is the start of the step's), and an entity that had no
 /// `Transform` at the start of the step (spawned, or given its first):
 /// database store places those itself ([`World::place_new`]). Blocks that
-/// read `WorldTransform` this step see the last step's. Writes only values
-/// that changed, so a watched world sends only those.
+/// read `WorldTransform` this step see the last step's.
+///
+/// It goes through only what moved, and all under it: entities whose
+/// `Transform` is written this step, or whose `Transform` or `Parent` changed
+/// since the last one. Of those it writes only values that changed, so a
+/// watched world sends only those.
 #[derive(Ports, Default)]
 pub struct PropagateTransforms {
-    /// Roots with a transform.
-    #[input]
-    pub roots: In<Query<(Transform, Without<Parent>)>>,
-    /// Roots without one, that have children (a group).
-    #[input]
-    pub groups: In<Groups>,
+    /// The world, as the step began.
     #[input]
     pub transforms: In<Query<(Transform,)>>,
     #[input]
-    pub children: In<Query<(Children,)>>,
+    pub changed: In<Changed<Transform>>,
     #[input]
-    pub world_transforms: In<Query<(WorldTransform,)>>,
+    pub reparented: In<Changed<Parent>>,
+    /// Only for those nothing places any more.
+    #[input]
+    pub placed: In<Changed<WorldTransform>>,
     #[output]
     pub write: Out<Store<WorldTransform>>,
     /// This step's `Transform` writes, passed on for database store.
@@ -229,8 +228,12 @@ pub struct PropagateTransforms {
     writes: Option<AnyPort>,
     /// Reused each step: this step's transforms, by entity (`None`: removed).
     overlay: HashMap<Entity, Option<Transform>>,
-    stack: Vec<(Entity, Mat4, bool)>,
-    computed: Vec<(Entity, Mat4)>,
+    /// What moved, each once.
+    moved_now: Vec<Entity>,
+    /// By entity index: the last step it moved in.
+    moved_in: Vec<u64>,
+    step: u64,
+    stack: Vec<(Entity, Mat4)>,
 }
 
 #[okami_block::block]
@@ -272,45 +275,54 @@ impl Block for PropagateTransforms {
             }
         }
 
-        let (roots, groups) = (io.read(self.roots), io.read(self.groups));
-        let children = io.read(self.children);
-        let current = io.read(self.world_transforms);
-        let (children, current) = (children.view(), current.view());
-        let overlay = &self.overlay;
-        let local_of = |entity: Entity| match overlay.get(&entity) {
-            Some(written) => *written,
-            None => transforms.get(entity).map(|(t,)| *t),
-        };
-
-        // (entity, its parent's world transform, whether it has a parent)
-        self.stack.clear();
-        self.stack.extend(roots.entities().iter().map(|&e| (e, Mat4::IDENTITY, false)));
-        self.stack.extend(groups.entities().iter().map(|&e| (e, Mat4::IDENTITY, false)));
-        self.computed.clear();
-        while let Some((entity, parent, has_parent)) = self.stack.pop() {
-            let local = local_of(entity);
-            let matrix = match local {
-                Some(t) => parent * t.to_matrix(),
-                None => parent,
-            };
-            if local.is_some() || has_parent {
-                self.computed.push((entity, matrix));
-            }
-            if let Some((kids,)) = children.get(entity) {
-                self.stack.extend(kids.iter().map(|child| (child, matrix, true)));
+        let (changed, reparented) = (io.read(self.changed), io.read(self.reparented));
+        let Some(world) = transforms.world() else { return };
+        self.step += 1;
+        self.moved_now.clear();
+        let lists = [changed.set(), changed.removed(), reparented.set(), reparented.removed()];
+        let placed = io.read(self.placed);
+        let stale = |e: &&Entity| world.get::<Transform>(**e).is_none() && world.get::<Parent>(**e).is_none();
+        let listed = lists.into_iter().flatten().chain(placed.set().iter().filter(stale));
+        for entity in self.overlay.keys().chain(listed).copied() {
+            let index = entity.index() as usize;
+            if world.contains(entity) {
+                if self.moved_in.len() <= index {
+                    self.moved_in.resize(index + 1, 0);
+                }
+                if std::mem::replace(&mut self.moved_in[index], self.step) != self.step {
+                    self.moved_now.push(entity);
+                }
             }
         }
+        let moved = |entity: Entity| self.moved_in.get(entity.index() as usize) == Some(&self.step);
+        let parent_of = |entity: Entity| world.get::<Parent>(entity).map(|p| p.get());
 
         let mut write = io.write(self.write);
-        for &(entity, matrix) in &self.computed {
-            if current.get(entity).map(|(w,)| w.0) != Some(matrix) {
-                write.set(entity, WorldTransform(matrix));
+        for &top in &self.moved_now {
+            // Under something else that moved: it's gone through with that.
+            if std::iter::successors(parent_of(top), |&e| parent_of(e)).any(moved) {
+                continue;
             }
-        }
-        self.computed.sort_unstable_by_key(|&(e, _)| e);
-        for (entity, _) in current.iter() {
-            if self.computed.binary_search_by_key(&entity, |&(e, _)| e).is_err() {
-                write.remove(entity);
+            // What it's under didn't move, so is where it was.
+            let above = parent_of(top).and_then(|parent| world.get::<WorldTransform>(parent));
+            self.stack.push((top, above.map_or(Mat4::IDENTITY, |w| w.0)));
+            while let Some((entity, above)) = self.stack.pop() {
+                let local = match self.overlay.get(&entity) {
+                    Some(written) => *written,
+                    None => world.get::<Transform>(entity).copied(),
+                };
+                let matrix = local.map_or(above, |t| above * t.to_matrix());
+                let was = world.get::<WorldTransform>(entity).map(|w| w.0);
+                if local.is_none() && parent_of(entity).is_none() {
+                    if was.is_some() {
+                        write.remove(entity);
+                    }
+                } else if was != Some(matrix) {
+                    write.set(entity, WorldTransform(matrix));
+                }
+                if let Some(children) = world.get::<Children>(entity) {
+                    self.stack.extend(children.iter().map(|child| (child, matrix)));
+                }
             }
         }
     }
