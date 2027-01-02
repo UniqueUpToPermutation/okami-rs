@@ -63,6 +63,10 @@ pub struct CoverKind {
     /// The layers of the terrain's material it grows on by itself, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grows_on: Vec<String>,
+    /// Kinds of one group take each other's place (tall grass, short grass): planting one in the
+    /// editor takes as much of the others away. Of none: it grows among anything.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     /// How far apart they are where as many as can be grow, in metres.
     #[serde(default = "one")]
     pub spacing: f32,
@@ -110,6 +114,7 @@ impl CoverKind {
             mesh,
             material,
             grows_on: Vec::new(),
+            group: String::new(),
             spacing: one(),
             size: sizes(),
             distance: distance(),

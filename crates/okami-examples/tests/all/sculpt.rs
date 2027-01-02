@@ -345,12 +345,14 @@ fn a_terrain_is_painted_undone_and_saved() {
     frames(&mut s, |s, _| paint(s).is_some_and(|p| p.weights().is_some()));
     ready(&mut s);
     assert!(paint(&s).unwrap().weights() == Some(&painted) && painted.samples() == UVec2::splat(heights(&s, 0).size().x));
+    // (A low rise: a high one hides the middle from the pointer.)
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Raise, radius: 0.4, strength: 0.3, softness: 0.7, ..SculptTip::default() }));
     stroke(&mut s, false);
     assert!(paint(&s).unwrap().weights() == Some(&painted));
     tip(&mut s, "snow");
     pull(&mut s, true);
-    s.step(false);
-    assert!(much(&s, "snow") < 0.1);
+    // (Pressed while the stroke before was still coming back: done once it has.)
+    frames(&mut s, |s, _| much(s, "snow") < 0.1);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }
 
@@ -453,6 +455,22 @@ fn a_terrain_is_planted_undone_and_saved() {
     assert!(plants(&s).unwrap().density() == Some(&now));
     frames(&mut s, |s, _| s.ground_plants.len() == 2);
     assert!(seen(&mut s) > 100);
+
+    // Of one group: each takes the other's place. Less of one is no more of the other.
+    drop(s);
+    let grouped = scene.replace("spacing = 0.2 }", "spacing = 0.2, group = \"low\" }").replace("spacing = 0.1,", "spacing = 0.1, group = \"low\",");
+    std::fs::write(&file, &grouped).unwrap();
+    let mut s = start();
+    frames(&mut s, |s, _| s.ground_plants.len() == 2);
+    plant(&mut s, "tufts", false);
+    assert!(planted(&s, "tufts") > 0.9 && planted(&s, "pebbles") < -0.9, "{} {}", planted(&s, "tufts"), planted(&s, "pebbles"));
+    plant(&mut s, "pebbles", false);
+    assert!(planted(&s, "pebbles") > 0.9 && planted(&s, "tufts") < -0.9);
+    plant(&mut s, "pebbles", true);
+    assert!(planted(&s, "pebbles") < -0.9 && planted(&s, "tufts") < -0.9);
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(planted(&s, "pebbles") > 0.9);
 }
 
 const PLACED: &str = r#"[entity.PointBrushes]
@@ -466,6 +484,83 @@ mesh = "terrain/post.gen.toml#post.ball"
 material = "terrain/ground.material.toml#stone.material"
 "#;
 const POST_MESH: &str = "[generators.post.outputs]\nball = { op = \"sphere\", radius = 0.12 }\n";
+
+/// Held still a stroke goes on, and VS Code's backup of the scene, which comes a second after any edit,
+/// doesn't end it; one begun before the last is back isn't lost; and rain.
+#[test]
+fn strokes_on_a_terrain_go_on_until_let_go() {
+    let _alone = crate::alone();
+    let mut registry = okami_engine::Registry::new();
+    okami_content::register(&mut registry);
+    okami_visual::register(&mut registry);
+    okami_sim::register_with_game(&mut registry, |_| Ok(()));
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let project = tmp.join("projects/hold_ground");
+    _ = std::fs::remove_dir_all(&project);
+    crate::copy(&okami_examples::project_dir("terrain"), &project);
+    std::fs::write(project.join("content/terrain/field.material.toml"), LAYERED).unwrap();
+    let file = project.join("content/scenes/small.scene.toml");
+    std::fs::write(&file, SCENE.replace("ground.material.toml#ground.material", "field.material.toml#field.material")).unwrap();
+    let out = tmp.join("content").join("hold_ground");
+    _ = std::fs::remove_dir_all(&out);
+    let mut s = Session::start(&project, &registry, Some(&out), Some("scenes/small.scene.toml")).unwrap();
+    s.resize(SIZE.x as u32, SIZE.y as u32);
+    s.load_file(&file, Some("scenes/small.scene.toml"));
+    ready(&mut s);
+    frames(&mut s, |s, _| s.ground_layers.len() == 3);
+    let middle = SIZE / 2.0;
+    let backup = tmp.join("hold_ground.backup").to_string_lossy().into_owned();
+    let backup = || SceneCommand::Backup { file: backup.clone(), save_as: false };
+    let strokes = |s: &Session| s.world().get::<okami_editor::blocks::SculptState>(s.tab_entity().unwrap()).map_or(0, |t| t.count);
+    let sum = |h: &Heights| h.iter().map(u64::from).sum::<u64>();
+
+    // Up and up, the pointer still.
+    let was = heights(&s, 0);
+    s.command(pointer(PointerKind::Down, middle, false));
+    frames(&mut s, |s, _| sum(&heights(s, 0)) > sum(&was));
+    let first = heights(&s, 0);
+    frames(&mut s, |s, _| sum(&heights(s, 0)) > sum(&first));
+    // A backup meanwhile is made at once, and it goes on.
+    assert!(saved(&s.command(backup())));
+    let second = heights(&s, 0);
+    frames(&mut s, |s, _| sum(&heights(s, 0)) > sum(&second));
+    assert_eq!(strokes(&s), 0, "still the one stroke");
+    // Let go, and pressed again at once: two strokes.
+    s.command(pointer(PointerKind::Up, middle, false));
+    s.command(pointer(PointerKind::Down, middle, true));
+    s.command(pointer(PointerKind::Up, middle, true));
+    frames(&mut s, |s, _| strokes(s) == 2);
+    s.step(false);
+    assert!(sum(&heights(&s, 0)) > sum(&second));
+    s.command(SceneCommand::Undo);
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(heights(&s, 0) == was);
+
+    // Rain takes ground away from a hill, and leaves some of it.
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Erode, radius: 1.0, strength: 1.0, softness: 0.5, ..SculptTip::default() }));
+    stroke(&mut s, false);
+    let worn = heights(&s, 0);
+    let (lower, higher) = worn.iter().zip(was.iter()).fold((0, 0), |(l, h), (now, was)| (l + u32::from(now < was), h + u32::from(now > was)));
+    assert!(lower > 100 && higher > 20, "{lower} lower, {higher} higher");
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(heights(&s, 0) == was);
+
+    // Paint too: a faint tip, held, covers all there is.
+    s.command(SceneCommand::Sculpt(SculptTip { kind: SculptKind::Paint, radius: 0.5, strength: 0.2, softness: 0.3, layer: "snow".into(), ..SculptTip::default() }));
+    s.command(pointer(PointerKind::Down, middle, false));
+    frames(&mut s, |s, _| much(s, "snow") > 0.3);
+    assert!(much(&s, "snow") < 0.9);
+    assert!(saved(&s.command(backup())));
+    frames(&mut s, |s, _| much(s, "snow") > 0.95);
+    s.command(pointer(PointerKind::Up, middle, false));
+    s.step(false);
+    assert_eq!(strokes(&s), 4);
+    s.command(SceneCommand::Undo);
+    s.step(false);
+    assert!(paint(&s).is_none(), "one stroke, one step back");
+}
 
 /// What's placed on the terrain: each thing's number, its entity and where it is.
 fn posts(s: &Session) -> Vec<(u32, okami_ecs::Entity, Transform)> {

@@ -252,6 +252,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (`count`, `done`) for `apply edits`. It also keeps every terrain's
   `changed` heights as its scene's `pictures` say, the play's copy too. The
   view and the gizmo leave left presses to it (`sculpted_terrain`).
+  Held still it goes on (`held`); `await editor` keeps frames coming for it, and
+  lets `Save` and `Backup` through while it's pulled without ending it
+  (`waits_for_a_stroke`). A press while the last is on its way back is kept (`queued`).
   Its tool `paint` is worked out in the block (`Painting`), no renderer
   asked. Its edit can change the scene's `TextureCollection` too
   (`StrokeDone::textures`). Ground never painted names a file that isn't
@@ -712,3 +715,10 @@ What `apply edits` works on ([scene-session](../design/scene-session.md)):
   file has, in order (from when it was read or last written).
 - `toml_edit` writes tables by their `position`, not by their place in the document: a table added in the middle is given the next
   one's position, or it lands at the end.
+
+## Scenes without lights
+
+A scene with no `Light` and no `Ambient` (a prefab, usually) is drawn with a key, a fill and the
+default ambient: `apply edits` sets `RenderSceneGlobals::preview_lights` on an edited scene's root,
+and the renderer's `Frame` packs them (`light::preview_lights`). No entity has them, so they're in no
+tree, pick, dump or file; played, the scene is as the game has it. Its thumbnails are lit alike.

@@ -3,15 +3,18 @@
 # mesh (`material`) and a skinned one (`skinned`).
 
 [generators.clay.nodes]
+# In the colour the output's `[preview]` says, or that of clay (`Model::color`, drawn as the mesh's).
+lit = { op = "engine:functions/lambert", base_color = "vertex_color.rgb" }
 # Lit, and never quite dark: a fifth of its colour on top.
-lit = { op = "engine:functions/lambert", base_color = [0.72, 0.70, 0.66] }
+shown = { op = "add", a = "lit.color", b = { op = "mul", a = "vertex_color.rgb", b = 0.2 } }
 
 [generators.clay.outputs.material]
 op = "material"
 domain = "mesh"
-color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }
+double_sided = true   # (a blade of grass has one side)
+color = "shown"
 
 [generators.clay.outputs.skinned]
 op = "material"
 domain = "skinned"
-color = { op = "add", a = "lit.color", b = [0.144, 0.14, 0.132] }
+color = "shown"

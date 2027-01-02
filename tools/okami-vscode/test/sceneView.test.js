@@ -538,6 +538,8 @@ test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers
   page.byId("sculpt-strength").value = "0.25";
   page.fire("sculpt-strength", "input", {});
   assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.strength]), [["smooth", 0.5], ["smooth", 0.25]]);
+  page.fire("sculpt-erode", "click", {});
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.kind), ["erode"]);
   page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
   // Painting: the layer after the ground's own, until one is picked.
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["grass", "rock", "snow"] } });

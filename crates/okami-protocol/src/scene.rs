@@ -575,6 +575,8 @@ pub enum SculptKind {
     Smooth,
     /// Uneven.
     Noise,
+    /// Worn by rain: gullies where it's steep, what they lose left at their feet.
+    Erode,
     /// Not its heights: the ground is the tip's `layer` (Ctrl/Cmd held at the press: the
     /// material's first layer again).
     Paint,

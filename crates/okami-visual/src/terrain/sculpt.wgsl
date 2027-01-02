@@ -21,6 +21,8 @@ struct Job {
     softness: f32,
     amount: f32,
     level: f32,
+    round: u32,
+    seed: u32,
 }
 
 @group(0) @binding(0) var<uniform> job: Job;
@@ -32,6 +34,10 @@ struct Job {
 @group(0) @binding(3) var<storage, read_write> slopes: array<u32>;
 // Rounded to 16 bits, two samples each, every level, as the texture has them.
 @group(0) @binding(4) var<storage, read_write> rounded: array<u32>;
+
+// The water of an erosion, each sample of its job `FIELDS` of it, lengths as
+// from one sample to the next.
+@group(0) @binding(5) var<storage, read_write> flow: array<f32>;
 
 const RAISE = 0u;
 const FLATTEN = 1u;
@@ -165,4 +171,162 @@ fn round_off(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = vec2<i32>(at);
     let pair = vec2<u32>(vec2(heights[read_at(c)], heights[read_at(c + vec2(1, 0))]) + 0.5);
     rounded[write_at(at) / 2u] = pair.x | (pair.y << 16u);
+}
+
+// ---- erosion ----
+//
+// Rain falls under the tip and runs downhill, to all eight samples around by
+// how steep each way is. What moves fast down a slope takes some of the
+// ground along, and leaves it where it slows: gullies, and fans at their
+// feet. `rain`, then rounds of `run_off`, `carry` and `settle`, each reading
+// of its neighbours only what the one before wrote; `drop_rest` at the end.
+// Ground cut too steep slides, or gullies would end in straight walls.
+
+const FIELDS = 8u;
+const WATER = 0u;
+// What the water carries.
+const SILT = 1u;
+// Of each unit of drop to a neighbour, what goes there; and all that goes.
+const SHARE = 2u;
+const LEAVES = 3u;
+const CHANGE = 4u;
+const NEXT_WATER = 5u;
+const NEXT_SILT = 6u;
+const SLIDE = 7u;
+
+const RAIN = 0.01;
+const RAINS_FOR = 11u;
+// As steep as eroded ground stands (rise over run): steeper, and it slides down.
+const STANDS = 1.3;
+
+// Where `field` of the sample `p` of the job is.
+fn in_flow(p: vec2<i32>, field: u32) -> u32 {
+    return (u32(p.y) * job.size.x + u32(p.x)) * FIELDS + field;
+}
+
+fn in_job(p: vec2<i32>) -> bool {
+    return all(p >= vec2(0)) && all(p < vec2<i32>(job.size));
+}
+
+fn ground(p: vec2<i32>) -> f32 {
+    return heights[read_at(vec2<i32>(job.start) + p)] / job.level;
+}
+
+// The nth of the eight around, 0 to 8 but 4.
+fn around(n: i32) -> vec2<i32> {
+    return vec2(n % 3, n / 3) - 1;
+}
+
+fn rain_at(p: vec2<i32>) -> f32 {
+    if job.round >= RAINS_FOR || tip(vec2<f32>(vec2<i32>(job.start) + p)) <= 0.0 { return 0.0; }
+    // (Not everywhere alike: that's where gullies begin.)
+    let noise = hash(vec2<i32>(job.start) + p + vec2<i32>(vec2(job.seed * 131u + job.round * 1009u, job.seed * 177u + job.round * 2003u) & vec2(0xffffffu)));
+    return RAIN * 2.0 * noise;
+}
+
+@compute @workgroup_size(8, 8)
+fn rain(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= job.size) { return; }
+    let p = vec2<i32>(id.xy);
+    flow[in_flow(p, WATER)] = rain_at(p);
+    flow[in_flow(p, SILT)] = 0.0;
+}
+
+// How much of its water each sample loses.
+@compute @workgroup_size(8, 8)
+fn run_off(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= job.size) { return; }
+    let p = vec2<i32>(id.xy);
+    let water = flow[in_flow(p, WATER)];
+    let top = ground(p) + water;
+    var drop = 0.0;
+    for (var n = 0; n < 9; n++) {
+        let by = around(n);
+        if n == 4 || !in_job(p + by) { continue; }
+        drop += max(0.0, top - ground(p + by) - flow[in_flow(p + by, WATER)]) / length(vec2<f32>(by));
+    }
+    let leaves = min(water * 0.9, drop * 0.15);
+    flow[in_flow(p, LEAVES)] = leaves;
+    flow[in_flow(p, SHARE)] = leaves / max(drop, 1e-9);
+}
+
+// What comes, and what it does to the ground.
+@compute @workgroup_size(8, 8)
+fn carry(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= job.size) { return; }
+    let p = vec2<i32>(id.xy);
+    let water = flow[in_flow(p, WATER)];
+    let silt = flow[in_flow(p, SILT)];
+    let leaves = flow[in_flow(p, LEAVES)];
+    let here = ground(p);
+    let top = here + water;
+    let much = tip(vec2<f32>(vec2<i32>(job.start) + p));
+    var comes = 0.0;
+    var brings = 0.0;
+    var slide = 0.0;
+    for (var n = 0; n < 9; n++) {
+        let by = around(n);
+        if n == 4 || !in_job(p + by) { continue; }
+        let there = flow[in_flow(p + by, WATER)];
+        let sent = max(0.0, ground(p + by) + there - top) / length(vec2<f32>(by)) * flow[in_flow(p + by, SHARE)];
+        comes += sent;
+        brings += sent * flow[in_flow(p + by, SILT)] / max(there, 1e-9);
+        // (What leaves one comes to the other: both work it out alike.)
+        let far = length(vec2<f32>(by));
+        let over = ground(p + by) - here;
+        let both = min(much, tip(vec2<f32>(vec2<i32>(job.start) + p + by)));
+        slide += sign(over) * max(0.0, abs(over) - STANDS * far) * 0.05 * both;
+    }
+    let rise = vec2(ground(p + vec2(1, 0)) - ground(p - vec2(1, 0)), ground(p + vec2(0, 1)) - ground(p - vec2(0, 1))) * 0.5;
+    let steep = max(0.0, length(rise) / sqrt(1.0 + dot(rise, rise)) - 0.03);
+    let room = job.amount * min((leaves + comes) * 0.5, RAIN * 20.0) * steep;
+    let carried = max(0.0, silt - silt / max(water, 1e-9) * leaves + brings);
+    var change = 0.0;
+    if room > carried {
+        change = (carried - room) * 0.3 * much;
+    } else if much > 0.0 {
+        change = (carried - room) * 0.3;
+    }
+    flow[in_flow(p, CHANGE)] = clamp(change, -0.02, 0.02);
+    flow[in_flow(p, SLIDE)] = slide;
+    flow[in_flow(p, NEXT_WATER)] = water - leaves + comes;
+    flow[in_flow(p, NEXT_SILT)] = carried;
+}
+
+// The mean of `field` around `p`, out to `reach` samples, the nearer counting more.
+fn spread(p: vec2<i32>, field: u32, reach: i32) -> f32 {
+    var sum = 0.0;
+    var all = 0.0;
+    for (var y = -reach; y <= reach; y++) {
+        for (var x = -reach; x <= reach; x++) {
+            let weight = f32((reach + 1 - abs(x)) * (reach + 1 - abs(y)));
+            all += weight;
+            if in_job(p + vec2(x, y)) { sum += flow[in_flow(p + vec2(x, y), field)] * weight; }
+        }
+    }
+    return sum / all;
+}
+
+fn add_to(p: vec2<i32>, change: f32) {
+    let i = write_at(job.start + vec2<u32>(p));
+    heights[i] = clamp(heights[i] + change * job.level, 0.0, 65535.0);
+}
+
+// The change, a little spread (a gully is wider than one sample), and on to the next round.
+@compute @workgroup_size(8, 8)
+fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= job.size) { return; }
+    let p = vec2<i32>(id.xy);
+    let change = spread(p, CHANGE, 1);
+    add_to(p, change + flow[in_flow(p, SLIDE)]);
+    flow[in_flow(p, SILT)] = max(0.0, flow[in_flow(p, NEXT_SILT)] - change);
+    flow[in_flow(p, WATER)] = flow[in_flow(p, NEXT_WATER)] * 0.98 + rain_at(p);
+}
+
+// Half of what the water still has stays here; the rest is washed away.
+@compute @workgroup_size(8, 8)
+fn drop_rest(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= job.size) { return; }
+    let p = vec2<i32>(id.xy);
+    add_to(p, spread(p, SILT, 2) * 0.5);
 }

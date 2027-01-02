@@ -283,9 +283,11 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
   with a `PrefabInstance` of it, so its default scene, as a scene naming it would
   place it. Seen through its own camera, else a three-quarter view
   framed on the meshes' world boxes (the prefabs' too; the entities'
-  places if there's no mesh); lit by its own lights, else the material
-  preview's key and fill (brighter), on the project's `clear_color` (`config/engine.toml`).
-  Drawn at 256 pixels, made 128 (`small_png`).
+  places if there's no mesh); lit by its own lights, else the renderer's
+  (`RenderSceneGlobals::preview_lights`), on the project's `clear_color` (`config/engine.toml`).
+  Drawn at 384 pixels, made 128 (`small_png`). **A mesh is cut out**: drawn alone
+  (`Preview::stand_alone`) before black, then before white; what differs is see-through
+  (`looping::cut_out`), and what's there fills the picture (`small_cut`), in its `[preview]` colour.
 - **Keys:** each asset's key is what it's drawn from (an output's shared
   file, named by what it computes; a picture's MD5; a scene's compiled
   files and the content manifest) plus `VERSION` (2 since prefabs are

@@ -5726,3 +5726,14 @@ Owner: "make it possible for generators to call single function rust files in th
 
 - **Owner:** "Could we add an option for 8-way view? (I assume top view is a toggle?)" So `views` is `front`, `four` or `eight`, and `top` a switch beside it, for any of them ([lod](../design/lod.md) §7).
 - `sides` and `sides_and_top`, merged the same day, are gone: nothing but the example used them.
+
+## 2027-01-02: The terrain editor, used
+
+**Owner**, after using it: two circles for softness, painting while held still, strokes that "just stop randomly", an erosion tool, more
+strength, plants that replace each other, readable previews of small plants, and dark prefabs lit ([terrain-brushes](../design/terrain-brushes.md) §4).
+
+- **Erosion is a brush**, not a filter over the land: rain under the tip only, by the same compute shaders, seen as it's dragged and undone as a stroke.
+- **Water on a grid, not single drops**: each round is the same for every sample, so a GPU does it at once and there are no lucky drops to see.
+- **Groups of plants, not "one plant a place"**: poppies stand in grass; tall grass and short grass don't. So a kind says its `group`.
+- **A plant's preview colour is its generator's** (`[preview]`), as the mesh has no material of its own there.
+- **Light for scenes without any is the renderer's, by a flag**, not entities the editor adds: nothing to hide from the tree, picks, dumps and saves.

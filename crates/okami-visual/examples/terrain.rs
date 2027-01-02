@@ -398,7 +398,12 @@ mod tests {
         assert!(around(&rough) > around(&flat) + 2000, "{} {}", around(&rough), around(&flat));
         let (smooth, _) = sculpt(h, 4, SculptTool::Smooth, &dabs(1.0, 0.0));
         assert!(around(&smooth) * 4 < around(&rough) * 3, "{} {}", around(&smooth), around(&rough));
-        FILE.set(Some(smooth));
+        // Rain: some of the slope goes, some is left further down, none of it far up or down.
+        let (bare, _) = sculpt(h, 6, SculptTool::Erode, &dabs(4.0, 200.0));
+        let differ = |by: fn(u16, u16) -> bool| bare.iter().zip(smooth.iter()).filter(|(now, was)| by(*now, *was)).count();
+        assert!(differ(|now, was| now < was) > 300 && differ(|now, was| now > was) > 50, "{} lower, {} higher", differ(|a, b| a < b), differ(|a, b| a > b));
+        assert!(bare.iter().zip(smooth.iter()).all(|(now, was)| now.abs_diff(was) < 200 * 16), "no needles");
+        FILE.set(Some(bare));
         assert!(h.image() == Headless::<Sculpted<FROM>>::new().image(), "after them all, from {FROM}");
 
         // Undone: as at the start. One given up leaves nothing of it.

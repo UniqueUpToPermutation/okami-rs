@@ -349,11 +349,14 @@ pub struct RenderSceneGlobals {
     /// Linear RGBA, visible wherever nothing is drawn. Unused while a sky
     /// covers the screen.
     pub clear_color: Vec4,
+    /// Without a light of its own, it's drawn as if it had some: a prefab opened by itself (a tree, a
+    /// boulder), or its picture, would be black. An editor's to say; never a game's.
+    pub preview_lights: bool,
 }
 
 impl Default for RenderSceneGlobals {
     fn default() -> Self {
-        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
+        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0), preview_lights: false }
     }
 }
 
