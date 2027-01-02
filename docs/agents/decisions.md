@@ -5815,3 +5815,13 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
   two can't come apart.
 - **Its own undo**: edits made in Properties are undone there or in the editor alike.
 - **Feet aren't held in the preview**: it's where clips' speeds are set, and holding would hide that they're off.
+
+## 2027-01-02: Running takes shorter, quicker steps
+
+Phil said the run looked too slow. The jog clip was played at its own speed; it takes long steps, 2.1 a second, where people running at
+5 m/s take about 2.7 ([third-person](../design/third-person.md) §5):
+
+- **`speed` beside `moves` changes how many steps, not how fast it goes**: a clip played quicker has its steps made shorter, the feet
+  brought nearer the hips along the way it goes (two-bone IK), so they don't slide. One number in the file, no new clips.
+- **Between 0.3 and 1.6 of a clip's own steps**: outside of that legs look wrong, and the feet slide a little instead.
+- **Walking backwards is the walk played backwards** (a negative `speed`): the slowed jog backwards hopped, 1.3 steps a second.

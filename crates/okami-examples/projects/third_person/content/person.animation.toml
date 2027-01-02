@@ -27,9 +27,9 @@ turn = 0                                         # its feet step round: 1 to the
 op = "blend"
 by = "turning"
 points = [
-  { at = -120, clip = "Jog_Fwd_LeanL_Loop", moves = [0, 5.7] },
-  { at = 0, clip = "Jog_Fwd_Loop", moves = [0, 5.7] },
-  { at = 120, clip = "Jog_Fwd_LeanR_Loop", moves = [0, 5.7] },
+  { at = -120, clip = "Jog_Fwd_LeanL_Loop", moves = [0, 5], speed = 1.25 },
+  { at = 0, clip = "Jog_Fwd_Loop", moves = [0, 5], speed = 1.25 },
+  { at = 120, clip = "Jog_Fwd_LeanR_Loop", moves = [0, 5], speed = 1.25 },
 ]
 
 [nodes.move]                   # `at`: how fast the ground goes by under the clip's feet
@@ -38,19 +38,20 @@ by = "velocity"
 points = [
   { at = [0, 0], clip = "Idle_Loop" },
   { at = [0, 0.98], clip = "Walk_Loop" },
-  { at = [0, 5.7], node = "ahead" },
+  { at = [0, 5], node = "ahead" },
   { at = [0, 8.8], clip = "Sprint_Loop" },
-  { at = [-4.1, 4.1], clip = "Jog_Fwd_L_Loop" },
-  { at = [4.1, 4.1], clip = "Jog_Fwd_R_Loop" },
+  { at = [-3.6, 3.6], clip = "Jog_Fwd_L_Loop", speed = 1.25 },
+  { at = [3.6, 3.6], clip = "Jog_Fwd_R_Loop", speed = 1.25 },
   { at = [-2.3, 0], clip = "Jog_Left_Loop" },
   { at = [2.3, 0], clip = "Jog_Right_Loop" },
   { at = [-3.4, -3.4], clip = "Jog_Bwd_L_Loop" },
   { at = [3.4, -3.4], clip = "Jog_Bwd_R_Loop" },
   { at = [0, -4.7], clip = "Jog_Bwd_Loop" },
-  # Walking sideways and backwards: no clips of it yet, so those of jogging, played slower.
-  { at = [-1.5, 0], clip = "Jog_Left_Loop", speed = 0.65 },
-  { at = [1.5, 0], clip = "Jog_Right_Loop", speed = 0.65 },
-  { at = [0, -2.8], clip = "Jog_Bwd_Loop", speed = 0.6 },
+  # No clips yet of walking sideways (those of jogging, with shorter steps) and backwards (walking, played backwards).
+  { at = [-1.5, 0], clip = "Jog_Left_Loop", speed = 0.9 },
+  { at = [1.5, 0], clip = "Jog_Right_Loop", speed = 0.9 },
+  { at = [0, -1.2], clip = "Walk_Loop", speed = -1.2 },
+  { at = [0, -3], clip = "Jog_Bwd_Loop" },
 ]
 
 [nodes.feet]

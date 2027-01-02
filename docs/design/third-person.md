@@ -135,7 +135,12 @@ tab (step 5); the asset is okami-asset's `AnimationTree`, the block okami-sim's 
 Example: `locomotion`, the mannequin round a course of every direction and speed.
 Of the ground covered with a foot down, it slides over 10% or less walking, running ahead and sprinting,
 about 20% jogging backwards, 40 to 50% strafing: there the clip's own feet go at different speeds (1.9 and 3.3 m/s).
-Held (§5), 3 to 12%. **Walking sideways and backwards** is the jogs played at 0.6 of their speed.
+Held (§5), at most 15%.
+- **How many steps a second** is the author's: a clip's `speed` with `at` (or `moves`) left as it is makes its steps shorter,
+  not the character faster. The engine measures how fast the clip's feet go and, where that isn't what `at` says (by more than
+  15%), brings each foot nearer to under its hip or further from it (`feet.rs`, `Legs::stride`; trees with `[feet]`). The library's jog
+  takes 2.1 very long steps a second, which looked slow (Phil, 2027-01-02): at `speed = 1.25` it's 2.7 at the same 5 m/s.
+- **Walking backwards** is the walk played backwards (`speed = -1.2`); sideways, the jogs with shorter steps: no clips of it yet.
 
 ## 3. The character (step 3, built)
 
@@ -239,9 +244,8 @@ down, turned as it was, while the body goes on over it, and stands on the ground
   a step behind, feet held would slide by a step's way.
 
 How much of the ground covered with a foot down it slides (`tests/all/locomotion.rs`), before and now: walking 10 → 0%,
-running 5 → 0%, turning 8–11 → 1%, sprinting 5 → 3%, diagonally 22 → 4%, backing up 21 → 0%, strafing 40–51 → 3–12%, walking
-sideways (slowed jogs) 50–57 → 11%. **Walking backwards still slides, 37%**: in a jog played slowly both feet are off the
-ground, low, for a third of a second. A clip of walking backwards is what it needs.
+running 5 → 0%, turning 8–11 → 0%, sprinting 5 → 2%, diagonally 22 → 0%, backing up 21 → 0%, strafing 40–51 → 0–10%, walking
+sideways 50–57 → 4–15%, walking backwards 0%.
 
 ## 6. The Animation Tree editor (step 5, built)
 

@@ -38,6 +38,10 @@ const LOWER_STILL: f32 = 0.25;
 const STRAIGHT: f32 = 0.995;
 /// How long holding takes to come and go, in seconds.
 const FADE: f32 = 0.12;
+/// How much shorter or longer than recorded steps are made at most, and what's too little to bother with:
+/// how fast a clip goes isn't measured better.
+const STRIDES: std::ops::RangeInclusive<f32> = 0.3..=1.6;
+const NEAR: f32 = 0.15;
 /// Ground steeper than this, feet don't lie flat on (the cosine).
 const STEEPEST: f32 = 0.64;
 
@@ -50,6 +54,24 @@ struct Leg {
     toe: usize,
 }
 
+impl Leg {
+    /// Bends it in `pose` (its joints at `places` as it is), its hip moved by `raise`, for its ankle to
+    /// get to `goal`; its sole turned by `about` from how it was.
+    fn reach(&self, skeleton: &Skeleton, pose: &mut [Transform], places: &[Mat4], raise: Vec3, goal: Vec3, about: Quat) {
+        let turned = |m: &Mat4| m.to_scale_rotation_translation().1;
+        let [hip, knee, ankle] = [self.thigh, self.shin, self.foot].map(|j| places[j].w_axis.truncate() + raise);
+        let ahead = places[self.toe].w_axis.truncate() + raise - ankle;
+        let (bent, end) = bend(hip, knee, ankle, goal, ahead);
+        let over = skeleton.parents[self.thigh].map_or(Quat::IDENTITY, |p| turned(&places[p]));
+        let thigh = Quat::from_rotation_arc((knee - hip).normalize_or(Vec3::Y), (bent - hip).normalize_or(Vec3::Y)) * turned(&places[self.thigh]);
+        let shin = Quat::from_rotation_arc((ankle - knee).normalize_or(Vec3::Y), (end - bent).normalize_or(Vec3::Y)) * turned(&places[self.shin]);
+        let sole = about * turned(&places[self.foot]);
+        pose[self.thigh].rotation = (over.inverse() * thigh).normalize();
+        pose[self.shin].rotation = (thigh.inverse() * shin).normalize();
+        pose[self.foot].rotation = (shin.inverse() * sole).normalize();
+    }
+}
+
 /// Which joints a tree's feet are on a skeleton, and when each of its clips has them down.
 pub(crate) struct Legs {
     hips: usize,
@@ -59,6 +81,9 @@ pub(crate) struct Legs {
     down: Vec<Vec<[bool; 2]>>,
     /// Whether each goes somewhere.
     moves: Vec<bool>,
+    /// For each clip, the way it goes, and how much longer its steps are made (less than 0: shorter)
+    /// to cover the ground its tree says, as fast as it's played.
+    longer: Vec<(Vec2, f32)>,
     /// How high an ankle and a toe are, standing.
     low: [f32; 2],
 }
@@ -69,6 +94,9 @@ pub(crate) struct Legs {
 pub(crate) struct Down {
     feet: [f32; 2],
     says: f32,
+    /// The way it goes, and how much longer its steps are to be.
+    way: Vec2,
+    longer: f32,
 }
 
 impl Down {
@@ -77,6 +105,8 @@ impl Down {
             *foot += (over - *foot) * share;
         }
         self.says += (over.says - self.says) * share;
+        self.way += (over.way - self.way) * share;
+        self.longer += (over.longer - self.longer) * share;
     }
 
     /// Standing: nothing that goes anywhere shows much.
@@ -91,12 +121,12 @@ impl Down {
 }
 
 impl Legs {
-    /// `None`: the skeleton hasn't such legs. `clips`: each with the way it moves, if it does.
+    /// `None`: the skeleton hasn't such legs. `clips`: each with the way it moves, if it does, and how fast it's played.
     pub fn new<'a>(
         names: &FeetNames,
         skeleton: &Skeleton,
         joint: impl Fn(&String) -> Option<usize>,
-        clips: impl Iterator<Item = (&'a PoseClip, &'a ClipBinding, Option<Vec2>)>,
+        clips: impl Iterator<Item = (&'a PoseClip, &'a ClipBinding, Option<Vec2>, f32)>,
     ) -> Option<Self> {
         let leg = |side: usize| {
             let (foot, toe) = (joint(&names.joints[side])?, joint(&names.toes[side])?);
@@ -118,16 +148,45 @@ impl Legs {
         }
         let each = [left, right];
         let low = [at(left.foot).y, at(left.toe).y];
-        let clips = clips.map(|(clip, binding, moves)| (when_down(clip, binding, moves, skeleton, &each, length), moves.is_some()));
-        let (down, moves) = clips.unzip();
-        Some(Self { hips, each, length, down, moves, low })
+        let (mut down, mut goes, mut longer) = (Vec::new(), Vec::new(), Vec::new());
+        for (clip, binding, moves, speed) in clips {
+            // (Played backwards, its feet go the other way.)
+            let recorded_way = moves.map(|moves| moves * speed.signum());
+            let (flags, recorded) = when_down(clip, binding, recorded_way, skeleton, &each, length);
+            let by = moves.zip(recorded).map_or(0.0, |(moves, recorded)| {
+                let by = (moves.length() / (recorded * speed.abs())).clamp(*STRIDES.start(), *STRIDES.end()) - 1.0;
+                if by.abs() < NEAR { 0.0 } else { by }
+            });
+            down.push(flags);
+            goes.push(moves.is_some());
+            longer.push((moves.unwrap_or_default().normalize_or_zero(), by));
+        }
+        Some(Self { hips, each, length, down, moves: goes, longer, low })
     }
 
     /// Whether each foot is down in `clip` at `part` (0 to 1) of it.
     pub fn down(&self, clip: usize, part: f32) -> Down {
         let at = ((part.clamp(0.0, 1.0) * LOOKS as f32) as usize).min(LOOKS - 1);
         let says = if self.moves[clip] { 1.0 } else { STILL };
-        Down { feet: self.down[clip][at].map(|down| if down { says } else { 0.0 }), says }
+        let (way, longer) = self.longer[clip];
+        Down { feet: self.down[clip][at].map(|down| if down { says } else { 0.0 }), says, way, longer }
+    }
+
+    /// Makes the steps of `pose` as long as `says`: each foot nearer to under its hip, or further from it,
+    /// along the way it goes, as high and turned as it was.
+    pub fn stride(&self, skeleton: &Skeleton, pose: &mut [Transform], places: &mut Vec<Mat4>, says: Down) {
+        // (What stands still has no steps to make longer.)
+        let by = says.longer / says.says.max(STILL);
+        let way = Vec3::new(-says.way.x, 0.0, says.way.y).normalize_or_zero();
+        if by.abs() < 1e-3 || way == Vec3::ZERO {
+            return;
+        }
+        skeleton.model_space(pose, places);
+        for leg in &self.each {
+            let [hip, ankle] = [leg.thigh, leg.foot].map(|j| places[j].w_axis.truncate());
+            let goal = ankle + way * (ankle - hip).dot(way) * by;
+            leg.reach(skeleton, pose, places, Vec3::ZERO, goal, Quat::IDENTITY);
+        }
     }
 
     /// The joints of both feet.
@@ -136,8 +195,9 @@ impl Legs {
     }
 }
 
-/// When each foot is down in `clip`: while it's low and, in one that goes somewhere, goes back under the body.
-fn when_down(clip: &PoseClip, binding: &ClipBinding, moves: Option<Vec2>, skeleton: &Skeleton, legs: &[Leg; 2], length: f32) -> Vec<[bool; 2]> {
+/// When each foot is down in `clip`: while it's low and, in one that goes somewhere, goes back under the body. And how fast
+/// the ground goes by under them then, m/s as recorded.
+fn when_down(clip: &PoseClip, binding: &ClipBinding, moves: Option<Vec2>, skeleton: &Skeleton, legs: &[Leg; 2], length: f32) -> (Vec<[bool; 2]>, Option<f32>) {
     let (mut pose, mut places) = (Vec::new(), Vec::new());
     // (By the foot's middle, and its lower end: heel or toe.)
     let looks: Vec<[(Vec3, f32, f32); 2]> = (0..LOOKS).map(|look| {
@@ -150,15 +210,21 @@ fn when_down(clip: &PoseClip, binding: &ClipBinding, moves: Option<Vec2>, skelet
     }).collect();
     let way = moves.map(|m| Vec3::new(-m.x, 0.0, m.y).normalize_or_zero());
     let lowest = [0, 1].map(|side| looks.iter().fold((f32::INFINITY, f32::INFINITY), |low, l| (low.0.min(l[side].1), low.1.min(l[side].2))));
-    (0..LOOKS).map(|i| [0, 1].map(|side| {
+    // (From the look before to the one after.)
+    let went = |i: usize, side: usize| looks[(i + 1) % LOOKS][side].0 - looks[(i + LOOKS - 1) % LOOKS][side].0;
+    let down: Vec<[bool; 2]> = (0..LOOKS).map(|i| [0, 1].map(|side| {
         let (_, heel, toe) = looks[i][side];
         let low = (heel - lowest[side].0).min(toe - lowest[side].1) < LOW * length;
-        let back = way.is_none_or(|way| {
-            let (before, after) = (looks[(i + LOOKS - 1) % LOOKS][side].0, looks[(i + 1) % LOOKS][side].0);
-            (after - before).dot(way) < 0.0
-        });
-        low && back
-    })).collect()
+        low && way.is_none_or(|way| went(i, side).dot(way) < 0.0)
+    })).collect();
+    let speed = way.and_then(|way| {
+        let took = 2.0 * clip.length / LOOKS as f32;
+        let all = (0..LOOKS).flat_map(|i| [(i, 0), (i, 1)]).filter(|&(i, side)| down[i][side]);
+        let mut all: Vec<f32> = all.map(|(i, side)| -went(i, side).dot(way) / took).collect();
+        all.sort_by(f32::total_cmp);
+        all.get(all.len() / 2).copied().filter(|speed| *speed > 0.05)
+    });
+    (down, speed)
 }
 
 /// Where a character's feet are held: what [`stand`] goes on from.
@@ -357,17 +423,7 @@ pub(crate) fn stand(
         let goal = to_model.transform_point3(goal);
         let to_place = turned(&place);
         let about = to_place.inverse() * about * to_place;
-
-        let [hip, knee, ankle] = [leg.thigh, leg.shin, leg.foot].map(|j| places[j].w_axis.truncate() + raise);
-        let ahead = places[leg.toe].w_axis.truncate() + raise - ankle;
-        let (bent, end) = bend(hip, knee, ankle, goal, ahead);
-        let over = skeleton.parents[leg.thigh].map_or(Quat::IDENTITY, |p| turned(&places[p]));
-        let thigh = Quat::from_rotation_arc((knee - hip).normalize_or(Vec3::Y), (bent - hip).normalize_or(Vec3::Y)) * turned(&places[leg.thigh]);
-        let shin = Quat::from_rotation_arc((ankle - knee).normalize_or(Vec3::Y), (end - bent).normalize_or(Vec3::Y)) * turned(&places[leg.shin]);
-        let sole = about * turned(&places[leg.foot]);
-        pose[leg.thigh].rotation = (over.inverse() * thigh).normalize();
-        pose[leg.shin].rotation = (thigh.inverse() * shin).normalize();
-        pose[leg.foot].rotation = (shin.inverse() * sole).normalize();
+        leg.reach(skeleton, pose, places, raise, goal, about);
     }
     pose[legs.hips].translation += above.inverse().transform_vector3(raise);
     now
@@ -441,7 +497,7 @@ mod tests {
     fn step(at: &Mat4, was: Option<Feet>, feet: [bool; 2], world: &Step) -> (Feet, [Vec3; 2]) {
         let (skeleton, legs) = person();
         let (mut pose, mut places) = (skeleton.rest_pose.clone(), Vec::new());
-        let down = Down { feet: feet.map(|f| if f { 1.0 } else { 0.0 }), says: 1.0 };
+        let down = Down { feet: feet.map(|f| if f { 1.0 } else { 0.0 }), says: 1.0, ..Default::default() };
         let feet = stand(&legs, &skeleton, &mut pose, &mut places, *at, was, (down, true), 1.0 / 60.0, world);
         skeleton.model_space(&pose, &mut places);
         (feet, [4, 8].map(|toe| (*at * places[toe]).w_axis.truncate()))
@@ -477,7 +533,7 @@ mod tests {
         let (mut places, mut toes, mut lifted) = (Vec::new(), then, [0.0f32; 2]);
         for _ in 0..60 {
             let mut pose = skeleton.rest_pose.clone();
-            let still = Down { feet: [STILL; 2], says: STILL };
+            let still = Down { feet: [STILL; 2], says: STILL, ..Default::default() };
             feet = stand(&legs, &skeleton, &mut pose, &mut places, at, Some(feet), (still, true), 1.0 / 60.0, &flat);
             skeleton.model_space(&pose, &mut places);
             toes = [4, 8].map(|toe| (at * places[toe]).w_axis.truncate());
@@ -496,6 +552,28 @@ mod tests {
         let (_, flat) = step(&Mat4::IDENTITY, None, [true, true], &Step(0.0, Vec3::Y));
         assert!((toes[0].y - flat[0].y).abs() < 1e-3, "{}", toes[0]);
         assert!((toes[1].y - flat[1].y - 0.2).abs() < 1e-3, "{}", toes[1]);
+    }
+
+    #[test]
+    fn steps_made_shorter_keep_each_foot_as_high_and_level() {
+        let (skeleton, legs) = person();
+        let (mut pose, mut places) = (skeleton.rest_pose.clone(), Vec::new());
+        pose[1].rotation = Quat::from_rotation_x(-0.5); // the left one ahead
+        pose[5].rotation = Quat::from_rotation_x(0.4);
+        let feet = |pose: &[Transform], places: &mut Vec<Mat4>| {
+            skeleton.model_space(pose, places);
+            [[3, 1], [7, 5]].map(|[ankle, hip]| (places[ankle].w_axis - places[hip].w_axis).truncate())
+        };
+        let before = feet(&pose, &mut places);
+        // Half stands still, which has no steps: the other half's alone are shortened.
+        let mut says = Down { feet: [1.0, 0.0], says: 1.0, way: Vec2::Y, longer: -0.3 };
+        says.blend(Down::default(), 0.5);
+        legs.stride(&skeleton, &mut pose, &mut places, says);
+        let after = feet(&pose, &mut places);
+        for side in 0..2 {
+            let wanted = before[side] * Vec3::new(1.0, 1.0, 0.7);
+            assert!(before[side].z.abs() > 0.2 && after[side].distance(wanted) < 1e-3, "{} → {}", before[side], after[side]);
+        }
     }
 
     #[test]
