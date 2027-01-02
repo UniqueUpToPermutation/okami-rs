@@ -12,6 +12,7 @@
 //! cargo run -p okami-webview --example screenshot -- timeline main.scene.toml shot.png [sounds=<messages.json>] [x,y clicks…] [size=1100,420] [scale=2]
 //! cargo run -p okami-webview --example screenshot -- machines main.scene.toml shot.png [x,y clicks…]
 //! cargo run -p okami-webview --example screenshot -- behaviours main.scene.toml shot.png [blocks=<message.json>] [x,y clicks…]
+//! cargo run -p okami-webview --example screenshot -- animation_tree person.animation.toml shot.png [models=<message.json>] [preview=<file.jpg>] [x,y clicks…]
 //! ```
 //!
 //! `zoom=<factor>,<x>,<y>` with any graph (material, graph, machines,
@@ -34,7 +35,7 @@
 use std::path::PathBuf;
 
 use base64::Engine as _;
-use okami_webview::{BehavioursApp, Inspector, MachinesApp, MaterialInspector, PropertiesApp, TimelineApp, content::ContentBrowser};
+use okami_webview::{AnimationTreeApp, BehavioursApp, Inspector, MachinesApp, MaterialInspector, PropertiesApp, TimelineApp, content::ContentBrowser};
 
 enum View {
     Material(Box<MaterialInspector>),
@@ -44,6 +45,7 @@ enum View {
     Timeline(Box<TimelineApp>),
     Machines(Box<MachinesApp>),
     Behaviours(Box<BehavioursApp>),
+    Tree(Box<AnimationTreeApp>),
 }
 
 struct Shot {
@@ -101,6 +103,7 @@ impl eframe::App for Shot {
             View::Timeline(app) => app.ui(ui),
             View::Machines(app) => app.ui(ui),
             View::Behaviours(app) => app.ui(ui),
+            View::Tree(app) => app.ui(ui),
         });
         self.frames += 1;
         // About 60 frames a second, as a real view runs: a frame count is
@@ -132,7 +135,7 @@ impl eframe::App for Shot {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [kind, input, out, rest @ ..] = args.as_slice() else {
-        eprintln!("usage: screenshot (material|graph|properties|content|timeline|machines|behaviours) <input> <out.png> [workstream ids]");
+        eprintln!("usage: screenshot (material|graph|properties|content|timeline|machines|behaviours|animation_tree) <input> <out.png> [workstream ids]");
         std::process::exit(2);
     };
     let json = std::fs::read_to_string(input).expect("reads the input");
@@ -204,6 +207,39 @@ fn main() {
             app.receive(&serde_json::json!({ "type": "scene", "file": file, "text": json }).to_string());
             View::Behaviours(Box::new(app))
         }
+        // `properties`: what the Properties view shows of it instead.
+        "animation_tree" => {
+            let mut app = AnimationTreeApp::new();
+            // `models=<message.json>`: the clips and joints of its models, as the extension sends them.
+            if let Some(path) = rest.iter().find_map(|a| a.strip_prefix("models=")) {
+                app.receive(&std::fs::read_to_string(path).expect("the models message"));
+            }
+            let file = std::path::Path::new(input).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            app.receive(&serde_json::json!({ "type": "tree", "file": file, "text": json }).to_string());
+            if let Some(file) = rest.iter().find_map(|a| a.strip_prefix("preview=")) {
+                let jpeg = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).expect("the picture"));
+                app.receive(r#"{"type":"preview","event":{"type":"starting"}}"#);
+                app.receive(&format!(r#"{{"type":"preview","event":{{"type":"frame","width":1,"height":1,"jpeg":"{jpeg}"}}}}"#));
+            }
+            // `inside=<node>`: its states; `select=<node>` (or `node/state`, `node/<transition>`, a parameter); `<parameter>:=<value>`.
+            for arg in rest {
+                if let Some(node) = arg.strip_prefix("inside=") {
+                    app.show_states(node);
+                } else if let Some(name) = arg.strip_prefix("select=") {
+                    app.select_named(name);
+                } else if let Some((name, value)) = arg.split_once(":=") {
+                    app.try_value(name, serde_json::from_str(value).expect("a value"));
+                }
+            }
+            if rest.iter().any(|a| a == "properties") {
+                let asked = app.take_outgoing().into_iter().rev().find(|m| m.contains(r#""type":"select""#)).expect("selected");
+                let mut properties = PropertiesApp::new();
+                properties.receive(&asked.replacen(r#""type":"select""#, r#""type":"tree""#, 1));
+                View::Properties(Box::new(properties))
+            } else {
+                View::Tree(Box::new(app))
+            }
+        }
         "properties" => {
             let mut app = PropertiesApp::new();
             // One message, or a list of them (e.g. `assets`, then `entity`).
@@ -225,6 +261,7 @@ fn main() {
     let size = match kind.as_str() {
         // `height=<pixels>`: a taller one.
         "properties" => [420.0, rest.iter().find_map(|a| a.strip_prefix("height=")?.parse().ok()).unwrap_or(520.0)],
+        "animation_tree" if rest.iter().any(|a| a == "properties") => [380.0, 700.0],
         "timeline" => [1100.0, 260.0],
         "machines" | "behaviours" => [1100.0, 360.0],
         _ => [1400.0, 800.0],
@@ -247,7 +284,7 @@ fn main() {
     });
     let clicks = rest
         .iter()
-        .filter(|a| !["zoom=", "size=", "scale=", "theme=", "hover="].iter().any(|name| a.starts_with(name)))
+        .filter(|a| !a.contains(":=") && !["zoom=", "size=", "scale=", "theme=", "hover="].iter().any(|name| a.starts_with(name)))
         .filter_map(|a| {
             let (at, with) = match a.strip_prefix("right=") {
                 Some(at) => (at, egui::PointerButton::Secondary),
