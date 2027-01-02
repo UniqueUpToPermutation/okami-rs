@@ -188,6 +188,8 @@ enum Kind {
         /// A node of the graph given (not inside an expanded function) that
         /// has a graph of its own (a function's, a body): it can open.
         openable: bool,
+        /// What opens is code, not a graph.
+        code: bool,
     },
     Constant {
         value: InspectedValue,
@@ -604,6 +606,8 @@ impl<'a> Builder<'a, '_> {
         for node in &graph.nodes {
             let key = format!("node:{prefix}{}", node.id);
             let function = is_function(&node.op);
+            // An op of the engine's that's a Rust function: its code opens.
+            let coded = !function && self.cx.functions.iter().any(|f| f.path == node.op && f.code.is_some());
             let inner = if function { self.function_graph(&node.op) } else { None };
             if let Some(inner) = inner
                 && self.expanded.contains(&key)
@@ -671,7 +675,8 @@ impl<'a> Builder<'a, '_> {
                 kind: Kind::Op {
                     id: node.id.clone(),
                     expandable: inner.is_some(),
-                    openable: root && (function || node.body.is_some()),
+                    openable: root && (function || coded || node.body.is_some()),
+                    code: coded || self.cx.functions.iter().any(|f| f.path == node.op && f.code.is_some()),
                 },
                 inputs: self.pins(&node.id, &ports_of(graph, node), root),
                 outputs: node
@@ -2442,13 +2447,17 @@ impl CanvasViewer for Viewer<'_> {
             if !tip.is_empty() {
                 response.on_hover_text(tip);
             }
-            if let Kind::Op { id, expandable, openable } = &view.kind {
+            if let Kind::Op { id, expandable, openable, code } = &view.kind {
                 if *expandable
                     && self.icon_button(ui, words, icons::CHEVRON_RIGHT, "Expand: show what's inside, in place")
                 {
                     toggle = true;
                 }
-                let what = if *expandable { "Open the function's graph on its own" } else { "Open its body" };
+                let what = match (*code, *expandable) {
+                    (true, _) => "Read its code",
+                    (false, true) => "Open the function's graph on its own",
+                    (false, false) => "Open its body",
+                };
                 if *openable && self.icon_button(ui, words, icons::LINK_EXTERNAL, what) {
                     open = Some(id.clone());
                 }
@@ -2732,6 +2741,7 @@ mod tests {
         let output = |name: &str, from| port(name, "", "", from);
         vec![InspectedFunction {
             path: "functions/glow".into(),
+            source: None,
             file: None,
             inputs: vec![("x".into(), "vec3".into()), ("k".into(), "f32".into())],
             outputs: vec![("y".into(), "vec4".into()), ("z".into(), "f32".into())],
@@ -2855,6 +2865,20 @@ mod tests {
         let built = build(&graph(), &cx, &HashSet::from(["node:lit".to_owned()]));
         let lit = &built.nodes[at(&built, "node:lit")];
         assert!(matches!(lit.kind, Kind::Op { expandable: false, openable: true, .. }));
+    }
+
+    #[test]
+    fn a_built_in_op_opens_if_its_code_is_there() {
+        let mut functions = functions();
+        functions[0].path = "mul".into();
+        functions[0].code = Some("fn mul() {}".into());
+        let cx = GraphContext { functions: &functions, ..Default::default() };
+        let built = build(&graph(), &cx, &HashSet::new());
+        let base = &built.nodes[at(&built, "node:base")];
+        assert!(matches!(base.kind, Kind::Op { expandable: false, openable: true, code: true, .. }));
+        let built = build(&graph(), &GraphContext::default(), &HashSet::new());
+        let base = &built.nodes[at(&built, "node:base")];
+        assert!(matches!(base.kind, Kind::Op { openable: false, code: false, .. }));
     }
 
     #[test]

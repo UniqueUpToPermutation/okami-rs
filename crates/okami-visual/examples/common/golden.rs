@@ -199,6 +199,14 @@ impl<E: Example> Headless<E> {
         *render.read(cover.sent).expect("its output")
     }
 
+    /// Was ambient occlusion worked out in the last frame, for any view?
+    pub fn occluded(&self) -> bool {
+        let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");
+        let parallel = render.parallel::<RenderParallel>().expect("a render workstream");
+        let occlusion = render.get(parallel.occlusion).expect("its occlusion pass");
+        *render.read(occlusion.drawn).expect("its output")
+    }
+
     /// How many sprites the camera's passes drew in the last frame.
     pub fn sprite_instances(&self) -> u32 {
         let render = self.sim.engine.workstream(self.sim.render).expect("the render workstream");

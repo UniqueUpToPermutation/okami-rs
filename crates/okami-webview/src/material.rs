@@ -17,6 +17,7 @@
 //!                                                   its shader" link was clicked)
 //!                    open_file { path }            (show a material or function file
 //!                                                   in the editor; content-relative)
+//!                    open_source { file, line }    (show okami's own Rust or WGSL there)
 //!                    (`open` takes a `.function.toml` too: "Inspect" on a
 //!                    function's graph)
 //!                    refresh                       (inspect it again now)
@@ -183,6 +184,11 @@ pub enum MaterialRequest {
     },
     OpenFile {
         path: String,
+    },
+    /// Open a file of okami's own source at a line (from 1).
+    OpenSource {
+        file: String,
+        line: u32,
     },
     Refresh,
     Read {
@@ -761,6 +767,10 @@ impl MaterialInspector {
         let picked = self.picked().map(|(i, p)| (i, p.time));
         let mut time = picked.map_or(0, |(_, t)| t);
         ui.horizontal(|ui| match picked {
+            // (A built-in op's Rust: nothing of it can be previewed.)
+            None if self.coded().is_some_and(|f| !f.path.contains('/')) => {
+                ui.weak("The engine's own Rust, compiled into okami.");
+            }
             None if places.is_empty() => {
                 ui.weak("Its variables can be seen where a material calls it.");
             }
@@ -793,11 +803,16 @@ impl MaterialInspector {
         }
     }
 
+    /// Whether `op` is a built-in op whose Rust came with the inspection.
+    fn reads_as_code(&self, op: &str) -> bool {
+        self.inspection.as_ref().is_some_and(|i| i.functions.iter().any(|f| f.path == op && f.code.is_some()))
+    }
+
     /// Step into `node`: its function's graph (or code) or its body.
     fn enter(&mut self, node: &InspectedNode) {
         let crumb = if node.body.is_some() {
             Crumb::Body(node.id.clone())
-        } else if self.mode == Mode::Authored && is_function(&node.op) {
+        } else if self.mode == Mode::Authored && (is_function(&node.op) || self.reads_as_code(&node.op)) {
             Crumb::Function(node.op.clone(), node.id.clone())
         } else {
             return;
@@ -1281,10 +1296,16 @@ impl MaterialInspector {
                     crumbs = k + 1;
                 }
             }
-            if let Some(Crumb::Function(path, _)) = self.crumbs.last()
-                && !path.contains(':')
-            {
-                let file = inspection.functions.iter().find(|f| f.path == *path).and_then(|f| f.file.clone());
+            let Some(Crumb::Function(path, _)) = self.crumbs.last() else { return };
+            let function = inspection.functions.iter().find(|f| f.path == *path);
+            if let Some(source) = function.and_then(|f| f.source.as_ref()) {
+                let hint = format!("Open okami's source: {}, line {}", source.file, source.line);
+                if icon_button(ui, "go-to-file", &hint).clicked() {
+                    let (file, line) = (source.file.clone(), source.line);
+                    self.outgoing.push(request(&MaterialRequest::OpenSource { file, line }));
+                }
+            } else if is_function(path) && !path.contains(':') {
+                let file = function.and_then(|f| f.file.clone());
                 let file = file.unwrap_or_else(|| format!("{path}{FUNCTION_FILE}"));
                 if !is_code && icon_button(ui, "inspect", "Open this function in an inspector of its own").clicked() {
                     self.outgoing.push(request(&MaterialRequest::Open { path: file.clone() }));
@@ -2367,6 +2388,14 @@ mod tests {
         let mul = app.graph().unwrap().node("output.y").unwrap().clone();
         app.enter(&mul);
         assert_eq!(app.crumbs.len(), 1);
+
+        // Unless okami's Rust for it came along.
+        let rust = r#""functions":[{"path":"mul","code":"pub fn mul() {}\n","graph":{"nodes":[]},"source":{"file":"crates/a/src/b.rs","line":7}},"#;
+        app.receive(&INSPECTION.replace(r#""functions":["#, rust));
+        app.enter(&mul);
+        assert_eq!(app.code(), Some("pub fn mul() {}\n"));
+        frame(&ctx, &mut app);
+        app.crumbs.pop();
 
         // The same material again keeps the place; it can't resolve any
         // more once the function's gone.

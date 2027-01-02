@@ -6,7 +6,7 @@ use bytemuck::Zeroable as _;
 use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::Instant;
-use okami_ecs::{Assets, WorldTransform};
+use okami_ecs::{Assets, EvenDisabled, Query, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use glam::Vec4;
 use wgpu::util::DeviceExt;
@@ -15,6 +15,9 @@ use crate::{
     AmbientQuery, Camera, CameraQuery, CullCameraQuery, GlobalsQuery, LayerCameraQuery, LayerPlace, Layers, LightQuery, MaterialBackend, PlacedCamera, RenderContext, RenderSceneGlobals, RenderStack, SkyQuery, TimeFrom,
     context::GlobalsUniform,
     light::LightsUniform,
+    skinned_mesh::SkinnedDraw,
+    static_mesh::MeshDraw,
+    terrain::Terrain,
     shadow::{MAX_CASCADES, SHADOW_FORMAT, ShadowSettings, ShadowTarget, ShadowUniform, cascades, clear_shadow},
     runtime::{LiveRenderSettings, RENDER_SETTINGS},
     target::{CONTEXT, FrameTargets, TARGET, Wanted},
@@ -275,6 +278,14 @@ pub struct Frame {
     pub lights: In<LightQuery>,
     #[input]
     pub ambients: In<AmbientQuery>,
+    /// Is there anything in a scene for ambient occlusion to darken? One of
+    /// sprites alone (a 2D one) has none, and goes without.
+    #[input]
+    pub meshes: In<Query<EvenDisabled<(MeshDraw,)>>>,
+    #[input]
+    pub skinned: In<Query<EvenDisabled<(SkinnedDraw,)>>>,
+    #[input]
+    pub grounds: In<Query<EvenDisabled<(Terrain,)>>>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
     /// New settings, while running (tag [`RENDER_SETTINGS`]): the newest
@@ -597,6 +608,8 @@ impl Block for Frame {
             io.read(self.ambients),
             io.read(self.cull_cameras),
         );
+        let (meshes, skinned, grounds) = (io.read(self.meshes), io.read(self.skinned), io.read(self.grounds));
+        let (meshes, skinned, grounds) = (meshes.view(), skinned.view(), grounds.view());
         let profiles = io.read(self.profiles);
         let profiles = profiles.view();
         let (globals, skies, lights, ambients, cull_cameras) =
@@ -705,6 +718,10 @@ impl Block for Frame {
                 packed.ambient = ambient.radiance().to_array();
             }
             let wanted = ambient.and_then(|ambient| ambient.occlusion(options.occlusion.quality)).filter(|_| !wireframe);
+            let solid = || {
+                meshes.iter().any(|(e, _)| in_scene(e)) || skinned.iter().any(|(e, _)| in_scene(e)) || grounds.iter().any(|(e, _)| in_scene(e))
+            };
+            let wanted = wanted.filter(|_| solid());
             let lens = camera.camera.projection(aspect);
             let occlusion = gpu.occlusion(context, (target.width, target.height), &lens, wanted);
             queue.write_buffer(&gpu.lights, 0, bytemuck::bytes_of(&packed));

@@ -5753,8 +5753,20 @@ strength, plants that replace each other, readable previews of small plants, and
 - **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.
 - **In the lit surfaces' shaders, not over the finished picture**: glass, weapon layers and MSAA come out right, and what glows isn't dimmed.
 - **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
+- **On in every scene with an `Ambient`** (owner, the same day), no longer only where a radius was written: setting the quality alone had shown nothing.
 - **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
 - **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
+
+## 2027-01-02: Many painted trees are made over several steps
+
+**Owner** agreed, having asked how it is for multiplayer ([lod](../design/lod.md) §8).
+
+- **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
+- **By a count, not by the clock**, so the same steps make the same trees.
+- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them. **In a scene for several players, nearest any of them**, asked of the scene, not of who's playing:
+  a host loads its scene before the network tells it that it's one.
+- **Only a tick's first step makes any**, on a client that steps several: each was making as many, 8,000 entities in its first tick.
+- **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.
 
 ## 2027-01-02: Animated models, towards a third person character
 
@@ -5815,6 +5827,22 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
   two can't come apart.
 - **Its own undo**: edits made in Properties are undone there or in the editor alike.
 - **Feet aren't held in the preview**: it's where clips' speeds are set, and holding would hide that they're off.
+
+## 2027-01-02: Cascades blend into each other
+
+The owner asked for it ([render-passes](../design/render-passes.md), "Shadows"); these came up building it:
+
+- **Both maps read and mixed, not one picked by a pattern of pixels**: a pattern reads one map, but shows as grain without a temporal
+  antialiasing to smooth it.
+- **A fifth of each slice by default**: at a tenth the line still showed in the trellis picture (`shadow_cascades.blend`).
+- **A setting, `blend`**: what it costs on a real GPU hasn't been measured, and 0 reads one map everywhere, as before.
+
+## 2027-01-02: The code behind a built-in node
+
+The owner asked to see the source of a node such as `tuft` ([materials](../design/materials.md) §2.8):
+
+- **The code comes with the inspection**, cut from the text okami was compiled with, rather than read from `.okami`: it can't differ from what ran.
+- **Opening the file goes to the project's own okami**, which may have been edited since: that's the one to edit.
 
 ## 2027-01-02: Running takes shorter, quicker steps
 

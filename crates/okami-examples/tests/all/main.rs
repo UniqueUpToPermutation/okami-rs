@@ -21,6 +21,7 @@ mod scene_generators;
 mod scene_session;
 mod sculpt;
 mod turns;
+mod wood_together;
 
 use std::{sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
 

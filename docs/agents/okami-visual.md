@@ -146,7 +146,7 @@ Settings (`RenderSettings`): `vsync` (`AutoVsync` / `AutoNoVsync`), `queued_fram
 `layers` and `passes` (`RenderStack`, a block per pass; like `vsync` read
 once, at start: a running ECS workstream can't be rebuilt) and
 `[shadows]` in `config/render.toml` (`ShadowSettings`: `distance`, `cascades`,
-`map_size`; given to `Frame` when the workstream is built, so every
+`map_size`, `blend`; given to `Frame` when the workstream is built, so every
 builder (`runtime::root`, `root_with_end`, okami-preview's `add_render`)
 takes the settings; the editor and the examples' headless harness parse
 the project's `config/render.toml` though they don't run the module).

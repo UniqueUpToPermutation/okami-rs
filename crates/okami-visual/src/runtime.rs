@@ -19,6 +19,7 @@
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
 //! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
+//! blend = 0.2                  # how much of each map's part of the view turns gradually into the next one's
 //!
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
@@ -177,9 +178,11 @@ fn config_info() -> ConfigInfo {
         .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
         .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
         .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
+        .doc("blend", "How much of each slice, at its far end, blends into the next one's map, so no line shows where shadows get coarser. What's there reads two maps instead of one. 0: no blending.")
         .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(crate::MAX_CASCADES as i64) })
-        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
+        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() })
+        .editor("blend", PropertyEditor::Float { min: Some(0.0), max: Some(1.0) });
     let terrain = infer_properties(&TerrainSettings::default())
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
@@ -194,7 +197,7 @@ fn config_info() -> ConfigInfo {
         .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
         .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
     let occlusion = infer_properties(&OcclusionSettings::default())
-        .doc("quality", "How finely it's worked out how dark corners and creases are, in scenes that ask for it (an Ambient's occlusion_radius). low: at half the size, for slow machines; off: not at all.")
+        .doc("quality", "How finely it's worked out how dark corners and creases are made. In every scene with an Ambient, whose occlusion_radius and occlusion_strength say how far and how dark; a radius of 0: not in that scene. low: at half the size, for slow machines; off: not at all.")
         .editor("quality", PropertyEditor::Choice { options: OcclusionQuality::ALL.map(|quality| PropertyValue::Text(quality.name().into())).into() });
     let corrections = infer_properties(&Easing::default())
         .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")

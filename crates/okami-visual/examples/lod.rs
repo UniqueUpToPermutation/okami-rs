@@ -33,7 +33,7 @@ struct LodExample<const LEVELS: bool = true>;
 impl<const LEVELS: bool> Example for LodExample<LEVELS> {
     const TITLE: &'static str = "levels of detail";
     const PASSES: Passes = Passes { meshes: true, debug: true, ..Passes::NONE };
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 90.0, cascades: 4, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 90.0, cascades: 4, map_size: 2048, ..ShadowSettings::DEFAULT };
     const MESHES: MeshSettings = if LEVELS { MeshSettings { detail: 1.0, smallest: 1.0 } } else { MeshSettings::EVERYTHING };
 
     fn init(setup: &mut Setup<'_>) -> Self {
@@ -60,7 +60,7 @@ impl<const LEVELS: bool> Example for LodExample<LEVELS> {
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.94, 0.85), 2.2).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(0.9) * Quat::from_rotation_x(-0.8)));
         let sky = sim.spawn();
-        sim.set(sky, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.35));
+        sim.set(sky, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.35).with_occlusion(0.0));
         Self
     }
 

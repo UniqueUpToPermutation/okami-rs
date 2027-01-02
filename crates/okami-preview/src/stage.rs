@@ -135,8 +135,9 @@ impl Props {
 pub(crate) fn studio(props: &Props, world: &mut World, scene: Entity, dim: f32) -> [Entity; 2] {
     world.insert(scene, Sky::new(props.studio.clone()));
     // A faint light from everywhere (the default `Ambient`): what a
-    // material does with it shows too (a smooth metal reflects it).
-    let ambient = Ambient::default();
+    // material does with it shows too (a smooth metal reflects it). No
+    // occlusion: a mesh here is of any size, its radius would fit few.
+    let ambient = Ambient::default().with_occlusion(0.0);
     world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
     // A warm key light from above and to the left, a cool fill
     // from the right: shading reads from every side.

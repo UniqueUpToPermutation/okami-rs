@@ -28,7 +28,7 @@ struct Occlusion<const OPEN: bool = false>;
 impl<const OPEN: bool> Example for Occlusion<OPEN> {
     const TITLE: &'static str = "ambient occlusion";
     const PASSES: Passes = Passes { meshes: true, ..Passes::NONE };
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 20.0, cascades: 1, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 20.0, cascades: 1, map_size: 2048, ..ShadowSettings::DEFAULT };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let cube = setup.mesh("cube", MeshData::cube(1.0));
@@ -38,8 +38,8 @@ impl<const OPEN: bool> Example for Occlusion<OPEN> {
         sim.globals().clear_color = Vec4::new(0.6, 0.66, 0.72, 1.0);
         sim.set_camera(Camera { fov_y: 0.75, ..Camera::default() }, Vec3::new(4.6, 3.6, 6.6), Vec3::new(-0.2, 0.75, 0.0));
         let sky = sim.spawn();
-        let ambient = Ambient::new(Vec3::new(0.93, 0.97, 1.0), 0.45);
-        sim.set(sky, if OPEN { ambient } else { ambient.with_occlusion(RADIUS) });
+        let ambient = Ambient { occlusion_strength: 1.0, ..Ambient::new(Vec3::new(0.93, 0.97, 1.0), 0.45) };
+        sim.set(sky, ambient.with_occlusion(if OPEN { 0.0 } else { RADIUS }));
         let sun = sim.spawn();
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.95, 0.85), 0.9).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(0.7) * Quat::from_rotation_x(-0.9)));
@@ -148,7 +148,8 @@ mod tests {
             corner(setup);
             let sky = setup.sim.spawn();
             let in_the_sun = LOOK == SUN;
-            setup.sim.set(sky, Ambient::new(Vec3::ONE, if in_the_sun { 0.0 } else { 0.9 }).with_occlusion(CORNER_RADIUS));
+            let ambient = Ambient::new(Vec3::ONE, if in_the_sun { 0.0 } else { 0.9 }).with_occlusion(CORNER_RADIUS);
+            setup.sim.set(sky, Ambient { occlusion_strength: 1.0, ..ambient });
             if in_the_sun {
                 setup.sim.set(sky, Light::directional(Vec3::ONE, 0.9));
                 setup.sim.set(sky, Transform::from_rotation(Quat::from_rotation_x(-TAU / 8.0)));
@@ -285,5 +286,36 @@ mod tests {
         // (Above its middle, where the corner isn't behind it.)
         let on_fading = light(&fading, &camera, FRONT + camera.transform().rotation * Vec3::Y * 0.25);
         assert!((on_fading / open - 1.0).abs() < 0.08, "{on_fading}, not {open}");
+    }
+
+    /// A 2D scene: a sprite seen flat, an `Ambient` beside it, and a mesh if `MESH`.
+    struct Flat<const MESH: bool>;
+
+    impl<const MESH: bool> Example for Flat<MESH> {
+        const TITLE: &'static str = "flat";
+        const PASSES: Passes = Passes { meshes: true, sprites: true, ..Passes::NONE };
+
+        fn init(setup: &mut Setup<'_>) -> Self {
+            let image = setup.texture("white", 1, 1, vec![255; 4]);
+            let material = setup.graph_material("sprite", "sprite", move |m| m.with_texture_named("image", image.clone()));
+            if MESH {
+                slab(setup, Vec3::new(0.0, 0.0, -2.0), Vec3::ONE);
+            }
+            let sim = &mut setup.sim;
+            sim.set_camera(Camera { projection: Projection::Orthographic, height: 5.0, ..Camera::default() }, Vec3::Z * 5.0, Vec3::ZERO);
+            let sprite = sim.spawn();
+            sim.set(sprite, okami_visual::sprite::SpriteDraw::new(material));
+            sim.set(sprite, Ambient::default());
+            Self
+        }
+
+        fn simulate(&mut self, _time: f64, _sim: &mut Sim<'_>) {}
+    }
+
+    /// Sprites aren't darkened: a scene of them alone doesn't pay for working it out.
+    #[test]
+    fn a_scene_of_sprites_goes_without() {
+        assert!(!Headless::<Flat<false>>::new().occluded());
+        assert!(Headless::<Flat<true>>::new().occluded());
     }
 }
