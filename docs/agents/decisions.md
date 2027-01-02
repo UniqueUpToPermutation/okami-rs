@@ -5755,3 +5755,12 @@ strength, plants that replace each other, readable previews of small plants, and
 - **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
 - **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
 - **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
+
+## 2027-01-02: Many painted trees are made over several steps
+
+Built on a branch, for the owner to see before it's merged ([lod](../design/lod.md) §8).
+
+- **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
+- **By a count, not by the clock**, so the same steps make the same trees.
+- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them.
+- **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.

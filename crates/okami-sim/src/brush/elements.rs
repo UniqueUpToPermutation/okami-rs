@@ -292,7 +292,7 @@ impl Later {
     }
 
     /// Hear of more of them, until they make `left` entities or more (none are left: `false`).
-    fn hear_more(&mut self, left: &mut usize, makes: impl Fn(u32) -> usize) -> bool {
+    fn hear_more(&mut self, left: &mut usize, mut makes: impl FnMut(u32) -> usize) -> bool {
         while *left > 0 && self.heard < self.order.len() {
             *left = left.saturating_sub(makes(self.order[self.heard]));
             self.heard += 1;
@@ -369,9 +369,15 @@ impl<E: Element> ElementData<E> {
         own.filter(|&number| number != 0).unwrap_or(self.default)
     }
 
-    /// How many entities a prefab at `item` is, nested ones too (1: of the game's types, whatever they make).
-    fn makes(&self, item: u32, scenes: &AssetView<PrefabBackend>) -> usize {
-        self.prefabs.get(&self.number(item)).and_then(|prefab| entities_of(prefab, scenes, 0)).unwrap_or(0).max(1)
+    /// How many entities the prefab at an item is, nested ones too (1: of the game's types, whatever
+    /// they make). Worked out once a number, while none of them wait ([`number`](Self::number)).
+    fn makes(&self, scenes: &AssetView<PrefabBackend>) -> impl FnMut(u32) -> usize {
+        let mut known: HashMap<u32, usize> = HashMap::new();
+        move |item| {
+            let number = self.number(item);
+            let of = || self.prefabs.get(&number).and_then(|prefab| entities_of(prefab, scenes, 0)).unwrap_or(0).max(1);
+            *known.entry(number).or_insert_with(of)
+        }
     }
 
     /// Whether a prefab of its set's is still loading.
@@ -382,24 +388,20 @@ impl<E: Element> ElementData<E> {
     /// Leave those of `new` its brushes needn't hear of in this step for later ones: nearest to
     /// `eye` (in its entity's space) first, `left` entities for now.
     fn put_off(&mut self, mut new: Vec<u32>, eye: Option<Vec3>, scenes: &AssetView<PrefabBackend>, left: &mut usize) {
-        let mut makes: HashMap<u32, usize> = HashMap::new();
-        for &item in &new {
-            makes.entry(self.number(item)).or_insert_with(|| self.makes(item, scenes));
-        }
         if let Some(eye) = eye {
             let mut far: Vec<(f32, u32)> = new.iter().map(|&item| (E::place(self, item).distance_squared(eye), item)).collect();
             far.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             new = far.into_iter().map(|(_, item)| item).collect();
         }
         let mut later = Later::new(new, E::channels(self).items());
-        let waits = later.hear_more(left, |item| makes[&self.number(item)]); // (its own `later` isn't set yet: each has its number)
+        let waits = later.hear_more(left, self.makes(scenes));
         self.later = waits.then_some(later);
     }
 
     /// Its brushes hear of more of those put off.
     fn go_on(&mut self, scenes: &AssetView<PrefabBackend>, left: &mut usize) {
         let Some(mut later) = self.later.take() else { return };
-        if later.hear_more(left, |item| self.makes(item, scenes)) {
+        if later.hear_more(left, self.makes(scenes)) {
             self.later = Some(later);
         }
     }
@@ -795,6 +797,14 @@ impl<E: Element> ElementTypes<E> {
 
 /// An entity's set, and the mesh data it's over (a CSG object made this
 /// step has none in the world yet).
+/// Whether brushes on points or edges in `world` are still to make more, over the next steps.
+pub fn is_making(world: &World) -> bool {
+    fn later<E: Element>(world: &World) -> bool {
+        world.storage::<Heard<Elements<E>>>().is_some_and(|heard| heard.iter().any(|(_, Heard(data))| data.later.is_some()))
+    }
+    later::<AtPoints>(world) || later::<OnEdges>(world)
+}
+
 type HeardQuery<E> = Query<EvenDisabled<(Heard<Elements<E>>,)>>;
 type SetQuery<E> = Query<
     EvenDisabled<(ElementBrushes<E>, Option<Points>, Option<EdgeTopology>, Option<FaceTopology>, Option<Terrain>, Option<TextureCollection>)>,
@@ -932,6 +942,9 @@ impl<E: Element> Block for ElementKeeper<E> {
                 });
                 let Some(mut now) = data else {
                     self.keeping.gone(source, adopted, &mut out);
+                    if heard.get(source).is_some() {
+                        io.write(self.write_heard).remove(source);
+                    }
                     continue;
                 };
                 let many = E::channels(&now).items() > FEW;

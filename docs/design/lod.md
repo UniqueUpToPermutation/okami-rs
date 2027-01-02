@@ -198,7 +198,20 @@ entity spawned in every frame.
   - `Visibility` keeps a list of what may be drawn (`Everything`), looks only at what a frustum's walk hits, and works out a range once a frame, not for each thing under it.
 - **What's left** is mostly `Visibility`: entities with no box (a tree's three that only hold others) aren't culled, so they're gone through every frame; then the renderer's prep blocks, asking of each mesh
   whether it's seen. A new entity has the lists made again.
-- **Loading still stops everything** while the trees are made: one step of 7 s for 100,000 trees of nine entities, 0.5 s for 10,000.
+- **Loading** stopped everything while the trees were made, all in one step: 0.5 s for 10,000 trees of nine entities, 7 s for 100,000. So now (`Later`, brush/elements.rs) **many are made over several steps, those nearest
+  the camera first**: 2,000 entities a step (222 of those trees), or a twentieth of all there are if that's more. 50 points or fewer are always made at once. Measured the same way, steps while loading:
+
+| Trees | A tree is | Steps | One takes, most often | The longest | Together |
+|---|---|---|---|---|---|
+| 10,000 | 1 mesh | 5 | 18 | 19 | 0.1 s |
+| 10,000 | 5 meshes and a card | 37 | 25 | 51 | 1.0 s |
+| 100,000 | 1 mesh | 39 | 38 | 81 | 1.7 s |
+| 100,000 | 5 meshes and a card | 84 | 58 | 412 | 8.8 s |
+
+  - **The ground and what's near are there from the first step**, colliders too; the wood fills in outwards. A game that mustn't show it covers it with a loading screen of its own.
+  - **What's put off is in the world** (in `Heard`), so a snapshot goes back to it, and a count of entities, not a clock, says how many a step: every machine makes the same ones in the same step, if its camera is in the same place.
+  - **Edited meanwhile** (a tree painted, moved, erased) the points are gone through again, and come out as if all had been made at once.
+  - **A twentieth, not always 2,000**: a step in which something new comes costs by all there are, so a steady 2,000 would take 100,000 big trees several times as long in all. That's what the longest steps are, at the end.
 
 Ground cover itself can use its mesh's levels: two indirect draws a kind, near and far.
 

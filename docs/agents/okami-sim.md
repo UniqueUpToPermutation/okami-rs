@@ -569,6 +569,11 @@ spawner. Design: design/terrain-brushes.md §6.
 `mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
 of the entities that have one: in the world a step after the data.
 
+**Many new items are made over several steps** (`Later`, in the data `Heard` keeps; [lod](../design/lod.md) §8):
+until its turn an item's number is 0, as if it had no brush, so a diff makes it when it comes. Prefabs are
+counted by their entities once they've loaded: more than 50 points wait for that. `is_making(world)` says
+whether any are to come (the editor goes on drawing frames till then).
+
 Tests: `tests/elements.rs`; the `fence` example, with a golden image.
 
 ## Brushes (`brush/`)

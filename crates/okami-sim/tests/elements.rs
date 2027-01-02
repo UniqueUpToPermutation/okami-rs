@@ -420,6 +420,7 @@ fn many_are_made_over_several_steps_nearest_the_camera_first() {
         g.step();
         g.made(on)
     };
+    assert!(okami_sim::brush::is_making(&g.ecs.world()));
     assert!(part.len() > 1000 && part.len() < MANY as usize, "{}", part.len());
     // The nearest to the camera, at the far end.
     let nearest = MANY - part.len() as u32;
@@ -438,6 +439,7 @@ fn many_are_made_over_several_steps_nearest_the_camera_first() {
     assert_eq!((whole["i1"].1.y, whole["i2"].1.y, whole["i4999"].1.y), (1.0, 0.0, 1.0));
     assert!(part.iter().filter(|(key, _)| !["i4999", "i5000"].contains(&key.as_str())).all(|(key, made)| whole[key] == *made), "made once");
     assert!(g.step().is_empty(), "nothing is left");
+    assert!(!okami_sim::brush::is_making(&g.ecs.world()));
 
     // Gone back to, it goes on from there.
     g.ecs.world_mut().load_snapshot(&snapshot);
@@ -450,5 +452,5 @@ fn many_are_made_over_several_steps_nearest_the_camera_first() {
     g.step();
     g.ecs.world_mut().remove::<PointBrushes>(on);
     (0..3).for_each(|_| drop(g.step()));
-    assert!(g.made(on).is_empty());
+    assert!(g.made(on).is_empty() && !okami_sim::brush::is_making(&g.ecs.world()));
 }
