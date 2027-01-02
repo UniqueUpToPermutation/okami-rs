@@ -180,8 +180,9 @@ fn round_off(@builtin(global_invocation_id) id: vec3<u32>) {
 // ground along, and leaves it where it slows: gullies, and fans at their
 // feet. `rain`, then rounds of `run_off`, `carry` and `settle`, each reading
 // of its neighbours only what the one before wrote; `drop_rest` at the end.
+// Ground cut too steep slides, or gullies would end in straight walls.
 
-const FIELDS = 7u;
+const FIELDS = 8u;
 const WATER = 0u;
 // What the water carries.
 const SILT = 1u;
@@ -191,9 +192,12 @@ const LEAVES = 3u;
 const CHANGE = 4u;
 const NEXT_WATER = 5u;
 const NEXT_SILT = 6u;
+const SLIDE = 7u;
 
 const RAIN = 0.01;
 const RAINS_FOR = 11u;
+// As steep as eroded ground stands (rise over run): steeper, and it slides down.
+const STANDS = 1.3;
 
 // Where `field` of the sample `p` of the job is.
 fn in_flow(p: vec2<i32>, field: u32) -> u32 {
@@ -254,22 +258,29 @@ fn carry(@builtin(global_invocation_id) id: vec3<u32>) {
     let water = flow[in_flow(p, WATER)];
     let silt = flow[in_flow(p, SILT)];
     let leaves = flow[in_flow(p, LEAVES)];
-    let top = ground(p) + water;
+    let here = ground(p);
+    let top = here + water;
+    let much = tip(vec2<f32>(vec2<i32>(job.start) + p));
     var comes = 0.0;
     var brings = 0.0;
+    var slide = 0.0;
     for (var n = 0; n < 9; n++) {
         let by = around(n);
         if n == 4 || !in_job(p + by) { continue; }
         let there = flow[in_flow(p + by, WATER)];
-        let much = max(0.0, ground(p + by) + there - top) / length(vec2<f32>(by)) * flow[in_flow(p + by, SHARE)];
-        comes += much;
-        brings += much * flow[in_flow(p + by, SILT)] / max(there, 1e-9);
+        let sent = max(0.0, ground(p + by) + there - top) / length(vec2<f32>(by)) * flow[in_flow(p + by, SHARE)];
+        comes += sent;
+        brings += sent * flow[in_flow(p + by, SILT)] / max(there, 1e-9);
+        // (What leaves one comes to the other: both work it out alike.)
+        let far = length(vec2<f32>(by));
+        let over = ground(p + by) - here;
+        let both = min(much, tip(vec2<f32>(vec2<i32>(job.start) + p + by)));
+        slide += sign(over) * max(0.0, abs(over) - STANDS * far) * 0.05 * both;
     }
     let rise = vec2(ground(p + vec2(1, 0)) - ground(p - vec2(1, 0)), ground(p + vec2(0, 1)) - ground(p - vec2(0, 1))) * 0.5;
     let steep = max(0.0, length(rise) / sqrt(1.0 + dot(rise, rise)) - 0.03);
     let room = job.amount * min((leaves + comes) * 0.5, RAIN * 20.0) * steep;
     let carried = max(0.0, silt - silt / max(water, 1e-9) * leaves + brings);
-    let much = tip(vec2<f32>(vec2<i32>(job.start) + p));
     var change = 0.0;
     if room > carried {
         change = (carried - room) * 0.3 * much;
@@ -277,6 +288,7 @@ fn carry(@builtin(global_invocation_id) id: vec3<u32>) {
         change = (carried - room) * 0.3;
     }
     flow[in_flow(p, CHANGE)] = clamp(change, -0.02, 0.02);
+    flow[in_flow(p, SLIDE)] = slide;
     flow[in_flow(p, NEXT_WATER)] = water - leaves + comes;
     flow[in_flow(p, NEXT_SILT)] = carried;
 }
@@ -306,7 +318,7 @@ fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= job.size) { return; }
     let p = vec2<i32>(id.xy);
     let change = spread(p, CHANGE, 1);
-    add_to(p, change);
+    add_to(p, change + flow[in_flow(p, SLIDE)]);
     flow[in_flow(p, SILT)] = max(0.0, flow[in_flow(p, NEXT_SILT)] - change);
     flow[in_flow(p, WATER)] = flow[in_flow(p, NEXT_WATER)] * 0.98 + rain_at(p);
 }

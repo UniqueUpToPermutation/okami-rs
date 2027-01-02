@@ -107,7 +107,7 @@ const ROUNDS: u32 = 16;
 /// (128 MiB, on any GPU).
 const MOST_ERODED: f32 = 1000.0;
 /// `FIELDS` in `sculpt.wgsl`, in bytes.
-const FLOW: u64 = 7 * 4;
+const FLOW: u64 = 8 * 4;
 
 /// The compute shaders, made the first time something is sculpted.
 pub(super) struct SculptPipelines {
