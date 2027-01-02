@@ -602,6 +602,11 @@ impl World {
         self.storages.values().filter(|s| s.is_made()).find_map(|s| s.made_from(entity))
     }
 
+    /// Whether what happens to `entity`, made by each program itself, is sent ([`Component::made_changes`]).
+    pub(crate) fn made_changes(&self, entity: Entity) -> bool {
+        self.storages.values().filter(|s| s.is_made()).all(|s| s.made_changes(entity))
+    }
+
     /// Whether each program makes `entity` itself, from another's components.
     pub fn is_made(&self, entity: Entity) -> bool {
         self.storages.values().any(|s| s.is_made() && s.contains_entity(entity))

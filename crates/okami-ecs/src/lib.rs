@@ -197,6 +197,13 @@ pub trait Component: Clone + Send + Sync + 'static {
         None
     }
 
+    /// Whether what happens to an entity [made](Self::made_from) so afterwards is sent to others
+    /// playing (a crate that's pushed). `false`: it's never more than what it was made from (a CSG
+    /// object's collider), and has its name only for others to refer to it.
+    fn made_changes(&self) -> bool {
+        true
+    }
+
     /// Replace every [`Entity`] this value refers to with `map(entity)`.
     /// Called whenever the value moves to entities it didn't know: a delta
     /// applied to another world, a scene instantiated, a placeholder
