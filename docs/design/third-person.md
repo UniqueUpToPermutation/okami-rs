@@ -1,7 +1,7 @@
 # Third person character and animation trees
 
-Agreed with the owner, 2027-01-02. **Step 1 is built** (§1); the rest is a
-plan. A third person character that ships with the engine beside the
+Agreed with the owner, 2027-01-02. **Steps 1 and 2 are built** (§1, §2);
+the rest is a plan. A third person character that ships with the engine beside the
 [first person](first-person.md) one: a prefab to place, a camera behind it.
 Its motion comes from an **animation tree**: a kind of content that blends
 clips by how fast and which way the character goes.
@@ -59,41 +59,83 @@ Animation Library (CC0): jogs in 8 directions (5.4 m/s ahead, 3.2 sideways and
 back), leans, walking ahead (1 m/s), sprint, 90° turns, a jump. **Walking
 sideways and backwards is missing:** first the jogs played slower.
 
-## 2. Animation trees (step 2)
+## 2. Animation trees (step 2, built)
 
-A content file, so characters can share one. A scene's
+A content file, `person.animation.toml`, so characters can share one. A scene's
 [state machines](state-machines.md) play tracks on entities' fields; a tree
-poses a skeleton, with the same rules for states and the same graph canvas.
+poses a skeleton. In a scene:
 
 ```toml
-# characters/person.animation.toml (a sketch)
-skeleton = "models/person.glb#skin.0"
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.TreePlayer]
+tree = "person.animation.toml"
+[entity.TreeValues]     # what the game sets; a track can too: `TreeValues.tired`
+grounded = true
+```
 
-[parameters]          # set by the game each step
-velocity = [0, 0]     # m/s: right, ahead
-turn = 0.0            # degrees still to turn, standing
+```toml
+# person.animation.toml
+clips = "models/mannequin.glb"   # where clips named without a path are
+root = "body"
+
+[stride]                # clips that walk are at the same point of their step
+by = "velocity"
+feet = ["foot_l", "foot_r"]
+
+[parameters]
+velocity = { from = "velocity", smooth = 0.1 }   # m/s: right, ahead
 grounded = true
 
 [nodes.move]
-op = "blend_2d"       # by speed and direction, steps matched
+op = "blend_2d"
 by = "velocity"
-clips = [
-  { clip = "Idle",      at = [0, 0] },
-  { clip = "Walk",      at = [0, 1.0] },
-  { clip = "Run",       at = [0, 5.4] },
-  { clip = "Run_Right", at = [3.2, 0] },
+points = [
+  { at = [0, 0], clip = "Idle_Loop" },
+  { at = [0, 0.98], clip = "Walk_Loop" },       # `at`: how fast the clip walks
+  { at = [0, 5.7], clip = "Jog_Fwd_Loop" },
+  { at = [2.3, 0], clip = "Jog_Right_Loop" },
+]
+
+[nodes.body]
+op = "states"
+initial = "move"
+states = { move = { node = "move" }, air = { clip = "Jump_Loop" } }
+transitions = [
+  { from = "move", to = "air", when = { grounded = false }, duration = 0.15 },
+  { from = "air", to = "move", when = { grounded = true }, duration = 0.2 },
 ]
 ```
 
-- **Nodes at first:** a clip, a blend along one number, a blend over two,
-  states with transitions, a layer over some of the joints.
-- **Steps matched:** every clip at the same point of its stride, paced so the
-  feet keep up with the ground. Tried outside the engine on motion capture:
-  running 1.5 m diagonally the lower foot slid 0.7 m, and 1.5 m with plain cross-fades.
-  The rest is for step 4.
-- **Transitions** may wait for a parameter, which state machines' can't.
-- **Kept as state:** only where the tree is (states, times, stride). The pose is
-  worked out from it, so snapshots and multiplayer stay small.
+- **Nodes:** `clip` (`speed`, `looping`, `moves`), `blend` along a number, `blend_2d`
+  over a pair, `states`, and `layer` (`over` on `base`, on `joints` and what hangs from
+  them, by a `weight`). A blend's point or a state is a clip or another node.
+- **`blend_2d`** joins its points into triangles (Delaunay's) and blends the three round
+  a place, so the blend's speed is exactly the one asked for; beyond them all, the nearest.
+- **Parameters** are numbers, pairs or true and false. `from` measures one from how the
+  character's entity moves: `velocity`, `speed`, `turning` (degrees a second). So whatever
+  moves it, a track or the collision solver, the tree needn't be told. `TreeValues` wins over what's
+  measured. `smooth`: the seconds it takes to follow.
+- **Steps matched:** one *stride* for the whole tree, 0 to 1 over two steps. Where in each
+  walking clip that starts is found from its feet (the left one furthest ahead, the way it goes), so
+  clips needn't be cut alike. It goes as fast as makes the blend's steps cover the ground; at most
+  twice as fast as recorded.
+- **`at` is the speed of the feet**, not the file's root motion: the library's backwards jog says 3.2 m/s
+  and its feet do 4.7.
+- **Transitions** wait for parameters (`when`: true, false, `above`, `below`) and `on_finish`, which
+  begins `duration` before the clip's end. One taken during another starts from the pose as it is: nothing jumps.
+  Triggers (fired by behaviours) come with §4.
+- **Kept as state** (`TreeState`): the stride, the states that show, the smoothed parameters. The pose is
+  worked out from it, so a step gone back to goes on as it did. It isn't sent: each player's machine runs
+  the trees of everyone's characters, by how they move.
+
+The rules are in okami-animation (`tree.rs`: `TreeFile` → `Tree`, `TreeState`), plain data for the editor's
+tab (step 5); the asset is okami-asset's `AnimationTree`, the block okami-sim's `PlayTrees` (`trees.rs`).
+
+Example: `locomotion`, the mannequin round a course of every direction and speed.
+Of the ground covered with a foot down, it slides over 10% or less walking, running ahead and sprinting,
+about 20% jogging backwards, 40 to 50% strafing: there the clip's own feet go at different speeds (1.9 and 3.3 m/s).
+Holding them is step 4. **Walking sideways and backwards** is the jogs played at 0.6 of their speed.
 
 ## 3. The character (step 3)
 
@@ -141,7 +183,7 @@ joints = "all"          # or a named part: "upper body"
 
 ## 5. Order
 
-1. Animated models (built). 2. Animation trees. 3. The character, with an example
+1. Animated models (built). 2. Animation trees (built). 3. The character, with an example
 to play, `third_person`. 4. Feet on the ground: inverse kinematics that holds
 planted feet and sets them on slopes and stairs. 5. An Animation Tree tab in
 VS Code. Each is shown to the owner, then merged.

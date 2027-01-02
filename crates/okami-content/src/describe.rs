@@ -19,6 +19,7 @@ impl ImporterProperties for BrushesImporter {}
 impl ImporterProperties for ParticlesImporter {}
 impl ImporterProperties for SkeletonImporter {}
 impl ImporterProperties for okami_asset::import::ClipImporter {}
+impl ImporterProperties for okami_asset::import::AnimationImporter {}
 impl ImporterProperties for okami_asset::import::HeightmapImporter {}
 impl ImporterProperties for okami_asset::import::WeightsImporter {}
 impl ImporterProperties for okami_asset::import::DensityImporter {}
@@ -109,7 +110,7 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "heightmap", "weights", "density", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "clip", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "heightmap", "weights", "density", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "clip", "animation", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);

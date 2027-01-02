@@ -5768,3 +5768,15 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **`ClipPlayer`'s pose is the scene's time alone**, no state: enough to show a model. What starts and stops is the tree's (step 2).
 - **Its box is its joints' boxes, moved**, instead of the rest pose's and half as much again: exact enough, and right when a clip leaves the spot.
 - **The model is in the repository**: 20 of 120 clips, needless keys left out, 0.9 MB (the original 21). CC0.
+
+## 2027-01-02: Animation trees
+
+[third-person](../design/third-person.md) §2; the plan was the owner's and ours, these came up building it:
+
+- **A tree measures how its character moves** (`from = "velocity"`), rather than being told: keys on a `Transform`, the collision solver and a
+  host's corrections all make it walk, and a cutscene needs no walking clips placed.
+- **One stride for the whole tree**, not one a blend: a run leaning into a turn, or fading from another state, stays in step by itself.
+- **Where a clip's stride starts is found from its feet**, and its speed is written in the file: the first is tedious by hand and always well defined;
+  the second isn't when the feet slide in the clip.
+- **Triangles, not gradient bands, for 2D blends**: three clips at most, and exactly the speed asked for.
+- **States in states are refused**: each machine is in one state whoever shows it; nothing needed it yet.

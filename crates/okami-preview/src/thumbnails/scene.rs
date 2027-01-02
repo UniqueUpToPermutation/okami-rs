@@ -173,6 +173,7 @@ fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, N
     load.set_port(port::<FontImporter>(&load, out, Some(mail.fonts.clone())));
     load.set_port(port::<okami_visual::okami_asset::import::SoundImporter>(&load, out, None));
     load.set_port(port::<okami_visual::okami_asset::import::ClipImporter>(&load, out, None));
+    load.set_port(port::<okami_visual::okami_asset::import::AnimationImporter>(&load, out, None));
     load.set_port(port::<ShaderImporter>(&load, out, Some(mail.shaders.clone())));
     load.set_port(port::<MeshImporter>(&load, out, Some(mail.meshes.clone())));
     load.set_port(port::<SkeletonImporter>(&load, out, Some(mail.skeletons.clone())));

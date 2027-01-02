@@ -68,6 +68,7 @@ mod behaviours;
 mod blocks;
 pub mod clicks;
 mod clips;
+mod trees;
 pub mod collision;
 pub mod collisions;
 pub mod csg;
@@ -118,6 +119,7 @@ pub use blocks::{
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
 pub use clips::{ClipPlayer, PlayClips};
+pub use trees::{PlayTrees, TreePlayer, TreeState, TreeValues};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
@@ -437,6 +439,8 @@ pub fn register_components() {
         ("FaceBvh", "type-hierarchy-sub"),
         ("BrushOverride", "replace"),
         ("ClipPlayer", "play-circle"),
+        ("TreePlayer", "git-merge"),
+        ("TreeValues", "settings"),
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
@@ -463,8 +467,10 @@ pub fn register_components() {
     }
 }
 
-/// What plays a clip on a character.
+/// What plays a clip, or an animation tree, on a character.
 fn register_clips(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    registry.add::<TreePlayer>("TreePlayer")?;
+    registry.add_with_defaults::<TreeValues>("TreeValues")?;
     registry.add::<ClipPlayer>("ClipPlayer")?;
     if let Ok(defaults) = clips::DEFAULTS.parse::<toml::Table>() {
         registry.set_defaults("ClipPlayer", defaults)?;

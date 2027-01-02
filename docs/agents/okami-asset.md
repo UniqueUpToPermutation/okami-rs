@@ -348,6 +348,7 @@ depend on this crate and find each other by its tags.
   `CollisionMesh::insert(registry, port, path, vertices, triangles)` builds
   the BVH once. What `ColliderShape::Mesh` names (okami-sim). Made in code
   only; content's `Inserts`/`Releases` serve it.
+- `animation_tree.rs`: `AnimationTree { tree, clips }` (`.animation.toml`, `import/animation.rs`; the file and its rules are okami-animation's `tree.rs`).
 - `pose_clip.rs`: `PoseClip { length, joints }` (a glTF animation: `JointKeys` by joint name, `Keys<T>` with straight lines between;
   `bind` to a skeleton once, then `pose(time, ..)`; `wrap`; design/third-person.md).
 - `skeleton.rs`: `Skeleton { parents, rest_pose, names, inverse_bind }` (the last two may be empty; was okami-visual's

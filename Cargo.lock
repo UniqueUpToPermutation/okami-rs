@@ -3357,6 +3357,7 @@ dependencies = [
  "bumpalo",
  "glam 0.34.2",
  "log",
+ "okami-animation",
  "okami-audio",
  "okami-behaviour",
  "okami-block",

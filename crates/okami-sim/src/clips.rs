@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use bumpalo::collections::CollectIn;
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Component, Entity, Query, Store};
+use okami_ecs::{Component, Entity, Query, QueryView, Store, World};
 use okami_visual::{
     Pose,
     okami_asset::{AssetKey, ClipBinding, PoseClip, Resource, Skeleton},
@@ -81,6 +81,20 @@ struct Posed {
     seen: bool,
 }
 
+/// Each entity with a `P` that has skinned meshes (its own or under it, but for those with a `P`
+/// nearer to them), and their skeleton.
+pub(crate) fn worn<'a, P: Component>(
+    world: &World,
+    meshes: &'a QueryView<'_, (SkinnedDraw,)>,
+    scratch: &'a bumpalo::Bump,
+) -> bumpalo::collections::Vec<'a, (Entity, &'a Resource<Skeleton>)> {
+    let worn = meshes.iter().filter_map(|(mesh, (draw,))| Some((world.marked_by::<P>(mesh)?, &draw.skeleton)));
+    let mut worn: bumpalo::collections::Vec<(Entity, &Resource<Skeleton>)> = worn.collect_in(scratch);
+    worn.sort_unstable_by_key(|(player, skeleton)| (*player, skeleton.key()));
+    worn.dedup_by_key(|(player, _)| *player);
+    worn
+}
+
 /// Poses the characters that play a clip: writes the [`Pose`] beside each
 /// [`ClipPlayer`], where its clip is at the scene's time.
 ///
@@ -115,14 +129,14 @@ impl Block for PlayClips {
         let (players, meshes) = (players.view(), meshes.view());
         let Some(world) = meshes.world() else { return };
         let time = io.read(self.step).time;
-        let worn = meshes.iter().filter_map(|(mesh, (draw,))| Some((world.marked_by::<ClipPlayer>(mesh)?, &draw.skeleton)));
-        let mut worn: bumpalo::collections::Vec<(Entity, &Resource<Skeleton>)> = worn.collect_in(io.scratch());
-        worn.sort_unstable_by_key(|(player, skeleton)| (*player, skeleton.key()));
-        worn.dedup_by_key(|(player, _)| *player);
+        let worn = worn::<ClipPlayer>(world, &meshes, io.scratch());
 
         let mut poses = io.write(self.poses);
         self.posed.values_mut().for_each(|p| p.seen = false);
         for (entity, skeleton_file) in worn {
+            if world.get::<crate::TreePlayer>(entity).is_some() {
+                continue; // its tree poses it
+            }
             let Some((player, pose)) = players.get(entity) else { continue };
             let (Some(clip), Some(skeleton)) = (player.clip.get(), skeleton_file.get()) else { continue };
             let (clip_key, skeleton_key) = (player.clip.key(), skeleton_file.key());
