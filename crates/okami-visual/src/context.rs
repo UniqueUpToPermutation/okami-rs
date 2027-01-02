@@ -88,6 +88,8 @@ pub struct Inner {
     /// A 1×1 depth texture in the shadow map's place, for the shadow pass's
     /// own group 0 (a texture can't be drawn into and read in one pass).
     pub(crate) no_shadow_map: wgpu::TextureView,
+    /// A 1×1 texture in the occlusion's place, for views and passes without.
+    pub(crate) no_occlusion: wgpu::TextureView,
     /// The environment BRDF table (`okami_env_brdf`, group 0) and its
     /// sampler (filtering, clamped).
     pub(crate) env_brdf: wgpu::TextureView,
@@ -207,6 +209,16 @@ impl RenderContext {
                 },
                 texture(5, both),
                 sampler(6, both),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: both,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         );
         let material_layout = layout(
@@ -371,6 +383,19 @@ impl RenderContext {
             })
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
 
+        let no_occlusion = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no occlusion"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::occlusion::OCCLUSION_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
         // Checked in, compiled in: uploaded once, here.
         let size = okami_asset::env_brdf::SIZE as u32;
         let env_brdf = device
@@ -444,6 +469,7 @@ impl RenderContext {
             font_sampler,
             shadow_sampler,
             no_shadow_map,
+            no_occlusion,
             env_brdf,
             env_brdf_sampler,
             white,

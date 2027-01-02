@@ -4,12 +4,13 @@
 use okami_block::{Block, Child, LinkError, Linker, Ports};
 
 use super::SkinnedPrep;
-use crate::kind_pass::{color_pass, id_pass, shadow_pass, transparent_pass};
+use crate::kind_pass::{color_pass, id_pass, occlusion_depth, shadow_pass, transparent_pass};
 
 color_pass!(SkinnedColorPass, SKINNED_COLOR, "skinned", "the skinned meshes");
 transparent_pass!(SkinnedTransparent, SKINNED_TRANSPARENT, "skinned", "the skinned meshes");
 id_pass!(SkinnedIdPass, SKINNED_ID, "skinned", "the skinned meshes");
 shadow_pass!(SkinnedShadow, SKINNED_SHADOW, "skinned", "the skinned meshes");
+occlusion_depth!(SkinnedOcclusion, SKINNED_OCCLUSION, "skinned", "the skinned meshes");
 
 /// Draws the scene's bending 3D objects (meshes on a skeleton, in their current pose), once a frame, into every pass they take part in.
 ///
@@ -28,6 +29,8 @@ pub struct SkinnedRenderer {
     pub id: Child<SkinnedIdPass>,
     #[child(name = "skinned mesh shadow pass", init = SkinnedShadow::default())]
     pub shadow: Child<SkinnedShadow>,
+    #[child(name = "skinned mesh occlusion depth", init = SkinnedOcclusion::default())]
+    pub occlusion: Child<SkinnedOcclusion>,
 }
 
 #[okami_block::block]
@@ -36,6 +39,7 @@ impl Block for SkinnedRenderer {
         l.connect(l[self.prep].list, l[self.color].list)?;
         l.connect(l[self.prep].list, l[self.transparent].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
-        l.connect(l[self.prep].list, l[self.shadow].list)
+        l.connect(l[self.prep].list, l[self.shadow].list)?;
+        l.connect(l[self.prep].list, l[self.occlusion].list)
     }
 }

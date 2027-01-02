@@ -29,7 +29,7 @@ pub(crate) use patches::Ground;
 pub use prep::TerrainPrep;
 pub(crate) use prep::VERTEX_BUFFERS;
 pub use renderer::{
-    TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, TerrainColorPass, TerrainIdPass, TerrainRenderer, TerrainShadow,
+    TERRAIN_COLOR, TERRAIN_ID, TERRAIN_OCCLUSION, TERRAIN_SHADOW, TerrainOcclusion, TerrainColorPass, TerrainIdPass, TerrainRenderer, TerrainShadow,
 };
 
 /// The WGSL contract prepended to every `terrain` shader (after the globals

@@ -7,6 +7,7 @@
 
 mod between;
 mod billboards;
+mod occlusion;
 mod editor;
 mod cutscene;
 mod first_person;

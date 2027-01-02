@@ -5747,3 +5747,11 @@ strength, plants that replace each other, readable previews of small plants, and
 - **`PropagateTransforms` starts from what moved** (this step's writes, and `Changed<Transform>` and `Changed<Parent>`), not from the roots.
 - **`TypeId`s aren't hashed again** to find a storage: std's hash was most of reading a component.
 - **Entities without a box are still asked about each frame**: leaving out kinds known not to draw would silently lose a new kind's.
+
+## 2027-01-02: Ambient occlusion
+
+- **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.
+- **In the lit surfaces' shaders, not over the finished picture**: glass, weapon layers and MSAA come out right, and what glows isn't dimmed.
+- **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
+- **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
+- **What's fading is in its depth whole or not at all**: dithered, it shaded itself.

@@ -26,6 +26,8 @@ shadows = true
 [entity.Ambient]
 color = [0.55, 0.66, 1.0]
 intensity = 0.45
+occlusion_radius = 1.5     # under the trees and along the fence darker, from what's this near
+occlusion_strength = 1.5
 
 [[entity]]
 name = "ground"

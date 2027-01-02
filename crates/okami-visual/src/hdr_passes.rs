@@ -273,6 +273,9 @@ pub struct HdrPasses {
     pub skinned_shadow: In<bool>,
     #[input(requests = crate::terrain::TERRAIN_SHADOW)]
     pub terrain_shadow: In<bool>,
+    /// How much of the light round it reaches each pixel: shaders read it.
+    #[input(requests = crate::occlusion::OCCLUSION)]
+    pub occlusion: In<bool>,
     /// Each view's picture, by view ([`FrameInfo::views`]).
     #[output(provides = HDR)]
     pub hdr: Out<Vec<Option<HdrImage>>>,
@@ -419,6 +422,12 @@ impl Block for DisplayPasses {
     }
 }
 
+/// A number for an image, no other's ([`HdrImage::generation`]).
+pub(crate) fn next_generation() -> u64 {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    MADE.fetch_add(1, Ordering::Relaxed)
+}
+
 /// An image per target, by name, made again when its size changes.
 #[derive(Default)]
 pub(crate) struct Images(HashMap<String, ((u32, u32), HdrImage)>);
@@ -432,8 +441,7 @@ impl Images {
         {
             return HdrImage { depth: depth.unwrap_or(&image.depth).clone(), ..image.clone() };
         }
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let generation = MADE.fetch_add(1, Ordering::Relaxed);
+        let generation = next_generation();
         let gpu = frame.context.gpu();
         let texture = |label, format, usage| {
             gpu.device

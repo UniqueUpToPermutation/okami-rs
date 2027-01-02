@@ -38,7 +38,7 @@
 //!
 //! A profile (docs/design/profiles.md) is a file of its own,
 //! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
-//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain`, `meshes` and `antialiasing`.
+//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain`, `meshes`, `antialiasing` and `occlusion`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -130,7 +130,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, MeshSettings, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, MeshSettings, OcclusionPass, OcclusionQuality, OcclusionSettings, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -193,6 +193,9 @@ fn config_info() -> ConfigInfo {
         .editor("mode", PropertyEditor::Choice { options: crate::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
         .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
         .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
+    let occlusion = infer_properties(&OcclusionSettings::default())
+        .doc("quality", "How finely it's worked out how dark corners and creases are, in scenes that ask for it (an Ambient's occlusion_radius). low: at half the size, for slow machines; off: not at all.")
+        .editor("quality", PropertyEditor::Choice { options: OcclusionQuality::ALL.map(|quality| PropertyValue::Text(quality.name().into())).into() });
     let corrections = infer_properties(&Easing::default())
         .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
         .doc("furthest", "Further off than this, in world units, it's there at once.")
@@ -205,6 +208,7 @@ fn config_info() -> ConfigInfo {
         .section("terrain", "Terrain", terrain)
         .section("meshes", "Meshes", meshes)
         .section("antialiasing", "Antialiasing", antialiasing)
+        .section("occlusion", "Ambient Occlusion", occlusion)
         .section("corrections", "Corrections", corrections)
 }
 
@@ -231,6 +235,8 @@ pub struct RenderSettings {
     pub meshes: MeshSettings,
     /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
     pub antialiasing: AntialiasingSettings,
+    /// How ambient occlusion is worked out (`[occlusion]` in `config/render.toml`).
+    pub occlusion: OcclusionSettings,
     /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
     pub corrections: Easing,
     /// Other settings scenes can ask for (`config/profiles/render/`).
@@ -251,6 +257,7 @@ impl Default for RenderSettings {
             terrain: TerrainSettings::default(),
             meshes: MeshSettings::default(),
             antialiasing: AntialiasingSettings::default(),
+            occlusion: OcclusionSettings::default(),
             corrections: Easing::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
@@ -269,6 +276,7 @@ struct SettingsFile {
     terrain: TerrainSettings,
     meshes: MeshSettings,
     antialiasing: AntialiasingSettings,
+    occlusion: OcclusionSettings,
     corrections: Easing,
     /// (Here once: files of their own now.)
     profiles: Option<toml::Value>,
@@ -278,8 +286,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, meshes, antialiasing, corrections, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, meshes, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -288,7 +296,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, meshes: file.meshes, antialiasing: file.antialiasing };
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, meshes: file.meshes, antialiasing: file.antialiasing, occlusion: file.occlusion };
         if file.profiles.is_some() {
             return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
         }
@@ -303,8 +311,8 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
             return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
         }
-        let RenderOptions { shadows, terrain, meshes, antialiasing } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, meshes, antialiasing, corrections: file.corrections, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain, meshes, antialiasing, occlusion } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
@@ -323,7 +331,7 @@ impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, meshes: self.meshes, antialiasing: self.antialiasing },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, meshes: self.meshes, antialiasing: self.antialiasing, occlusion: self.occlusion },
             profiles: self.profiles.clone(),
         }
     }
@@ -709,6 +717,8 @@ pub struct RenderParallel {
     pub particles: Option<Child<ParticleRenderer>>,
     pub terrain: Option<Child<TerrainRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
+    /// How dark it is in corners and creases.
+    pub occlusion: Child<OcclusionPass>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
     /// The stack's passes that draw, in order.
@@ -759,6 +769,7 @@ impl RenderParallel {
             particles: None,
             terrain: None,
             debug: None,
+            occlusion: Child::default(),
             transparent: Child::default(),
             stack_passes: Vec::new(),
             hdr: Child::default(),
@@ -805,6 +816,7 @@ impl Block for RenderParallel {
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.terrain = passes.terrain.then(|| r.child("terrain", TerrainRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
+        self.occlusion = r.child("ambient occlusion", OcclusionPass::default());
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();
         if drawn.is_empty() {

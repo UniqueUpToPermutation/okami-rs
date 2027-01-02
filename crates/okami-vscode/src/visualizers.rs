@@ -28,6 +28,8 @@ pub const BOUNDS: &str = "bounds";
 pub const BOUNDS_TREE: &str = "bounds_tree";
 /// Which of its levels of detail each mesh is drawn as.
 pub const MESH_LEVELS: &str = "mesh_levels";
+/// How dark ambient occlusion makes each pixel, in the picture's place.
+pub const OCCLUSION: &str = "occlusion";
 
 impl Visualizers {
     pub fn has(&self, name: &str) -> bool {
