@@ -5759,7 +5759,7 @@ strength, plants that replace each other, readable previews of small plants, and
 
 ## 2027-01-02: Many painted trees are made over several steps
 
-Built on a branch, for the owner to see before it's merged ([lod](../design/lod.md) §8).
+**Owner** agreed, having asked how it is for multiplayer ([lod](../design/lod.md) §8).
 
 - **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
 - **By a count, not by the clock**, so the same steps make the same trees.
