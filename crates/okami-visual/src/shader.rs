@@ -171,6 +171,7 @@ struct OkamiShadow {
     view_proj: array<mat4x4<f32>, 4>,  // world space -> each map's clip space
     splits: vec4<f32>,                 // each slice's far end, in front of the camera
     bias: vec4<f32>,                   // each map's depth subtracted before comparing
+    blend_from: vec4<f32>,             // where each slice starts turning into the next one
     texel: f32,                        // one texel, in a map's 0..1
     count: u32,                        // cascades in use
 };
@@ -178,22 +179,10 @@ struct OkamiShadow {
 @group(0) @binding(3) var okami_shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var okami_shadow_sampler: sampler_comparison;
 
-// How much of the casting light reaches `position` (world space): 1 lit,
-// 0 in shadow, between at shadows' edges (3x3 samples, each filtered), from
-// the map of the slice it's in. Beyond the last slice: lit (fading out over
-// its last tenth).
-fn okami_shadow(position: vec3<f32>) -> f32 {
-    let count = min(okami_shadow_info.count, 4u);
-    let distance = -(globals.view * vec4<f32>(position, 1.0)).z;
-    var cascade = 0u;
-    for (var i = 0u; i < count; i += 1u) {
-        if distance > okami_shadow_info.splits[i] {
-            cascade = i + 1u;
-        }
-    }
-    if cascade >= count {
-        return 1.0;
-    }
+// How much of the casting light reaches `position` (world space) by one
+// cascade's map: 1 lit, 0 in shadow, between at shadows' edges (3x3
+// samples, each filtered). Lit outside the map.
+fn okami_shadow_in(cascade: u32, position: vec3<f32>) -> f32 {
     let clip = okami_shadow_info.view_proj[cascade] * vec4<f32>(position, 1.0);
     let ndc = clip.xyz / clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -208,9 +197,34 @@ fn okami_shadow(position: vec3<f32>) -> f32 {
             lit += textureSampleCompareLevel(okami_shadow_map, okami_shadow_sampler, at, i32(cascade), depth);
         }
     }
+    return lit / 9.0;
+}
+
+// How much of the casting light reaches `position` (world space), from the
+// map of the slice it's in; near the slice's far end blended with the next
+// slice's, so no line shows where a coarser map takes over (only there are
+// two maps read). Beyond the last slice: lit (fading out over its last tenth).
+fn okami_shadow(position: vec3<f32>) -> f32 {
+    let count = min(okami_shadow_info.count, 4u);
+    let distance = -(globals.view * vec4<f32>(position, 1.0)).z;
+    var cascade = 0u;
+    for (var i = 0u; i < count; i += 1u) {
+        if distance > okami_shadow_info.splits[i] {
+            cascade = i + 1u;
+        }
+    }
+    if cascade >= count {
+        return 1.0;
+    }
+    var lit = okami_shadow_in(cascade, position);
+    let blend_from = okami_shadow_info.blend_from[cascade];
+    if cascade + 1u < count && distance > blend_from {
+        let next = smoothstep(blend_from, okami_shadow_info.splits[cascade], distance);
+        lit = mix(lit, okami_shadow_in(cascade + 1u, position), next);
+    }
     let far = okami_shadow_info.splits[count - 1u];
     let fade = smoothstep(far * 0.9, far, distance);
-    return mix(lit / 9.0, 1.0, fade);
+    return mix(lit, 1.0, fade);
 }
 "#;
 

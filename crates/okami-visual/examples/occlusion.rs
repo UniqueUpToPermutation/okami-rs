@@ -28,7 +28,7 @@ struct Occlusion<const OPEN: bool = false>;
 impl<const OPEN: bool> Example for Occlusion<OPEN> {
     const TITLE: &'static str = "ambient occlusion";
     const PASSES: Passes = Passes { meshes: true, ..Passes::NONE };
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 20.0, cascades: 1, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 20.0, cascades: 1, map_size: 2048, ..ShadowSettings::DEFAULT };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let cube = setup.mesh("cube", MeshData::cube(1.0));

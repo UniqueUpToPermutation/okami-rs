@@ -5817,6 +5817,15 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
   stopped there, its foot never far enough over the rim in one step for it to hold.
 
+## 2027-01-02: Cascades blend into each other
+
+The owner asked for it ([render-passes](../design/render-passes.md), "Shadows"); these came up building it:
+
+- **Both maps read and mixed, not one picked by a pattern of pixels**: a pattern reads one map, but shows as grain without a temporal
+  antialiasing to smooth it.
+- **A fifth of each slice by default**: at a tenth the line still showed in the trellis picture (`shadow_cascades.blend`).
+- **A setting, `blend`**: what it costs on a real GPU hasn't been measured, and 0 reads one map everywhere, as before.
+
 ## 2027-01-02: The code behind a built-in node
 
 The owner asked to see the source of a node such as `tuft` ([materials](../design/materials.md) §2.8):
