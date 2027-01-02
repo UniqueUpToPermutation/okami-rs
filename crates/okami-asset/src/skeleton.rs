@@ -1,5 +1,6 @@
 //! [`Skeleton`]: a joint hierarchy and its rest pose (the front end), and
-//! its inverse bind matrices ([`SkeletonData`]). Made in code for now.
+//! its inverse bind matrices ([`SkeletonData`]). From a glTF file's skin
+//! (`person.glb#skin.0`), a `.skeleton.toml`, or made in code.
 
 use okami_block::Tag;
 use glam::{Mat4, Vec3};
@@ -12,20 +13,29 @@ use crate::{Asset, ContentPort, LoadRequest, Loaded, Registry, Release, Resource
 /// Joint `j`'s transform is relative to its parent `parents[j]`. Joints
 /// must be ordered so every parent comes before its children (index 0 is
 /// a root). The rest pose is the pose the mesh was modelled in: drawing a
-/// skinned mesh with its rest pose shows it undeformed.
-#[derive(Debug, Clone, PartialEq)]
+/// skinned mesh with its rest pose shows it undeformed (unless
+/// [`inverse_bind`](Self::inverse_bind) says it was modelled in another).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Skeleton {
     pub parents: Vec<Option<usize>>,
     /// Local transform of each joint in the rest pose.
     pub rest_pose: Vec<Transform>,
+    /// Each joint's name, which a [`PoseClip`](crate::PoseClip) moves it
+    /// by. Empty: they have none.
+    pub names: Vec<String>,
+    /// Takes a vertex from the mesh's space into each joint's, if that
+    /// isn't what the rest pose says (a file can be modelled in one pose
+    /// and rest in another). Empty: it is.
+    pub inverse_bind: Vec<Mat4>,
 }
 
 /// What skinning needs besides the pose, mailed once in
 /// [`Loaded<Skeleton>`](crate::Loaded).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkeletonData {
-    /// Inverse of each joint's model-space rest transform: takes a vertex
-    /// from model space into that joint's local space.
+    /// Takes a vertex from model space into each joint's local space:
+    /// [`Skeleton::inverse_bind`], else the inverse of the joint's
+    /// model-space rest transform.
     pub inverse_bind: Vec<Mat4>,
 }
 
@@ -44,6 +54,7 @@ impl Skeleton {
                     Transform::from_translation(Vec3::new(0.0, offset, 0.0))
                 })
                 .collect(),
+            ..Self::default()
         }
     }
 
@@ -60,6 +71,12 @@ impl Skeleton {
         }
         if self.rest_pose.len() != n {
             return Err(format!("{n} parents but {} rest-pose transforms", self.rest_pose.len()));
+        }
+        if !self.names.is_empty() && self.names.len() != n {
+            return Err(format!("{n} joints but {} names", self.names.len()));
+        }
+        if !self.inverse_bind.is_empty() && self.inverse_bind.len() != n {
+            return Err(format!("{n} joints but {} inverse bind matrices", self.inverse_bind.len()));
         }
         for (joint, parent) in self.parents.iter().enumerate() {
             if let Some(parent) = *parent
@@ -90,6 +107,9 @@ impl Skeleton {
     /// Its data, if it [checks](Self::check).
     pub fn data(&self) -> Result<SkeletonData, String> {
         self.check()?;
+        if !self.inverse_bind.is_empty() {
+            return Ok(SkeletonData { inverse_bind: self.inverse_bind.clone() });
+        }
         let mut globals = Vec::new();
         self.model_space(&self.rest_pose, &mut globals);
         Ok(SkeletonData { inverse_bind: globals.iter().map(Mat4::inverse).collect() })
@@ -140,8 +160,8 @@ mod tests {
 
     #[test]
     fn rejects_children_before_parents() {
-        let skeleton = Skeleton { parents: vec![Some(1), None], rest_pose: vec![Transform::IDENTITY; 2] };
+        let skeleton = Skeleton { parents: vec![Some(1), None], rest_pose: vec![Transform::IDENTITY; 2], ..Default::default() };
         assert!(skeleton.check().is_err());
-        assert!(Skeleton { parents: vec![], rest_pose: vec![] }.data().is_err());
+        assert!(Skeleton::default().data().is_err());
     }
 }

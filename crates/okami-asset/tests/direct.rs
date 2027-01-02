@@ -90,7 +90,7 @@ fn meshes_and_skeletons_are_made_in_code() {
     let chain = Skeleton::chain(3, 2.0).insert(&registry, &skeleton_port, "gen:chain").unwrap();
     assert_eq!(chain.get().unwrap().joint_count(), 3);
     assert_eq!(skeletons.lock().unwrap()[0].result.as_ref().unwrap().data.inverse_bind.len(), 3);
-    let broken = Skeleton { parents: vec![], rest_pose: vec![] };
+    let broken = Skeleton::default();
     assert!(broken.insert(&registry, &skeleton_port, "gen:none").is_err());
 }
 

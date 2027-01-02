@@ -1,0 +1,18 @@
+# A mannequin posed by an animation tree (content/person.animation.toml) as the
+# game moves it: every direction and speed (docs/design/third-person.md, step 2).
+# cargo run -p okami-examples -- locomotion
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "locomotion"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.5, 0.62, 0.78]
+scene = "scenes/main.scene.toml"

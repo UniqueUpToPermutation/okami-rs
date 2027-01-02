@@ -124,6 +124,11 @@ fn cutscene() {
 }
 
 #[test]
+fn third_person() {
+    assert_golden("third_person", okami_examples::third_person::game);
+}
+
+#[test]
 fn first_person() {
     assert_golden("first_person", okami_examples::first_person::game);
 }
@@ -146,6 +151,16 @@ fn garden() {
 #[test]
 fn lights() {
     assert_golden("lights", okami_examples::lights::game);
+}
+
+#[test]
+fn locomotion() {
+    assert_golden("locomotion", okami_examples::locomotion::game);
+}
+
+#[test]
+fn mannequin() {
+    assert_golden("mannequin", okami_examples::mannequin::game);
 }
 
 #[test]

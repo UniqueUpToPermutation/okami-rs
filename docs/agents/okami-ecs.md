@@ -444,7 +444,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   makes it from this step's transform writes over the start-of-step
   world. Still a step behind: a `Parent` written this step (the
   hierarchy is the start of the step's), and blocks reading
-  `WorldTransform` (they see the last step's). Added with `r.child`
+  `WorldTransform` (they see the last step's; one that must know this step's asks for `PLACED`, a list
+  of what moved and where to, and runs after it: it can't move anything then). Added with `r.child`
   instead of `late_child`, `PropagateTransforms` is a step behind. **New things:** an
   entity given a `Transform` while it has no `WorldTransform` is marked
   (`Unplaced`, crate-private, set in `World::insert`) and placed by

@@ -117,8 +117,12 @@ pub struct MeshBackend {
     pub skinned: bool,
     /// The smallest box holding every vertex, in the mesh's own space (in
     /// the rest pose, if skinned): the mesh's `min` and `max`. What
-    /// visibility culls by (`BoundsTree`).
+    /// visibility culls by (`BoundsTree`), unless it's skinned.
     pub bounds: okami_geometry::Aabb,
+    /// If it's skinned, each joint's own box: round the vertices it holds,
+    /// however lightly. Each moved as its joint is, they hold the mesh in any pose
+    /// (a vertex is somewhere between where its joints put it).
+    pub(crate) held: Arc<[(u16, okami_geometry::Aabb)]>,
 }
 
 /// A heightmap as in its file, on the GPU, and what its terrains are made from.

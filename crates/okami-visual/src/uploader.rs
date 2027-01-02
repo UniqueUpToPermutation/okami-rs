@@ -2,13 +2,13 @@
 
 use crate::terrain::LayerArrays;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 use okami_asset::{
     Asset, AssetKey, BlendMode, Contents, Font, Heightmap, HeightmapData, Loaded, Material, MaterialData, Mesh, MeshGeometry, ParticleSystem, Release, Shader,
-    Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat,
+    Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat, mesh::SkinnedVertex,
 };
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Waited};
 use wgpu::util::DeviceExt;
@@ -486,7 +486,24 @@ fn mesh_backend(ctx: &RenderContext, geometry: &MeshGeometry, mesh: &Mesh) -> Re
         levels: mesh.levels.clone(),
         skinned,
         bounds: okami_geometry::Aabb::new(mesh.min, mesh.max),
+        held: match geometry {
+            MeshGeometry::Static(_) => Arc::default(),
+            MeshGeometry::Skinned(m) => held(&m.vertices),
+        },
     })
+}
+
+/// Each joint that holds any vertex, and the box round those it holds.
+fn held(vertices: &[SkinnedVertex]) -> Arc<[(u16, okami_geometry::Aabb)]> {
+    let mut boxes: BTreeMap<u16, okami_geometry::Aabb> = BTreeMap::new();
+    for v in vertices {
+        let at = v.position.into();
+        for (joint, _) in v.joints.into_iter().zip(v.weights).filter(|&(_, weight)| weight > 0.0) {
+            let round = boxes.entry(joint).or_insert(okami_geometry::Aabb::EMPTY);
+            *round = round.union(okami_geometry::Aabb::new(at, at));
+        }
+    }
+    boxes.into_iter().collect()
 }
 
 /// Every texture a material is built from, its layers' too.

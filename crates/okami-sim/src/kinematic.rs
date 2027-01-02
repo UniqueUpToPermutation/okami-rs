@@ -346,6 +346,11 @@ const SOLVE_ROUNDS: usize = 8;
 /// with its side, slips off.
 const EDGE_SUPPORT: f32 = 0.25;
 
+/// A body too slow to get its foot over a ledge's rim in one step (walking, or just starting)
+/// steps up by going this much further on, in metres beyond its `skin`: enough for the rim to hold
+/// it ([`EDGE_SUPPORT`]).
+const STEP_ON: f32 = 0.02;
+
 /// Every body's step against `world` and each other (the module docs'
 /// three parts). `ignore`: the world's copies of the bodies, every node
 /// that is a body or a body's solid child, left out of world queries (the
@@ -462,7 +467,12 @@ fn move_alone(world: Within<'_>, b: &BodyInput, carried: Vec3, cx: &mut QueryCon
     let flat = |v: Vec3| v - up * v.dot(up);
     if b.was_grounded && step > 0.0 && slid.blocked_by_wall {
         let wanted = flat(desired * dt);
-        if let Some(stepped) = solver.step_up(start, wanted, desired, step, cx)
+        let least = wanted.normalize_or_zero() * (skin + STEP_ON);
+        let mut stepped = solver.step_up(start, wanted, desired, step, cx);
+        if stepped.is_none() && wanted.length_squared() < least.length_squared() {
+            stepped = solver.step_up(start, least, desired, step, cx);
+        }
+        if let Some(stepped) = stepped
             && flat(stepped.offset - start).length() > flat(slid.offset - start).length() + 1e-5
         {
             slid = stepped;
@@ -646,7 +656,7 @@ fn settle(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving], i: usi
     let reach = 2.0 * solver.skin;
 
     // The nearest ground: (normal, how far down, the body it is).
-    let mut ground: Option<(Vec3, f32, Option<u64>)> = solver.land(offset, reach, cx).map(|g| (g.normal, g.down, None));
+    let mut ground: Option<(Vec3, f32, Option<u64>)> = solver.stand(offset, reach, cx).map(|g| (g.normal, g.down, None));
     let me = b.shape.translated(offset);
     for (j, other) in bodies.iter().enumerate() {
         if j == i || !meet(b, other) {
@@ -806,9 +816,20 @@ impl<'a> Solver<'a> {
         self.walkable(normal).then_some(Ground { normal, point, down: hit.t * reach })
     }
 
+    /// What the shape at `offset` stands on within `reach`: as [`land`](Self::land), or right under
+    /// its middle, where its side grazes a ledge's rim before its foot gets to the ground.
+    fn stand(&self, offset: Vec3, reach: f32, cx: &mut QueryContext) -> Option<Ground> {
+        self.land(offset, reach, cx).or_else(|| {
+            let bounds = self.shape.translated(offset).bounds();
+            let half = (0.5 * (bounds.max - bounds.min)).dot(self.up.abs());
+            let under = self.world.raycast(Ray::new(bounds.center(), -self.up), half + reach, cx)?;
+            self.walkable(under.normal).then_some(Ground { normal: under.normal, point: under.point, down: (under.t - half).max(0.0) })
+        })
+    }
+
     /// Whether there's ground under the shape at `offset` within `reach`.
     fn ground(&self, offset: Vec3, reach: f32, cx: &mut QueryContext) -> Option<Vec3> {
-        self.land(offset, reach, cx).map(|g| g.normal)
+        self.stand(offset, reach, cx).map(|g| g.normal)
     }
 
     /// Moves by `motion` from `offset`, sliding along what it hits: each
@@ -864,7 +885,7 @@ impl<'a> Solver<'a> {
     /// `None` if there's none. (Measured face to face: a rounded foot
     /// catching a higher ledge's rim mustn't climb it stage by stage.)
     fn step_up(&self, start: Vec3, across: Vec3, velocity: Vec3, step: f32, cx: &mut QueryContext) -> Option<Slid> {
-        let standing = self.land(start, 2.0 * self.skin + 1e-3, cx)?;
+        let standing = self.stand(start, 2.0 * self.skin + 1e-3, cx)?;
         let rise = match self.cast_hit(start, self.up * step, cx) {
             Some(hit) => (hit.t * step - self.skin).max(0.0),
             None => step,
@@ -1375,6 +1396,21 @@ mod tests {
         let high = level(20.0, 0.5);
         let (feet, _) = walk(&high, Vec3::new(0.0, 0.01, 1.0), Vec3::new(0.0, 0.0, 1.0), 20);
         assert!(feet.z < 1.71 && feet.y < 0.05, "stopped at its side: {feet}");
+    }
+
+    #[test]
+    fn however_slow_it_steps_up_a_low_ledge() {
+        for speed in [0.05, 0.3, 1.5] {
+            let low = level(20.0, 0.25);
+            let mut feet = Vec3::new(0.0, 0.01, 1.69);
+            let mut grounded = true;
+            for _ in 0..(0.2 / (speed * 0.01)) as usize {
+                let motion = step(&low, feet, Vec3::Z * speed, grounded, 0.01);
+                (feet, grounded) = (feet + motion.moved, motion.grounded);
+            }
+            // (Its round foot may still be on the rim.)
+            assert!((feet.y - 0.26).abs() < 0.05 && grounded, "at {speed} m/s, on the ledge: {feet}");
+        }
     }
 
     #[test]

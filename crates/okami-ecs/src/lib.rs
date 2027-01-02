@@ -121,7 +121,7 @@ pub use entity::Entity;
 pub use correction::{Correction, Corrections, Easing, PutRight};
 pub use history::{Blend, Jump, Shown, WorldTime};
 pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
-pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
+pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, PLACED, Parent, ParentQuery, Placed, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, EvenDisabled, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
 pub use fields::{AnimatedField, FieldError};

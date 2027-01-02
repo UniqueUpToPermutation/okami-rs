@@ -246,8 +246,9 @@ draw something, and a map entity → `ProxyId`.
 - **A world box** is the union of the boxes of everything the entity
   draws (`Drawn`; usually one thing), each through its `WorldTransform`:
   - **a mesh**: its local box (`Mesh::min`/`max`, kept in
-    `MeshBackend::bounds`). A skinned mesh uses its rest-pose box with a
-    margin (a pose can reach outside it).
+    `MeshBackend::bounds`). A skinned mesh's is round its joints' own
+    boxes (`MeshBackend::held`: round the vertices each holds), moved as its
+    `Pose` moves them.
   - **a sprite** (`SpriteDraw::world_bounds`, the maths of the prelude's
     `sprite_corner`): a fixed one's quad, in its transform's XY plane,
     exactly. A billboard turns to the camera around its position, scaled
@@ -266,7 +267,7 @@ draw something, and a map entity → `ProxyId`.
   the tree: it isn't drawn either.
 - **What changed comes from database load** (§3): `BoundsTree` reads
   `In<Changed<T>>` for `WorldTransform`, `MeshDraw`, `SkinnedDraw`,
-  `SpriteDraw`, `TextDraw` and `TextString`, this step's changes, with
+  `Pose`, `SpriteDraw`, `TextDraw` and `TextString`, this step's changes, with
   the world already up to date. It touches only those entities: no pass over every drawable
   entity per frame.
 - **The tree lives in its output** (`SceneBounds`, tag `BOUNDS`): an

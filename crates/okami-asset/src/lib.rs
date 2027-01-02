@@ -36,7 +36,9 @@
 //! | [`Heightmap`]: its heights | [`HeightmapData`]: levels of detail, slopes, a quadtree | `.heightmap.png` ([`import::HeightmapImporter`]), or code ([`Heightmap::insert`]) |
 //! | [`Weights`]: how much of which layer is where on a terrain | `()` | `.weights.ktx2` ([`import::WeightsImporter`]), or code ([`Weights::insert`]) |
 //! | [`Density`]: how much of each kind of plant grows where on a terrain | `()` | `.density.ktx2` ([`import::DensityImporter`]), or code ([`Density::insert`]) |
-//! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | code ([`Skeleton::insert`]) |
+//! | [`Skeleton`]: joints, rest pose | [`SkeletonData`]: inverse binds | a glTF file's skin → `@skeletons/<key>.skeleton`, `.skeleton.toml` ([`import::SkeletonImporter`]), or code ([`Skeleton::insert`]) |
+//! | [`PoseClip`]: how a skeleton's joints move for a few seconds | `()` | a glTF file's animation → `@clips/<key>.clip` ([`import::ClipImporter`]), or code ([`PoseClip::insert`]) |
+//! | [`AnimationTree`]: which clips a character plays when, blended how | `()` | `.animation.toml` ([`import::AnimationImporter`]) |
 //! | [`Material`]: shader, textures, blend, defaults | [`MaterialData`]: the same, by key | a generator's material output → `@materials/<key>.material` ([`import::MaterialImporter`]), or code ([`Material::insert`]) |
 //! | [`ParticleSystem`]: material, rate, settings | [`ParticleSystemData`]: the compute shader | a generator's particles output → `@particles/<key>.toml` ([`import::ParticlesImporter`]) |
 //! | [`SoundClip`]: its samples | `()` | `.wav`/`.ogg`/`.mp3`/`.flac` ([`import::SoundImporter`]), or code ([`SoundClip::insert`]) |
@@ -55,6 +57,7 @@
 // What `#[material_functions]` writes names this crate as others see it.
 extern crate self as okami_asset;
 
+mod animation_tree;
 mod collision_mesh;
 mod density;
 pub mod env_brdf;
@@ -68,6 +71,7 @@ mod material;
 pub mod mesh;
 mod message;
 mod particles;
+mod pose_clip;
 mod registry;
 mod resource;
 mod shader;
@@ -77,6 +81,7 @@ mod texture;
 mod transform;
 mod weights;
 
+pub use animation_tree::AnimationTree;
 pub use collision_mesh::CollisionMesh;
 pub use density::{Density, MAX_PLANTS, UNPAINTED};
 pub use font::{Font, FontData};
@@ -86,6 +91,7 @@ pub use material::{BlendMode, GroundLayer, GroundLayerData, MAX_LAYERS, Material
 pub use mesh::{Mesh, MeshGeometry};
 pub use message::{ContentPort, Contents, LoadRequest, Loaded, Release, Settle};
 pub use particles::{ParticleSystem, ParticleSystemData};
+pub use pose_clip::{ClipBinding, JointKeys, Keys, PoseClip};
 pub use registry::{Registry, registry};
 pub use resource::{Asset, Dependency, LoadState, Resource, WeakResource};
 pub use shader::{Shader, ShaderData, ShaderKind};

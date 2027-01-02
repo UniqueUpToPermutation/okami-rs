@@ -136,8 +136,10 @@ depend on this crate and find each other by its tags.
     asset of its own so content has one loader per type. A `#part` in its
     scene resolves to the file (`LoadContext::resolve` takes glTF files
     as it does generator files) and `compiled_extension` sends every load
-    of a glTF file, any kind, to its `.model`. Not drawn: skins,
-    animations, cameras, lights, points/lines, emissive maps (a material
+    of a glTF file, any kind, to its `.model`. Skins and animations (`import/gltf/skin.rs`, design/third-person.md §1):
+    parts `#skin.<i>` (`@skeletons/`), `#anim.<name>` (`@clips/`, `import/clip.rs`) and
+    `#material.<i>.skinned`; every skin has all the file's joints and the nodes above them;
+    a skinned mesh is an entity at the top, joints aren't entities. Not drawn: shape keys, cameras, lights, points/lines, emissive maps (a material
     binds four textures), glass (`KHR_materials_transmission`: opaque).
   - `import/engine.rs`: other engine files under `engine:` paths
     (`ENGINE_FILES`, `include_str!` of `content/`): `GLTF_MATERIAL` (the
@@ -346,7 +348,10 @@ depend on this crate and find each other by its tags.
   `CollisionMesh::insert(registry, port, path, vertices, triangles)` builds
   the BVH once. What `ColliderShape::Mesh` names (okami-sim). Made in code
   only; content's `Inserts`/`Releases` serve it.
-- `skeleton.rs`: `Skeleton { parents, rest_pose }` (was okami-visual's
+- `animation_tree.rs`: `AnimationTree { tree, clips }` (`.animation.toml`, `import/animation.rs`; the file and its rules are okami-animation's `tree.rs`).
+- `pose_clip.rs`: `PoseClip { length, joints }` (a glTF animation: `JointKeys` by joint name, `Keys<T>` with straight lines between;
+  `bind` to a skeleton once, then `pose(time, ..)`; `wrap`; design/third-person.md).
+- `skeleton.rs`: `Skeleton { parents, rest_pose, names, inverse_bind }` (the last two may be empty; was okami-visual's
   `SkeletonDesc`; `chain`, `joint_count`, `check`, `model_space`,
   `data`, `insert`), `SkeletonData { inverse_bind }`.
 - `material.rs`: `BlendMode` (moved from okami-visual), `TextureFilter`, `ParamValue`

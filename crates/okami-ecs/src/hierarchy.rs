@@ -6,7 +6,7 @@ use std::{any::TypeId, collections::HashMap};
 
 use okami_asset::Transform;
 use okami_block::{
-    AnyPort, Block, In, InterfaceKind, Io, Marked, Merge, MergeMode, Out, Phase, Ports, Registrar, Unlinked,
+    AnyPort, Block, In, InterfaceKind, Io, Marked, Merge, MergeMode, Out, Phase, Ports, Registrar, Tag, Unlinked,
 };
 use glam::Mat4;
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,15 @@ impl WorldTransform {
 
 impl Component for WorldTransform {}
 
+/// The entities whose [`WorldTransform`] changes in this step, and to what
+/// ([`PLACED`]): in the world only at its end.
+#[derive(Debug, Clone, Default)]
+pub struct Placed(pub Vec<(Entity, Mat4)>);
+
+/// Where things are at this step's end, from [`PropagateTransforms`]. What asks
+/// for it can't move anything in the same step.
+pub const PLACED: Tag<Placed> = Tag::named("okami_ecs::placed");
+
 /// Works out where everything is in the world: each entity's position,
 /// rotation and scale relative to its parent (`Transform`), combined down
 /// the hierarchy into where it ends up (`WorldTransform`), which is what
@@ -202,6 +211,9 @@ impl Component for WorldTransform {}
 /// database store places those itself ([`World::place_new`]). Blocks that
 /// read `WorldTransform` this step see the last step's.
 ///
+/// Blocks that must know where things are at this step's end ask for [`PLACED`],
+/// and run after it.
+///
 /// It goes through only what moved, and all under it: entities whose
 /// `Transform` is written this step, or whose `Transform` or `Parent` changed
 /// since the last one. Of those it writes only values that changed, so a
@@ -223,6 +235,9 @@ pub struct PropagateTransforms {
     /// This step's `Transform` writes, passed on for database store.
     #[output]
     pub moved: Out<Store<Transform>>,
+    /// What `write` sets, for blocks of this step.
+    #[output(provides = PLACED)]
+    pub placed_now: Out<Placed>,
     /// Every block's `Transform` writes, drained (made by `register_late`;
     /// `None` if no block writes transforms, or built as an ordinary child).
     writes: Option<AnyPort>,
@@ -298,6 +313,8 @@ impl Block for PropagateTransforms {
         let parent_of = |entity: Entity| world.get::<Parent>(entity).map(|p| p.get());
 
         let mut write = io.write(self.write);
+        let mut placed_now = io.write(self.placed_now);
+        placed_now.0.clear();
         for &top in &self.moved_now {
             // Under something else that moved: it's gone through with that.
             if std::iter::successors(parent_of(top), |&e| parent_of(e)).any(moved) {
@@ -319,6 +336,7 @@ impl Block for PropagateTransforms {
                     }
                 } else if was != Some(matrix) {
                     write.set(entity, WorldTransform(matrix));
+                    placed_now.0.push((entity, matrix));
                 }
                 if let Some(children) = world.get::<Children>(entity) {
                     self.stack.extend(children.iter().map(|child| (child, matrix)));

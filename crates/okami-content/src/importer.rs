@@ -29,7 +29,7 @@ impl Importers {
     /// okami's importers: textures (`png`, `jpg`, `jpeg`), heightmaps (`heightmap.png`), terrains' weights (`weights.ktx2`) and plants (`density.ktx2`), fonts (`ttf`,
     /// `otf`), sounds (`wav`, `ogg`, `mp3`, `flac`), shaders (no sources: the registry's, `@shaders/`), materials
     /// (`material.toml`, graphs), meshes, brush sets and particles (generators' outputs),
-    /// (`mesh.toml`), skeletons (`skeleton.toml`), scenes
+    /// (`mesh.toml`), skeletons (`skeleton.toml`), clips (glTF files' animations), animation trees (`animation.toml`), scenes
     /// (`scene.toml`) and glTF scenes (`glb`, `gltf`).
     pub fn builtin() -> Self {
         let mut importers = Self::new();
@@ -46,6 +46,8 @@ impl Importers {
         importers.add::<okami_asset::import::BrushesImporter>();
         importers.add::<okami_asset::import::ParticlesImporter>();
         importers.add::<okami_asset::import::SkeletonImporter>();
+        importers.add::<okami_asset::import::ClipImporter>();
+        importers.add::<okami_asset::import::AnimationImporter>();
         importers.add::<okami_ecs::PrefabImporter>();
         importers.add::<okami_asset::import::GltfImporter>();
         importers

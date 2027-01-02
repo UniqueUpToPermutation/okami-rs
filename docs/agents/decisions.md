@@ -5764,3 +5764,52 @@ Built on a branch, for the owner to see before it's merged ([lod](../design/lod.
 - **By a count, not by the clock**, so the same steps make the same trees.
 - **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them.
 - **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.
+
+## 2027-01-02: Animated models, towards a third person character
+
+**Owner** wants a third person character with animation trees, and chose: it faces where it goes, and strafes while the right mouse button is
+held; a timeline's clips go over the tree's pose, not into the tree; in cutscenes position keys move it ([third-person](../design/third-person.md)). Step 1:
+
+- **A `Pose` is for everything under its entity**: a glTF mesh is one draw a material, and clothes are meshes of their own. One `Pose` each would be
+  copies to keep alike, and a game would have to find them.
+- **All a file's skins share one list of joints**, with the nodes above them: that's what lets one pose fit them all.
+- **Clips by joints' names, not numbers**: animation libraries come as files of their own.
+- **`ClipPlayer`'s pose is the scene's time alone**, no state: enough to show a model. What starts and stops is the tree's (step 2).
+- **Its box is its joints' boxes, moved**, instead of the rest pose's and half as much again: exact enough, and right when a clip leaves the spot.
+- **The model is in the repository**: 20 of 120 clips, needless keys left out, 0.9 MB (the original 21). CC0.
+
+## 2027-01-02: Animation trees
+
+[third-person](../design/third-person.md) §2; the plan was the owner's and ours, these came up building it:
+
+- **A tree measures how its character moves** (`from = "velocity"`), rather than being told: keys on a `Transform`, the collision solver and a
+  host's corrections all make it walk, and a cutscene needs no walking clips placed.
+- **One stride for the whole tree**, not one a blend: a run leaning into a turn, or fading from another state, stays in step by itself.
+- **Where a clip's stride starts is found from its feet**, and its speed is written in the file: the first is tedious by hand and always well defined;
+  the second isn't when the feet slide in the clip.
+- **Triangles, not gradient bands, for 2D blends**: three clips at most, and exactly the speed asked for.
+- **States in states are refused**: each machine is in one state whoever shows it; nothing needed it yet.
+
+## 2027-01-02: The third person character
+
+[third-person](../design/third-person.md) §3; facing and strafing were the owner's choice, these came up building it:
+
+- **Going freely, it goes where it faces**, not at once where it's asked: it runs round corners, and its feet needn't slide sideways. At 480°
+  a second a quarter turn takes a fifth of a second, so it still answers.
+- **Its model is a child the scene adds**, not part of the prefab: the engine would have to ship one (the mannequin is 0.9 MB, in every
+  program), and a game replaces it anyway. An entity may be a child of a prefab's instance, so nothing is copied into the project.
+- **A `look` node that says where the head ends up**, rather than one adding an angle: turning clips move the head themselves.
+- **Two kinds of character, two sets of components**, sharing how they speed up, jump and climb stairs (`motion.rs`): a component with
+  both kinds' settings would show in Properties what does nothing. One call registers both: a few allocations a step more for a game with only one.
+
+## 2027-01-02: Feet held on the ground
+
+[third-person](../design/third-person.md) §5; these came up building it:
+
+- **Part of the tree's file and block**, not a component of its own: which clips have a foot down when is the tree's to know.
+- **`PlayTrees` after `PropagateTransforms`** (the tag `PLACED`), not a late block of its own: nothing it writes moves anything, and a
+  character's speed is then this step's too.
+- **A foot is held by its toes, its heel free**: clips roll over the ball of the foot, and a leg too short has somewhere to go.
+- **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
+- **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
+  stopped there, its foot never far enough over the rim in one step for it to hold.

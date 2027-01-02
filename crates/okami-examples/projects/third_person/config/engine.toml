@@ -1,0 +1,18 @@
+# okami's third person character in a small course: stairs, a ramp, crates to
+# jump on, walls for its camera (docs/design/third-person.md).
+# cargo run -p okami-examples -- third_person
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "third person"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.45, 0.6, 0.8]
+scene = "scenes/main.scene.toml"

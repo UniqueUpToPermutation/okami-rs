@@ -1,0 +1,48 @@
+# okami's third person character (`engine:prefabs/third_person.prefab.toml`,
+# docs/design/third-person.md §3): a kinematic capsule, its feet at its origin,
+# and the camera that follows it. Place it with whose it is, and put the model
+# under it, a skinned one on an animation tree:
+#
+#   [[entity]]
+#   name = "player"
+#   [entity.Transform]
+#   [entity.PrefabInstance]
+#   prefab = "engine:prefabs/third_person.prefab.toml"
+#   [entity.PlayedBy]
+#   player = 1
+#   [entity.ThirdPerson]          # its settings, to change here
+#
+#   [[entity]]
+#   name = "person"
+#   parent = "player"
+#   [entity.Transform]
+#   [entity.ThirdPersonBody]      # turned as the character turns
+#   [entity.PrefabInstance]
+#   prefab = "models/mannequin.glb"
+#   [entity.TreePlayer]
+#   tree = "person.animation.toml"
+#
+# The game registers okami-character for it to move (`okami_character::game`
+# and `okami_character::controllers`).
+
+[[entity]]
+name = "third person"
+[entity.Transform]
+[entity.Collider]
+shape = { capsule = { radius = 0.3, half_height = 0.6 } }
+offset = [0, 0.9, 0]
+[entity.KinematicBody]
+mass = 80.0
+[entity.ThirdPerson]
+[entity.Server]
+predicted = true   # its player's input moves it at once
+
+[[entity]]
+name = "camera"
+parent = "third person"
+[entity.Transform]
+translation = [0.25, 1.55, 3.4]
+[entity.ThirdPersonCamera]
+[entity.Camera]
+near = 0.05
+far = 1000.0

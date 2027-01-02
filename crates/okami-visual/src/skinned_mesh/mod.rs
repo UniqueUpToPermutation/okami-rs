@@ -6,7 +6,9 @@
 //! * A skeleton ([`okami_asset::Skeleton`]) is a joint hierarchy plus its
 //!   rest pose.
 //! * An object's [`SkinnedDraw`] is posed by the *local* transform of every
-//!   joint ([`Pose`](crate::Pose), a component, sent when it changes).
+//!   joint ([`Pose`](crate::Pose), a component, sent when it changes): its
+//!   own, or that of the nearest entity above it that has one, so a
+//!   character made of several meshes has one pose.
 //!   [`SkinnedPrep`] walks the hierarchy and uploads one skinning matrix
 //!   per joint.
 //!
@@ -35,7 +37,8 @@ pub const PRELUDE: &str = include_str!("prelude.wgsl");
 pub const DEFAULT_VERTEX: &str = include_str!("vertex.wgsl");
 
 /// An object's skinned mesh (a component of the scene), drawn where its
-/// transform puts it, in its [`Pose`](crate::Pose). Not drawn until its
+/// transform puts it, in its [`Pose`](crate::Pose) or that of the nearest
+/// entity above it with one. Not drawn until its
 /// mesh, skeleton and material have backends.
 ///
 /// In a scene file: `[entity.SkinnedDraw]` with `mesh`, `skeleton`,

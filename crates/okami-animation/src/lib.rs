@@ -55,6 +55,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod edit;
 pub mod machine;
 mod sound;
+pub mod tree;
 pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, SoundCurves, SoundPart, pan_gains};
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
