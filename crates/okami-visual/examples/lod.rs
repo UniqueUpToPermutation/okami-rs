@@ -68,8 +68,13 @@ impl<const LEVELS: bool> Example for LodExample<LEVELS> {
 }
 
 /// A trefoil knot about 2.4 high, a tube `along` by `around` quads.
+///
+/// The same to the last bit on every system: a vertex a rounding error off is enough for its
+/// levels to be made of other triangles, and the picture to differ in 3% of its pixels. `f32::sin`
+/// is each system's own, and may differ in the last bit; an `f64`'s, rounded, doesn't.
 fn knot(along: u32, around: u32) -> MeshData {
-    let middle = |t: f32| Vec3::new(t.sin() + 2.0 * (2.0 * t).sin(), t.cos() - 2.0 * (2.0 * t).cos(), -(3.0 * t).sin()) * 0.38;
+    let (sin, cos) = (|a: f32| f64::from(a).sin() as f32, |a: f32| f64::from(a).cos() as f32);
+    let middle = |t: f32| Vec3::new(sin(t) + 2.0 * sin(2.0 * t), cos(t) - 2.0 * cos(2.0 * t), -sin(3.0 * t)) * 0.38;
     let mut mesh = MeshData::default();
     for i in 0..=along {
         let t = i as f32 / along as f32 * TAU;
@@ -80,7 +85,7 @@ fn knot(along: u32, around: u32) -> MeshData {
         let up = side.cross(ahead);
         for j in 0..=around {
             let a = j as f32 / around as f32 * TAU;
-            let normal = side * a.cos() + up * a.sin();
+            let normal = side * cos(a) + up * sin(a);
             mesh.vertices.push(Vertex::new(at + normal * 0.26, normal, Vec2::new(i as f32 / along as f32 * 8.0, j as f32 / around as f32)));
         }
     }

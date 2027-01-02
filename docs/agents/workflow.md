@@ -100,6 +100,9 @@ its runners cost nothing):
   GPU's. Locally the strict check stays. A failure uploads the
   `.actual.png` and `.diff.png` images as the run's artifact
   `golden-failures-<os>`.
+  A mesh made in code whose levels are made there too needs the same vertices
+  on every system: `f32::sin` may differ in its last bit, which is enough for
+  other triangles. Use an `f64`'s, rounded (the `lod` example).
 - **Linux packages:** `libasound2-dev` (cpal), `libudev-dev`,
   `pkg-config`.
 - Debug info and incremental builds are off in CI (smaller, faster), and
