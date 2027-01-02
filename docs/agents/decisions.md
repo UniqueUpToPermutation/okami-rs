@@ -5780,3 +5780,15 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
   the second isn't when the feet slide in the clip.
 - **Triangles, not gradient bands, for 2D blends**: three clips at most, and exactly the speed asked for.
 - **States in states are refused**: each machine is in one state whoever shows it; nothing needed it yet.
+
+## 2027-01-02: The third person character
+
+[third-person](../design/third-person.md) §3; facing and strafing were the owner's choice, these came up building it:
+
+- **Going freely, it goes where it faces**, not at once where it's asked: it runs round corners, and its feet needn't slide sideways. At 480°
+  a second a quarter turn takes a fifth of a second, so it still answers.
+- **Its model is a child the scene adds**, not part of the prefab: the engine would have to ship one (the mannequin is 0.9 MB, in every
+  program), and a game replaces it anyway. An entity may be a child of a prefab's instance, so nothing is copied into the project.
+- **A `look` node that says where the head ends up**, rather than one adding an angle: turning clips move the head themselves.
+- **Two kinds of character, two sets of components**, sharing how they speed up, jump and climb stairs (`motion.rs`): a component with
+  both kinds' settings would show in Properties what does nothing. One call registers both: a few allocations a step more for a game with only one.

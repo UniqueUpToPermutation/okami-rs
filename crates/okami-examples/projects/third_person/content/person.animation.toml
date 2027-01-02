@@ -1,0 +1,79 @@
+# How a person moves: which of the mannequin's clips play, by how fast it goes
+# and which way. Any number of characters can share it (`TreePlayer`).
+
+clips = "models/mannequin.glb"
+root = "body"
+
+[stride]                       # every clip that walks is at the same point of its step
+by = "velocity"
+feet = ["foot_l", "foot_r"]
+
+[parameters]
+velocity = { from = "velocity", smooth = 0.1 }   # m/s to its right, and ahead
+turning = { from = "turning", smooth = 0.15 }    # degrees a second to its right
+# The character's to say (`ThirdPersonBody`):
+grounded = true
+rising = 0                                       # m/s upwards, in the air
+aim = 0                                          # degrees to its right that it looks, strafing
+aiming = { value = 0, smooth = 0.1 }             # 1 while it strafes
+turn = 0                                         # its feet step round: 1 to the right, -1 to the left
+
+[nodes.ahead]                  # running, it leans into a turn
+op = "blend"
+by = "turning"
+points = [
+  { at = -120, clip = "Jog_Fwd_LeanL_Loop", moves = [0, 5.7] },
+  { at = 0, clip = "Jog_Fwd_Loop", moves = [0, 5.7] },
+  { at = 120, clip = "Jog_Fwd_LeanR_Loop", moves = [0, 5.7] },
+]
+
+[nodes.move]                   # `at`: how fast the ground goes by under the clip's feet
+op = "blend_2d"
+by = "velocity"
+points = [
+  { at = [0, 0], clip = "Idle_Loop" },
+  { at = [0, 0.98], clip = "Walk_Loop" },
+  { at = [0, 5.7], node = "ahead" },
+  { at = [0, 8.8], clip = "Sprint_Loop" },
+  { at = [-4.1, 4.1], clip = "Jog_Fwd_L_Loop" },
+  { at = [4.1, 4.1], clip = "Jog_Fwd_R_Loop" },
+  { at = [-2.3, 0], clip = "Jog_Left_Loop" },
+  { at = [2.3, 0], clip = "Jog_Right_Loop" },
+  { at = [-3.4, -3.4], clip = "Jog_Bwd_L_Loop" },
+  { at = [3.4, -3.4], clip = "Jog_Bwd_R_Loop" },
+  { at = [0, -4.7], clip = "Jog_Bwd_Loop" },
+  # Walking sideways and backwards: no clips of it yet, so those of jogging, played slower.
+  { at = [-1.5, 0], clip = "Jog_Left_Loop", speed = 0.65 },
+  { at = [1.5, 0], clip = "Jog_Right_Loop", speed = 0.65 },
+  { at = [0, -2.8], clip = "Jog_Bwd_Loop", speed = 0.6 },
+]
+
+[nodes.feet]
+op = "states"
+initial = "move"
+states.move = { node = "move" }
+states.turn_left = { clip = "Turn90_L", speed = 1.25, looping = false }     # as long as `step_time`
+states.turn_right = { clip = "Turn90_R", speed = 1.25, looping = false }
+states.jump = { clip = "Jump_Start", speed = 1.3, looping = false }
+states.fall = { clip = "Jump_Loop" }
+states.land = { clip = "Jump_Land", speed = 1.3, looping = false }
+transitions = [
+  { from = "move", to = "turn_left", when = { turn = { below = -0.5 }, grounded = true }, duration = 0.1 },
+  { from = "move", to = "turn_right", when = { turn = { above = 0.5 }, grounded = true }, duration = 0.1 },
+  { from = "turn_left", to = "move", when = { turn = { above = -0.5 } }, duration = 0.2 },
+  { from = "turn_right", to = "move", when = { turn = { below = 0.5 } }, duration = 0.2 },
+  { from = "*", to = "jump", when = { grounded = false, rising = { above = 2.0 } }, duration = 0.1 },
+  { from = "*", to = "fall", when = { grounded = false, rising = { below = -1.0 } }, duration = 0.3 },
+  { from = "jump", to = "move", when = { grounded = true }, duration = 0.15 },
+  { from = "fall", to = "land", when = { grounded = true, velocity = { below = 1.5 } }, duration = 0.08 },
+  { from = "fall", to = "move", when = { grounded = true }, duration = 0.15 },
+  { from = "land", to = "move", when = { velocity = { above = 0.5 } }, duration = 0.2 },
+  { from = "land", to = "move", on_finish = true, duration = 0.3 },
+]
+
+[nodes.body]                   # strafing, its head and chest turn to where the camera looks
+op = "look"
+base = "feet"
+joints = ["spine_01", "spine_02", "spine_03", "neck_01", "Head"]
+by = "aim"
+weight = "aiming"

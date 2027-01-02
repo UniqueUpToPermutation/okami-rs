@@ -1,6 +1,6 @@
 # Third person character and animation trees
 
-Agreed with the owner, 2027-01-02. **Steps 1 and 2 are built** (§1, §2);
+Agreed with the owner, 2027-01-02. **Steps 1 to 3 are built** (§1 to §3);
 the rest is a plan. A third person character that ships with the engine beside the
 [first person](first-person.md) one: a prefab to place, a camera behind it.
 Its motion comes from an **animation tree**: a kind of content that blends
@@ -108,7 +108,7 @@ transitions = [
 ```
 
 - **Nodes:** `clip` (`speed`, `looping`, `moves`), `blend` along a number, `blend_2d`
-  over a pair, `states`, and `layer` (`over` on `base`, on `joints` and what hangs from
+  over a pair, `states`, `look` (§3), and `layer` (`over` on `base`, on `joints` and what hangs from
   them, by a `weight`). A blend's point or a state is a clip or another node.
 - **`blend_2d`** joins its points into triangles (Delaunay's) and blends the three round
   a place, so the blend's speed is exactly the one asked for; beyond them all, the nearest.
@@ -137,18 +137,52 @@ Of the ground covered with a foot down, it slides over 10% or less walking, runn
 about 20% jogging backwards, 40 to 50% strafing: there the clip's own feet go at different speeds (1.9 and 3.3 m/s).
 Holding them is step 4. **Walking sideways and backwards** is the jogs played at 0.6 of their speed.
 
-## 3. The character (step 3)
+## 3. The character (step 3, built)
 
-In okami-character, as the first person one: a capsule moved by the collision
-solver, a `ThirdPerson` component of settings, signals from a controller.
+In okami-character, as the first person one: a capsule moved by the collision solver. A
+scene places the engine's prefab and puts a model under it:
 
-- **Speeds** to start from: walk 1.6 m/s, run 5, strafing 4, backwards 3; about
-  0.25 s to a full run, so the body seems to have weight.
-- **Turning while moving:** round at a limited rate, leaning into it. **On the
-  spot**, strafing: head and chest first, and past about 60° the feet step round.
-- **Camera:** circles with the mouse, over a shoulder while strafing, closer
-  when a wall is in the way (a ball swept through the collision world).
-- **Jump, fall, land.** Crouching later.
+```toml
+[[entity]]
+name = "player"
+[entity.Transform]
+[entity.PrefabInstance]
+prefab = "engine:prefabs/third_person.prefab.toml"   # the capsule and the camera
+[entity.PlayedBy]
+player = 1
+[entity.ThirdPerson]          # speeds, turning, jumping: all its settings
+run_speed = 5.0
+
+[[entity]]
+name = "person"
+parent = "player"
+[entity.Transform]
+[entity.ThirdPersonBody]      # turned as it faces, its tree told how it goes
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.TreePlayer]
+tree = "person.animation.toml"
+```
+
+- **Keys:** WASD or the arrows, the mouse, Space; Shift switches between running and walking; the right mouse
+  button held strafes. They're signals (`ThirdPersonSignal`), so a gamepad or a behaviour can say them.
+- **Speeds:** running 5 m/s, walking 1.5, strafing and backwards 3; a quarter of a second to a full run.
+- **Going freely**, it goes where it *faces*, and turns to where it's asked to go at up to 480° a second: it runs round a
+  corner, and turns before it runs back. The tree leans it by how fast it turns.
+- **Strafing**, it faces where the camera looks. Standing, its head and chest do and its feet stay, until it looks
+  more than 60° round (`step_from`); then they step after it (`step_time`).
+- **The tree's values** it sets on the `ThirdPersonBody`: `grounded`, `rising` (m/s, in the air), `aim` (degrees to its right
+  the camera looks) and `aiming` (1 strafing), `turn` (1 stepping to the right, -1 to the left). How fast it goes the tree measures itself.
+- **A tree's `look` node**, new: turns a chain of joints until the last, the head, looks `by` degrees to the right, whichever way
+  the clip had it. So the library's turning clips, whose heads lead, don't turn it twice.
+- **The camera** (`ThirdPersonCamera`) circles with the mouse, past the right shoulder, nearer and further over while it
+  strafes. A ball swept from the character keeps it out of walls: closer at once, back out smoothly. Nearer than
+  0.6 m, the body isn't drawn. It goes smoothly up stairs.
+- **Kept as state:** `ThirdPersonState` (facing, looking, what's held, the step round), `CameraRig`. So multiplayer
+  steps it again as it does the first person one; not tried with two players yet.
+
+Example: `third_person`. Crouching later. Not yet: turning on the spot while *not* strafing uses no
+turning clip (it's over in a third of a second); the head doesn't look up and down; other characters push the camera closer as walls do.
 
 ## 4. Trees and timelines (after step 3)
 
@@ -184,7 +218,7 @@ joints = "all"          # or a named part: "upper body"
 ## 5. Order
 
 1. Animated models (built). 2. Animation trees (built). 3. The character, with an example
-to play, `third_person`. 4. Feet on the ground: inverse kinematics that holds
+to play, `third_person` (built). 4. Feet on the ground: inverse kinematics that holds
 planted feet and sets them on slopes and stairs. 5. An Animation Tree tab in
 VS Code. Each is shown to the owner, then merged.
 

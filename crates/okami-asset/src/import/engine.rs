@@ -22,6 +22,7 @@ pub static ENGINE_FILES: &[(&str, &str)] = &[
     ("materials/sprite.material.toml", include_str!("../../content/materials/sprite.material.toml")),
     ("meshes/ball.mesh.toml", include_str!("../../content/meshes/ball.mesh.toml")),
     ("prefabs/first_person.prefab.toml", include_str!("../../content/prefabs/first_person.prefab.toml")),
+    ("prefabs/third_person.prefab.toml", include_str!("../../content/prefabs/third_person.prefab.toml")),
 ];
 
 /// The material every glTF scene's materials are made from (its textures
@@ -59,6 +60,9 @@ pub fn sprite_texture(material: &str) -> Option<&str> {
 
 /// The first person character (okami-character), to place in a scene.
 pub const FIRST_PERSON: &str = "engine:prefabs/first_person.prefab.toml";
+
+/// The third person character (okami-character), to place in a scene, and a model under it.
+pub const THIRD_PERSON: &str = "engine:prefabs/third_person.prefab.toml";
 
 /// Whether `path` names something embedded in the engine.
 pub fn is_engine(path: &str) -> bool {

@@ -10,6 +10,7 @@ mod billboards;
 mod occlusion;
 mod editor;
 mod cutscene;
+mod third_person;
 mod first_person;
 mod editor_helper;
 mod golden;

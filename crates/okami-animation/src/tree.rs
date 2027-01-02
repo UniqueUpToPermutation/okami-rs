@@ -187,6 +187,17 @@ pub enum NodeTable {
         #[serde(default = "whole")]
         weight: AmountTable,
     },
+    /// `base`, turned about the vertical along a chain of joints, each by as
+    /// much, until the last of them (the head) looks `by` degrees to the
+    /// character's right, whichever way `base` had it.
+    Look {
+        base: String,
+        /// From the lowest up: each hangs from the one before it.
+        joints: Vec<String>,
+        by: String,
+        #[serde(default = "whole")]
+        weight: AmountTable,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -280,6 +291,7 @@ pub enum Node {
     Plane { by: usize, plane: Plane, nodes: Vec<usize> },
     States(usize),
     Layer { base: usize, over: usize, joints: Vec<String>, weight: Amount },
+    Look { base: usize, joints: Vec<String>, by: usize, weight: Amount },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -469,6 +481,14 @@ impl Builder<'_> {
         Ok(self.tree.clips.len() - 1)
     }
 
+    fn weight(&self, weight: &AmountTable, whose: &str) -> Result<Amount, String> {
+        Ok(match weight {
+            AmountTable::Number(x) if (0.0..=1.0).contains(x) => Amount::Number(*x),
+            AmountTable::Number(x) => return Err(format!("{whose}: `weight` is {x}: 0 to 1")),
+            AmountTable::Parameter(name) => Amount::Parameter(self.parameter(name, &Value::number(0.0), whose)?),
+        })
+    }
+
     /// A part of a node: the node it names, or a new one for its clip.
     fn part(&mut self, part: &PartTable, moves: Option<[f32; 2]>, whose: &str) -> Result<usize, String> {
         match (&part.node, &part.clip) {
@@ -533,15 +553,18 @@ impl Builder<'_> {
                 Node::States(self.tree.machines.len() - 1)
             }
             NodeTable::Layer { base, over, joints, weight } => {
-                let weight = match weight {
-                    AmountTable::Number(x) if (0.0..=1.0).contains(x) => Amount::Number(*x),
-                    AmountTable::Number(x) => return Err(format!("{whose}: `weight` is {x}: 0 to 1")),
-                    AmountTable::Parameter(name) => Amount::Parameter(self.parameter(name, &Value::number(0.0), whose)?),
-                };
+                let weight = self.weight(weight, whose)?;
                 if joints.is_empty() {
                     return Err(format!("{whose}: no `joints` to lay it on"));
                 }
                 Node::Layer { base: self.node(base, whose)?, over: self.node(over, whose)?, joints: joints.clone(), weight }
+            }
+            NodeTable::Look { base, joints, by, weight } => {
+                let weight = self.weight(weight, whose)?;
+                if joints.is_empty() {
+                    return Err(format!("{whose}: no `joints` to turn"));
+                }
+                Node::Look { base: self.node(base, whose)?, joints: joints.clone(), by: self.parameter(by, &Value::number(0.0), whose)?, weight }
             }
         })
     }
@@ -586,6 +609,7 @@ impl Tree {
             Node::Plane { nodes, .. } => nodes.clone(),
             Node::States(machine) => self.machines[*machine].states.iter().map(|s| s.1).collect(),
             Node::Layer { base, over, .. } => vec![*base, *over],
+            Node::Look { base, .. } => vec![*base],
         }
     }
 
@@ -709,7 +733,7 @@ impl Tree {
                 }
             }
             // (The legs are most often the base's.)
-            Node::Layer { base, .. } => self.clips_shown(*base, share, state, each),
+            Node::Layer { base, .. } | Node::Look { base, .. } => self.clips_shown(*base, share, state, each),
         }
     }
 

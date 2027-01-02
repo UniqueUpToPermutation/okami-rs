@@ -124,6 +124,11 @@ fn cutscene() {
 }
 
 #[test]
+fn third_person() {
+    assert_golden("third_person", okami_examples::third_person::game);
+}
+
+#[test]
 fn first_person() {
     assert_golden("first_person", okami_examples::first_person::game);
 }

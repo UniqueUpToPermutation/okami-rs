@@ -137,6 +137,8 @@ struct Bound {
     starts: Vec<f32>,
     /// For each node, if it's a layer: whether it's laid on each joint.
     masks: Vec<Vec<bool>>,
+    /// For each node, if it looks somewhere: the joints it turns, the lowest first.
+    chains: Vec<Vec<usize>>,
     /// Used this step.
     used: bool,
 }
@@ -169,7 +171,12 @@ impl Bound {
             on
         });
         let masks = masks.collect();
-        Some(Self { clips: bindings, starts, masks, used: true })
+        let chains = asset.tree.nodes.iter().map(|node| match node {
+            Node::Look { joints, .. } => joints.iter().filter_map(joint).collect(),
+            _ => Vec::new(),
+        });
+        let chains = chains.collect();
+        Some(Self { clips: bindings, starts, masks, chains, used: true })
     }
 }
 
@@ -191,6 +198,28 @@ fn stride_start(clip: &PoseClip, binding: &ClipBinding, skeleton: &Skeleton, fee
     if swing.length() < 1e-3 { 0.0 } else { (swing.to_angle() / std::f32::consts::TAU).rem_euclid(1.0) }
 }
 
+/// Turns the joints of `chain` about the vertical, each by as much, so that the last looks `to`
+/// degrees to the right of where it does at rest; `weight`: how much of the way there.
+fn look(pose: &mut [Transform], skeleton: &Skeleton, chain: &[usize], to: f32, weight: f32, places: &mut Vec<glam::Mat4>) {
+    let Some(&last) = chain.last() else { return };
+    let turned = |m: &glam::Mat4| m.to_scale_rotation_translation().1;
+    skeleton.model_space(&skeleton.rest_pose, places);
+    let rest = turned(&places[last]);
+    skeleton.model_space(pose, places);
+    let ahead = turned(&places[last]) * rest.inverse() * Vec3::Z;
+    // (About +Y is to its left: it looks along +Z.)
+    let by = -to.to_radians() - ahead.x.atan2(ahead.z);
+    let by = (by + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    let each = Quat::from_rotation_y(by * weight / chain.len() as f32);
+    // Each turn is about the model's vertical, and turning what's below it about that too changes
+    // nothing in this: turns about one axis go in any order.
+    for &joint in chain {
+        let above = skeleton.parents[joint].map_or(Quat::IDENTITY, |p| turned(&places[p]));
+        let local = &mut pose[joint].rotation;
+        *local = (above.inverse() * each * above * *local).normalize();
+    }
+}
+
 /// Works out a pose from where a character is in its tree.
 struct Posing<'a> {
     asset: &'a AnimationTree,
@@ -199,6 +228,8 @@ struct Posing<'a> {
     place: &'a Place,
     /// Poses not in use, to work in.
     spare: &'a mut Vec<Vec<Transform>>,
+    /// To work joints' places out in.
+    places: &'a mut Vec<glam::Mat4>,
 }
 
 impl Posing<'_> {
@@ -240,6 +271,14 @@ impl Posing<'_> {
                 let on = &self.bound.masks[node];
                 if weight > 0.0 {
                     self.over(*over, time, out, false, |joint| if on.get(joint) == Some(&true) { weight } else { 0.0 });
+                }
+            }
+            Node::Look { base, by, weight, .. } => {
+                self.pose(*base, time, out);
+                let weight = tree.amount(*weight, self.place);
+                let to = self.place.values.get(*by).map_or(0.0, |v| v.as_slice()[0]);
+                if weight > 0.0 && to.is_finite() {
+                    look(out, self.skeleton, &self.bound.chains[node], to, weight, self.places);
                 }
             }
         }
@@ -290,6 +329,8 @@ pub struct PlayTrees {
     bound: HashMap<(AssetKey, AssetKey), Bound>,
     #[state]
     spare: Vec<Vec<Transform>>,
+    #[state]
+    places: Vec<glam::Mat4>,
     #[state]
     values: Vec<Value>,
 }
@@ -359,7 +400,7 @@ impl Block for PlayTrees {
                 continue; // the same pose
             }
             let mut joints = Vec::with_capacity(skeleton.joint_count());
-            Posing { asset, bound, skeleton, place: &new.place, spare: &mut self.spare }.pose(asset.tree.root, new.place.time, &mut joints);
+            Posing { asset, bound, skeleton, place: &new.place, spare: &mut self.spare, places: &mut self.places }.pose(asset.tree.root, new.place.time, &mut joints);
             poses.set(entity, Pose::new(joints));
             states.set(entity, new);
         }
@@ -383,6 +424,28 @@ mod tests {
         // Turned towards its right: about -Y.
         let turned = Seen { facing: Quat::from_rotation_y(-0.1) * facing, at: Vec3::ZERO, ..then };
         assert!((then.motion(&turned).turning - 0.2f32.to_degrees()).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_head_looks_where_its_told_whichever_way_it_was() {
+        let joint = |rotation| Transform { rotation, ..Default::default() };
+        // A chest leaning forwards, and a neck and head lying on their sides in the file.
+        let skeleton = Skeleton {
+            parents: vec![None, Some(0), Some(1)],
+            rest_pose: vec![joint(Quat::from_rotation_x(0.3)), joint(Quat::from_rotation_z(1.2)), joint(Quat::from_rotation_z(-0.7))],
+            names: ["chest", "neck", "head"].map(String::from).to_vec(),
+            ..Default::default()
+        };
+        let mut places = Vec::new();
+        skeleton.model_space(&skeleton.rest_pose, &mut places);
+        let rest = places[2].to_scale_rotation_translation().1;
+        let mut pose = skeleton.rest_pose.clone();
+        pose[0].rotation = Quat::from_rotation_y(0.4) * pose[0].rotation; // the clip turns it left
+        look(&mut pose, &skeleton, &[0, 1, 2], 60.0, 1.0, &mut places);
+        skeleton.model_space(&pose, &mut places);
+        let ahead = places[2].to_scale_rotation_translation().1 * rest.inverse() * Vec3::Z;
+        assert!((-ahead.x.atan2(ahead.z).to_degrees() - 60.0).abs() < 0.1, "to its right: {ahead}");
+        assert!(ahead.y.abs() < 1e-4, "as level as it was");
     }
 
     #[test]
@@ -419,7 +482,7 @@ mod tests {
         let bound = Bound::new(&asset, &skeleton).unwrap();
         let place = asset.tree.start(&[Value::number(0.25)]);
         let (mut spare, mut pose) = (Vec::new(), Vec::new());
-        Posing { asset: &asset, bound: &bound, skeleton: &skeleton, place: &place, spare: &mut spare }.pose(asset.tree.root, 0.0, &mut pose);
+        Posing { asset: &asset, bound: &bound, skeleton: &skeleton, place: &place, spare: &mut spare, places: &mut Vec::new() }.pose(asset.tree.root, 0.0, &mut pose);
         assert_eq!(pose.iter().map(|j| j.translation.x).collect::<Vec<_>>(), [0.0, 1.0, 1.0, 0.0]);
     }
 

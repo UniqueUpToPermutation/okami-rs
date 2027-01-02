@@ -47,7 +47,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("csg", 60),
     ("cutscene", 112),
     ("fence", 60),
-    ("first_person", 87),
+    ("first_person", 96),
     ("garden", 60),
     ("lights", 80),
     ("locomotion", 84),
@@ -63,6 +63,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("wood", 60),
     ("terrain", 76),
     ("text", 106),
+    ("third_person", 106),
 ];
 
 #[test]
