@@ -36,6 +36,7 @@ mod camera;
 mod gizmo;
 mod input;
 mod module;
+pub mod pictures;
 pub mod scene;
 pub mod thumbnails;
 
@@ -235,6 +236,14 @@ pub fn run_helper(
     run_module(project, registry, io, "the scene editor's helper")
 }
 
+/// Where `project`'s content is compiled to.
+pub(crate) fn compiled_content(project: &okami_engine::Project) -> Result<std::path::PathBuf, String> {
+    let content = project.engine().modules.iter().find(|m| m.kind == "content");
+    let settings = content.map_or_else(|| Ok(okami_content::ContentSettings::default()), |m| m.settings.parse::<okami_content::ContentSettings>());
+    let settings = settings.map_err(|err| format!("[modules.content]: {err}"))?;
+    Ok(project.root().join(settings.out))
+}
+
 /// [`THUMBNAILS_VAR`]'s mode ([`thumbnails`]): the thumbnails of every
 /// scene of the project's content folder drawn as the game draws them
 /// (its brushes, its in-editor blocks), into
@@ -250,19 +259,17 @@ pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let content = project.engine().modules.iter().find(|m| m.kind == "content");
-    let settings = content.map_or_else(|| Ok(okami_content::ContentSettings::default()), |m| m.settings.parse::<okami_content::ContentSettings>());
-    let settings = match settings {
-        Ok(settings) => settings,
+    let out = match compiled_content(&project) {
+        Ok(out) => out,
         Err(err) => {
-            eprintln!("error: the scene thumbnails weren't drawn: [modules.content]: {err}");
+            eprintln!("error: the scene thumbnails weren't drawn: {err}");
             return ExitCode::FAILURE;
         }
     };
     let report = Arc::new(Mutex::new(okami_preview::thumbnails::Report::default()));
     let run = thumbnails::ThumbnailRun {
         content: project.content_dir(),
-        out: project.root().join(&settings.out),
+        out,
         stamp: app_stamp(),
         report: report.clone(),
     };
@@ -373,12 +380,12 @@ pub fn components() -> Vec<String> {
 /// For each component scene files can use, the words its enum fields take
 /// (`okami_ecs::field_choices`); components with none left out. Where a
 /// field names one of the project's render layers, those of `render`, or a
-/// profile, those of `configs`.
+/// profile, or audio buses, those of `configs`.
 pub fn choices(render: &RenderSettings, configs: &EditorConfigs) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
     let registry = okami_ecs::ComponentRegistry::global().read().unwrap_or_else(|p| p.into_inner());
     let mut choices: BTreeMap<_, _> = registry.names().into_iter().map(|name| (name.to_owned(), registry.choices(name))).collect();
     let layers = render.stack.layers().to_vec();
-    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", configs.profiles("render")), ("AudioProfile", "name", configs.profiles("audio"))] {
+    for (component, field, words) in [("Layer", "name", layers.clone()), ("LayerCamera", "layer", layers), ("RenderProfile", "name", configs.profiles("render")), ("AudioProfile", "name", configs.profiles("audio")), ("Sound", "bus", configs.buses().into_keys().collect())] {
         // (None: a field to type in, not an empty drop-down.)
         if !words.is_empty() && let Some(fields) = choices.get_mut(component) {
             fields.insert(field.to_owned(), words);
@@ -386,6 +393,15 @@ pub fn choices(render: &RenderSettings, configs: &EditorConfigs) -> BTreeMap<Str
     }
     choices.retain(|_, fields| !fields.is_empty());
     choices
+}
+
+/// The icons of the words in [`choices`] that have one: the project's buses.
+pub fn choice_icons(configs: &EditorConfigs) -> okami_protocol::scene::ChoiceIcons {
+    let icons: BTreeMap<String, String> = configs.buses().into_iter().filter_map(|(bus, icon)| Some((bus, icon?))).collect();
+    if icons.is_empty() {
+        return BTreeMap::new();
+    }
+    BTreeMap::from([("Sound".into(), BTreeMap::from([("bus".into(), icons)]))])
 }
 
 /// For each component scene files can use that has them, its fields'
@@ -590,6 +606,12 @@ pub struct Session {
     /// The painted grid's brush sets, every time they're said
     /// (`paint_sets`), in order.
     pub paint_sets: Vec<Vec<String>>,
+    /// The layers the terrain is painted with, as last said.
+    pub ground_layers: Vec<String>,
+    /// What grows on it, likewise.
+    pub ground_plants: Vec<String>,
+    /// What can be placed on it, likewise.
+    pub ground_placed: Vec<okami_protocol::scene::PlacedBrush>,
     /// The brush base said with each (`paint_sets`' `base`).
     pub paint_bases: Vec<Option<okami_protocol::scene::BrushBase>>,
     /// The modes the mesh it last named can be edited in (`paint_sets`' `modes`).
@@ -597,7 +619,7 @@ pub struct Session {
     /// The content brush sets it said, with their tiles' icons
     /// (`brush_sets`), in order.
     pub brush_sets: Vec<(Vec<okami_protocol::scene::VoxelSet>, Vec<okami_protocol::scene::VoxelIcon>)>,
-    /// Content's thread and the play's.
+    /// Content's thread, the generators' and the play's.
     pub threads: Threads,
     stopped: bool,
 }
@@ -609,6 +631,7 @@ impl Session {
     pub fn start(start: &Path, registry: &Registry, out: Option<&Path>, scene: Option<&str>) -> Result<Self, String> {
         let (project, clear_color, render_settings, configs) = editor_project(start, registry, out, false)?;
         let name = project.name().to_owned();
+        let content = project.content_dir();
         let mut runtime = Runtime::start(project, registry);
         if let Some(failure) = runtime.failed().first() {
             let message = failure.to_string();
@@ -622,7 +645,7 @@ impl Session {
             let viewport = Viewport::new(SIZE)?;
             let (render, _readback) = okami_preview::viewport::add_render(&mut engine, &viewport, &render_settings)?;
             let quit = Arc::new(AtomicBool::new(false));
-            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), configs };
+            let run = EditorRun { quit, pace: Pace::ByHand, controllers: registry.controllers().clone(), content, configs };
             let editor = add_editor(&mut engine, viewport, scene, &render_settings, EditorLook::editing(clear_color), run)
                 .map_err(|err| err.to_string())?;
             let delivery = okami_block::Delivery::default();
@@ -633,6 +656,7 @@ impl Session {
             engine.connect_mail(ports.views, editor.frames).map_err(err)?;
             engine.connect_mail(editor.targets, ports.targets).map_err(err)?;
             let frames = engine.listen(editor.drawn, delivery).map_err(err)?;
+            threads.start(&mut engine, "okami-editor", editor.generate, true);
             for label in [okami_content::runtime::WORKSTREAM, okami_sim::play::WORKSTREAM] {
                 let id = engine.workstreams().find(|(_, l)| *l == label).map(|(id, _)| id);
                 if let Some(id) = id {
@@ -661,6 +685,9 @@ impl Session {
                 voxel_icons: Vec::new(),
                 voxel_sets: Vec::new(),
                 paint_sets: Vec::new(),
+                ground_layers: Vec::new(),
+                ground_plants: Vec::new(),
+                ground_placed: Vec::new(),
                 paint_bases: Vec::new(),
                 paint_modes: Vec::new(),
                 brush_sets: Vec::new(),
@@ -725,7 +752,10 @@ impl Session {
                     self.voxel_icons = voxel_icons.clone();
                     self.voxel_sets = voxel_sets.clone();
                 }
-                SceneEvent::PaintSets { sets, base, modes } => {
+                SceneEvent::PaintSets { sets, base, layers, plants, placed, modes } => {
+                    self.ground_placed.clone_from(placed);
+                    self.ground_plants = plants.iter().map(|plant| plant.name.clone()).collect();
+                    self.ground_layers = layers.iter().map(|layer| layer.name.clone()).collect();
                     self.paint_modes.clone_from(modes);
                     self.paint_sets.push(sets.clone());
                     self.paint_bases.push(*base);
@@ -842,6 +872,12 @@ impl Session {
         self.step(false); // marked: the gizmo and the outline see it next
     }
 
+    /// The pointer over the file's entity `index` in the Scene panel, or over nothing.
+    pub fn hover(&mut self, index: Option<usize>) {
+        self.command(SceneCommand::Hover { entity: index, made: None, group: false });
+        self.step(false); // marked: the outline sees it next
+    }
+
     pub fn set_mode(&mut self, mode: GizmoMode) {
         self.command(SceneCommand::Gizmo { mode });
     }
@@ -854,6 +890,13 @@ impl Session {
     /// Brush mode on a CSG object's mode, and vertex mode's X-ray.
     pub fn set_csg_edit(&mut self, mode: CsgMode, xray: bool) {
         self.command(SceneCommand::CsgEdit { mode, xray });
+    }
+
+    /// A tool used on the elements selected: what it said (`reshaped`, one per
+    /// mesh, or `tool_refused`).
+    pub fn mesh_tool(&mut self, tool: okami_protocol::scene::MeshTool) -> Vec<SceneEvent> {
+        let said = self.command(SceneCommand::MeshTool { tool });
+        said.into_iter().filter(|e| matches!(e, SceneEvent::Reshaped { .. } | SceneEvent::ToolRefused { .. })).collect()
     }
 
     /// What's selected transformed by keys (G, R, S), as they say now: what
@@ -1099,6 +1142,21 @@ impl EditorConfigs {
     fn profiles(&self, kind: &str) -> Vec<String> {
         self.files.get(kind).into_iter().flat_map(|files| files.profiles.keys().cloned()).collect()
     }
+
+    /// The buses a sound can name, each with its icon if it's given one: the
+    /// project's, and those a profile adds. None without an audio module.
+    fn buses(&self) -> BTreeMap<String, Option<String>> {
+        let Some(files) = self.files.get("audio") else { return BTreeMap::new() };
+        let mut buses = BTreeMap::from([(okami_audio::MASTER.to_owned(), None)]);
+        for table in files.profiles.values().chain([&files.settings]) {
+            for (name, bus) in table.get("buses").and_then(toml::Value::as_table).into_iter().flatten() {
+                let icon = bus.get("icon").and_then(toml::Value::as_str).map(str::to_owned);
+                let known = buses.entry(name.clone()).or_default();
+                *known = icon.or(known.take()); // the project's own, last
+            }
+        }
+        buses
+    }
 }
 
 #[cfg(test)]
@@ -1116,7 +1174,7 @@ mod tests {
         assert_eq!((&line["settings"][0]["file"], &line["settings"][0]["path"][0]), (&"config/render.toml".into(), &"shadows".into()));
         let pages: Vec<_> = line["configs"].as_array().unwrap().iter().map(|p| (p["kind"].as_str().unwrap(), p["title"].as_str().unwrap())).collect();
         assert_eq!(pages, [("audio", "Audio Settings"), ("pulse", "Pulse Settings"), ("render", "Renderer Settings")], "a game's own module's too");
-        let last = &line["settings"][2];
+        let last = line["settings"].as_array().unwrap().iter().find(|s| s["path"][0] == "antialiasing").unwrap();
         assert_eq!((&last["path"][0], &last["properties"][0]["options"]), (&"antialiasing".into(), &serde_json::json!(["none", "fxaa", "msaa"])));
         assert_eq!((&last["properties"][1]["name"], &last["properties"][1]["options"]), (&"samples".into(), &serde_json::json!([2, 4, 8])));
     }

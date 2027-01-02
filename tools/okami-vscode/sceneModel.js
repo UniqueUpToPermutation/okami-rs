@@ -111,6 +111,9 @@ function isAnimated(model) {
   return model.components.some((c) => (c.fields || []).some((f) => f.animated));
 }
 
+/** What a character has. */
+const PEOPLE = ["TreePlayer", "ClipPlayer", "ThirdPerson", "FirstPerson"];
+
 /**
  * An entity's icon (a Codicon), in the scene tree and Properties.
  * @param {string[]} components their names @param {boolean} children whether it has any
@@ -118,6 +121,7 @@ function isAnimated(model) {
 function entityIcon(components, children) {
   if (components.includes("Camera")) return "device-camera";
   if (components.includes("Light")) return "lightbulb";
+  if (PEOPLE.some((name) => components.includes(name))) return "person";
   return children ? "symbol-namespace" : "symbol-misc";
 }
 
@@ -138,6 +142,24 @@ function entityIcons(copy) {
  */
 function cameraNames(copy) {
   return [...copy.entities.values()].filter((e) => e.name && e.components.some((c) => c.name === "Camera")).map((e) => /** @type {string} */ (e.name));
+}
+
+/**
+ * The named entities an animation tree or clips pose, each with the named
+ * entities it's under, nearest first: whom the Timeline adds clips for.
+ * @param {SceneCopy} copy @returns {{ name: string, above: string[] }[]}
+ */
+function characters(copy) {
+  const posed = [...copy.entities.values()].filter((e) => e.name && e.components.some((c) => c.name === "TreePlayer" || c.name === "ClipPlayer"));
+  return posed.map((e) => {
+    const above = [];
+    const seen = new Set([e.id]);
+    for (let up = copy.entities.get(e.parent ?? -1); up && !seen.has(up.id); up = copy.entities.get(up.parent ?? -1)) {
+      seen.add(up.id);
+      if (up.name) above.push(up.name);
+    }
+    return { name: /** @type {string} */ (e.name), above };
+  });
 }
 
 /**
@@ -264,6 +286,72 @@ function withSpriteLooks(model) {
   return { ...model, components };
 }
 
+/** An entity's textures, by name, each with its `file` and what it's for (`use`). */
+const TEXTURES = "TextureCollection";
+
+/** The textures of a {@link TEXTURES}, by name. @param {ComponentText | undefined} component @returns {Record<string, any>} */
+function texturesOf(component) {
+  const textures = valueOf(component, "textures");
+  return textures && typeof textures === "object" && !Array.isArray(textures) ? textures : {};
+}
+
+/**
+ * `model` with a {@link TEXTURES}' `textures` a field each, its file
+ * (`textures.<name>`); `height`, which a terrain stands on, there to choose if it has none.
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @returns {M}
+ */
+function withTextures(model) {
+  const components = model.components.map((component) => {
+    if (component.name !== TEXTURES) return component;
+    const row = component.fields.find((f) => f.key === "textures");
+    const textures = texturesOf({ name: TEXTURES, text: row ? `textures = ${row.text}` : "" });
+    const files = Object.entries({ ...(Object.keys(textures).length ? {} : { height: {} }), ...textures }).map(([name, texture]) => {
+      const file = typeof texture?.file === "string" ? texture.file : "";
+      const field = { key: `textures.${name}`, label: name, value: file, text: JSON.stringify(file) };
+      return file ? field : { ...field, default: true, asset: ["weights", "density"].includes(texture?.use) ? texture.use : "heightmap" };
+    });
+    return { ...component, fields: [...files, ...component.fields.filter((f) => f !== row)] };
+  });
+  return { ...model, components };
+}
+
+/** What can be placed on a terrain: its component, and its brushes of prefabs by number (okami-sim's `PrefabBrush`). */
+const POINT_BRUSHES = "PointBrushes";
+const PLACED_DEFAULTS = { spacing: 3.0, size: [0.8, 1.2], lean: false, steepest: 45.0 };
+
+/** A {@link POINT_BRUSHES}' palette, by number. @param {ComponentText | undefined} component @returns {Record<string, any>} */
+function pointPalette(component) {
+  const palette = valueOf(component, "palette");
+  return palette && typeof palette === "object" && !Array.isArray(palette) ? palette : {};
+}
+
+/**
+ * `model` with the prefabs of a {@link POINT_BRUSHES}' palette a few fields
+ * each: its file and its settings (`palette.<number>.<setting>`).
+ * @template {{ components: { name: string, fields: any[] }[] }} M
+ * @param {M} model @returns {M}
+ */
+function withPlaced(model) {
+  const components = model.components.map((component) => {
+    const row = component.name === POINT_BRUSHES ? component.fields.find((f) => f.key === "palette") : undefined;
+    const palette = row ? pointPalette({ name: POINT_BRUSHES, text: `palette = ${row.text}` }) : {};
+    const prefabs = Object.entries(palette).filter(([, brush]) => brush && brush.type === "prefab" && typeof brush.prefab === "string");
+    if (!prefabs.length) return component;
+    const fields = prefabs.flatMap(([number, brush]) => {
+      const name = String(brush.prefab.split("/").pop()).split(".")[0];
+      const settings = Object.entries(PLACED_DEFAULTS).map(([key, usual]) => {
+        const value = brush[key] ?? usual;
+        return { key: `palette.${number}.${key}`, label: `${name}: ${key}`, value, text: JSON.stringify(value), ...(key in brush ? {} : { default: true }) };
+      });
+      return [{ key: `palette.${number}.prefab`, label: name, value: brush.prefab, text: JSON.stringify(brush.prefab) }, ...settings];
+    });
+    const others = prefabs.length < Object.keys(palette).length;
+    return { ...component, fields: [...fields, ...component.fields.filter((f) => f !== row || others)] };
+  });
+  return { ...model, components };
+}
+
 /**
  * What fields' numbers mean, by component and field, as the helper's
  * `ready` gives them (`field_marks`).
@@ -271,17 +359,28 @@ function withSpriteLooks(model) {
  */
 
 /**
- * `model` with each field marked a colour saying so (`color`), for a swatch.
+ * `model` with each field marked a colour saying so (`color`), for a swatch,
+ * and each with a range saying it (`range`), for a slider.
  * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
  * @param {M} model @param {FieldMarks} marks @returns {M}
  */
-function withColors(model, marks) {
+function withMarks(model, marks) {
   const components = model.components.map((component) => {
     const marked = marks[component.name];
     if (!marked) return component;
-    return { ...component, fields: component.fields.map((f) => (marked[f.key]?.kind === "color" ? { ...f, color: true } : f)) };
+    return { ...component, fields: component.fields.map((f) => markedField(f, marked[f.key])) };
   });
   return { ...model, components };
+}
+
+/**
+ * @template {{ key: string }} F
+ * @param {F} field @param {FieldMarks[string][string] | undefined} mark @returns {F}
+ */
+function markedField(field, mark) {
+  if (mark?.kind === "color") return { ...field, color: true };
+  if (mark?.kind === "range" && Number.isFinite(mark.min) && Number.isFinite(mark.max)) return { ...field, range: [mark.min, mark.max] };
+  return field;
 }
 
 /**
@@ -371,7 +470,7 @@ function withEffects(model, effects, file) {
 // ---- what a brush made ---------------------------------------------------------------
 
 /**
- * @typedef {{ grid: number, cell?: number[], chunk?: number[], generator?: string, name: string }} MadeRef
+ * @typedef {{ grid: number, cell?: number[], chunk?: number[], generator?: string, point?: number, name: string }} MadeRef
  * An entity a brush made (not the scene's own): its grid's entity, and what an
  * override of it names (design/brushes.md §7).
  */
@@ -653,6 +752,10 @@ module.exports = {
   MAKE_UNIQUE,
   componentOf,
   valueOf,
+  POINT_BRUSHES,
+  PLACED_DEFAULTS,
+  pointPalette,
+  withPlaced,
   trackFields,
   isAnimated,
   entityModel,
@@ -662,8 +765,9 @@ module.exports = {
   entityIcon,
   entityIcons,
   cameraNames,
+  characters,
   withoutToolFields,
-  withColors,
+  withMarks,
   withNotes,
   layersInfo,
   withLayers,
@@ -671,6 +775,9 @@ module.exports = {
   SPRITE,
   SPRITE_LOOKS,
   withSpriteLooks,
+  TEXTURES,
+  texturesOf,
+  withTextures,
   madeModel,
   withBrushComponents,
   csgObjectOf,

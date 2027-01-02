@@ -537,7 +537,7 @@ mod tests {
     use crate::Animation;
 
     fn clip(name: &str, length: f32, looping: bool) -> Clip {
-        Clip { animation: Animation { name: name.into(), length: Some(length), looping, autoplay: false }, tracks: Vec::new(), sounds: Vec::new(), length }
+        Clip { animation: Animation { name: name.into(), length: Some(length), looping, autoplay: false }, tracks: Vec::new(), sounds: Vec::new(), poses: Vec::new(), length }
     }
 
     fn clips() -> Vec<Clip> {

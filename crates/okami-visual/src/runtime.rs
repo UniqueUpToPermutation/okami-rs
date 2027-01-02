@@ -19,9 +19,14 @@
 //! distance = 30.0              # how far from the camera shadows reach
 //! cascades = 4                 # shadow maps sharing that distance (1 to 4): near ones sharp
 //! map_size = 1024              # each map's size, in texels each way: 512, 1024, 1536 or 2048
+//! blend = 0.2                  # how much of each map's part of the view turns gradually into the next one's
 //!
 //! [terrain]
 //! detail = 1.0                 # times each terrain's own
+//!
+//! [meshes]
+//! detail = 1.0                 # how fine far meshes are (docs/design/lod.md)
+//! smallest = 1.0               # pixels: what's smaller isn't drawn
 //!
 //! [antialiasing]               # docs/design/antialiasing.md
 //! mode = "none"                # smooth edges: "fxaa" (in the finished picture), "msaa" (several samples a pixel)
@@ -34,7 +39,7 @@
 //!
 //! A profile (docs/design/profiles.md) is a file of its own,
 //! `config/profiles/render/outdoors.toml`, with only what it changes of that. A scene
-//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain` and `antialiasing`.
+//! with a `RenderProfile` naming it is drawn with its `shadows`, `terrain`, `meshes`, `antialiasing` and `occlusion`.
 //!
 //! ```text
 //!  startup workstream (entry thread, once)          render thread
@@ -126,7 +131,7 @@ use okami_engine::{
 use serde::Deserialize;
 
 use crate::{
-    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
+    Animated, AntialiasingSettings, BoundsTree, ColorPass, DisplayPasses, Draws, Frame, GpuUploader, Fxaa, HdrPasses, IdPass, MeshSettings, OcclusionPass, OcclusionQuality, OcclusionSettings, ParticleRenderer, Picks, PostEffects, Present, Profiles, RenderOptions, RenderStack, ShadowSettings, ShowBounds, TerrainSettings, StackPass, TonemapPass, TransparentPass, TransparentSort, Visibility,
     VisibilitySettings,
     debug::{AwaitDebugDraw, DebugRenderer}, RenderDelta, SkyRenderer, SpriteRenderer, Target, TerrainRenderer, TextRenderer,
     skinned_mesh::{SkinnedDraw, SkinnedRenderer}, static_mesh::{MeshDraw, MeshRenderer},
@@ -173,17 +178,27 @@ fn config_info() -> ConfigInfo {
         .doc("distance", "How far from the camera shadows reach, in world units. Beyond it things are lit (shadows fade out over the last tenth). Smaller is sharper.")
         .doc("cascades", "How many shadow maps share that distance: each covers a slice of the view, near ones small and sharp, far ones large and coarse.")
         .doc("map_size", "Each shadow map's size, in texels each way. Bigger is sharper and uses more memory (4 bytes a texel, per cascade).")
+        .doc("blend", "How much of each slice, at its far end, blends into the next one's map, so no line shows where shadows get coarser. What's there reads two maps instead of one. 0: no blending.")
         .editor("distance", PropertyEditor::Float { min: Some(1.0), max: Some(2000.0) })
         .editor("cascades", PropertyEditor::Int { min: Some(1), max: Some(crate::MAX_CASCADES as i64) })
-        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() });
+        .editor("map_size", PropertyEditor::Choice { options: crate::SHADOW_MAP_SIZES.map(|size| PropertyValue::Int(size.into())).into() })
+        .editor("blend", PropertyEditor::Float { min: Some(0.0), max: Some(1.0) });
     let terrain = infer_properties(&TerrainSettings::default())
         .doc("detail", "Times each terrain's own detail: at 2, fine ground reaches twice as far, for about four times the patches. The two together are never less than 1.")
         .editor("detail", PropertyEditor::Float { min: Some(0.25), max: Some(4.0) });
+    let meshes = infer_properties(&MeshSettings::default())
+        .doc("detail", "How fine far meshes are. At 1, a simpler version is drawn once it's about a pixel off, which can't be seen; at 2, half a pixel; at 0.5, two pixels, for a slow machine. 0: always every triangle.")
+        .doc("smallest", "What's smaller than this on the screen, in pixels, isn't drawn, nor its shadow. 0: everything is.")
+        .editor("detail", PropertyEditor::Float { min: Some(0.0), max: Some(4.0) })
+        .editor("smallest", PropertyEditor::Float { min: Some(0.0), max: Some(20.0) });
     let antialiasing = infer_properties(&AntialiasingSettings::default())
         .doc("mode", "How the staircases along edges are smoothed. fxaa: found in the finished picture, cheap; small detail gets a little softer. msaa: several samples a pixel, exact along geometry's outlines, nothing softer; not for edges a shader makes (cut-outs, highlights), and it takes more memory.")
         .editor("mode", PropertyEditor::Choice { options: crate::Antialiasing::ALL.map(|mode| PropertyValue::Text(mode.name().into())).into() })
         .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
         .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
+    let occlusion = infer_properties(&OcclusionSettings::default())
+        .doc("quality", "How finely it's worked out how dark corners and creases are made. In every scene with an Ambient, whose occlusion_radius and occlusion_strength say how far and how dark; a radius of 0: not in that scene. low: at half the size, for slow machines; off: not at all.")
+        .editor("quality", PropertyEditor::Choice { options: OcclusionQuality::ALL.map(|quality| PropertyValue::Text(quality.name().into())).into() });
     let corrections = infer_properties(&Easing::default())
         .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
         .doc("furthest", "Further off than this, in world units, it's there at once.")
@@ -194,7 +209,9 @@ fn config_info() -> ConfigInfo {
         .about("Shadows, antialiasing and render layers")
         .section("shadows", "Shadows", shadows)
         .section("terrain", "Terrain", terrain)
+        .section("meshes", "Meshes", meshes)
         .section("antialiasing", "Antialiasing", antialiasing)
+        .section("occlusion", "Ambient Occlusion", occlusion)
         .section("corrections", "Corrections", corrections)
 }
 
@@ -217,8 +234,12 @@ pub struct RenderSettings {
     pub shadows: ShadowSettings,
     /// How terrain is (`[terrain]` in `config/render.toml`).
     pub terrain: TerrainSettings,
+    /// How fine far meshes are (`[meshes]` in `config/render.toml`).
+    pub meshes: MeshSettings,
     /// How edges are smoothed (`[antialiasing]` in `config/render.toml`).
     pub antialiasing: AntialiasingSettings,
+    /// How ambient occlusion is worked out (`[occlusion]` in `config/render.toml`).
+    pub occlusion: OcclusionSettings,
     /// How what a game's host puts right is eased (`[corrections]` in `config/render.toml`).
     pub corrections: Easing,
     /// Other settings scenes can ask for (`config/profiles/render/`).
@@ -237,7 +258,9 @@ impl Default for RenderSettings {
             queued_frames: 1,
             shadows: ShadowSettings::default(),
             terrain: TerrainSettings::default(),
+            meshes: MeshSettings::default(),
             antialiasing: AntialiasingSettings::default(),
+            occlusion: OcclusionSettings::default(),
             corrections: Easing::default(),
             profiles: Profiles::default(),
             stack: RenderStack::default(),
@@ -254,7 +277,9 @@ struct SettingsFile {
     queued_frames: u32,
     shadows: ShadowSettings,
     terrain: TerrainSettings,
+    meshes: MeshSettings,
     antialiasing: AntialiasingSettings,
+    occlusion: OcclusionSettings,
     corrections: Easing,
     /// (Here once: files of their own now.)
     profiles: Option<toml::Value>,
@@ -264,8 +289,8 @@ struct SettingsFile {
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        let RenderSettings { vsync, queued_frames, shadows, terrain, antialiasing, corrections, stack, .. } = RenderSettings::default();
-        Self { vsync, queued_frames, shadows, terrain, antialiasing, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
+        let RenderSettings { vsync, queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections, stack, .. } = RenderSettings::default();
+        Self { vsync, queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections, profiles: None, layers: stack.layers().to_vec(), passes: stack.passes().to_vec() }
     }
 }
 
@@ -274,7 +299,7 @@ impl TryFrom<SettingsFile> for RenderSettings {
 
     fn try_from(file: SettingsFile) -> Result<Self, String> {
         let stack = RenderStack::new(file.layers, file.passes)?;
-        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, antialiasing: file.antialiasing };
+        let options = RenderOptions { shadows: file.shadows, terrain: file.terrain, meshes: file.meshes, antialiasing: file.antialiasing, occlusion: file.occlusion };
         if file.profiles.is_some() {
             return Err("profiles are files of their own now: `[profiles.<name>.shadows]` is `[shadows]` in config/profiles/render/<name>.toml".into());
         }
@@ -289,8 +314,8 @@ impl TryFrom<SettingsFile> for RenderSettings {
         if !(0.0..=10.0).contains(&half_life) || furthest.is_nan() || furthest < 0.0 {
             return Err(format!("`corrections`: `half_life` must be from 0 to 10 seconds and `furthest` not below 0, not {half_life} and {furthest}"));
         }
-        let RenderOptions { shadows, terrain, antialiasing } = options;
-        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, antialiasing, corrections: file.corrections, stack, ..Self::default() })
+        let RenderOptions { shadows, terrain, meshes, antialiasing, occlusion } = options;
+        Ok(Self { vsync: file.vsync, queued_frames: file.queued_frames, shadows, terrain, meshes, antialiasing, occlusion, corrections: file.corrections, stack, ..Self::default() })
     }
 }
 
@@ -309,7 +334,7 @@ impl RenderSettings {
     /// The settings that can change while it runs.
     pub fn live(&self) -> LiveRenderSettings {
         LiveRenderSettings {
-            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, antialiasing: self.antialiasing },
+            options: RenderOptions { shadows: self.shadows.clone(), terrain: self.terrain, meshes: self.meshes, antialiasing: self.antialiasing, occlusion: self.occlusion },
             profiles: self.profiles.clone(),
         }
     }
@@ -695,6 +720,8 @@ pub struct RenderParallel {
     pub particles: Option<Child<ParticleRenderer>>,
     pub terrain: Option<Child<TerrainRenderer>>,
     pub debug: Option<Child<DebugRenderer>>,
+    /// How dark it is in corners and creases.
+    pub occlusion: Child<OcclusionPass>,
     /// Puts the blended draws of every kind in order, back to front.
     pub transparent: Child<TransparentSort>,
     /// The stack's passes that draw, in order.
@@ -745,6 +772,7 @@ impl RenderParallel {
             particles: None,
             terrain: None,
             debug: None,
+            occlusion: Child::default(),
             transparent: Child::default(),
             stack_passes: Vec::new(),
             hdr: Child::default(),
@@ -791,6 +819,7 @@ impl Block for RenderParallel {
         self.particles = passes.particles.then(|| r.child("particles", ParticleRenderer::default()));
         self.terrain = passes.terrain.then(|| r.child("terrain", TerrainRenderer::default()));
         self.debug = passes.debug.then(|| r.child("debug drawing", DebugRenderer::default()));
+        self.occlusion = r.child("ambient occlusion", OcclusionPass::default());
         self.transparent = r.child("transparent sort", TransparentSort::default());
         let drawn = self.stack.drawn();
         if drawn.is_empty() {

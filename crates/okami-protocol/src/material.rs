@@ -261,12 +261,21 @@ pub struct InspectedValue {
     pub values: Vec<f32>,
 }
 
-/// A function a material calls.
+/// A function a graph calls, or a built-in op whose Rust can be read
+/// (`path` is the op, `tuft`, then; `graph` empty).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InspectedFunction {
     /// `"functions/rim"`, `"engine:functions/lambert"`.
     pub path: String,
+    /// Its file in the content folder (`"functions/rim.wgsl"`); `None` for
+    /// the engine's, and when it couldn't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Where it's written in okami's source, for the engine's; `None` if
+    /// that isn't there to open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<InspectedSource>,
     /// Its inputs: name and type (`"vec3"`).
     pub inputs: Vec<(String, String)>,
     pub outputs: Vec<(String, String)>,
@@ -278,6 +287,16 @@ pub struct InspectedFunction {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<InspectedVariable>,
     pub error: Option<String>,
+}
+
+/// A place in okami's own source code.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectedSource {
+    /// From the okami folder: `"crates/okami-asset/src/mesh/geometry.rs"`.
+    pub file: String,
+    /// From 1.
+    pub line: u32,
 }
 
 /// A variable where it's written in a function's code.

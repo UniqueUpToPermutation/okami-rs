@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use okami_asset::{AssetKey, BlendMode, HeightTree, ShaderKind};
+use okami_asset::{AssetKey, BlendMode, HeightPyramid, ShaderKind};
 use okami_ecs::{Component, DatabaseDelta};
 
 use crate::{
@@ -55,6 +55,39 @@ pub struct ShaderBackend {
     pub(crate) variants: bool,
     /// It reads the time: what it draws changes by itself.
     pub(crate) reads_time: bool,
+    /// It calls `okami_fade`: it can be drawn in part.
+    pub(crate) fades: bool,
+    /// Its pipelines draw in part what's [`Fade`](crate::Fade)d ([`Pipelines::fading`]).
+    pub(crate) fading: bool,
+    /// It calls `okami_tint`: it can be drawn in a colour of its instance's.
+    pub(crate) tints: bool,
+    /// Its pipelines draw so ([`Look::Tinted`]).
+    pub(crate) tinted: bool,
+}
+
+/// How something is drawn, apart from its material: each by pipelines of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Look {
+    /// As its material says.
+    #[default]
+    Plain,
+    /// In part: its instance's [`Fade`](crate::Fade).
+    Fading,
+    /// In its instance's colour, shaded as it was (and in part, if it's fading): *Mesh levels*.
+    Tinted,
+}
+
+impl Look {
+    /// How an instance with `fade` is drawn, `tint`ed or not.
+    pub(crate) fn of(fade: crate::Fade, tint: bool) -> Self {
+        if tint {
+            Self::Tinted
+        } else if fade != crate::Fade::WHOLE {
+            Self::Fading
+        } else {
+            Self::Plain
+        }
+    }
 }
 
 impl ShaderBackend {
@@ -76,23 +109,40 @@ impl ShaderBackend {
 pub struct MeshBackend {
     pub(crate) vertex_buffer: wgpu::Buffer,
     pub(crate) index_buffer: wgpu::Buffer,
+    /// Its finest level's: the index buffer's first.
     pub(crate) index_count: u32,
+    /// Its levels of detail, finest first (never empty).
+    pub(crate) levels: Vec<okami_asset::mesh::MeshLevel>,
     /// Skinned vertices (for skinned draws), or static ones.
     pub skinned: bool,
     /// The smallest box holding every vertex, in the mesh's own space (in
     /// the rest pose, if skinned): the mesh's `min` and `max`. What
-    /// visibility culls by (`BoundsTree`).
+    /// visibility culls by (`BoundsTree`), unless it's skinned.
     pub bounds: okami_geometry::Aabb,
+    /// If it's skinned, each joint's own box: round the vertices it holds,
+    /// however lightly. Each moved as its joint is, they hold the mesh in any pose
+    /// (a vertex is somewhere between where its joints put it).
+    pub(crate) held: Arc<[(u16, okami_geometry::Aabb)]>,
 }
 
-/// A heightmap on the GPU, and what picks a terrain's patches from it.
+/// A heightmap as in its file, on the GPU, and what its terrains are made from.
 #[derive(Debug, Clone)]
 pub struct HeightmapBackend {
-    /// `R16Uint`, a level of detail per mip.
-    pub(crate) heights: wgpu::TextureView,
-    /// `Rg16Float`, with every mip.
-    pub(crate) slopes: wgpu::TextureView,
-    pub(crate) tree: Arc<HeightTree>,
+    pub(crate) heights: wgpu::Texture,
+    pub(crate) slopes: wgpu::Texture,
+    /// Of both, in that order.
+    pub(crate) views: [wgpu::TextureView; 2],
+    /// What they're of.
+    pub(crate) now: okami_geometry::Heights,
+    pub(crate) pyramid: Arc<HeightPyramid>,
+}
+
+impl HeightmapBackend {
+    /// What a terrain that's as in the file is drawn from.
+    pub(crate) fn textures(&self) -> crate::terrain::GroundTextures {
+        let [heights, slopes] = self.views.clone();
+        crate::terrain::GroundTextures { heights, slopes, tree: self.pyramid.tree().clone(), paint: None }
+    }
 }
 
 /// A skeleton, checked, with its inverse bind matrices (skinning is done
@@ -129,6 +179,8 @@ pub struct MaterialBackend {
     /// The shader's fields whose values change at once, not shown on their
     /// way between two ticks.
     pub(crate) at_once: Arc<Vec<ParamName>>,
+    /// A terrain's layers.
+    pub(crate) layers: Arc<crate::terrain::LayerArrays>,
     /// Its shader may `discard` (the sky then can't skip the clear).
     pub(crate) discards: bool,
     /// Its shader reads the time ([`Animated`](crate::Animated)).
@@ -194,6 +246,8 @@ pub struct Pipelines {
     /// The picture's: main (but [`main`](Self::main), for one sample a
     /// pixel) and wire, by how many samples a pixel has (MSAA).
     picture: [BySamples<OnceLock<Option<wgpu::RenderPipeline>>>; 2],
+    /// The same for what's drawn in part, and for what's tinted, made when something first is.
+    looks: [OnceLock<Option<Arc<Pipelines>>>; 2],
 }
 
 impl Pipelines {
@@ -204,7 +258,37 @@ impl Pipelines {
         blend: BlendMode,
         double_sided: bool,
     ) -> Self {
-        Self { main, context, shader, blend, double_sided, variants: Default::default(), picture: Default::default() }
+        let (variants, picture, looks) = Default::default();
+        Self { main, context, shader, blend, double_sided, variants, picture, looks }
+    }
+
+    /// Whether its shader can be drawn in part: the material compiler's can.
+    pub(crate) fn fades(&self) -> bool {
+        self.shader.fades
+    }
+
+    /// Whether its shader can be drawn in a colour of its instance's: the same can.
+    pub(crate) fn tints(&self) -> bool {
+        self.shader.tints
+    }
+
+    /// Those drawing a batch that looks so. Apart for what's in part, since
+    /// a shader that can `discard` keeps the GPU from skipping what's hidden
+    /// before shading it. (These, if they can't be made.)
+    pub(crate) fn of(self: &Arc<Self>, look: Look) -> &Arc<Self> {
+        let slot = match look {
+            Look::Plain => return self,
+            Look::Fading => &self.looks[0],
+            Look::Tinted => &self.looks[1],
+        };
+        let other = slot.get_or_init(|| {
+            let shader = ShaderBackend { fading: self.shader.fades, tinted: look == Look::Tinted, ..self.shader.clone() };
+            let main = crate::shader::pipeline(&self.context, &shader, self.blend, self.double_sided, Variant::Main, 1)
+                .inspect_err(|e| log::error!("render: {e}"))
+                .ok()?;
+            Some(Arc::new(Self::new(main, self.context.clone(), shader, self.blend, self.double_sided)))
+        });
+        other.as_ref().unwrap_or(self)
     }
 
     /// Drawn by the transparent pass, not the colour pass. (The sky and

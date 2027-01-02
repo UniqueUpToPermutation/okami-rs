@@ -42,8 +42,8 @@ use okami_protocol::material::{
 use crate::{
     canvas::{
         CanvasNode, CanvasText, CanvasViewer, CanvasWire, GraphCanvas, HEADER_HEIGHT, NODE_INSET, NodeFrame, NodeHeader,
-        NodeState, PIN_LABEL_SIZE, PinLook, PinShape, SelectMode, ROW_HEIGHT, SUBTITLE_SIZE, SUBTITLE_TOP, TITLE_SIZE,
-        TITLE_TOP, node_stroke, square,
+        NodeState, PIN_LABEL_SIZE, PinLook, PinShape, SelectMode, ROW_HEIGHT, SUBTITLE_SIZE, TITLE_SIZE,
+        node_stroke, square,
     },
     icons,
 };
@@ -188,6 +188,8 @@ enum Kind {
         /// A node of the graph given (not inside an expanded function) that
         /// has a graph of its own (a function's, a body): it can open.
         openable: bool,
+        /// What opens is code, not a graph.
+        code: bool,
     },
     Constant {
         value: InspectedValue,
@@ -604,6 +606,8 @@ impl<'a> Builder<'a, '_> {
         for node in &graph.nodes {
             let key = format!("node:{prefix}{}", node.id);
             let function = is_function(&node.op);
+            // An op of the engine's that's a Rust function: its code opens.
+            let coded = !function && self.cx.functions.iter().any(|f| f.path == node.op && f.code.is_some());
             let inner = if function { self.function_graph(&node.op) } else { None };
             if let Some(inner) = inner
                 && self.expanded.contains(&key)
@@ -671,7 +675,8 @@ impl<'a> Builder<'a, '_> {
                 kind: Kind::Op {
                     id: node.id.clone(),
                     expandable: inner.is_some(),
-                    openable: root && (function || node.body.is_some()),
+                    openable: root && (function || coded || node.body.is_some()),
+                    code: coded || self.cx.functions.iter().any(|f| f.path == node.op && f.code.is_some()),
                 },
                 inputs: self.pins(&node.id, &ports_of(graph, node), root),
                 outputs: node
@@ -1207,8 +1212,8 @@ fn estimated_size(node: &ViewNode) -> Vec2 {
         };
         return vec2(header.x.max(24.0) + 2.0 * COMPACT_INSET, header.y + rows * (ROW_HEIGHT + 3.0) + 8.0);
     }
-    let header =
-        (text_width(&node.title, TITLE_SIZE) + TITLE_SIZE * 1.5).max(text_width(&node.subtitle, SUBTITLE_SIZE));
+    let title = NodeHeader { icon: node.icon, title: &node.title, subtitle: &node.subtitle }.text();
+    let header = text_width(&title, TITLE_SIZE) + TITLE_SIZE * 1.5;
     let buttons = if matches!(node.kind, Kind::Op { .. }) { 40.0 } else { 0.0 };
     let rows = node.inputs.len().max(node.outputs.len()).max(1);
     let pin = |p: Option<&PinView>| {
@@ -1473,6 +1478,8 @@ pub fn type_color(ty: &str) -> Color32 {
         "texture" => Color32::from_rgb(96, 152, 240),
         "light" | "lights" => Color32::from_rgb(210, 160, 110),
         "mesh" => Color32::from_rgb(168, 140, 236),
+        "prefab" => Color32::from_rgb(232, 148, 84),
+        "lines" => Color32::from_rgb(104, 204, 228),
         _ => Color32::from_gray(140),
     }
 }
@@ -1480,7 +1487,7 @@ pub fn type_color(ty: &str) -> Color32 {
 /// A graph type's pin (no outline, as the workstream viewer's).
 fn type_pin(ty: &str) -> PinLook {
     let shape = match ty {
-        "texture" | "light" | "lights" | "mesh" => PinShape::Square,
+        "texture" | "light" | "lights" | "mesh" | "prefab" => PinShape::Square,
         "bool" => PinShape::Triangle,
         _ => PinShape::Circle,
     };
@@ -1492,7 +1499,7 @@ const ICON: f32 = 12.0;
 
 /// A type's icon, in `rect`: dots for the widths of `f32`..`vec4`, a toggle
 /// for `bool`, Codicons for the rest (a picture for a texture, a struct for
-/// a light, a list for `lights`, a box for a mesh, `?` unknown).
+/// a light, a list for `lights`, a box for a mesh, a class for a prefab, a line for lines, `?` unknown).
 fn draw_type_icon(ui: &Ui, words: &CanvasText, rect: Rect, ty: &str) {
     let painter = ui.painter();
     let color = type_color(ty);
@@ -1527,6 +1534,8 @@ fn draw_type_icon(ui: &Ui, words: &CanvasText, rect: Rect, ty: &str) {
                 "light" => icons::SYMBOL_STRUCTURE,
                 "lights" => icons::SYMBOL_ARRAY,
                 "mesh" => icons::PACKAGE,
+                "prefab" => icons::SYMBOL_CLASS,
+                "lines" => icons::PULSE,
                 _ => '?',
             };
             words.text(c, Align2::CENTER_CENTER, glyph, FontId::proportional(ICON), color);
@@ -1553,6 +1562,8 @@ fn type_doc(ty: &str) -> &'static str {
         "light" => "a struct: one light (color, position, direction, intensity, range)",
         "lights" => "the scene's lights (a `for_each` runs over them)",
         "mesh" => "a mesh (a primitive's: what a mesh output makes)",
+        "prefab" => "entities, as a scene has them",
+        "lines" => "points and lines drawn in a scene (a `lines` node's)",
         _ => "type unknown (the graph doesn't check here)",
     }
 }
@@ -1607,6 +1618,10 @@ pub struct MaterialGraphView {
     fit_pending: bool,
     /// How much of the top-right corner is covered ([`Self::keep_clear`]).
     covered: f32,
+    /// The room the graph was last fitted in (the view's size, and what of
+    /// it is covered), until the person looks elsewhere: it's fitted again
+    /// when that changes.
+    fitted_in: Option<(Vec2, f32)>,
     /// Where each node the file's `[layout]` can name was when last built
     /// or reported moved (by key): one elsewhere, with the pointer let go,
     /// is a move to report ([`GraphEvent::Moved`]).
@@ -1646,6 +1661,7 @@ impl Default for MaterialGraphView {
             fresh: false,
             fit_pending: false,
             covered: 0.0,
+            fitted_in: None,
             settled: HashMap::new(),
             attached: Vec::new(),
             editing: None,
@@ -1915,12 +1931,15 @@ impl MaterialGraphView {
     /// Draw it; `textures` gives parameter nodes their pictures.
     pub fn show(&mut self, ui: &mut Ui, textures: &mut dyn Textures) {
         icons::install(ui.ctx());
+        let room = (ui.available_size(), self.covered);
+        self.fit_pending |= self.fitted_in.is_some_and(|fitted| fitted != room);
         if self.fit_pending
             && self.rects.len() == self.nodes.len()
             && let Some(bounds) = self.bounds()
         {
-            self.canvas.fit_clear_of(bounds.expand(40.0), ui.available_size(), self.covered);
+            self.canvas.fit_clear_of(bounds.expand(40.0), room.0, room.1);
             self.fit_pending = false;
+            self.fitted_in = Some(room);
         }
         self.keep_comments_on_their_boxes();
         let group_rects = self.group_rects();
@@ -1952,7 +1971,12 @@ impl MaterialGraphView {
             groups: &self.groups,
             group_rects: &group_rects,
         };
+        let before = self.canvas.view_rect();
         let response = self.canvas.show(ui, &mut nodes, &wires, &mut viewer);
+        let view = self.canvas.view_rect();
+        if (view.min - before.min).length().max((view.max - before.max).length()) > before.width() * 1e-3 {
+            self.fitted_in = None; // moved, or zoomed
+        }
         let toggles = std::mem::take(&mut viewer.toggles);
         let requests = std::mem::take(&mut viewer.requests);
         for (place, node) in self.places.iter_mut().zip(&nodes) {
@@ -2360,6 +2384,7 @@ impl CanvasViewer for Viewer<'_> {
             // A note: tinted, a thin outline.
             let thin = Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.5));
             return NodeFrame {
+                heading: None,
                 fill: visuals.window_fill.lerp_to_gamma(Color32::from_rgb(232, 196, 92), 0.16),
                 stroke: if state.selected { stroke } else { thin },
                 top: 6.0,
@@ -2412,27 +2437,27 @@ impl CanvasViewer for Viewer<'_> {
             return;
         }
         let header = NodeHeader { icon: view.icon, title: &view.title, subtitle: &view.subtitle };
-        let mut size = header.size(ui.painter());
-        if view.subtitle.is_empty() {
-            // No line under the title: the pins start after it.
-            size.y -= SUBTITLE_TOP - TITLE_TOP;
-        }
+        let size = header.size(ui.painter());
         let mut toggle = false;
         let mut open = None;
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-            header.draw(words, rect.min, text, weak);
+            header.draw(ui, words, rect);
             let tip = with_errors(&view.tip, &view.errors);
             if !tip.is_empty() {
                 response.on_hover_text(tip);
             }
-            if let Kind::Op { id, expandable, openable } = &view.kind {
+            if let Kind::Op { id, expandable, openable, code } = &view.kind {
                 if *expandable
                     && self.icon_button(ui, words, icons::CHEVRON_RIGHT, "Expand: show what's inside, in place")
                 {
                     toggle = true;
                 }
-                let what = if *expandable { "Open the function's graph on its own" } else { "Open its body" };
+                let what = match (*code, *expandable) {
+                    (true, _) => "Read its code",
+                    (false, true) => "Open the function's graph on its own",
+                    (false, false) => "Open its body",
+                };
                 if *openable && self.icon_button(ui, words, icons::LINK_EXTERNAL, what) {
                     open = Some(id.clone());
                 }
@@ -2716,6 +2741,8 @@ mod tests {
         let output = |name: &str, from| port(name, "", "", from);
         vec![InspectedFunction {
             path: "functions/glow".into(),
+            source: None,
+            file: None,
             inputs: vec![("x".into(), "vec3".into()), ("k".into(), "f32".into())],
             outputs: vec![("y".into(), "vec4".into()), ("z".into(), "f32".into())],
             graph: Some(InspectedGraph {
@@ -2838,6 +2865,20 @@ mod tests {
         let built = build(&graph(), &cx, &HashSet::from(["node:lit".to_owned()]));
         let lit = &built.nodes[at(&built, "node:lit")];
         assert!(matches!(lit.kind, Kind::Op { expandable: false, openable: true, .. }));
+    }
+
+    #[test]
+    fn a_built_in_op_opens_if_its_code_is_there() {
+        let mut functions = functions();
+        functions[0].path = "mul".into();
+        functions[0].code = Some("fn mul() {}".into());
+        let cx = GraphContext { functions: &functions, ..Default::default() };
+        let built = build(&graph(), &cx, &HashSet::new());
+        let base = &built.nodes[at(&built, "node:base")];
+        assert!(matches!(base.kind, Kind::Op { expandable: false, openable: true, code: true, .. }));
+        let built = build(&graph(), &GraphContext::default(), &HashSet::new());
+        let base = &built.nodes[at(&built, "node:base")];
+        assert!(matches!(base.kind, Kind::Op { openable: false, code: false, .. }));
     }
 
     #[test]
@@ -3676,5 +3717,35 @@ mod tests {
             words += text.galley.text();
         }
         assert!(words.contains("a long note"), "{words}");
+    }
+
+    /// A fitted graph is fitted again when its room changes (VS Code opens a
+    /// view small), until the person looks elsewhere.
+    #[test]
+    fn a_graph_stays_fitted_until_its_moved() {
+        let mut view = MaterialGraphView::new();
+        view.set_graph("m", &graph(), &GraphContext::default());
+        let ctx = egui::Context::default();
+        let shown = |view: &mut MaterialGraphView, size: Vec2| {
+            for _ in 0..6 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| view.show(ui, &mut NoTextures));
+                output.textures_delta.clear();
+            }
+            size.x / view.canvas.view_rect().width()
+        };
+        let small = shown(&mut view, vec2(300.0, 200.0));
+        let large = shown(&mut view, vec2(1200.0, 800.0));
+        assert!(large > 1.5 * small, "{small} → {large}");
+        let again = shown(&mut view, vec2(300.0, 200.0));
+        // (Text is a little wider or narrower, drawn at another size.)
+        assert!((again / small - 1.0).abs() < 0.1, "{small} → {large} → {again}");
+
+        // Looking at a part of it: that stays what's seen.
+        view.fitted_in = None;
+        let part = Rect::from_min_size(Pos2::ZERO, vec2(150.0, 100.0));
+        view.canvas.set_view_rect(part);
+        shown(&mut view, vec2(1200.0, 800.0));
+        assert!((view.canvas.view_rect().center() - part.center()).length() < 1.0, "{:?}", view.canvas.view_rect());
     }
 }

@@ -18,6 +18,8 @@ okami-geometry.workspace = true
 atomic_refcell.workspace = true
 # An animator's values are worked out in the caller's scratch memory.
 bumpalo.workspace = true
+# Long lists of queries' matches are made side by side.
+rayon.workspace = true
 # World transforms (Mat4), computed from the hierarchy of Transforms.
 glam.workspace = true
 # Registered components are read from scene files: serde, from TOML values.

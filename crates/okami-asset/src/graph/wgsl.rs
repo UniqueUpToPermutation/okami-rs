@@ -24,7 +24,9 @@
 //! The ambient light (docs/design/ambient.md) is `okami_ambient() ->
 //! vec3<f32>`, and the environment BRDF table
 //! `okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32>`
-//! ([`crate::env_brdf`]), declared there too.
+//! ([`crate::env_brdf`]), declared there too. What a lit graph returns goes
+//! through `okami_occluded(color, pixel) -> vec4<f32>`: darker in corners and
+//! creases, when the scene asks for it (docs/design/ssao.md).
 //!
 //! **The picture so far** (docs/design/render-stack.md §5), in a `post`
 //! material only: `okami_picture(uv) -> vec4<f32>`,
@@ -178,7 +180,7 @@ pub(super) fn wgsl_type(ty: Type) -> &'static str {
         Type::Lights => "u32",
         // Never in a shader: checking refuses a mesh anywhere but a mesh
         // output's graph.
-        Type::Mesh | Type::Tileset | Type::Brushes | Type::Prefab => "f32",
+        Type::Mesh | Type::Tileset | Type::Brushes | Type::Prefab | Type::Lines => "f32",
     }
 }
 
@@ -198,6 +200,10 @@ fn literal(c: &Constant) -> String {
         }
     }
 }
+
+/// Bump when what [`generate`] writes changes: part of the version of every importer
+/// whose files have shaders in them (generator files, glTF), so all are built again.
+pub const SHADER_VERSION: u32 = 1;
 
 /// The shader for `compiled`.
 pub fn generate(compiled: &CompiledMaterial) -> String {
@@ -243,7 +249,10 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
         out.push_str(&vs_out(compiled));
         out.push_str(&vertex(compiled, graph));
     }
-    out.push_str(&fragment(compiled));
+    let fragment = fragment(compiled);
+    // (Lit in a function it calls, or by itself.)
+    let lit = ["okami_ambient(", "okami_light"].iter().any(|light| out.contains(light) || fragment.contains(light));
+    out.push_str(&if lit && !kind(compiled).fullscreen() { occluded(&fragment) } else { fragment });
     if !kind(compiled).fullscreen() {
         out.push_str(&variants(compiled));
     }
@@ -474,6 +483,27 @@ fn fragment_input(compiled: &CompiledMaterial) -> String {
     input
 }
 
+/// Whether the renderer draws `compiled`'s things in part while they come and go
+/// (okami-visual's `fade.wgsl`): not the ground, nor what covers the picture.
+fn fades(compiled: &CompiledMaterial) -> bool {
+    !kind(compiled).fullscreen() && kind(compiled) != ShaderKind::Terrain
+}
+
+/// `fragment`, its colour darkened where what's near keeps the light out
+/// (okami-visual's `okami_occluded`): what's lit, not what only glows.
+fn occluded(fragment: &str) -> String {
+    let Some((before, rest)) = fragment.split_once(COLOR) else { return fragment.to_owned() };
+    let Some((color, after)) = rest.split_once(";\n") else { return fragment.to_owned() };
+    format!("{before}{COLOR}okami_occluded({color}, in.clip);\n{after}")
+}
+
+/// What a fragment stage returns, worked out before any pixel is left out: Mesa's
+/// software renderer crashes on a texture read after that.
+const COLOR: &str = "    let okami_color = ";
+
+/// What's drawn in part: leave out the pixels that aren't there.
+const FADE: &str = "    okami_fade(in.clip, in.entity);\n";
+
 fn fragment(compiled: &CompiledMaterial) -> String {
     let input = fragment_input(compiled);
     let mut out = format!("\n@fragment\nfn fs_main({input}) -> @location(0) vec4<f32> {{\n");
@@ -500,10 +530,15 @@ fn fragment(compiled: &CompiledMaterial) -> String {
         }
         None => format!("vec4<f32>(1.0, 1.0, 1.0, {opacity})"),
     };
+    let color = if fades(compiled) { format!("okami_tint({color}, in.color)") } else { color };
+    let _ = writeln!(out, "{COLOR}{color};");
+    if fades(compiled) {
+        out.push_str(FADE);
+    }
     if let Some(discard) = find("discard") {
         let _ = writeln!(out, "    if {} {{\n        discard;\n    }}", writer.operand(discard).0);
     }
-    let _ = writeln!(out, "    return {color};\n}}");
+    out.push_str("    return okami_color;\n}\n");
     without_unused_instance(out)
 }
 
@@ -544,9 +579,11 @@ fn variants(compiled: &CompiledMaterial) -> String {
         let _ = writeln!(body, "    if {opacity} < okami_cutoff {{\n        discard;\n    }}");
     }
     let input = fragment_input(compiled);
-    let coverage = without_unused_instance(format!("\n@fragment\nfn fs_coverage({input}) {{\n{body}}}\n"));
+    // (A click is on one thing: the one there's more of.)
+    let (fade, whole) = if fades(compiled) { (FADE, "    okami_fade_whole(in.entity);\n") } else { ("", "") };
+    let coverage = without_unused_instance(format!("\n@fragment\nfn fs_coverage({input}) {{\n{body}{fade}}}\n"));
     let id = without_unused_instance(format!(
-        "\n@fragment\nfn fs_id({input}) -> @location(0) u32 {{\n{body}    return in.entity;\n}}\n"
+        "\n@fragment\nfn fs_id({input}) -> @location(0) u32 {{\n{body}{whole}    return okami_entity(in.entity);\n}}\n"
     ));
     format!(
         "\n// The opacity below which the variants leave a fragment out (set per pipeline).\noverride okami_cutoff: f32 = 0.0;\n{coverage}{id}"

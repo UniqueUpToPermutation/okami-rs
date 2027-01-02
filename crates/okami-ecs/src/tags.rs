@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Component, ComponentRegistry, Ecs, Entity, World,
-    query::{QueryInfo, QueryKind},
+    query::{QueryInfo, QueryKind, Refresh},
 };
 
 /// The project's tags, in its order; `None`: nobody said (a tool without
@@ -229,19 +229,20 @@ impl TaggedView<'_> {
     }
 }
 
-fn refresh(value: &mut dyn Any, ecs: &Ecs, _world: &World) {
+fn refresh(value: &mut dyn Any, ecs: &Ecs, _world: &World) -> bool {
     if let Some(tagged) = value.downcast_mut::<Tagged>()
         && tagged.ecs.as_ref().is_none_or(|own| !Arc::ptr_eq(&own.0, &ecs.0))
     {
         tagged.ecs = Some(ecs.clone());
     }
+    false
 }
 
 /// The same kind of mark as queries: database load feeds it, database store
 /// runs after its readers.
 impl Marked for Tagged {
     fn mark() -> Mark {
-        let info = QueryInfo { port: PortType::of::<Tagged>(), refresh };
+        let info = QueryInfo { port: PortType::of::<Tagged>(), refresh: Refresh { is_stale: refresh, list: |_, _| {} } };
         Mark { kind: std::any::TypeId::of::<QueryKind>(), info: Arc::new(info) }
     }
 }

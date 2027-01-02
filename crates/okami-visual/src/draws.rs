@@ -21,12 +21,19 @@ use okami_ecs::Entity;
 use wgpu::util::RenderEncoder;
 
 use crate::antialiasing::BySamples;
-use crate::{RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
+use crate::{Fade, RenderContext, Variant, backend::Pipelines, frame::FrameInfo, instancing::ViewRanges, stack::Draws};
 
 /// What an instance's `entity` holds (and the ID pass writes) for `entity`:
-/// its index + 1, so 0 is nothing. Generations stay out of shaders.
+/// its index + 1, so 0 is nothing. Generations stay out of shaders. 24 bits
+/// of it: the high byte is for how much of it is drawn ([`faded_id`]).
 pub(crate) fn entity_id(entity: Entity) -> u32 {
-    entity.index().wrapping_add(1)
+    entity.index().wrapping_add(1) & 0xff_ffff
+}
+
+/// [`entity_id`], drawn only as much as `fade` says (by a material's
+/// [fading](Pipelines::of) pipelines).
+pub(crate) fn faded_id(entity: Entity, fade: Fade) -> u32 {
+    entity_id(entity) | u32::from(fade.bits()) << 24
 }
 
 /// The tags of the prep blocks' outputs, in draw order: the passes
@@ -37,6 +44,8 @@ pub const SKINNED_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws
 pub const SPRITE_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::sprite");
 pub const TEXT_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::text");
 pub const TERRAIN_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::terrain");
+/// What grows on terrain.
+pub const COVER_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::cover");
 /// The debug drawing's (design/debug-draw.md): the colour pass draws it last.
 pub const DEBUG_DRAWS: Tag<DrawList> = Tag::named("okami_visual::render::draws::debug");
 
@@ -141,6 +150,15 @@ enum Command {
     IndexBuffer { buffer: wgpu::Buffer },
     DrawIndexed { indices: Range<u32>, instances: ViewRanges },
     Draw { vertices: Range<u32>, instances: ViewRanges },
+    /// Instances the GPU has made and counted, for each frustum with any. Opaque.
+    DrawCounted { frustums: Vec<(usize, Counted)> },
+}
+
+/// Instances a compute shader wrote, in the vertex buffer of slot 1, and the indexed draw's arguments.
+#[derive(Clone, Debug)]
+pub(crate) struct Counted {
+    pub instances: wgpu::Buffer,
+    pub arguments: wgpu::Buffer,
 }
 
 impl DrawList {
@@ -155,6 +173,18 @@ impl DrawList {
             .iter()
             .map(|c| match c {
                 Command::DrawIndexed { instances, .. } | Command::Draw { instances, .. } => instances.get(view).len() as u32,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// How many triangles a pass drawing `view` draws of its indexed draws,
+    /// for statistics and tests.
+    pub fn triangles(&self, view: usize) -> u64 {
+        self.commands
+            .iter()
+            .map(|c| match c {
+                Command::DrawIndexed { indices, instances } => indices.len() as u64 / 3 * instances.get(view).len() as u64,
                 _ => 0,
             })
             .sum()
@@ -209,6 +239,11 @@ impl DrawList {
     pub(crate) fn draw(&mut self, vertices: Range<u32>, instances: impl Into<ViewRanges>) {
         self.keep_blended(Elements::Vertices(vertices.clone()));
         self.commands.push(Command::Draw { vertices, instances: instances.into() });
+    }
+
+    /// Draws what the GPU has counted, per frustum.
+    pub(crate) fn draw_counted(&mut self, frustums: Vec<(usize, Counted)>) {
+        self.commands.push(Command::DrawCounted { frustums });
     }
 
     /// A draw with a blended material is kept with what it needs bound.
@@ -276,7 +311,7 @@ impl DrawList {
                         pass.set_pipeline(pipeline);
                     }
                 }
-                Command::DrawIndexed { .. } | Command::Draw { .. } if !drawing => {}
+                Command::DrawIndexed { .. } | Command::Draw { .. } | Command::DrawCounted { .. } if !drawing => {}
                 Command::BindGroup { index, group } => pass.set_bind_group(*index, Some(group), &[]),
                 Command::VertexBuffer { slot, buffer } => pass.set_vertex_buffer(*slot, Some(buffer.slice(..))),
                 Command::IndexBuffer { buffer } => pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32),
@@ -285,6 +320,13 @@ impl DrawList {
                     if !instances.is_empty() {
                         drew = true;
                         pass.draw_indexed(indices.clone(), 0, instances);
+                    }
+                }
+                Command::DrawCounted { frustums } => {
+                    for (_, counted) in frustums.iter().filter(|(f, _)| *f == frustum) {
+                        drew = true;
+                        pass.set_vertex_buffer(1, Some(counted.instances.slice(..)));
+                        pass.draw_indexed_indirect(&counted.arguments, 0);
                     }
                 }
                 Command::Draw { vertices, instances } => {

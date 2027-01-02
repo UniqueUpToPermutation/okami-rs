@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use okami_ecs::Component;
 
-use crate::{AntialiasingSettings, ShadowSettings};
+use crate::{AntialiasingSettings, MeshSettings, OcclusionSettings, ShadowSettings};
 
 /// Which of the project's render profiles (`config/profiles/render/<name>.toml`) the
 /// scene is drawn with: shadows that reach further outdoors, finer ground, or
@@ -58,7 +58,9 @@ impl Default for TerrainSettings {
 pub struct RenderOptions {
     pub shadows: ShadowSettings,
     pub terrain: TerrainSettings,
+    pub meshes: MeshSettings,
     pub antialiasing: AntialiasingSettings,
+    pub occlusion: OcclusionSettings,
 }
 
 /// The project's profiles by name, each whole: the project's options with

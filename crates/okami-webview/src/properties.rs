@@ -22,6 +22,8 @@
 //!                    machine { item? }               (the State Machines view's selected state
 //!                                                     or transition)
 //!                    behaviour { item? }             (the Behaviours view's selected node)
+//!                    tree { item, source }           (what's selected in the Animation Tree
+//!                                                     editor `source`)
 //!                    settings { title, file, sections, text, source }  (a project's settings in
 //!                                                     `file` (config/render.toml, ...) and that
 //!                                                     file's text; the helper's
@@ -35,6 +37,7 @@
 //!                    entity_change { entity, change, source }  (for the scene editor `source`)
 //!                    machine_edit { edit }           (for the State Machines view followed)
 //!                    behaviour_edit { edit }         (for the Behaviours view followed)
+//!                    tree_edit { edit, source }      (for the Animation Tree editor `source`)
 //!                    settings_edit { base, text, source }  (the file's text before and after,
 //!                                                     for the page `source`)
 //!                    open { path }                   (an asset's open button: a file of the
@@ -59,7 +62,7 @@ use okami_protocol::EngineGraph;
 use okami_ui::{GraphView, PropertyInspector, icons};
 use serde::{Deserialize, Serialize};
 
-use okami_animation::edit::MachineEdit;
+use okami_animation::{edit::MachineEdit, tree_edit::TreeEdit};
 
 use crate::{
     assets::Listing,
@@ -72,6 +75,8 @@ use crate::{
     history::{self, HistoryRequest},
     inspect::{InspectChange, InspectModel, Section},
     preview::{Preview, Previews},
+    tree::TreeItem,
+    tree_form::TreeForm,
 };
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -114,6 +119,12 @@ pub enum PropertiesMessage {
     Behaviour {
         #[serde(default)]
         item: Option<BehaviourItem>,
+    },
+    /// What's selected in an Animation Tree editor.
+    Tree {
+        item: Box<TreeItem>,
+        #[serde(default)]
+        source: String,
     },
     /// A page of a project's settings ([`crate::project_settings`]).
     Settings {
@@ -162,6 +173,8 @@ pub enum PropertiesRequest {
     EntityChange { entity: usize, change: EntityChange, source: String },
     /// For the State Machines view followed: a change to the scene's machines.
     MachineEdit { edit: MachineEdit },
+    /// For the Animation Tree editor `source`.
+    TreeEdit { edit: TreeEdit, source: String },
     /// For the Behaviours view followed: a change to a behaviour's node.
     BehaviourEdit { edit: BehaviourEdit },
     /// For the settings page `source`: its file's new text.
@@ -199,6 +212,8 @@ enum Shown {
     Machine(Box<MachineForm>),
     /// The Behaviours view's selected node.
     Behaviour(Box<BehaviourForm>),
+    /// What's selected in an Animation Tree editor, and that editor's name.
+    Tree(Box<TreeForm>, String),
     /// A page of a project's settings, and the extension's name for it.
     Settings(Box<SettingsView>, String),
 }
@@ -305,6 +320,10 @@ impl PropertiesApp {
                     (None, _) => self.shown = Shown::Nothing,
                 }
             }
+            Ok(PropertiesMessage::Tree { item, source }) => match &mut self.shown {
+                Shown::Tree(form, of) if *of == source => form.set_item(*item),
+                _ => self.shown = Shown::Tree(Box::new(TreeForm::new(*item)), source),
+            },
             Ok(PropertiesMessage::Machine { item }) => {
                 match (item, &mut self.shown) {
                     (Some(item), Shown::Machine(form)) => form.set_item(item),
@@ -396,6 +415,7 @@ impl PropertiesApp {
                 Shown::Content(..) => self.content(ui),
                 Shown::Machine(form) => form.ui(ui),
                 Shown::Behaviour(form) => form.ui(ui),
+                Shown::Tree(form, _) => form.ui(ui),
                 Shown::Settings(view, _) => {
                     let mut assets =
                         AssetsAt { listing: self.assets.as_ref(), previews: &mut self.previews, reads: Vec::new(), open: None };
@@ -435,6 +455,12 @@ impl PropertiesApp {
             if let Shown::Machine(form) = &mut self.shown {
                 for edit in form.take_edits() {
                     self.post(&PropertiesRequest::MachineEdit { edit });
+                }
+            }
+            if let Shown::Tree(form, source) = &mut self.shown {
+                let source = source.clone();
+                for edit in form.take_edits() {
+                    self.post(&PropertiesRequest::TreeEdit { edit, source: source.clone() });
                 }
             }
             if let Some(form) = &mut self.tileset {

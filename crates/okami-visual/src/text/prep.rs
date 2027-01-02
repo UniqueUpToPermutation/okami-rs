@@ -8,6 +8,7 @@ use okami_ecs::Assets;
 use super::font::PlacedGlyph;
 use crate::{
     FontBackend, MaterialBackend, SortOffsetQuery, TextQuery,
+    backend::Look,
     draws::{DrawList, TEXT_DRAWS},
     frame::{FRAME, FrameInfo},
     visibility::{VISIBLE, Visible},
@@ -108,19 +109,20 @@ impl Block for TextPrep {
         let visible = io.read(self.visible);
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
-        for (entity, (draw, string, transform, values)) in draws.view().iter() {
+        let view = draws.view();
+        for &entity in draws.entities() {
             // Text is drawn by the cameras' passes only.
-            let seen = visible.mask(entity) & frame.camera_frustums();
+            let seen = visible.any(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
+            let Some((draw, string, transform, values)) = view.get(entity) else { continue };
             let (font_key, material_key) = (draw.font.key(), draw.material.key());
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Text) else {
                 continue;
             };
             let Some(font) = fonts.get(font_key) else { continue };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: font_key };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let model = world.to_cols_array_2d();
 
@@ -134,7 +136,8 @@ impl Block for TextPrep {
             }
             let middle = ((low + high) * 0.5 * draw.size).extend(0.0);
             let at = SortPoint { center: world.transform_point3(middle), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
-            for glyph in &b.glyphs {
+            visible.drawn(entity, seen, material.pipelines.fades(), |fade, seen| for glyph in &b.glyphs {
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, look: Look::of(fade, false), mesh: font_key };
                 let instance = GlyphRaw {
                     model,
                     color: draw.color.to_array(),
@@ -142,11 +145,11 @@ impl Block for TextPrep {
                     uv: glyph.uv,
                     index: glyph.index,
                     param_slot: 0, // assigned in upload
-                    entity: crate::draws::entity_id(entity),
+                    entity: crate::draws::faded_id(entity, fade),
                 };
                 // Every glyph of this draw gets the same Instance values.
                 b.instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
-            }
+            });
         }
         b.instances.upload(frame);
         if b.instances.batches().is_empty() {
@@ -162,8 +165,8 @@ impl Block for TextPrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, b.instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| c.material != key.material) {
-                list.pipeline(&material.pipelines);
+            if current.is_none_or(|c| (c.material, c.look) != (key.material, key.look)) {
+                list.pipeline(material.pipelines.of(key.look));
                 list.bind_group(1, &material.bind_group);
             }
             if current.is_none_or(|c| c.mesh != key.mesh) {

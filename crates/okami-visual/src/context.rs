@@ -3,6 +3,7 @@
 //! (GpuUploader builds pipelines with them, the passes bind against them, so
 //! they must be the same objects).
 
+use crate::terrain::{LayerArrays, Paint};
 use std::sync::Arc;
 
 use okami_asset::{ShaderKind, TextureFilter};
@@ -66,6 +67,12 @@ pub struct Inner {
     pub(crate) terrain_layout: wgpu::BindGroupLayout,
     /// Filters slopes; clamped at the edge.
     pub(crate) slope_sampler: wgpu::Sampler,
+    /// A terrain's layers': repeating, seen at a slant.
+    pub(crate) layer_sampler: wgpu::Sampler,
+    /// Those of a terrain's material without any.
+    pub(crate) no_layers: Arc<LayerArrays>,
+    /// What's bound where a terrain isn't painted: its numbers and weights.
+    pub(crate) no_paint: [wgpu::TextureView; 2],
     /// What moving particles binds: the emitter, its particles, their
     /// sprites, the effect's settings (`particles/step.wgsl`).
     pub(crate) particles_layout: wgpu::BindGroupLayout,
@@ -81,6 +88,8 @@ pub struct Inner {
     /// A 1×1 depth texture in the shadow map's place, for the shadow pass's
     /// own group 0 (a texture can't be drawn into and read in one pass).
     pub(crate) no_shadow_map: wgpu::TextureView,
+    /// A 1×1 texture in the occlusion's place, for views and passes without.
+    pub(crate) no_occlusion: wgpu::TextureView,
     /// The environment BRDF table (`okami_env_brdf`, group 0) and its
     /// sampler (filtering, clamped).
     pub(crate) env_brdf: wgpu::TextureView,
@@ -200,6 +209,16 @@ impl RenderContext {
                 },
                 texture(5, both),
                 sampler(6, both),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: both,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         );
         let material_layout = layout(
@@ -243,6 +262,17 @@ impl RenderContext {
             ],
         );
 
+        let fragment = wgpu::ShaderStages::FRAGMENT;
+        let array = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        };
         let terrain_layout = layout(
             "terrain layout",
             &[
@@ -259,6 +289,22 @@ impl RenderContext {
                 },
                 texture(2, both),
                 sampler(3, both),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture(5, fragment),
+                sampler(6, fragment),
+                array(7),
+                array(8),
+                array(9),
+                uniform(10, fragment, None),
             ],
         );
 
@@ -294,6 +340,18 @@ impl RenderContext {
             ..Default::default() // clamp to edge
         });
 
+        let layer_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain layer sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let no_layers = Arc::new(LayerArrays::new(&gpu, &[], |_| None));
+        let no_paint = Paint::none(&gpu);
         let slope_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("terrain slope sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -324,6 +382,19 @@ impl RenderContext {
                 view_formats: &[],
             })
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+
+        let no_occlusion = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no occlusion"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::occlusion::OCCLUSION_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
 
         // Checked in, compiled in: uploaded once, here.
         let size = okami_asset::env_brdf::SIZE as u32;
@@ -388,6 +459,9 @@ impl RenderContext {
             picture_layout,
             terrain_layout,
             slope_sampler,
+            layer_sampler,
+            no_layers,
+            no_paint,
             particles_layout,
             particle_tracks_layout,
             material_sampler,
@@ -395,6 +469,7 @@ impl RenderContext {
             font_sampler,
             shadow_sampler,
             no_shadow_map,
+            no_occlusion,
             env_brdf,
             env_brdf_sampler,
             white,

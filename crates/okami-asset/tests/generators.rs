@@ -3,7 +3,7 @@
 
 use okami_asset::graph::{
     Domain, EngineOnly, GeneratorError, Library, OutputKind, ParamDefault, Part, GeneratorFile, Split, SplitOutput, Type,
-    plan_mesh,
+    no_scenes, plan_mesh,
 };
 use okami_asset::MeshGeometry;
 use okami_asset::{BlendMode, ShaderKind};
@@ -95,7 +95,7 @@ fn one_generator_makes_textures_a_mesh_and_a_material() {
     let Split::Mesh(mesh) = &made[2].made else { panic!("a mesh") };
     assert_eq!(mesh.domain, Domain::Geometry);
     assert_eq!(mesh.graph.output[0].0, "mesh");
-    let MeshGeometry::Static(sphere) = plan_mesh(mesh, &Library::new(EngineOnly), &[]).unwrap().build().unwrap() else {
+    let MeshGeometry::Static(sphere) = plan_mesh(mesh, &Library::new(EngineOnly), &[], &no_scenes).unwrap().build().unwrap() else {
         panic!("a static mesh")
     };
     assert_eq!(sphere.vertices.len(), (24 + 1) * (12 + 1), "24 segments, 12 rings");
@@ -298,7 +298,7 @@ value = { op = "cube", size = "half" }
     )
     .unwrap();
     let Split::Mesh(mesh) = &made[0].made else { panic!("a mesh") };
-    assert!(plan_mesh(mesh, &Library::new(EngineOnly), &[]).unwrap().build().is_ok());
+    assert!(plan_mesh(mesh, &Library::new(EngineOnly), &[], &no_scenes).unwrap().build().is_ok());
     let text = errors(
         r##"
 [generators.rock.outputs.mesh]
@@ -452,4 +452,102 @@ grey = { value = 0.5, size = 4 }
     assert!(errors("a = \"r\"", "r = { op = \"attach\", prefab = { op = \"cube\", size = 1.0 }, to = { op = \"entity\" } }").contains("makes a mesh"));
     assert!(errors("a = \"e\"", "e = { op = \"entity\", components = { MeshDraw = { mesh = \"#g.gone\" } } }").contains("no generator makes it"));
     assert!(errors("a = { op = \"prefab\", path = \"#g.a\" }", "").contains("reads itself"));
+}
+
+/// Points and lines drawn in a scene, read by a generator: in the scene
+/// it's in, or another.
+#[test]
+fn a_generator_reads_what_a_scene_has_drawn() {
+    use okami_asset::import::{CompileContext, GeneratorBuild};
+    let drawn = r##"
+[[entity]]
+name = "yard"
+[entity.Transform]
+translation = [10, 0, 0]
+[[entity]]
+name = "path"
+parent = "yard"
+[entity.Points]
+positions = [[0, 0, 0], [4, 0, 0], [4, 0, 4]]
+brush = [0, 2, 0]
+[entity.EdgeTopology]
+edges = [[0, 1], [1, 2]]
+[[entity]]
+name = "sign"
+parent = "path"
+[entity.MeshDraw]
+mesh = "#made.road"
+[[entity]]
+name = "other"
+[entity.Points]
+positions = [[50, 0, 0]]
+"##;
+    let generators = |path: &str| {
+        format!(
+            r##"
+[generators.made.nodes]
+here = {{ op = "scene", entity = "path"{path} }}
+drawn = {{ op = "lines", scene = "here" }}
+post = {{ op = "entity", name = "post", components = {{ MeshDraw = {{ mesh = "#road" }} }} }}
+[generators.made.outputs]
+road = {{ op = "ribbon", lines = {{ op = "curve", lines = "drawn", steps = 4 }}, width = 1.0 }}
+posts = {{ op = "on_points", prefab = "post", lines = {{ op = "resample", lines = "drawn", spacing = 1.0 }} }}
+corner = {{ op = "on_points", prefab = "post", lines = {{ op = "numbered", lines = "drawn", number = 2 }}, turn = 45.0 }}
+rails = {{ op = "on_lines", prefab = "post", lines = "drawn", length = 2.0 }}
+copy = "here"
+"##
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("okami-drawn-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(dir.join("scenes/drawn.scene.toml"), drawn).unwrap();
+    let build = |text: &str| {
+        let mut build = GeneratorBuild::new(text, CompileContext::new(&dir), Vec::new()).unwrap();
+        let parts: Vec<Part> = build.outputs().into_iter().map(|(part, _)| part).collect();
+        let built: Vec<_> = parts.iter().map(|part| build.build(part).unwrap_or_else(|err| panic!("{part}: {err}"))).collect();
+        let shared = build.shared();
+        let bytes = |output: &str| {
+            let path = &built.iter().find(|b| b.part.output == output).unwrap().path;
+            shared.iter().find(|(p, _)| p == path).unwrap().1.clone()
+        };
+        ["posts", "corner", "rails", "copy"].map(|output| String::from_utf8(bytes(output)).unwrap()).into_iter().chain([format!("{:?}", bytes("road"))]).collect::<Vec<_>>()
+    };
+    let own = build(&format!("{drawn}{}", generators("")));
+    let count = |text: &str| text.matches("MeshDraw").count();
+    assert_eq!((count(&own[0]), count(&own[1]), count(&own[2])), (9, 1, 2), "{own:?}");
+    // Where the line is in the scene, not in its entity; a corner's turned halfway, and by `turn`.
+    assert!(own[1].contains("translation = [14.0, 0.0, 0.0]") && !own[1].contains("rotation"), "{}", own[1]);
+    assert!(own[2].contains("scale = [2.0, 1.0, 1.0]"), "{}", own[2]);
+    // Only what's under `path`, in its place; names of this file as they are.
+    assert!(own[3].contains("\"yard\"") && own[3].contains("\"#made.road\"") && !own[3].contains("\"other\""), "{}", own[3]);
+    // From another file: the same, but for what the scene names of itself.
+    let other = build(&generators(", path = \"scenes/drawn.scene.toml\""));
+    assert_eq!((&own[..3], &own[4]), (&other[..3], &other[4]));
+    assert!(other[3].contains("\"scenes/drawn.scene.toml#made.road\""), "{}", other[3]);
+
+    // A build sees the drawing change, if a generator reads it.
+    let section = |drawn: &str| GeneratorFile::section(&format!("{drawn}{}", generators("")));
+    assert_ne!(section(drawn), section(&drawn.replace("50", "51")));
+
+    let fails = |nodes: &str, output: &str| {
+        let text = format!("{drawn}[generators.g.nodes]\n{nodes}\n[generators.g.outputs]\na = {output}\n");
+        let built = GeneratorBuild::new(&text, CompileContext::new(&dir), Vec::new()).and_then(|mut b| b.build(&Part::here("g", "a")));
+        built.unwrap_err().to_string()
+    };
+    for (nodes, output, why) in [
+        ("s = { op = \"scene\" }", "{ op = \"ribbon\", lines = \"s\", width = 1.0 }", "a `lines` node's"),
+        ("s = { op = \"scene\", entity = \"gone\" }", "\"s\"", "no entity is named `gone`"),
+        ("s = { op = \"scene\", path = \"scenes/gone.scene.toml\" }", "\"s\"", "gone.scene.toml"),
+        ("s = { op = \"scene\", path = \"rock.glb\" }", "\"s\"", "a scene's path"),
+        ("l = { op = \"lines\", scene = { op = \"scene\" } }", "\"l\"", "not a lines"),
+        ("l = { op = \"lines\", scene = { op = \"scene\" } }", "{ op = \"resample\", lines = \"l\", spacing = 0.0 }", "not a lines"),
+        ("l = { op = \"lines\", scene = { op = \"scene\" } }", "{ op = \"pipe\", lines = \"l\", radius = 0.0 }", "radius must be > 0"),
+    ] {
+        let err = fails(nodes, output);
+        assert!(err.contains(why), "{nodes} {output}: {err}");
+    }
+    let itself = format!("{drawn}[[entity]]\nname = \"made\"\n[entity.PrefabInstance]\nprefab = \"#g.a\"\n[generators.g.outputs]\na = {{ op = \"scene\" }}\n");
+    let err = GeneratorBuild::new(&itself, CompileContext::detached(), Vec::new()).and_then(|mut b| b.build(&Part::here("g", "a")));
+    assert!(err.unwrap_err().to_string().contains("places itself"));
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -246,8 +246,9 @@ draw something, and a map entity → `ProxyId`.
 - **A world box** is the union of the boxes of everything the entity
   draws (`Drawn`; usually one thing), each through its `WorldTransform`:
   - **a mesh**: its local box (`Mesh::min`/`max`, kept in
-    `MeshBackend::bounds`). A skinned mesh uses its rest-pose box with a
-    margin (a pose can reach outside it).
+    `MeshBackend::bounds`). A skinned mesh's is round its joints' own
+    boxes (`MeshBackend::held`: round the vertices each holds), moved as its
+    `Pose` moves them.
   - **a sprite** (`SpriteDraw::world_bounds`, the maths of the prelude's
     `sprite_corner`): a fixed one's quad, in its transform's XY plane,
     exactly. A billboard turns to the camera around its position, scaled
@@ -266,7 +267,7 @@ draw something, and a map entity → `ProxyId`.
   the tree: it isn't drawn either.
 - **What changed comes from database load** (§3): `BoundsTree` reads
   `In<Changed<T>>` for `WorldTransform`, `MeshDraw`, `SkinnedDraw`,
-  `SpriteDraw`, `TextDraw` and `TextString`, this step's changes, with
+  `Pose`, `SpriteDraw`, `TextDraw` and `TextString`, this step's changes, with
   the world already up to date. It touches only those entities: no pass over every drawable
   entity per frame.
 - **The tree lives in its output** (`SceneBounds`, tag `BOUNDS`): an
@@ -293,6 +294,10 @@ walks the tree once per view (rayon, the views side by side) and outputs
   indices are dense), its memory kept between frames;
 - **an entity not in the tree is visible to every view** (one waiting
   for its mesh or font), so a kind without bounds is never culled.
+
+Only what a walk hits is looked at, and what has no box: `Everything` keeps
+which entities there are to draw, their scenes, layers and ranges, and is made again only
+when those change (2027-01-02, [lod](lod.md) §8).
 
 A query takes a fully inside node's subtree whole (no more plane tests),
 skips an outside one, and tests the children of one that crosses a plane.
@@ -335,6 +340,8 @@ leaves (those boxes enlarged) yellow, its branches tinted by height;
 culls, and has nothing about it in its config or Project Settings (owner,
 2026-12-26). `VisibilitySettings` (`cull`, `show_bounds`, `show_tree`) is for tests and
 examples, in Rust: culling off, the picture is the same.
+**Mesh levels** ([lod](lod.md) §5) isn't drawn by it: the meshes themselves are
+coloured by the level they're drawn at.
 Culled boxes aren't drawn apart: what the camera culls is off its screen.
 
 - **The `culling` example** (okami-visual): 24 × 24 pillars on a floor,

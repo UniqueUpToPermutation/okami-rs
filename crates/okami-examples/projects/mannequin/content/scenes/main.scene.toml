@@ -1,0 +1,108 @@
+# A model with a skeleton (models/mannequin.glb, CC0: LICENSE-mannequin.md),
+# placed five times, each with a `ClipPlayer`: the clip it's posed by. They
+# run on the spot: nothing moves them yet.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 1.6, 5.4]
+rotation_degrees = [-7.5, 0, 0]
+[entity.Camera]
+fov_y = 0.72
+tonemap = "aces"
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-42, 35, 0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.95, 0.86]
+intensity = 1.5
+shadows = true
+[entity.Ambient]
+color = [0.72, 0.82, 1.0]
+intensity = 0.55
+occlusion_radius = 0.5
+occlusion_strength = 1.0
+
+[[entity]]
+name = "ground"
+[entity.Transform]
+rotation_degrees = [-90, 0, 0]
+[entity.MeshDraw]
+mesh = "#ground.mesh"
+material = "#ground.material"
+
+[[entity]]
+name = "idle"
+[entity.Transform]
+translation = [-2.9, 0, 0]
+rotation_degrees = [0, 20, 0]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Idle_Loop"
+start = 0.0
+
+[[entity]]
+name = "walk"
+[entity.Transform]
+translation = [-1.45, 0, 0]
+rotation_degrees = [0, 20, 0]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Walk_Loop"
+start = 0.35
+
+[[entity]]
+name = "jog"
+[entity.Transform]
+translation = [0.0, 0, 0]
+rotation_degrees = [0, 20, 0]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Jog_Fwd_Loop"
+start = 0.1
+
+[[entity]]
+name = "sprint"
+[entity.Transform]
+translation = [1.45, 0, 0]
+rotation_degrees = [0, 20, 0]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Sprint_Loop"
+start = 0.2
+
+[[entity]]
+name = "strafe"
+[entity.Transform]
+translation = [2.85, 0, 0]
+rotation_degrees = [0, 20, 0]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Jog_Left_Loop"
+start = 0.3
+
+# ------------------------------------------------------------------------
+[generators.ground]
+# A light checker, a metre a square.
+
+[generators.ground.nodes]
+plane   = { op = "quad", size = 40.0 }
+squares = { op = "engine:functions/checker", cells = [20.0, 20.0] }
+base    = { op = "mix", a = [0.2, 0.23, 0.27], b = [0.28, 0.31, 0.35], t = "squares.value" }
+lit     = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.ground.outputs.mesh]
+value = "plane"
+
+[generators.ground.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"

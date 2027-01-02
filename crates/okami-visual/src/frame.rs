@@ -6,7 +6,8 @@ use bytemuck::Zeroable as _;
 use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::Instant;
-use okami_ecs::{Assets, WorldTransform};
+use okami_ecs::{Assets, EvenDisabled, Query, WorldTransform};
+use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use glam::Vec4;
 use wgpu::util::DeviceExt;
 
@@ -14,6 +15,9 @@ use crate::{
     AmbientQuery, Camera, CameraQuery, CullCameraQuery, GlobalsQuery, LayerCameraQuery, LayerPlace, Layers, LightQuery, MaterialBackend, PlacedCamera, RenderContext, RenderSceneGlobals, RenderStack, SkyQuery, TimeFrom,
     context::GlobalsUniform,
     light::LightsUniform,
+    skinned_mesh::SkinnedDraw,
+    static_mesh::MeshDraw,
+    terrain::Terrain,
     shadow::{MAX_CASCADES, SHADOW_FORMAT, ShadowSettings, ShadowTarget, ShadowUniform, cascades, clear_shadow},
     runtime::{LiveRenderSettings, RENDER_SETTINGS},
     target::{CONTEXT, FrameTargets, TARGET, Wanted},
@@ -45,6 +49,8 @@ pub struct FrameInfo {
     /// The renderer's own clock, in seconds: what scenes marked
     /// [`TimeFrom::Renderer`] go by.
     pub(crate) clock: f64,
+    /// VS Code's *Mesh levels* is on: each mesh is drawn in its level's colour.
+    pub(crate) show_levels: bool,
 }
 
 /// What a project's stack of passes draws once the picture is tone mapped: a
@@ -117,12 +123,12 @@ impl FrameInfo {
         self.cameras().fold(0, |mask, frustum| mask | 1 << frustum)
     }
 
-    /// The camera of view `view` that something seen by the frustums `seen`
+    /// The camera (its frustum's index) of view `view` that something seen by the frustums `seen`
     /// is drawn through: its layer's; the view's own if none of them sees it
     /// (it only casts shadows into the picture).
-    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> &FrustumInfo {
+    pub(crate) fn seen_from(&self, view: usize, seen: u64) -> usize {
         let its = self.cameras().find(|&f| self.frustums[f].view == view && seen & (1 << f) != 0);
-        &self.frustums[its.unwrap_or(self.views[view].frustum)]
+        its.unwrap_or(self.views[view].frustum)
     }
 
     /// Those, by index.
@@ -202,6 +208,8 @@ pub struct FrameView {
     pub display: bool,
     /// How terrain is drawn in it: its scene's profile's.
     pub terrain: crate::TerrainSettings,
+    /// How meshes are: its scene's profile's.
+    pub meshes: crate::MeshSettings,
     /// How its edges are smoothed: its scene's profile's.
     pub antialiasing: crate::Antialiasing,
     /// How many samples a pixel of its HDR picture is drawn with: 1 but with
@@ -209,6 +217,8 @@ pub struct FrameView {
     pub samples: u32,
     /// Its shadow maps, when a light of its scene casts shadows.
     pub shadow: Option<ShadowTarget>,
+    /// Its ambient occlusion, when its scene asks for it.
+    pub occlusion: Option<crate::OcclusionTarget>,
     /// Its camera's frustum ([`FrameInfo::frustums`]): the first layer's.
     pub frustum: usize,
     /// Each layer's frustum, by layer ([`FrameInfo::layers`]): a camera's
@@ -268,12 +278,22 @@ pub struct Frame {
     pub lights: In<LightQuery>,
     #[input]
     pub ambients: In<AmbientQuery>,
+    /// Is there anything in a scene for ambient occlusion to darken? One of
+    /// sprites alone (a 2D one) has none, and goes without.
+    #[input]
+    pub meshes: In<Query<EvenDisabled<(MeshDraw,)>>>,
+    #[input]
+    pub skinned: In<Query<EvenDisabled<(SkinnedDraw,)>>>,
+    #[input]
+    pub grounds: In<Query<EvenDisabled<(Terrain,)>>>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
     /// New settings, while running (tag [`RENDER_SETTINGS`]): the newest
     /// is used from this step on.
     #[inbox(provides = RENDER_SETTINGS)]
     pub settings: Inbox<LiveRenderSettings>,
+    #[inbox(requests = VISUALIZERS)]
+    pub chosen: Inbox<Visualizers>,
     #[output(provides = FRAME)]
     pub frame: Out<Option<FrameInfo>>,
     /// The project's settings a scene is drawn with, and its profiles.
@@ -299,6 +319,8 @@ pub struct Frame {
     /// Wireframes were asked of a GPU that can't draw them, said once.
     #[state]
     said_no_wireframe: bool,
+    #[state]
+    show_levels: bool,
     /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
     /// The renderer's own clock, and when it was last moved on.
@@ -376,6 +398,8 @@ struct ViewGpu {
     shadow_map: wgpu::TextureView,
     /// What a layer without shadows has in `shadow`'s place: no cascades.
     no_shadow: wgpu::Buffer,
+    /// While its scene asks for it: bound in `bind_group`.
+    occlusion: Option<crate::occlusion::OcclusionGpu>,
     /// By layer: the globals of its own camera, once it has had one.
     layers: HashMap<usize, LayerGpu>,
     last_time: Option<f64>,
@@ -398,6 +422,7 @@ impl ViewGpu {
         lights: &wgpu::Buffer,
         shadow: &wgpu::Buffer,
         map: &wgpu::TextureView,
+        occlusion: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         context.gpu().device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
@@ -410,6 +435,7 @@ impl ViewGpu {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&context.shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&context.env_brdf) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&context.env_brdf_sampler) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(occlusion) },
             ],
         })
     }
@@ -423,7 +449,7 @@ impl ViewGpu {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let group = |shadow, map| Self::group(context, "okami layer globals", &buffer, &self.lights, shadow, map);
+            let group = |shadow, map| Self::group(context, "okami layer globals", &buffer, &self.lights, shadow, map, &context.no_occlusion);
             LayerGpu {
                 shadowed: group(&self.shadow, &self.shadow_map),
                 unshadowed: group(&self.no_shadow, &context.no_shadow_map),
@@ -432,6 +458,26 @@ impl ViewGpu {
         });
         context.gpu().queue.write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(uniform));
         if shadows { gpu.shadowed.clone() } else { gpu.unshadowed.clone() }
+    }
+
+    /// Its ambient occlusion for this frame, `size` the picture's, or none.
+    fn occlusion(
+        &mut self,
+        context: &RenderContext,
+        size: (u32, u32),
+        lens: &glam::Mat4,
+        wanted: Option<crate::occlusion::Wanted>,
+    ) -> Option<crate::OcclusionTarget> {
+        let another = match wanted {
+            Some(wanted) => crate::occlusion::OcclusionGpu::ready(&mut self.occlusion, context, size, lens, wanted),
+            None => self.occlusion.take().is_some(),
+        };
+        let target = self.occlusion.as_ref().map(|gpu| gpu.target().clone());
+        if another {
+            let read = target.as_ref().map_or(&context.no_occlusion, |target| target.result());
+            self.bind_group = Self::group(context, "okami globals", &self.buffer, &self.lights, &self.shadow, &self.shadow_map, read);
+        }
+        target
     }
 
     fn new(context: &RenderContext, map_size: u32) -> Self {
@@ -489,7 +535,7 @@ impl ViewGpu {
         // Group 0 for the passes (`globals`, the scene's camera) and for the
         // shadow pass (`light`, its camera, the stand-in map).
         let group = |label: &str, globals: &wgpu::Buffer, map: &wgpu::TextureView| {
-            Self::group(context, label, globals, &lights, &shadow, map)
+            Self::group(context, label, globals, &lights, &shadow, map, &context.no_occlusion)
         };
         let bind_group = group("okami globals", &buffer, &shadow_map);
         let shadow_bind_groups =
@@ -505,6 +551,7 @@ impl ViewGpu {
             shadow_bind_groups,
             shadow_map,
             no_shadow: uniform("okami no shadow", bytemuck::bytes_of(&ShadowUniform::zeroed())),
+            occlusion: None,
             layers: HashMap::new(),
             last_time: None,
         }
@@ -522,6 +569,9 @@ impl Block for Frame {
         if targets.is_empty() {
             *io.write(self.frame) = None;
             return;
+        }
+        if let Some(chosen) = io.receive(self.chosen).last() {
+            self.show_levels = chosen.has(visualizers::MESH_LEVELS);
         }
         if let Some(settings) = io.receive(self.settings).last() {
             self.live = settings;
@@ -558,6 +608,8 @@ impl Block for Frame {
             io.read(self.ambients),
             io.read(self.cull_cameras),
         );
+        let (meshes, skinned, grounds) = (io.read(self.meshes), io.read(self.skinned), io.read(self.grounds));
+        let (meshes, skinned, grounds) = (meshes.view(), skinned.view(), grounds.view());
         let profiles = io.read(self.profiles);
         let profiles = profiles.view();
         let (globals, skies, lights, ambients, cull_cameras) =
@@ -585,7 +637,7 @@ impl Block for Frame {
                         self.told_profiles.insert(name.to_owned());
                         match found {
                             None => log::warn!("render: no profile \"{name}\" (config/profiles/render/{name}.toml): the project's own settings are used"),
-                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows` and `terrain`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
+                            Some(_) => log::warn!("render: a scene asking for profile \"{name}\" gets its `shadows`, `terrain`, `meshes`, `antialiasing` and `occlusion`; the rest counts if the project starts with it ([profiles] in config/engine.toml)"),
                         }
                     }
                     found.unwrap_or(&self.live.options)
@@ -655,9 +707,23 @@ impl Block for Frame {
                     .filter(|&(e, _)| in_scene(e) && !is_hidden(e))
                     .map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
             );
-            if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)) {
+            let ambient = ambients.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)).map(|(_, (ambient,))| *ambient);
+            // (One with lights that are hidden has lights: it's meant to be dark.)
+            let unlit = !lights.iter().any(|(e, _)| in_scene(e)) && !ambients.iter().any(|(e, _)| in_scene(e));
+            if unlit && globals.iter().any(|(e, (g, _))| in_scene(e) && g.preview_lights) {
+                packed = LightsUniform::pack(crate::light::preview_lights().iter().map(|(light, world)| (light, *world))).0;
+                packed.ambient = crate::Ambient::default().radiance().to_array();
+            }
+            if let Some(ambient) = ambient {
                 packed.ambient = ambient.radiance().to_array();
             }
+            let wanted = ambient.and_then(|ambient| ambient.occlusion(options.occlusion.quality)).filter(|_| !wireframe);
+            let solid = || {
+                meshes.iter().any(|(e, _)| in_scene(e)) || skinned.iter().any(|(e, _)| in_scene(e)) || grounds.iter().any(|(e, _)| in_scene(e))
+            };
+            let wanted = wanted.filter(|_| solid());
+            let lens = camera.camera.projection(aspect);
+            let occlusion = gpu.occlusion(context, (target.width, target.height), &lens, wanted);
             queue.write_buffer(&gpu.lights, 0, bytemuck::bytes_of(&packed));
 
             // Its camera's frustum (through its scene's `CullCamera`, if it
@@ -755,9 +821,11 @@ impl Block for Frame {
                 display: !effects.is_empty() || antialiasing == crate::Antialiasing::Fxaa || layers.iter().enumerate().any(|(layer, seen)| seen.is_some() && self.display & (1 << layer) != 0),
                 effects,
                 terrain: options.terrain,
+                meshes: options.meshes,
                 antialiasing,
                 samples,
                 shadow,
+                occlusion,
                 frustum,
                 layers,
                 cull_camera,
@@ -786,7 +854,7 @@ impl Block for Frame {
             }
         }
 
-        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), after_post: self.after_post, clock });
+        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), after_post: self.after_post, clock, show_levels: self.show_levels });
     }
 }
 

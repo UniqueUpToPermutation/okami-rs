@@ -37,6 +37,7 @@ pub mod brush_sets;
 mod code_text;
 pub mod content;
 pub mod entity;
+mod graph_bar;
 pub mod history;
 pub mod inside;
 pub mod inspect;
@@ -47,6 +48,7 @@ pub mod machines;
 pub mod material;
 pub mod preview;
 pub mod project_settings;
+mod settings_ui;
 pub mod audio_settings;
 pub mod properties;
 pub mod render_layers;
@@ -54,9 +56,13 @@ pub mod tileset;
 mod effect;
 mod effect_tracks;
 pub mod timeline;
+pub mod tree;
+pub mod tree_form;
+pub mod tree_text;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+pub use tree::AnimationTreeApp;
 pub use behaviours::BehavioursApp;
 pub use content::ContentBrowser;
 pub use material::MaterialInspector;
@@ -165,6 +171,18 @@ impl WebApp for MachinesApp {
     }
 }
 
+impl WebApp for AnimationTreeApp {
+    fn receive(&mut self, json: &str) {
+        AnimationTreeApp::receive(self, json);
+    }
+    fn take_outgoing(&mut self) -> Vec<String> {
+        AnimationTreeApp::take_outgoing(self)
+    }
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        AnimationTreeApp::ui(self, ui);
+    }
+}
+
 impl WebApp for BehavioursApp {
     fn receive(&mut self, json: &str) {
         BehavioursApp::receive(self, json);
@@ -216,6 +234,7 @@ pub fn app(name: &str) -> Box<dyn WebApp> {
         "timeline" => Box::new(TimelineApp::new()),
         "machines" => Box::new(MachinesApp::new()),
         "behaviours" => Box::new(BehavioursApp::new()),
+        "animation_tree" => Box::new(AnimationTreeApp::new()),
         _ => Box::new(Inspector::new()),
     }
 }

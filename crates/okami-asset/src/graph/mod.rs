@@ -52,13 +52,16 @@ mod eval;
 mod file;
 mod generator;
 mod library;
+mod lines;
 pub mod ops;
 mod particles;
 mod prefab;
+mod source;
 mod types;
 mod variable;
 mod view;
 mod wgsl;
+mod interpret;
 mod wgsl_function;
 
 use std::fmt;
@@ -74,6 +77,7 @@ pub use compile::{
 pub use eval::{Point, PointLight, Value, apply_op, evaluate};
 pub use blocks::{compile_keys, function_blocks, material_blocks};
 pub use file::{
+    LayerTextures,
     Comment, FunctionGraph, FunctionInput, Graph, Input, InputDefault, MaterialGraph, Node, ParamDefault, Parameter, Per, Ref,
     is_function_path, is_identifier,
 };
@@ -82,20 +86,22 @@ pub use generator::{
 };
 pub use library::{
     ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
-    Library, WGSL_EXTENSION, function_files,
+    FunctionKind, Library, function_files,
 };
-pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh, plan_prefab};
+pub use build::{Made, MeshGraph, MeshNode, MeshPlan, no_scenes, plan_mesh, plan_prefab};
+pub use lines::{LineEdge, LinePoint, Lines};
 pub use prefab::Entities;
 use prefab::check_setting;
 pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, PlannedTexture, plan_bake};
-pub(crate) use bake::srgb_to_linear;
+pub(crate) use bake::{linear_to_srgb, srgb_to_linear};
 pub(crate) use compile::fnv1a;
 pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
 pub use particles::{CompiledParticles, ENGINE_PARTICLE_FUNCTIONS, ParticleCode, ParticleTrack, SEEN_RANGE, particle_function, see_particles, ParticleValue, ParticlesOutput, compile_particles, particle_tracks};
+pub use source::{SourcePlace, function_place, op_source};
 pub use types::{Constant, Type};
 pub use variable::{NOT_REACHED, Variable};
 pub use view::{VARIABLE, inline_call, is_variable, view_node, view_variable};
-pub use wgsl::{LIGHT_HELPERS, has_vertex_stage, output_stage};
+pub use wgsl::{LIGHT_HELPERS, SHADER_VERSION, has_vertex_stage, output_stage};
 pub use wgsl_function::{OnCpu, WgslFunction};
 
 /// A problem with a graph: the node and input it's about, when it's about

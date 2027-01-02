@@ -173,16 +173,16 @@ What you see:
 It's the **Content** view in the bottom panel (next to Terminal and
 friends): click a content folder, or a folder or file in one, under a
 project in the **Projects** view (that's where the folder tree is) to
-show it there. Its top line is the folder's path and icon buttons
-(hover one for its name). The selection's settings are in the
+show it there. Its top line is the folder's path, the filter, **+** (a new folder, or
+importing), the tiles' size and **Build**. The selection's settings are in the
 **Properties** tab. Opening a scene (from the Explorer, say) also takes
 the browser inside it; switching back to a scene's tab points it there
 again without bringing it in front of the Timeline.
 
 - **Assets:** tiles with previews. Click a tile to edit its settings,
   click the background to edit the folder's; double-click opens a file
-  (a scene in the scene editor); the open folder in the corner of a scene's
-  or `.gen.toml` library's tile goes inside it: its generators, a scene's
+  (a scene in the scene editor); the open folder that shows in the corner of a scene's
+  or `.gen.toml` library's tile under the pointer goes inside it: its generators, a scene's
   animations, state machines and behaviours (double-click one to open the
   scene and its Timeline, State Machines or Behaviours tab on it), and the
   assets it uses;
@@ -190,9 +190,9 @@ again without bringing it in front of the Timeline.
   background (the first time compiles the drawing program, which takes
   a minute; it says what it did in the okami output channel);
   right-click for more. A dot on a tile: it has settings of its own.
-  **New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
+  **+ ▸ New Folder** (or right-click the background) makes a folder. Right-click a file or folder to **Rename** (F2) or
   **Delete** it (Delete key; it goes to the trash, with its settings
-  file). **Import** (Files… or Folders…) copies things into the folder
+  file). **+ ▸ Import Files…** or **Import Folders…** copies things into the folder
   shown. You can also drag them in from the Explorer or your file
   manager, but **hold Shift as you drop**: otherwise VS Code opens them
   instead (it does that for any drop on an editor tab). Dropping onto a
@@ -202,14 +202,14 @@ again without bringing it in front of the Timeline.
   (items under the project in the **Projects** view, or selecting its
   `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
   **Properties**: the default scene, multiplayer and collision layers;
-  shadows, antialiasing and render layers; the output device, and the buses with their
+  shadows, antialiasing, ambient occlusion and render layers; the output device, and the buses with their
   filters. The last two are there only if the project has a `render` or
   `audio` module; a module of your own has one too, once it describes its
   settings and you've opened a scene. In each module's settings is a
   **Profiles** folder: right-click it and choose **Add New...** to make a set
   of changes to those settings (`config/profiles/render/low.toml`), click one
   to edit it, right-click it to delete it. Edits are written into the file (with Undo/Redo). The
-  scene editor redraws with new shadows and antialiasing straight away; the rest is used
+  scene editor redraws with new shadows, antialiasing and ambient occlusion straight away; the rest is used
   when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,
@@ -305,6 +305,21 @@ scales it, following the mouse with no button held.
 - A click, Enter or Space keeps it; a right click or Escape puts it all
   back.
 
+In brush mode, on a CSG object's vertices, edges and faces or on a mesh's
+own, the bar at the bottom has tools for what's selected:
+
+- **Subdivide** (D): cuts the selected edges in their middles, and the
+  face between two of them; or a selected face into four.
+- **Loop cut** (L): cuts an edge and those across from it, all the way
+  round.
+- **Connect** (J): cuts a face from one selected point to another.
+- **Inset** (I): makes a smaller face inside the selected one.
+- **Merge** (M): makes the selected points one.
+- **Dissolve** (Shift+D): takes away edges between faces in one plane.
+
+Move one half of a cut face, or an inset one, and it's extruded: the rest
+stays, with walls between them.
+
 W, E and T choose which gizmo is shown (move, rotate, scale). In brush
 mode, 1, 2 and 3 are a mesh's points, edges and faces.
 
@@ -323,6 +338,9 @@ Scene panel and Properties too); click empty space to deselect. A click
 picks what's drawn under the pointer, its transparent parts left out (a
 sprite's soft edge picks what's behind). Dragging still turns the view.
 
+Point at an entity in the Scene panel to see where it is: it gets a blue
+box in the viewport, without being selected.
+
 Drag an asset from the Content tab into the scene editor's viewport
 (move the pointer over the scene editor once first, so it knows where
 it is on screen): a scene is placed as a new
@@ -337,7 +355,7 @@ browser, one with WebGPU. The terminal serves the page: close it when you're
 done. It needs the WebAssembly target and `wasm-bindgen` (Setup, above; the
 terminal says what's missing).
 
-**Play** (▶, first in the scene editor's toolbar) runs the scene as the
+**Play** (▶, at the top of the scene editor) runs the scene as the
 game would: its behaviours, autoplaying animations and state machines,
 and the game's own blocks, from the text as it is (unsaved changes
 too), in a world of its own; you keep the editor's camera (or the scene's,
@@ -354,29 +372,29 @@ To see a camera track play, press the camera button in the scene editor
 playhead while you scrub or play the Timeline. Turning, panning or zooming
 the view goes back to the editor's own camera, from that spot.
 
-The buttons at the top left choose how the scene is shown: in perspective,
+The menu at the top left chooses how the scene is shown: in perspective,
 from the **top**, the **front** or the **side**, or **all four at once** in a
 split view. From a side the view is orthographic: the middle or right button
 (or Shift-drag, Space-drag) pans, the wheel zooms about the pointer. In the
 split view, selecting, dragging the gizmo and painting work in each part; the
-house button brings the scene into view in all of them. The last button draws
-the meshes as **wireframes** (if your graphics card can). While the scene
+house button brings the scene into view in all of them. The button beside the
+menu draws the meshes as **wireframes** (if your graphics card can). While the scene
 plays, it's in one view.
 
-In the scene editor, the magnet button beside Move / Rotate / Scale turns
+In the scene editor, the magnet button under Move / Rotate / Scale turns
 **snapping** on (it is by default): moves go in steps of 0.25, turns of
-15°, scales of 0.1; the fields beside it change the steps. Hold Ctrl (Cmd
+15°, scales of 0.1; the arrow under it opens the steps, to change them. Hold Ctrl (Cmd
 on a Mac) while dragging to do the opposite.
 
 ## State Machines
 
 The **State Machines** tab (in the bottom panel, beside the Timeline) shows
-the open scene's state machines as a graph: a box per state (★ the one it
+the open scene's state machines as a graph: a box per state (a *Start* tab on the one it
 starts in, the animations it plays under its name), a row per transition
 leaving it (its trigger, or *on finish*, and how long it blends), wired to
-the state it goes to. Pick a machine in the bar; ＋ adds one, the field
-renames it, the bin deletes it. Right-click the background to add a state,
-a state to make it the initial one, add a transition from it or delete it;
+the state it goes to. Pick a machine in the bar; ＋ adds one, the gear
+renames or deletes it. Right-click the background to add a state,
+a state to start there, add a transition from it or delete it;
 drag states to arrange them. Click a state or a transition to edit it in
 Properties.
 
@@ -395,8 +413,8 @@ time: a node per node of the graph (events red, actions blue, values
 green), the exec wires (grey, numbered when one `then` runs several in
 order) and the data wires (blue). Values written inside a node's pin (an
 inline `{ op = ... }`) show as their own nodes left of it. Pick a
-behaviour in the bar; ＋ adds one, the field renames it (entities using it
-follow), the bin deletes it. Nodes have no names: each is titled by what
+behaviour in the bar; ＋ adds one, the gear renames it (entities using it
+follow) or deletes it. Nodes have no names: each is titled by what
 it does to what (the signal, the animation, the variable); give one a
 comment in Properties to say why it's there. Variables are nodes:
 *New variable* (right-click the background, *Variables*) adds one and a

@@ -1,9 +1,6 @@
 //! [`TerrainPrep`]: the terrains' patches, for every pass.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use glam::{Mat4, Vec3, Vec3Swizzles};
 use okami_asset::{AssetKey, ShaderKind, heightmap::{HeightTree, PATCH}};
@@ -11,9 +8,10 @@ use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Assets, Entity};
 use wgpu::util::DeviceExt;
 
-use super::patches::{Ground, Patch, select};
+use super::{LayerArrays, GroundTextures, Grounds, patches::{Ground, Patch, select}};
 use crate::{
-    HeightmapBackend, MaterialBackend, RenderContext, TerrainQuery, VISIBLE, Visible,
+    MaterialBackend, RenderContext, TerrainQuery, VISIBLE, Visible,
+    backend::Look,
     draws::{DrawList, TERRAIN_DRAWS},
     frame::{FRAME, FrameInfo},
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
@@ -88,8 +86,8 @@ impl TerrainUniform {
 /// out, what's near the camera is split into finer patches (a shadow map's as
 /// for its view's camera: the ground casts shadows as it's drawn). Each patch is
 /// one instance of the same flat grid; the vertex shader lays it over the
-/// heightmap. Listed as draws for the passes (output `list`, linked by
-/// [`TerrainRenderer`](super::TerrainRenderer)). A terrain whose heightmap
+/// heights, in the textures [`TerrainBrush`](super::TerrainBrush) keeps. Listed as draws for the passes (output `list`, linked by
+/// [`TerrainRenderer`](super::TerrainRenderer)). A terrain whose heights
 /// or material has no backend yet, or whose material isn't of kind
 /// `terrain` or is blended, is skipped.
 #[derive(Ports, Default)]
@@ -99,7 +97,7 @@ pub struct TerrainPrep {
     #[input]
     pub terrains: In<TerrainQuery>,
     #[input]
-    pub heightmaps: In<Assets<HeightmapBackend>>,
+    pub grounds: In<Grounds>,
     #[input]
     pub materials: In<Assets<MaterialBackend>>,
     #[input(requests = VISIBLE)]
@@ -114,7 +112,7 @@ pub struct TerrainPrep {
     grid: Option<wgpu::Buffer>,
     /// Each terrain's place and heightmap, bound.
     #[state]
-    grounds: HashMap<Entity, GroundGpu>,
+    bound: HashMap<Entity, GroundGpu>,
     #[state]
     patches: Vec<Patch>,
     /// Blended materials, said once each.
@@ -125,13 +123,22 @@ pub struct TerrainPrep {
 struct GroundGpu {
     uniform: TerrainUniform,
     buffer: wgpu::Buffer,
-    /// Whose heightmap is bound.
-    tree: Arc<HeightTree>,
+    /// The heights and paint bound.
+    views: [wgpu::TextureView; 3],
+    /// The material's layers bound.
+    layers: Arc<LayerArrays>,
     bind_group: wgpu::BindGroup,
 }
 
 impl GroundGpu {
-    fn new(ctx: &RenderContext, uniform: TerrainUniform, heights: &HeightmapBackend) -> Self {
+    fn views(ctx: &RenderContext, textures: &GroundTextures) -> [wgpu::TextureView; 3] {
+        let [numbers, weights] = textures.paint.clone().unwrap_or_else(|| ctx.no_paint.clone());
+        [textures.heights.clone(), numbers, weights]
+    }
+
+    fn new(ctx: &RenderContext, uniform: TerrainUniform, textures: &GroundTextures, layers: &Arc<LayerArrays>) -> Self {
+        let views = Self::views(ctx, textures);
+        let view = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
         let device = &ctx.gpu().device;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain"),
@@ -143,12 +150,19 @@ impl GroundGpu {
             layout: &ctx.terrain_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&heights.heights) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&heights.slopes) },
+                view(1, &textures.heights),
+                view(2, &textures.slopes),
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&ctx.slope_sampler) },
+                view(4, &views[1]),
+                view(5, &views[2]),
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&ctx.layer_sampler) },
+                view(7, &layers.views[0]),
+                view(8, &layers.views[1]),
+                view(9, &layers.views[2]),
+                wgpu::BindGroupEntry { binding: 10, resource: layers.scales.as_entire_binding() },
             ],
         });
-        Self { uniform, buffer, tree: heights.tree.clone(), bind_group }
+        Self { uniform, buffer, views, layers: layers.clone(), bind_group }
     }
 }
 
@@ -162,16 +176,16 @@ impl Block for TerrainPrep {
         let context = &frame.context;
         let terrains = io.read(self.terrains);
         let terrains = terrains.view();
-        self.grounds.retain(|&entity, _| terrains.get(entity).is_some());
+        self.bound.retain(|&entity, _| terrains.get(entity).is_some());
         let device = &context.gpu().device;
         let instances = self
             .instances
             .get_or_insert_with(|| InstanceBatches::new(device, "terrain patches", context.instance_params_layout.clone()));
         instances.clear();
-        let (heightmaps, materials) = (io.read(self.heightmaps), io.read(self.materials));
-        let (heightmaps, materials) = (heightmaps.view(), materials.view());
+        let (grounds, materials) = (io.read(self.grounds), io.read(self.materials));
+        let materials = materials.view();
         let visible = io.read(self.visible);
-        for (entity, (terrain, transform, values)) in terrains.iter() {
+        for (entity, (terrain, _, transform, values)) in terrains.iter() {
             let seen = visible.mask(entity);
             if seen & frame.all_frustums() == 0 {
                 continue;
@@ -184,22 +198,22 @@ impl Block for TerrainPrep {
                 }
                 continue;
             }
-            let Some(heights) = heightmaps.get(terrain.heightmap.key()) else { continue };
+            let Some(textures) = grounds.get(entity) else { continue };
             let ground = terrain.ground(transform.map_or(Mat4::IDENTITY, |w| w.matrix()));
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key = BatchKey { blended: false, shader: material.shader, material: material_key, mesh: entity };
+            let key = BatchKey { blended: false, shader: material.shader, material: material_key, look: Look::Plain, mesh: entity };
             for f in (0..frame.frustums.len()).filter(|f| seen & (1 << f) != 0) {
                 let camera = &frame.frustums[f];
                 // Its own place, whatever it's culled from; for a shadow map,
                 // the camera's that sees the shadows, so that what casts them is
                 // the ground drawn, vertex for vertex, not one that sticks out
                 // of it here and there.
-                let from = if camera.cascade.is_some() { frame.seen_from(camera.view, seen) } else { camera };
-                let Some(eye) = ground.eye(&heights.tree, from.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
+                let from = if camera.cascade.is_some() { &frame.frustums[frame.seen_from(camera.view, seen)] } else { camera };
+                let Some(eye) = ground.eye(&textures.tree, from.to_view.inverse().transform_point3(Vec3::ZERO)) else { continue };
                 self.patches.clear();
                 let frustum = frame.visibility.cull.then_some(&camera.frustum);
                 let detail = terrain.detail * frame.views[camera.view].terrain.detail;
-                select(&heights.tree, &ground, eye, detail, frustum, &mut self.patches);
+                select(&textures.tree, &ground, eye, detail, frustum, &mut self.patches);
                 for patch in &self.patches {
                     let raw = PatchRaw {
                         origin: (patch.node * PATCH).to_array(),
@@ -212,15 +226,15 @@ impl Block for TerrainPrep {
                     instances.push(key, SortPoint::default(), raw, 1 << f, |out| material.pack_instance(values, out));
                 }
             }
-            let uniform = TerrainUniform::new(&ground, &heights.tree);
-            match self.grounds.get_mut(&entity) {
-                Some(gpu) if Arc::ptr_eq(&gpu.tree, &heights.tree) => {
+            let uniform = TerrainUniform::new(&ground, &textures.tree);
+            match self.bound.get_mut(&entity) {
+                Some(gpu) if gpu.views == GroundGpu::views(context, textures) && Arc::ptr_eq(&gpu.layers, &material.layers) => {
                     if gpu.uniform != uniform {
                         context.gpu().queue.write_buffer(&gpu.buffer, 0, bytemuck::bytes_of(&uniform));
                         gpu.uniform = uniform;
                     }
                 }
-                _ => drop(self.grounds.insert(entity, GroundGpu::new(context, uniform, heights))),
+                _ => drop(self.bound.insert(entity, GroundGpu::new(context, uniform, textures, &material.layers))),
             }
         }
         instances.upload(frame);
@@ -235,7 +249,7 @@ impl Block for TerrainPrep {
             let material = materials.get(batch.key.material).unwrap();
             list.pipeline(&material.pipelines);
             list.bind_group(1, &material.bind_group);
-            list.bind_group(TERRAIN_GROUP, &self.grounds[&batch.key.mesh].bind_group);
+            list.bind_group(TERRAIN_GROUP, &self.bound[&batch.key.mesh].bind_group);
             list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             list.draw_indexed(0..PATCH * PATCH * 6, batch.instances.clone());
         }

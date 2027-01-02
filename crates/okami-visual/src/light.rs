@@ -102,23 +102,48 @@ impl Light {
 /// In a scene file: `[entity.Ambient]` with any of `color` (linear RGB) and
 /// `intensity`. An intensity of 1 lights a white diffuse surface as
 /// brightly as a directional light of intensity 1 meeting it head-on.
+///
+/// Corners, creases and what's under things are darker (docs/design/ssao.md):
+/// what's within `occlusion_radius`, in world units, is in the light's way.
+/// All of a lit surface's light, the lights' too. On unless a scene turns it
+/// off (a radius of 0), or the project does (`[occlusion] quality = "off"`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
     pub color: Vec3,
     pub intensity: f32,
+    /// How near things keep the light from each other, in world units: about
+    /// as far as a dark corner should reach (1.5 unless it's set). 0: they don't.
+    pub occlusion_radius: f32,
+    /// How dark that makes them: 1 as it would be, 2 darker still, 0 not at all
+    /// (1.5 unless it's set).
+    pub occlusion_strength: f32,
 }
 
 impl Default for Ambient {
-    /// A faint white: enough that what no light reaches isn't black.
+    /// A faint white: enough that what no light reaches isn't black. Its
+    /// occlusion fits a room or a street, in metres.
     fn default() -> Self {
-        Self { color: Vec3::ONE, intensity: 0.2 }
+        Self { color: Vec3::ONE, intensity: 0.2, occlusion_radius: 1.5, occlusion_strength: 1.5 }
     }
 }
 
 impl Ambient {
     pub fn new(color: Vec3, intensity: f32) -> Self {
-        Self { color, intensity }
+        Self { color, intensity, ..Self::default() }
+    }
+
+    /// Kept from corners by what's within `radius`; 0: not at all.
+    pub fn with_occlusion(self, radius: f32) -> Self {
+        Self { occlusion_radius: radius, ..self }
+    }
+
+    /// The occlusion it asks for, if any, worked out at `quality`.
+    pub(crate) fn occlusion(&self, quality: crate::OcclusionQuality) -> Option<crate::occlusion::Wanted> {
+        let Self { occlusion_radius: radius, occlusion_strength: strength, .. } = *self;
+        // (Not a number: none.)
+        let any = quality != crate::OcclusionQuality::Off && radius > 0.0 && strength > 0.0;
+        (any && radius.is_finite() && strength.is_finite()).then_some(crate::occlusion::Wanted { radius, strength, quality })
     }
 
     /// What shaders get (`okami_ambient()`): colour times intensity.
@@ -177,6 +202,17 @@ impl LightsUniform {
         out.count = all.len().min(MAX_LIGHTS) as u32;
         (out, caster)
     }
+}
+
+/// What a scene without lights is seen by, where its
+/// [`RenderSceneGlobals::preview_lights`](crate::RenderSceneGlobals::preview_lights) says so: a warm key from above and to the left, a cool
+/// fill from the right, and the default [`Ambient`].
+pub(crate) fn preview_lights() -> [(Light, Mat4); 2] {
+    let turned = |yaw, pitch| Mat4::from_quat(glam::Quat::from_euler(glam::EulerRot::YXZ, yaw, pitch, 0.0));
+    [
+        (Light::directional(Vec3::new(1.0, 0.95, 0.88), 2.5), turned(-0.6, -0.9)),
+        (Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.8), turned(2.2, -0.35)),
+    ]
 }
 
 #[cfg(test)]
@@ -239,7 +275,7 @@ mod tests {
     #[test]
     fn ambient_reads_from_a_scene_file() {
         let ambient: Ambient = toml::from_str("color = [1.0, 0.5, 0.0]").unwrap();
-        assert_eq!(ambient, Ambient { color: Vec3::new(1.0, 0.5, 0.0), intensity: 0.2 });
+        assert_eq!(ambient, Ambient { color: Vec3::new(1.0, 0.5, 0.0), ..Ambient::default() });
         assert_eq!(ambient.radiance(), Vec3::new(0.2, 0.1, 0.0));
     }
 

@@ -40,7 +40,7 @@ E7. **The first slice** (2026-12-05): the tree, properties and viewport;
 ```text
  VS Code                                                        helper process
  ───────                                                        ──────────────
- Scene panel (TreeView)  ◀── tree ───┐                          the project's app, editor mode
+ Scene panel (webview)   ◀── tree ───┐                          the project's app, editor mode
  Properties tab (webview) ◀─ entity ─┤                          (OKAMI_EDITOR=<scene>)
                                      │                          ├─ content   (the project's)
  scene editor tab (webview: viewport,├── scene { text } ──────▶ ├─ editor    (the scene, gizmo)
@@ -58,11 +58,12 @@ E7. **The first slice** (2026-12-05): the tree, properties and viewport;
   one step of the document's own undo, unsaved until Ctrl+S. Its page is
   plain HTML: the viewport, nothing else (built: see
   [okami-vscode.md](../agents/okami-vscode.md#the-scene-editor-sceneeditorjs-scenetextjs-mediasceneviewjs)).
-- **The Scene panel** is a native tree view in the okami sidebar
+- **The Scene panel** is a page (at first a native tree view, which can't
+  say what the pointer is over) in the okami sidebar
   (`okami.scene`), showing the entities of the scene editor tab last
   active: the webview sends the tree (`tree { entities }`) whenever the
   text changes. Selecting there selects in the editor (and the other way
-  round). Its context menu adds a child, an entity at the top, deletes;
+  round); hovering there outlines the entity in the viewport. Its context menu adds a child, an entity at the top, deletes;
   dragging an entity onto another reparents it (onto the panel's empty
   space: to the top).
 - **The Properties tab** shows the selected entity (built): its name,

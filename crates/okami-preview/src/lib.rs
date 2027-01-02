@@ -36,6 +36,7 @@ mod jpeg;
 pub mod vscode_link;
 mod stage;
 pub mod thumbnails;
+mod tree;
 pub mod viewport;
 
 use std::{
@@ -431,7 +432,7 @@ impl Preview {
             }
             // (Only if it's to a file this one reads.)
             Command::Unsaved { files } => self.again |= self.assets.unsaved().set(&self.source.content, files),
-            Command::Set { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
+            Command::Set { .. } | Command::Pose { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
         }
     }
 
@@ -533,6 +534,11 @@ impl Preview {
         self.assets.release_dropped();
     }
 
+    /// A mesh output alone before `clear`, for a picture of it cut out ([`thumbnails`]). `false`: it shows something else.
+    pub(crate) fn stand_alone(&mut self, clear: Vec4) -> bool {
+        self.stage.stand_alone(&mut self.sim.world_mut(), self.scene, clear)
+    }
+
     /// Everything it put in the scene taken away, into `delta`: the
     /// renderer keeps what deltas made, so a preview that's done with
     /// (thumbnails draw one after another) says so before it's dropped.
@@ -594,7 +600,9 @@ impl Preview {
 pub fn watch(content: &Path, path: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
     let path = path.split_once('#').map_or(path, |(file, _)| file);
     let mut files = vec![content.join(path)];
-    graph_files(content, &mut files);
+    if !tree::is_tree(path) {
+        graph_files(content, &mut files);
+    }
     files.sort();
     files.dedup();
     files.into_iter().map(|file| (file.clone(), modified(&file))).collect()
@@ -696,10 +704,11 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
             let geometry = match viewing.map(|node| plan.build_node(node)) {
                 Some(Ok(Made::Mesh(mesh))) => Arc::unwrap_or_clone(mesh),
                 Some(Ok(Made::Failed(message))) | Some(Err(message)) => return Err(message),
-                Some(Ok(Made::Value(_) | Made::Prefab(_))) | None => plan.build()?,
+                Some(Ok(Made::Value(_) | Made::Prefab(_) | Made::Lines(_))) | None => plan.build()?,
             };
             let skinned = matches!(geometry, MeshGeometry::Skinned(_));
-            let model = Model::new(assets, "model", geometry);
+            let color = GeneratorFile::parse(&text).ok().and_then(|file| file.generator(generator)?.preview_color(name));
+            let model = Model::new(assets, "model", geometry, color);
             let (material, kind) =
                 if skinned { (props.clay_skinned.clone(), ShaderKind::Skinned) } else { (props.clay.clone(), ShaderKind::Mesh) };
             Ok(done(material, kind.into(), Some(model)))
@@ -786,7 +795,7 @@ fn graph_files(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".function.toml") || n.ends_with(".wgsl") || GeneratorFile::holds(n))
+            .is_some_and(|n| [".function.toml", ".wgsl", ".rs"].iter().any(|end| n.ends_with(end)) || GeneratorFile::holds(n))
         {
             out.push(path);
         }

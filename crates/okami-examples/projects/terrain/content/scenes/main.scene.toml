@@ -3,8 +3,9 @@
 
 [[entity]]
 name = "land"
-[entity.Terrain]
-heightmap = "terrain/hills.heightmap.png"
+[entity.TextureCollection]
+textures.height = { file = "terrain/hills.heightmap.png", use = "height" }
+[entity.Terrain]   # stands on those heights
 material = "terrain/ground.material.toml#ground.material"
 size = [1024.0, 1024.0]
 height = 160.0

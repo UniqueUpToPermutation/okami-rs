@@ -233,10 +233,11 @@ fn the_variants_keep_only_coverage() {
             assert!(variant.contains("discard;"), "{domain}: {name} discards:\n{variant}");
             assert!(variant.contains("< okami_cutoff"), "{domain}: {name} cuts opacity off:\n{variant}");
         }
-        assert!(function(&wgsl, "fs_id").contains("return in.entity;"), "{domain}");
+        assert!(function(&wgsl, "fs_id").contains("return okami_entity(in.entity);"), "{domain}");
         // A material that can't leave anything out has empty variants.
         let plain = validate(domain, &format!("{domain}: plain"), &format!("domain = \"{domain}\"\n[output]\ncolor = [1.0, 0.0, 0.0]\n"));
-        assert_eq!(function(&plain, "fs_coverage"), "fn fs_coverage(in: VsOut) {\n}\n", "{domain}");
+        let fade = if domain == ShaderKind::Terrain { "" } else { "    okami_fade(in.clip, in.entity);\n" };
+        assert_eq!(function(&plain, "fs_coverage"), format!("fn fs_coverage(in: VsOut) {{\n{fade}}}\n"), "{domain}");
         // Without an `opacity`, a vec4 colour's alpha is cut off.
         let alpha = validate(
             domain,

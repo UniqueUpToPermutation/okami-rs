@@ -7,6 +7,7 @@
 //!  vscode-link  commands in, events and snapshots out (okami-preview's)
 //!  editor       AwaitEditor → database load, the editor's blocks, database store → PublishFrame
 //!               (crate::blocks), on the play's world
+//!  generate     what generators make from the scenes being edited (crate::blocks::generate)
 //!  render       the renderer, offscreen, ending in Readback (okami_preview::viewport)
 //!  preview      the inspectors' live previews, on the same renderer (okami_preview::blocks)
 //!  encode       frames as JPEG ──mail──▶ vscode-link (okami-preview's)
@@ -20,6 +21,7 @@
 //! workstream isn't the runtime's (which joins its threads when it stops):
 //! the module starts it and lets it end with the process (or with stdin).
 
+use okami_visual::okami_asset::{Density, Weights};
 use std::{
     io::{BufRead, Write},
     sync::{
@@ -39,12 +41,12 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{AnimationTree, Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, PoseClip, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
     Image,
-    blocks::{AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorParts, EditorRoot, Pace, PublishFrame},
+    blocks::{add_generators, AwaitEditor, EditorBegin, EditorEnd, EditorParallel, EditorParts, EditorRoot, Pace, PublishFrame},
 };
 use okami_preview::viewport::{Viewport, add_render};
 
@@ -65,6 +67,9 @@ pub struct EditorHandles {
     pub events: Outbox<VsCodeMail>,
     /// The frames drawn, for the encoder.
     pub drawn: Outbox<Image>,
+    /// The `generate` workstream's id: what generators make from the scenes
+    /// being edited, connected already.
+    pub generate: WorkstreamId,
     /// By hand: ask for a frame this step.
     pub ask_frame: In<bool>,
 }
@@ -115,9 +120,14 @@ pub fn add_editor(
     port::<BrushLibrary>(engine, &load);
     port::<ParticleSystem>(engine, &load);
     port::<Heightmap>(engine, &load);
+    port::<Weights>(engine, &load);
+    port::<Density>(engine, &load);
     port::<SoundClip>(engine, &load);
+    port::<PoseClip>(engine, &load);
+    port::<AnimationTree>(engine, &load);
 
     let sounds = engine.workstreams().any(|(_, label)| *label == *okami_audio::scene::WORKSTREAM);
+    let generate = add_generators(engine, run.content.clone(), load.clone())?;
     let parts = EditorParts {
         load,
         sim_blocks,
@@ -125,6 +135,7 @@ pub fn add_editor(
         sounds,
         icons: look.icons,
         layers: render.stack.layers().into(),
+        content: run.content,
         clear_color: { let [r, g, b] = look.clear_color; Vec4::new(r, g, b, 1.0) },
     };
     let root = Phased::new(
@@ -141,12 +152,16 @@ pub fn add_editor(
     let begin_root = engine.get(root.begin)?;
     let targets = engine.get(begin_root.size)?.targets;
     let begin = engine.get(begin_root.await_editor)?;
-    let (commands, frames, unsent, ask_frame) = (begin.commands, begin.frames, begin.unsent, begin.ask_frame);
+    let (commands, frames, unsent, generated, ask_frame) = (begin.commands, begin.frames, begin.unsent, begin.generated, begin.ask_frame);
     let end = engine.get(root.end)?;
     let (say, send) = (end.say, end.send);
     let events = engine.get(say)?.mail;
     let drawn = engine.get(send)?.frames;
-    Ok(EditorHandles { id, ecs, commands, frames, unsent, targets, events, drawn, ask_frame })
+    let edit = engine.get(engine.get(root.parallel)?.main)?;
+    let scenes = engine.get(edit.ask_generators)?.scenes;
+    engine.connect_mail(scenes, generate.scenes)?;
+    engine.connect_mail(generate.made, generated)?;
+    Ok(EditorHandles { id, ecs, commands, frames, unsent, targets, events, drawn, generate: generate.id, ask_frame })
 }
 
 /// How the editor runs.
@@ -156,6 +171,8 @@ pub struct EditorRun {
     pub pace: Pace,
     /// The game's, for what's played.
     pub controllers: Controllers,
+    /// The project's content folder.
+    pub content: std::path::PathBuf,
     /// The project's settings files.
     pub configs: crate::EditorConfigs,
 }
@@ -252,7 +269,7 @@ impl Module for EditorModule {
             // The scene thumbnails: the driver in VS Code's place, the
             // scenes as the game draws them (no icons).
             let look = EditorLook { clear_color: io.clear_color, icons: false };
-            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), configs: io.configs };
+            let run = EditorRun { quit: io.quit.clone(), pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
             let editor = add_editor(&mut engine, viewport, None, &io.render, look, run)?;
             let shots = crate::thumbnails::add_shots(&mut engine, thumbnails, io.quit)?;
             let ports = okami_preview::viewport::render_ports(&engine, render)?;
@@ -262,7 +279,7 @@ impl Module for EditorModule {
             engine.connect_mail(editor.drawn, shots.frames)?;
             engine.connect_mail(editor.events, shots.events)?;
             drop(engine);
-            for (label, id) in [("render", render), ("editor", editor.id), ("scene thumbnails", shots.id)] {
+            for (label, id) in [("render", render), ("editor", editor.id), ("generate", editor.generate), ("scene thumbnails", shots.id)] {
                 cx.schedule(label, id, Schedule::Thread);
             }
             return Ok(());
@@ -275,10 +292,10 @@ impl Module for EditorModule {
 
         // Content and the sim (its play) are configured already: the
         // editor loads through one, and plays on the other's world.
-        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), configs: io.configs };
+        let run = EditorRun { quit: io.quit, pace: Pace::Live, controllers: cx.controllers().clone(), content: cx.content_dir().to_owned(), configs: io.configs };
         let editor =
             add_editor(&mut engine, viewport.clone(), Some(&io.scene), &io.render, EditorLook::editing(io.clear_color), run)?;
-        let id = editor.id;
+        let (id, generate) = (editor.id, editor.generate);
         engine.connect_mail(link.commands, editor.commands)?;
         let ports = okami_preview::viewport::render_ports(&engine, render)?;
         engine.connect_mail(ports.views, editor.frames)?;
@@ -287,7 +304,7 @@ impl Module for EditorModule {
         engine.connect_mail(editor.events, link.inbox)?;
         engine.connect_mail(editor.drawn, encoder.frames)?;
 
-        let previews = okami_preview::add_previews(&mut engine, render, viewport, cx.content_dir())?;
+        let previews = okami_preview::add_previews(&mut engine, render, viewport, cx.content_dir(), crate::compiled_content(cx.project())?)?;
         engine.connect_mail(link.previews, previews.commands)?;
         engine.connect_mail(encoder.unsent, previews.unsent)?;
         engine.connect_mail(previews.frames, encoder.frames)?;
@@ -297,7 +314,7 @@ impl Module for EditorModule {
         self.mail = Some(link.mail);
         let (link, encoder) = (link.id, encoder.id);
         drop(engine);
-        for (label, id) in [("vscode-link", link), ("encode", encoder), ("render", render), ("editor", id), ("preview", previews.id)] {
+        for (label, id) in [("vscode-link", link), ("encode", encoder), ("render", render), ("editor", id), ("generate", generate), ("preview", previews.id)] {
             cx.schedule(label, id, Schedule::Thread);
         }
         Ok(())

@@ -23,17 +23,18 @@
 //! | Bytes | |
 //! |---|---|
 //! | 8 | `OKAMIMSH` |
-//! | 4 | format version (2: vertices with tangents) |
+//! | 4 | format version (3: levels of detail) |
 //! | 4 | 0: static ([`Vertex`]), 1: skinned ([`SkinnedVertex`]) |
-//! | 4, 4 | vertex count, index count |
-//! | ... | the vertices, then the indices (`u32`) |
+//! | 4, 4, 4 | vertex count, index count, how many coarser levels |
+//! | 8 each | a coarser level: its index count, its error (`f32`) |
+//! | ... | the vertices, then the indices (`u32`), then each coarser level's |
 
 use serde::{Deserialize, Serialize};
 
 use super::{ContentError, Importer, LoadContext};
 use crate::{
     Mesh, MeshGeometry,
-    mesh::{MeshData, SkinnedMeshData, SkinnedVertex, Vertex},
+    mesh::{Coarser, MAX_LEVELS, MeshData, SkinnedMeshData, SkinnedVertex, Vertex},
 };
 
 /// Meshes: see the [module docs](self).
@@ -71,6 +72,13 @@ pub enum MeshSource {
         #[serde(default = "along")]
         along: u32,
     },
+    Tuft {
+        height: f32,
+        width: f32,
+        spread: f32,
+        blades: u32,
+        seed: f32,
+    },
 }
 
 fn segments() -> u32 {
@@ -88,7 +96,7 @@ fn along() -> u32 {
 
 impl MeshSource {
     /// The primitives, as `primitive` names them: the op table's mesh ops.
-    pub const PRIMITIVES: [&str; 4] = crate::graph::ops::MESH_PRIMITIVES;
+    pub const PRIMITIVES: [&str; 5] = crate::graph::ops::MESH_PRIMITIVES;
 
     /// From a table (`primitive = "cube"`, its sizes).
     pub fn from_table(table: toml::Table) -> Result<MeshSource, String> {
@@ -132,14 +140,20 @@ impl MeshSource {
                 let (radius, length) = (positive("radius", radius)?, positive("length", length)?);
                 SkinnedMeshData::tube(radius, length, around, along, joints).into()
             }
+            Self::Tuft { height, width, spread, blades, seed } => {
+                if !(1..=1000).contains(&blades) || !(spread >= 0.0 && spread.is_finite()) {
+                    return Err(ContentError::Invalid("blades must be 1 to 1000, spread 0 or more".into()));
+                }
+                MeshData::tuft(positive("height", height)?, positive("width", width)?, spread, blades, seed.to_bits()).into()
+            }
         })
     }
 }
 
 const MAGIC: &[u8; 8] = b"OKAMIMSH";
-/// 2: vertices have tangents.
-const FORMAT: u32 = 2;
-const HEADER: usize = 8 + 4 * 4;
+/// 2: vertices have tangents; 3: levels of detail.
+const FORMAT: u32 = 3;
+const HEADER: usize = 8 + 5 * 4;
 
 /// `geometry` as a `.mesh` file.
 pub fn write_mesh(geometry: &MeshGeometry) -> Vec<u8> {
@@ -152,14 +166,22 @@ pub fn write_mesh(geometry: &MeshGeometry) -> Vec<u8> {
         MeshGeometry::Static(m) => m.vertices.len(),
         MeshGeometry::Skinned(m) => m.vertices.len(),
     };
-    let mut out = Vec::with_capacity(HEADER + vertices.len() + indices.len() * 4);
+    let mut out = Vec::with_capacity(HEADER + vertices.len() + indices.len() * 8);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT.to_ne_bytes());
     out.extend_from_slice(&kind.to_ne_bytes());
     out.extend_from_slice(&count(vertex_count));
     out.extend_from_slice(&count(indices.len()));
+    out.extend_from_slice(&count(geometry.coarser().len()));
+    for level in geometry.coarser() {
+        out.extend_from_slice(&count(level.indices.len()));
+        out.extend_from_slice(&level.error.to_ne_bytes());
+    }
     out.extend_from_slice(vertices);
     out.extend_from_slice(bytemuck::cast_slice(indices));
+    for level in geometry.coarser() {
+        out.extend_from_slice(bytemuck::cast_slice(&level.indices));
+    }
     out
 }
 
@@ -180,18 +202,34 @@ pub fn read_mesh(bytes: &[u8]) -> Result<MeshGeometry, ContentError> {
         1 => size_of::<SkinnedVertex>(),
         _ => return Err(bad(&format!("kind {kind}"))),
     };
-    let body = &bytes[HEADER..];
+    let levels = word(4) as usize;
+    if levels >= MAX_LEVELS || bytes.len() < HEADER + 8 * levels {
+        return Err(bad("its levels of detail"));
+    }
+    let (table, body) = bytes[HEADER..].split_at(8 * levels);
+    let table: Vec<[u32; 2]> = bytemuck::pod_collect_to_vec(table);
     let vertex_bytes = vertices.checked_mul(stride).ok_or_else(|| bad("too many vertices"))?;
     let index_bytes = indices.checked_mul(4).ok_or_else(|| bad("too many indices"))?;
-    if vertex_bytes.checked_add(index_bytes) != Some(body.len()) {
+    let coarser_bytes: u64 = table.iter().map(|[count, _]| u64::from(*count) * 4).sum();
+    if (vertex_bytes as u64).checked_add(index_bytes as u64).and_then(|n| n.checked_add(coarser_bytes)) != Some(body.len() as u64) {
         return Err(bad("its length doesn't match its counts"));
     }
     let (vertex_part, index_part) = body.split_at(vertex_bytes);
+    let (index_part, mut coarser_part) = index_part.split_at(index_bytes);
     let index_list: Vec<u32> = bytemuck::pod_collect_to_vec(index_part);
+    let mut coarser = Vec::with_capacity(levels);
+    for [count, error] in table {
+        let (its, rest) = coarser_part.split_at(count as usize * 4);
+        coarser.push(Coarser { indices: bytemuck::pod_collect_to_vec(its), error: f32::from_bits(error) });
+        coarser_part = rest;
+    }
+    if !coarser.iter().all(|l| l.error.is_finite() && l.error >= 0.0) || !coarser.is_sorted_by(|a, b| a.error <= b.error) {
+        return Err(bad("its levels' errors"));
+    }
     let geometry: MeshGeometry = if kind == 0 {
-        MeshData { vertices: bytemuck::pod_collect_to_vec(vertex_part), indices: index_list }.into()
+        MeshData { vertices: bytemuck::pod_collect_to_vec(vertex_part), indices: index_list, coarser }.into()
     } else {
-        SkinnedMeshData { vertices: bytemuck::pod_collect_to_vec(vertex_part), indices: index_list }.into()
+        SkinnedMeshData { vertices: bytemuck::pod_collect_to_vec(vertex_part), indices: index_list, coarser }.into()
     };
     geometry.check().map_err(|why| bad(&why))?;
     Ok(geometry)
@@ -206,7 +244,7 @@ impl Importer for MeshImporter {
     /// None: meshes are generators' outputs.
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "mesh";
-    const VERSION: u32 = 3; // 2: vertices with tangents (the `.mesh` FORMAT); 3: the OKAMIMSH header
+    const VERSION: u32 = 4; // 2: vertices with tangents (the `.mesh` FORMAT); 3: the OKAMIMSH header; 4: levels of detail
 
     fn compile(_source: &[u8], _params: &MeshParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
@@ -243,6 +281,26 @@ mod tests {
         assert_eq!(m.vertices, SkinnedMeshData::tube(0.2, 2.0, 12, 16, 4).vertices);
 
         assert!(mesh("primitive = \"sphere\"\nradius = 1.0").unwrap().0.vertices > 0);
+    }
+
+    #[test]
+    fn levels_are_written_and_read() {
+        let made = MeshGeometry::from(MeshData::uv_sphere(1.0, 64, 32)).with_levels();
+        let bytes = write_mesh(&made);
+        let (front, read) = MeshImporter::load(&bytes, &LoadContext::default()).unwrap();
+        assert!(!made.coarser().is_empty());
+        assert_eq!(read.coarser(), made.coarser());
+        assert_eq!(front.levels.len(), 1 + made.coarser().len());
+        assert_eq!(front.levels[0], crate::mesh::MeshLevel { indices: 0..front.indices, error: 0.0 });
+        assert!(front.levels.windows(2).all(|l| l[0].indices.end == l[1].indices.start && l[0].error <= l[1].error));
+        for end in [HEADER - 1, HEADER + 3, bytes.len() - 4] {
+            assert!(read_mesh(&bytes[..end]).is_err());
+        }
+        let mut wrong = bytes.clone();
+        wrong[HEADER + 4..HEADER + 8].copy_from_slice(&f32::NAN.to_ne_bytes());
+        assert!(read_mesh(&wrong).unwrap_err().to_string().contains("errors"));
+        wrong[24..28].copy_from_slice(&1000u32.to_ne_bytes());
+        assert!(read_mesh(&wrong).is_err());
     }
 
     #[test]

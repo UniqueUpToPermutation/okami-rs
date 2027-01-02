@@ -13,6 +13,10 @@
 //! its scene asks for a render profile (docs/design/profiles.md) after
 //! half a second: one cascade, in place of the project's.
 //!
+//! `Blending` (tests only) is a trellis overhead, its bars' shadows running
+//! away from the camera through every cascade: without `ShadowSettings::blend`
+//! a line shows across them where each coarser map takes over.
+//!
 //! Run with:   cargo run -p okami-visual --example shadow_cascades
 
 mod common;
@@ -49,7 +53,7 @@ impl<const N: u32, const ASKS: bool> Example for CascadesExample<N, ASKS> {
         distance: 60.0,
         cascades: N,
         map_size: if N == 1 { 2048 } else { ShadowSettings::DEFAULT.map_size },
-        layers: None,
+        ..ShadowSettings::DEFAULT
     };
 
     // Its settings are switched while it runs: drawn before and after.
@@ -108,6 +112,43 @@ impl<const N: u32, const ASKS: bool> Example for CascadesExample<N, ASKS> {
     }
 }
 
+/// A trellis's shadows, running from the camera through every cascade.
+#[cfg(test)]
+struct Blending;
+
+#[cfg(test)]
+impl Example for Blending {
+    const TITLE: &'static str = "blending cascades";
+    const PASSES: Passes = Passes { meshes: true, ..Passes::NONE };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 60.0, ..ShadowSettings::DEFAULT };
+
+    fn init(setup: &mut Setup<'_>) -> Self {
+        let floor_mesh = setup.mesh("floor", MeshData::quad(160.0));
+        let bar_mesh = setup.mesh("cube", MeshData::cube(1.0));
+        let flat = setup.graph_material("flat", "lights", |m| m.with_param("bumps", 0.0f32));
+
+        let sim = &mut setup.sim;
+        sim.globals().clear_color = Vec4::new(0.35, 0.45, 0.6, 1.0);
+        sim.set_camera(Camera::default(), Vec3::new(0.0, 2.2, 6.0), Vec3::new(0.0, 0.0, -2.0));
+
+        let floor = sim.spawn();
+        sim.set(floor, MeshDraw::new(floor_mesh, flat.clone()).with_color(Vec4::new(0.8, 0.78, 0.72, 1.0)));
+        sim.set(floor, Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)));
+        for i in -14..=14 {
+            let bar = sim.spawn();
+            let at = Transform::from_translation(Vec3::new(i as f32 * 0.45, 4.5, -10.0));
+            sim.set(bar, MeshDraw::new(bar_mesh.clone(), flat.clone()));
+            sim.set(bar, at.with_rotation(Quat::from_rotation_y(0.12)).with_scale(Vec3::new(0.1, 0.1, 70.0)));
+        }
+        let sun = sim.spawn();
+        sim.set(sun, Light::directional(Vec3::new(1.0, 0.92, 0.8), 1.4).with_shadows());
+        sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(-0.5) * Quat::from_rotation_x(-1.0)));
+        Self
+    }
+
+    fn simulate(&mut self, _time: f64, _sim: &mut Sim<'_>) {}
+}
+
 /// `cargo test` renders this example headless and compares it with
 /// `examples/golden/shadow_cascades.png` (see `common::assert_golden`).
 #[cfg(test)]
@@ -123,6 +164,12 @@ mod tests {
     #[test]
     fn one_cascade_matches_golden_image() {
         assert_golden_image("shadow_cascades.one", &Headless::<crate::CascadesExample<1>>::new().image());
+    }
+
+    /// No line across the shadows where a coarser map takes over.
+    #[test]
+    fn blending_matches_golden_image() {
+        assert_golden_image("shadow_cascades.blend", &Headless::<crate::Blending>::new().image());
     }
 
     /// The project's 4 cascades, then the profile's one: the same picture as

@@ -485,7 +485,7 @@ impl TilesetForm {
         let mut chosen = current.clone();
         egui::Grid::new(("tile", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("Type");
-            egui::ComboBox::from_id_salt(("tile type", n))
+            okami_ui::drop_down(("tile type", n))
                 .selected_text(current.as_deref().unwrap_or("none: not a brush"))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut chosen, None, "none: not a brush");
@@ -517,7 +517,7 @@ impl TilesetForm {
                      its icon, its inner corners, and a 2 × 2 island below",
                 );
                 let mut look = tile.look.clone();
-                egui::ComboBox::from_id_salt(("tile look", n))
+                okami_ui::drop_down(("tile look", n))
                     .selected_text(if look == "subtiles" { "subtiles (2 × 3)" } else { "single tile" })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut look, String::new(), "single tile");
@@ -688,7 +688,7 @@ impl TilesetForm {
         ui.add_space(4.0);
         egui::Grid::new(("tile variant", n)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("Variant of").on_hover_text("Another look of a brush, shown when its surroundings hold");
-            egui::ComboBox::from_id_salt(("variant of", n)).selected_text(if current.is_empty() { "none" } else { &current }).show_ui(
+            okami_ui::drop_down(("variant of", n)).selected_text(if current.is_empty() { "none" } else { &current }).show_ui(
                 ui,
                 |ui| {
                     ui.selectable_value(&mut chosen, String::new(), "none");

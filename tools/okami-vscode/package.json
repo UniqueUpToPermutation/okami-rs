@@ -130,6 +130,16 @@
         "category": "okami"
       },
       {
+        "command": "okami.undoTree",
+        "title": "Undo in the Animation Tree",
+        "category": "okami"
+      },
+      {
+        "command": "okami.redoTree",
+        "title": "Redo in the Animation Tree",
+        "category": "okami"
+      },
+      {
         "command": "okami.profileNew",
         "title": "Add New...",
         "category": "okami",
@@ -251,6 +261,12 @@
         "command": "okami.sceneDuplicate",
         "title": "Duplicate Entity",
         "category": "okami"
+      },
+      {
+        "command": "okami.sceneCollapseAll",
+        "title": "Collapse All",
+        "category": "okami",
+        "icon": "$(collapse-all)"
       }
     ],
     "viewsContainers": {
@@ -301,6 +317,7 @@
           "name": "Projects"
         },
         {
+          "type": "webview",
           "id": "okami.scene",
           "name": "Scene"
         },
@@ -364,10 +381,6 @@
       {
         "view": "okami.sessions",
         "contents": "Waiting for okami to connect.\nRun a project (its Run button, or `cargo run -p okami-examples -- static_mesh`, or `cargo run -p okami-vscode --example demo`) in this workspace; it connects to the port in the `okami.port` setting."
-      },
-      {
-        "view": "okami.scene",
-        "contents": "Open a scene file (`.scene.toml` or `.prefab.toml`) to see its entities here."
       }
     ],
     "menus": {
@@ -406,6 +419,11 @@
           "command": "okami.sceneAddEntity",
           "when": "view == okami.scene",
           "group": "navigation@3"
+        },
+        {
+          "command": "okami.sceneCollapseAll",
+          "when": "view == okami.scene",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [
@@ -483,50 +501,42 @@
           "command": "okami.fetchOkami",
           "when": "view == okami.projects && viewItem == fetchOkami",
           "group": "inline"
-        },
+        }
+      ],
+      "webview/context": [
         {
           "command": "okami.sceneAddChild",
-          "when": "view == okami.scene && viewItem == sceneEntity",
-          "group": "inline@1"
-        },
-        {
-          "command": "okami.sceneDelete",
-          "when": "view == okami.scene && viewItem == sceneEntity",
-          "group": "inline@2"
-        },
-        {
-          "command": "okami.sceneAddChild",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "1_edit@1"
         },
         {
           "command": "okami.sceneRename",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "1_edit@2"
         },
         {
           "command": "okami.sceneDelete",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && (webviewSection == 'sceneEntity' || webviewSection == 'scenePlaced')",
           "group": "1_edit@3"
         },
         {
           "command": "okami.sceneCopy",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "2_clipboard@1"
         },
         {
           "command": "okami.sceneCut",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "2_clipboard@2"
         },
         {
           "command": "okami.scenePaste",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "2_clipboard@3"
         },
         {
           "command": "okami.sceneDuplicate",
-          "when": "view == okami.scene && viewItem == sceneEntity",
+          "when": "webviewId == 'okami.scene' && webviewSection == 'sceneEntity'",
           "group": "2_clipboard@4"
         }
       ],
@@ -542,6 +552,14 @@
         {
           "command": "okami.redoInspector",
           "when": "activeCustomEditorId =~ /^okami\\.(scene)?[iI]nspector$/"
+        },
+        {
+          "command": "okami.undoTree",
+          "when": "activeCustomEditorId == okami.animationTree"
+        },
+        {
+          "command": "okami.redoTree",
+          "when": "activeCustomEditorId == okami.animationTree"
         },
         {
           "command": "okami.selectBlock",
@@ -613,6 +631,10 @@
         },
         {
           "command": "okami.sceneDuplicate",
+          "when": "false"
+        },
+        {
+          "command": "okami.sceneCollapseAll",
           "when": "false"
         }
       ],
@@ -712,46 +734,21 @@
         "when": "activeCustomEditorId =~ /^okami\\.(scene)?[iI]nspector$/"
       },
       {
-        "command": "okami.sceneRename",
-        "key": "f2",
-        "mac": "enter",
-        "when": "focusedView == okami.scene"
+        "command": "okami.undoTree",
+        "key": "ctrl+z",
+        "mac": "cmd+z",
+        "when": "activeCustomEditorId == okami.animationTree"
       },
       {
-        "command": "okami.sceneDelete",
-        "key": "delete",
-        "mac": "cmd+backspace",
-        "when": "focusedView == okami.scene"
+        "command": "okami.redoTree",
+        "key": "ctrl+shift+z",
+        "mac": "cmd+shift+z",
+        "when": "activeCustomEditorId == okami.animationTree"
       },
       {
-        "command": "okami.sceneDelete",
-        "key": "ctrl+backspace",
-        "mac": "delete",
-        "when": "focusedView == okami.scene"
-      },
-      {
-        "command": "okami.sceneCopy",
-        "key": "ctrl+c",
-        "mac": "cmd+c",
-        "when": "focusedView == okami.scene"
-      },
-      {
-        "command": "okami.sceneCut",
-        "key": "ctrl+x",
-        "mac": "cmd+x",
-        "when": "focusedView == okami.scene"
-      },
-      {
-        "command": "okami.scenePaste",
-        "key": "ctrl+v",
-        "mac": "cmd+v",
-        "when": "focusedView == okami.scene"
-      },
-      {
-        "command": "okami.sceneDuplicate",
-        "key": "ctrl+d",
-        "mac": "cmd+d",
-        "when": "focusedView == okami.scene"
+        "command": "okami.redoTree",
+        "key": "ctrl+y",
+        "when": "activeCustomEditorId == okami.animationTree"
       }
     ],
     "languages": [
@@ -846,6 +843,21 @@
         }
       },
       {
+        "id": "okami-animation-tree",
+        "aliases": [
+          "okami Animation Tree",
+          "okami-animation-tree"
+        ],
+        "filenamePatterns": [
+          "*.animation.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/animation.svg",
+          "dark": "./media/icons/animation.svg"
+        }
+      },
+      {
         "id": "okami-function",
         "aliases": [
           "okami Material Function",
@@ -923,6 +935,11 @@
         "path": "./syntaxes/okami-material.tmLanguage.json"
       },
       {
+        "language": "okami-animation-tree",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
         "language": "okami-function",
         "scopeName": "source.okami-function",
         "path": "./syntaxes/okami-function.tmLanguage.json"
@@ -963,6 +980,16 @@
           },
           {
             "filenamePattern": "*.function.toml"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "okami.animationTree",
+        "displayName": "okami Animation Tree",
+        "selector": [
+          {
+            "filenamePattern": "*.animation.toml"
           }
         ],
         "priority": "default"

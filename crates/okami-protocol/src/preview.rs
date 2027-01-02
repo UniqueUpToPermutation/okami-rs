@@ -40,6 +40,9 @@ pub enum PreviewCommand {
     /// Draw frames of `side` × `side` pixels from the next on: what the
     /// inspector shows them at.
     Size { side: u32 },
+    /// Pose the character of the animation tree previewed (`open` of a
+    /// `.animation.toml`): where it is in it. The editor moves it on.
+    Pose { state: okami_animation::tree::TreeState },
     /// What to show: output `output` (`rock.albedo`; none: as before),
     /// and in it node `node`'s value (a material drawn with it as its
     /// colour; a texture's node's textures, a card each); no node: the

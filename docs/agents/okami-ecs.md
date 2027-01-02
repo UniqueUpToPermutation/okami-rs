@@ -97,7 +97,11 @@ blocks, port marks, order edges and `MergeMode::Drain`
   it expects back.**
 - `storage.rs`: `SparseSet<T>` (pages of 1024 sparse slots made on first
   use, dense `entities`, `values` and `stamps` (which write each is of, unique in the
-  process: equal stamps, equal values), swap-remove keeps them dense),
+  process: equal stamps, equal values), swap-remove keeps them dense;
+  `shape` and `written`: a stamp each of the set as a whole, another whenever its
+  entities or their order change, and whenever anything in it does: compare them to skip
+  work made from it. `World::shape_of::<T>`, `written_of::<T>`, `hiding`), `TypeMap` (maps by
+  `TypeId`, which isn't hashed again),
   `AnyStorage` (the world's type-erased map); `AssetSet<T>` (the asset
   section: `HashMap<AssetKey, slot>` into dense `keys` and `values`).
 - **The asset section** ([design/assets.md](../design/assets.md) §7):
@@ -118,11 +122,9 @@ blocks, port marks, order edges and `MergeMode::Drain`
   before database store; its `register_late` drains every unlinked
   `Out<Store<Transform>>` into an input `writes`, lays them over the
   start-of-step transforms (placeholders skipped) and passes them on as
-  its output `moved`; queries: roots `(Transform,
-  Without<Parent>)`, `Groups` (children, no parent, no transform),
-  `(Transform,)`, `(Children,)` and `(WorldTransform,)` for lookups via
-  `view().get`; output `Store<WorldTransform>`): roots walked with a
-  stack; an entity gets a `WorldTransform` if it has a `Transform` or a
+  its output `moved`; output `Store<WorldTransform>`): what moved
+  (those writes, `Changed<Transform>`, `Changed<Parent>`) and all under it walked with a
+  stack, from its parent's `WorldTransform`, nothing else looked at; an entity gets a `WorldTransform` if it has a `Transform` or a
   `Parent` (parent's × own, identity for what's missing); writes only
   changed values (exact `Mat4` equality: recomputing unchanged inputs
   gives the same bits), removes stale ones. Reads the start-of-step
@@ -146,7 +148,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   fields a tool writes, never a person (a `VoxelGrid`'s `cells`, a
   `BrushSets`' `palette`), which editors don't show (`tool_fields(name)`);
   `set_range(name, field, a..=b)`, `set_color(name, field)` (`FieldMark`; `marks(name)`): what a
-  field's numbers mean, only for showing (the Timeline's curves and gradients); `set_icon(name, icon)`,
+  field's numbers mean, only for showing (the Timeline's curves and gradients, Properties' swatches and sliders); `set_icon(name, icon)`,
   `set_icons`: a Codicon's name, shown beside it in editors (`icon(name)`); `writers()`; `add` is
   idempotent for the same type, `NameTaken` for another;
   `global()` = `LazyLock<RwLock<_>>` with the builtins (`Transform`)),
@@ -197,6 +199,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `GeneratorFile::SCENE_KEYS`.
   **Sounds** (`[[sound]]`, design/timeline.md §9): `TimedSound`s (the cue, its clip loaded), `sounds()`;
   `advance_through(dt, started)` tells which were gotten to. An animator with only sounds moves nothing.
+  **Clips** (`[[clip]]`, §10 there): `TimedClip`s; `laid(..)` tells which lie on whom, how far in and how much.
   **State machines** (design/state-machines.md): `AnimatorData` also holds
   the scene's built `machines` (okami-animation `Machine`s, from
   `[[machine]]`/`[[state]]`/`[[transition]]`, checked in `read_tracks` with
@@ -347,6 +350,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   the ECS handle + matching entities, refreshed by database load, or by hand
   with `refresh_from(&ecs)` outside a workstream; capacity kept), `QueryView` (`query.view()` borrows the world: `iter()`, `get()`; per scene (scene-forest.md step 4): `scene_of(entity)` (and `World::is_hidden(entity)`: it or an ancestor has `Hidden`, not drawn but simulated, csg.md §9), `by_scene()` (each scene's root and its matches, `ByScene`), `in_scene(root)`).
   `Marked for Query<Q>` carries `QueryInfo { port: PortType, refresh }`.
+  It's listed again only when the `shape` of something it goes by is another (every `Term::shape`; what says
+  who's disabled or left out): a term that matches by anything but which entities have a component must say so there.
 - `store.rs`: `Store<T>` (`set`, `remove`), `Spawn` (`spawn()` → a
   placeholder), `Despawn`, `Instantiate` (`instantiate(&scene, parent)`
   → placeholder; stage `Instantiate`, between Spawn and Write: every
@@ -373,8 +378,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
    `DatabaseDelta` inputs (`Drain`) take every writer's delta; it applies them
    (world borrowed mutably), fills each `Changed<T>` output from the
    world's log (`take_changes`: the previous step's store writes and the
-   deltas just applied), then `refresh`es each `Query<Q>` output
-   (shared borrow). Every block with a query pin runs after it (a link).
+   deltas just applied), then lists the matches of each `Query<Q>` output that may
+   have changed (`Refresh`: `is_stale`, then `list`, on rayon's pool if the world is big; shared borrow). Every block with a query pin runs after it (a link).
 3. **Parallel** blocks (on the pool if pooled): read `io.read(query).view()`
    (many threads may hold shared borrows) and write their
    `Store`/`Spawn`/`Despawn` outputs. Blocks with no ECS pin run whenever
@@ -440,7 +445,8 @@ blocks, port marks, order edges and `MergeMode::Drain`
   makes it from this step's transform writes over the start-of-step
   world. Still a step behind: a `Parent` written this step (the
   hierarchy is the start of the step's), and blocks reading
-  `WorldTransform` (they see the last step's). Added with `r.child`
+  `WorldTransform` (they see the last step's; one that must know this step's asks for `PLACED`, a list
+  of what moved and where to, and runs after it: it can't move anything then). Added with `r.child`
   instead of `late_child`, `PropagateTransforms` is a step behind. **New things:** an
   entity given a `Transform` while it has no `WorldTransform` is marked
   (`Unplaced`, crate-private, set in `World::insert`) and placed by

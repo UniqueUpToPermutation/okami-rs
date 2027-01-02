@@ -16,7 +16,10 @@ use okami_visual::{
     glam::{Mat4, Quat, Vec2, Vec3},
 };
 
-use crate::{FirstPerson, FirstPersonBody, FirstPersonEyes, FirstPersonSignal, FirstPersonState, StairStep};
+use crate::{
+    motion::{Leap, Push, stair_lag},
+    FirstPerson, FirstPersonBody, FirstPersonEyes, FirstPersonSignal, FirstPersonState, StairStep,
+};
 
 /// How the characters are after this step's input, for the blocks after it
 /// (in the world only at the end of the step).
@@ -60,36 +63,18 @@ fn speed(settings: &FirstPerson, state: &FirstPersonState) -> f32 {
 }
 
 /// Its next velocity from its last motion: across towards `wish` (in the
-/// world, x and z, its speed in it), quickly on the ground and a little in the
-/// air; up by a jump, else down by gravity. Uses up what `state` has of a jump.
+/// world, x and z, its speed in it), up by a jump, else down by gravity. Uses
+/// up what `state` has of a jump.
 fn walk(settings: &FirstPerson, state: &mut FirstPersonState, last: &KinematicMotion, wish: Vec2, dt: f32) -> Vec3 {
     let now = Vec2::new(last.velocity.x, last.velocity.z);
-    let across = if last.grounded {
-        // Slowing down has its own rate: to a stop, or to a crouch.
-        let rate = if wish.length() < now.length() - 1e-3 { settings.deceleration } else { settings.acceleration };
-        now.move_towards(wish, rate * dt)
-    } else if wish == Vec2::ZERO {
-        now // nothing to push against, and nothing asked
-    } else {
-        now.move_towards(wish, settings.air_acceleration * dt)
-    };
-    // On the ground a moment longer than it is; going up it isn't.
-    if last.grounded {
-        state.can_jump = settings.jump_grace.max(f32::MIN_POSITIVE);
+    let across = Push {
+        acceleration: settings.acceleration,
+        deceleration: settings.deceleration,
+        air_acceleration: settings.air_acceleration,
     }
-    let up = if state.wants_jump > 0.0 && state.can_jump > 0.0 {
-        (state.wants_jump, state.can_jump) = (0.0, 0.0);
-        (2.0 * settings.gravity * settings.jump_height).max(0.0).sqrt()
-    } else if last.grounded {
-        0.0
-    } else {
-        last.velocity.y - settings.gravity * dt
-    };
-    state.wants_jump = (state.wants_jump - dt).max(0.0);
-    if !last.grounded {
-        state.can_jump = (state.can_jump - dt).max(0.0);
-    }
-    Vec3::new(across.x, up, across.y)
+    .across(now, wish, last.grounded, dt);
+    let leap = Leap { height: settings.jump_height, grace: settings.jump_grace, gravity: settings.gravity };
+    Vec3::new(across.x, leap.up(&mut state.can_jump, &mut state.wants_jump, last, dt), across.y)
 }
 
 /// Its height a step on: towards crouching or standing, up only where there's
@@ -190,29 +175,6 @@ impl Block for FirstPersonWalk {
             looks.0.insert(entity, (*settings, state));
         }
     }
-}
-
-/// Moved up or down this much more than it was going to, in a step: a stair.
-const STAIR: f32 = 0.03;
-/// The eyes never lag a stair by more than this.
-const MOST_LAG: f32 = 0.5;
-/// How fast they catch up: this much of the way a second, e-fold.
-const CATCH_UP: f32 = 14.0;
-
-/// How far the eyes lag after a step of `motion`, from `lag`.
-fn stair_lag(lag: f32, last: Option<&KinematicMotion>, motion: Option<&KinematicMotion>, dt: f32) -> f32 {
-    let mut lag = lag * (-CATCH_UP * dt).exp();
-    if let (Some(last), Some(motion)) = (last, motion)
-        && last.grounded
-        && motion.grounded
-        && motion.ground.is_none() // (an elevator carries the eyes too)
-    {
-        let extra = motion.moved.y - motion.velocity.y * dt;
-        if extra.abs() > STAIR {
-            lag = (lag - extra).clamp(-MOST_LAG, MOST_LAG);
-        }
-    }
-    if lag.abs() < 1e-3 { 0.0 } else { lag }
 }
 
 /// Each [`FirstPerson`]'s eyes and body where this step's input and move put

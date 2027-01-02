@@ -52,9 +52,13 @@
 use glam::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+mod clip;
 pub mod edit;
 pub mod machine;
 mod sound;
+pub mod tree;
+pub mod tree_edit;
+pub use clip::{ClipCue, lay_over};
 pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, SoundCurves, SoundPart, pan_gains};
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 
@@ -870,7 +874,7 @@ impl Default for TimelineSettings {
 }
 
 /// A scene file's animations: its `[timeline]`, `[[animation]]`,
-/// `[[track]]` and `[[sound]]` tables (none: empty).
+/// `[[track]]`, `[[sound]]` and `[[clip]]` tables (none: empty).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tracks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -881,24 +885,29 @@ pub struct Tracks {
     pub tracks: Vec<Track>,
     #[serde(default, rename = "sound", skip_serializing_if = "Vec::is_empty")]
     pub sounds: Vec<SoundCue>,
+    /// Clips laid on characters: the file's `[[clip]]`s.
+    #[serde(default, rename = "clip", skip_serializing_if = "Vec::is_empty")]
+    pub poses: Vec<ClipCue>,
 }
 
 /// An animation as it plays: its settings, its tracks (indices into
-/// [`Tracks::tracks`]), its sounds (into [`Tracks::sounds`]) and its length.
+/// [`Tracks::tracks`]), its sounds (into [`Tracks::sounds`]),
+/// its characters' clips (into [`Tracks::poses`]) and its length.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip {
     pub animation: Animation,
     pub tracks: Vec<usize>,
     pub sounds: Vec<usize>,
-    /// `length`, else its tracks' last key or its last sound's start,
-    /// whichever is later (0 with neither).
+    pub poses: Vec<usize>,
+    /// `length`, else its tracks' last key, its last sound's start or its last
+    /// clip's end, whichever is later (0 with none).
     pub length: f32,
 }
 
 impl Clip {
     /// `animation`, with no tracks nor sounds yet, and no length.
     pub fn new(animation: Animation) -> Self {
-        Self { animation, tracks: Vec::new(), sounds: Vec::new(), length: 0.0 }
+        Self { animation, tracks: Vec::new(), sounds: Vec::new(), poses: Vec::new(), length: 0.0 }
     }
 
     /// Whether it gets to `time` in it while playing from `from` to `to`
@@ -943,7 +952,7 @@ impl Tracks {
     }
 
     /// Every animation: those declared, in file order, then those only
-    /// tracks or sounds name (with the defaults), each with its own.
+    /// tracks, sounds or clips name (with the defaults), each with its own.
     pub fn clips(&self) -> Vec<Clip> {
         let mut clips: Vec<Clip> = self.animations.iter().map(|a| Clip::new(a.clone())).collect();
         for (i, track) in self.tracks.iter().enumerate() {
@@ -952,9 +961,12 @@ impl Tracks {
         for (i, sound) in self.sounds.iter().enumerate() {
             clip_named(&mut clips, &sound.animation).sounds.push(i);
         }
+        for (i, pose) in self.poses.iter().enumerate() {
+            clip_named(&mut clips, &pose.animation).poses.push(i);
+        }
         for clip in &mut clips {
             let keyed = clip.tracks.iter().map(|&i| self.tracks[i].end());
-            let end = keyed.chain(clip.sounds.iter().map(|&i| self.sounds[i].time)).fold(0.0, f32::max);
+            let end = keyed.chain(clip.sounds.iter().map(|&i| self.sounds[i].time)).chain(clip.poses.iter().map(|&i| self.poses[i].end())).fold(0.0, f32::max);
             clip.length = clip.animation.length.unwrap_or(end);
         }
         clips
@@ -962,7 +974,7 @@ impl Tracks {
 
     /// Whether the animations are usable: names unique and not empty,
     /// lengths positive, a frame rate positive (each track is checked by
-    /// [`Track::check`], each sound by [`SoundCue::check`]).
+    /// [`Track::check`], each sound by [`SoundCue::check`], each clip by [`ClipCue::check`]).
     pub fn check(&self) -> Result<(), String> {
         for (i, a) in self.animations.iter().enumerate() {
             if a.name.trim().is_empty() {
@@ -1013,7 +1025,7 @@ mod tests {
     /// One animation of `tracks`, looping or not.
     fn clip(tracks: Vec<Track>, looping: bool, length: Option<f32>) -> (Tracks, Clip) {
         let animation = Animation { name: MAIN.into(), length, looping, autoplay: true };
-        let tracks = Tracks { timeline: None, animations: vec![animation], tracks, sounds: Vec::new() };
+        let tracks = Tracks { timeline: None, animations: vec![animation], tracks, ..Tracks::default() };
         let clip = tracks.clips().remove(0);
         (tracks, clip)
     }

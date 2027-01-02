@@ -197,6 +197,21 @@ fn a_function_is_described_with_its_signature_and_the_functions_it_calls() {
     assert_eq!(graph.node("g").unwrap().inputs[0].from, Some(PortSource::Parameter { name: "x".into(), path: vec![] }));
     assert_eq!(inspection.functions.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["functions/glow"]);
 
+    assert_eq!(inspection.functions[0].file.as_deref(), Some("functions/glow.function.toml"));
+
+    // Calling one in Rust: its code, and the file to open.
+    write(
+        &content.join("functions/half.function.toml"),
+        "[inputs]\nx = \"f32\"\n[outputs]\ny = \"f32\"\n[nodes]\ng = { op = \"functions/halve\", x = \"x\" }\n[output]\ny = \"g\"\n",
+    );
+    let code = "pub fn halve(x: f32) -> f32 {\n    let y = x * 0.5;\n    y\n}\n";
+    write(&content.join("functions/halve.rs"), code);
+    let half = okami_content::inspect(&content, &out, "functions/half.function.toml");
+    assert!(half.errors.is_empty(), "{:?}", half.errors);
+    let halve = &half.functions[0];
+    assert_eq!((halve.code.as_deref(), halve.file.as_deref()), (Some(code), Some("functions/halve.rs")));
+    assert!(halve.variables.iter().any(|v| &code[v.start..v.end] == "y"), "{:?}", halve.variables);
+
     // Broken: still described, the error named.
     write(
         &content.join("functions/bad.function.toml"),
@@ -343,6 +358,11 @@ radius = 0.5
     let paths: Vec<_> = ws.blocks.iter().map(|b| b.path.as_str()).collect();
     assert!(paths.contains(&"build/ball") && paths.contains(&"build/output mesh"), "{paths:?}");
     assert!(!ball.block.is_empty(), "the node knows its block");
+    // The Rust that builds it, and where that is.
+    let sphere = mesh.functions.iter().find(|f| f.path == "sphere").expect("the op's code");
+    assert!(sphere.code.as_ref().unwrap().contains("pub fn uv_sphere("), "{:?}", sphere.code);
+    let source = sphere.source.as_ref().expect("okami's source is here");
+    assert!(source.file.ends_with("src/mesh/geometry.rs") && source.line > 1, "{source:?}");
     let shaded = material.graph.as_ref().unwrap().comments.iter().find(|c| c.id == "shaded").expect("the material's");
     assert_eq!(shaded.node.as_deref(), Some("output"), "on its output, as the graph names it");
 

@@ -213,7 +213,7 @@ impl MachineForm {
 /// picked, if it changed.
 fn pick(ui: &mut Ui, id: &str, current: &str, choices: &[String], label: impl Fn(&str) -> String) -> Option<String> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(id).selected_text(label(current)).show_ui(ui, |ui| {
+    okami_ui::drop_down(id).selected_text(label(current)).show_ui(ui, |ui| {
         for choice in choices {
             if ui.selectable_label(choice == current, label(choice)).clicked() && choice != current {
                 picked = Some(choice.clone());

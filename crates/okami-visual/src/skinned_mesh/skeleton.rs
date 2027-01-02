@@ -72,6 +72,7 @@ mod tests {
         let desc = SkeletonDesc {
             parents: vec![Some(1), None],
             rest_pose: vec![Transform::IDENTITY; 2],
+            ..Default::default()
         };
         assert!(Skeleton::new(&desc).is_err());
     }

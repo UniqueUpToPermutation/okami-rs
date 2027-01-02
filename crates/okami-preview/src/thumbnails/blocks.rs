@@ -154,11 +154,34 @@ struct Drawing {
     back: u32,
     /// Frames that didn't come back.
     missed: u32,
+    /// A mesh: cut out of its two pictures.
+    cut: Option<Cut>,
+}
+
+/// How far a picture that's to be cut out has come.
+enum Cut {
+    /// Drawn before black.
+    Dark,
+    /// Drawn before white; this was it before black.
+    Light(Image),
 }
 
 impl Drawing {
     /// `image` kept; if that was the last one wanted, its thumbnail.
     fn keep(&mut self, image: &Image) -> Option<Result<Vec<u8>, String>> {
+        match self.cut.take() {
+            Some(Cut::Dark) => {
+                if let Stage::Output(preview) = &mut self.stage {
+                    preview.stand_alone(Vec4::ONE);
+                }
+                (self.cut, self.back) = (Some(Cut::Light(image.clone())), 0);
+                return None;
+            }
+            Some(Cut::Light(dark)) => {
+                return Some(looping::small_cut(&looping::cut_out(&dark, image)).and_then(|small| looping::png(&[small])));
+            }
+            None => {}
+        }
         match looping::small(image) {
             Ok(small) => self.kept.push(small),
             Err(why) => return Some(Err(why)),
@@ -382,11 +405,15 @@ impl Thumbnails {
                 How::Model => SceneView::model(&self.registry, &mail, &self.out, &job.path, self.clear).map(|scene| Stage::Scene(Box::new(scene))),
             };
             match stage {
-                Ok(stage) => {
+                Ok(mut stage) => {
+                    let alone = match &mut stage {
+                        Stage::Output(preview) => preview.stand_alone(Vec4::new(0.0, 0.0, 0.0, 1.0)),
+                        Stage::Scene(_) => false,
+                    };
                     let burst = stage.burst().map(|life| (life / STEP).ceil() as usize);
                     let plays = if burst.is_some() { 0 } else { (stage.plays_for() / STEP).ceil() as u32 };
                     let may_move = matches!(job.kind.as_str(), "particles" | "material" | "scene");
-                    self.drawing = Some(Drawing { job, stage, plays, kept: Vec::new(), may_move, burst, back: 0, missed: 0 });
+                    self.drawing = Some(Drawing { job, stage, plays, kept: Vec::new(), may_move, burst, back: 0, missed: 0, cut: alone.then_some(Cut::Dark) });
                 }
                 Err(why) => self.fail(&job, why),
             }

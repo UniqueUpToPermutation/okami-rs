@@ -35,7 +35,7 @@ use okami_visual::{
     Camera, DEBUG_DRAW, DebugDraw, MaterialValues, Passes, RenderDelta, RenderSceneGlobals, SceneDraw, Sky, Target, Transform,
     okami_asset::{
         Asset, Contents, ContentPort, Font, Heightmap, Loaded, Material, Mesh, ParticleSystem, Registry, Release, Resource, Shader, Skeleton,
-        Texture, TextureData, TextureFormat,
+        Texture, TextureData, TextureFormat, Weights, Density,
         import::{LoadContext, MaterialImporter, ParticlesImporter, ShaderImporter, TextureImporter, load_file},
         mesh::MeshGeometry,
     },
@@ -74,8 +74,12 @@ pub trait Example: 'static {
     const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
     /// How it draws shadows: a project's `[shadows]` in `config/render.toml`.
     const SHADOWS: okami_visual::ShadowSettings = okami_visual::ShadowSettings::DEFAULT;
+    /// How fine far meshes are: a project's `[meshes]` there.
+    const MESHES: okami_visual::MeshSettings = okami_visual::MeshSettings { detail: 1.0, smallest: 1.0 };
     /// How it smooths edges: a project's `[antialiasing]` there.
     const ANTIALIASING: okami_visual::AntialiasingSettings = okami_visual::AntialiasingSettings::new(okami_visual::Antialiasing::None);
+    /// How ambient occlusion is worked out: a project's `[occlusion]` there.
+    const OCCLUSION: okami_visual::OcclusionSettings = okami_visual::OcclusionSettings { quality: okami_visual::OcclusionQuality::Medium };
     /// The profiles its scene can ask for: a project's `config/profiles/render/`.
     fn profiles() -> okami_visual::Profiles {
         okami_visual::Profiles::default()
@@ -216,6 +220,18 @@ impl Setup<'_> {
 
     pub fn heightmap(&mut self, name: &str, map: Heightmap) -> Resource<Heightmap> {
         map.insert(&self.assets.registry, &self.assets.heightmaps, &format!("gen:{name}"))
+    }
+
+    /// A terrain's paint. (Nobody is told it's loaded: its terrain reads it.)
+    #[allow(dead_code)] // (Most examples have no terrain.)
+    pub fn weights(&mut self, name: &str, weights: Weights) -> Resource<Weights> {
+        weights.insert(&self.assets.registry, &ContentPort::made_in_code(|_| {}), &format!("gen:{name}"))
+    }
+
+    /// A terrain's plants, likewise.
+    #[allow(dead_code)]
+    pub fn density(&mut self, name: &str, density: Density) -> Resource<Density> {
+        density.insert(&self.assets.registry, &ContentPort::made_in_code(|_| {}), &format!("gen:{name}"))
     }
 
     pub fn skeleton(&mut self, name: &str, skeleton: Skeleton) -> Resource<Skeleton> {
@@ -445,7 +461,7 @@ impl<E: Example> Simulation<E> {
     fn new(target: Target) -> Self {
         let mut engine = Engine::new();
         let settings =
-            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, antialiasing: E::ANTIALIASING, profiles: E::profiles(), visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
+            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, meshes: E::MESHES, antialiasing: E::ANTIALIASING, occlusion: E::OCCLUSION, profiles: E::profiles(), visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
         let root = okami_visual::runtime::root(&Ecs::new(), target, E::PASSES, &settings);
         let render = engine.add("render", Workstream::build(root).expect("the render workstream builds"));
         let frames = engine.sender_tag(FRAME_DELTA).unwrap();

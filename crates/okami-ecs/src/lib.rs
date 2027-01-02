@@ -110,7 +110,7 @@ mod tags;
 mod wire;
 mod world;
 
-pub use animation::{Animated, Animator, InstanceTracks, Playback, TimedSound, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
+pub use animation::{Animated, Animator, InstanceTracks, Playback, TimedClip, TimedSound, TrackAction, TrackCommand, TrackControl, TrackControlLinks, TriggerCommand};
 pub use behaviour::Behaviour;
 pub use blocks::{DatabaseLoad, DatabaseStore, EcsParallel, phased};
 pub use changed::Changed;
@@ -121,7 +121,7 @@ pub use entity::Entity;
 pub use correction::{Correction, Corrections, Easing, PutRight};
 pub use history::{Blend, Jump, Shown, WorldTime};
 pub use marks::{Client, PlayedBy, Role, Server, SpawnedBy};
-pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, Parent, ParentQuery, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
+pub use hierarchy::{Children, Disabled, Editing, Hidden, Name, PLACED, Parent, ParentQuery, Placed, PropagateTransforms, WorldTransform, propagate_transforms, scene_of};
 pub use query::{AssetView, Assets, ByScene, EvenDisabled, Query, QueryData, QueryView, Term, With, Without};
 pub use dump::{Dump, dump_world};
 pub use fields::{AnimatedField, FieldError};
@@ -195,6 +195,13 @@ pub trait Component: Clone + Send + Sync + 'static {
     /// makes those by itself, so they aren't sent, and that's how they're called.
     fn made_from(&self) -> Option<(Entity, String)> {
         None
+    }
+
+    /// Whether what happens to an entity [made](Self::made_from) so afterwards is sent to others
+    /// playing (a crate that's pushed). `false`: it's never more than what it was made from (a CSG
+    /// object's collider), and has its name only for others to refer to it.
+    fn made_changes(&self) -> bool {
+        true
     }
 
     /// Replace every [`Entity`] this value refers to with `map(entity)`.

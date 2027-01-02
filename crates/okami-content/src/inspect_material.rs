@@ -27,10 +27,10 @@ use okami_asset::{
         Input, InputDefault, Instr, InstrKind, Library, MaterialGraph, Node, OUT, Operand, ParamDefault, Per, Ref,
         Stage, StageGraph, Type, Typed, Variable, check_function_partly, check_material_partly, operand_text, ops, output_stage,
     },
-    import::{material::SHADERS, texture::picture_field},
+    import::{CompileContext, material::SHADERS, texture::picture_field},
 };
 use okami_protocol::material::{
-    CompiledInspection, InspectedComment, InspectedEffect, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
+    CompiledInspection, InspectedComment, InspectedEffect, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedSource, InspectedVariable,
     InspectedTrack, InspectedParameter, InspectedPort, InspectedSlot, InspectedTexture, InspectedValue, InspectionError,
     MaterialInspection, PortSource,
 };
@@ -214,6 +214,7 @@ pub fn inspect_generator(content: &Path, out: &Path, path: &str) -> MaterialInsp
                 graph,
                 layout: Vec::new(),
                 comments: Vec::new(),
+                layers: Vec::new(),
             };
             let (typed, _) = check_material_partly(&as_written, &library);
             let names = as_written.parameters.iter().map(|p| p.name.clone()).collect();
@@ -309,7 +310,11 @@ fn describe_graph(
         // A mesh or prefab isn't compiled: it's planned, and its blocks are the
         // build's (a block per node), or the checking ones when it doesn't
         // plan.
-        match graph::plan_mesh(material, library, &[]) {
+        let scenes = |path: Option<&str>| {
+            let bytes = CompileContext::new(content).read(path.unwrap_or(&inspection.path)).map_err(|err| err.to_string())?;
+            graph::Entities::of_scene(&String::from_utf8_lossy(&bytes), path)
+        };
+        match graph::plan_mesh(material, library, &[], &scenes) {
             Ok(plan) => {
                 inspection.blocks = blocks(plan.workstream(), name, &mut authored, &mut inspection.errors, BUILD_NODES);
             }
@@ -687,11 +692,11 @@ fn placement(material: &MaterialGraph) -> Vec<(String, Stage)> {
 }
 
 /// Every function `graph` calls, directly or not, each once, in the order
-/// first met.
+/// first met; and its built-in ops that are a Rust function of okami's.
 fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<InspectedFunction> {
     fn calls(graph: &Graph, into: &mut Vec<String>) {
         for node in &graph.nodes {
-            if node.calls_function() && !into.contains(&node.op) {
+            if (node.calls_function() || graph::op_source(&node.op).is_some()) && !into.contains(&node.op) {
                 into.push(node.op.clone());
             }
             if let Some(body) = &node.body {
@@ -711,6 +716,14 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
             continue;
         }
         let mut function = InspectedFunction { path: path.clone(), ..Default::default() };
+        if let Some((code, place)) = graph::op_source(&path) {
+            function.code = Some(code);
+            function.graph = Some(InspectedGraph::default());
+            function.source = source(place);
+            found.push(function);
+            continue;
+        }
+        function.source = graph::function_place(&path).and_then(source);
         match library.function(&path) {
             Ok(graph_) => {
                 function.inputs = graph_.inputs.iter().map(|i| (i.name.clone(), i.ty.name().to_owned())).collect();
@@ -723,6 +736,7 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
                 described.layout = graph_.layout.clone();
                 described.comments = graph_.comments.iter().map(comment).collect();
                 function.graph = Some(described);
+                function.file = (!path.starts_with(graph::ENGINE)).then(|| format!("{path}{}", graph_.kind().extension()));
                 if let Some(code) = &graph_.wgsl {
                     function.code = Some(code.source.clone());
                     function.variables = code.variables().into_iter().map(variable).collect();
@@ -734,6 +748,10 @@ fn functions<S: FunctionSource>(graph: &Graph, library: &Library<S>) -> Vec<Insp
         found.push(function);
     }
     found
+}
+
+fn source(place: graph::SourcePlace) -> Option<InspectedSource> {
+    place.is_there().then_some(InspectedSource { file: place.file, line: place.line })
 }
 
 /// The functions `particles` could use: the engine's, and every WGSL file of

@@ -603,7 +603,8 @@ give a constraint for the velocity of a kinematic body".
   under the contact** (a short ray just past it: a foot on a ledge's rim
   stands on the flat top, not the tilted edge normal), and only if the
   contact is within about 75° of straight down (a side grazing a rim
-  slips off); **snap down** by up to `step_height` when it walked off a
+  slips off; too slow to get that far in a step, it goes up to 2 cm further on, so that
+  it climbs at any speed); **snap down** by up to `step_height` when it walked off a
   slope or low ledge while grounded and not rising. A body of **infinite
   mass** skips all this and moves exactly by its velocity, through the
   level too.

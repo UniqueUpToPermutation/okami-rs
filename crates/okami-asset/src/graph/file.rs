@@ -36,6 +36,51 @@ pub struct MaterialGraph {
     /// Notes for people (`[comments]`, optional): not read by the
     /// compiler.
     pub comments: Vec<Comment>,
+    /// A terrain material's layers (its generator's), the first what unpainted ground is.
+    pub layers: Vec<LayerTextures>,
+}
+
+/// One of a terrain material's layers (`[[generators.<name>.layers]]`): what
+/// [`GroundLayer`](crate::GroundLayer) is, its textures by path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerTextures {
+    pub name: String,
+    pub color: String,
+    pub normal: Option<String>,
+    pub surface: Option<String>,
+    pub scale: f32,
+}
+
+impl LayerTextures {
+    /// Its textures, to change, by what they're for.
+    pub fn textures_mut(&mut self) -> impl Iterator<Item = (&'static str, &mut String)> {
+        [("color", Some(&mut self.color)), ("normal", self.normal.as_mut()), ("surface", self.surface.as_mut())]
+            .into_iter()
+            .filter_map(|(what, path)| Some((what, path?)))
+    }
+
+    /// Read from its table.
+    pub(super) fn read(value: &toml::Value) -> Result<Self, String> {
+        let table = value.as_table().ok_or("a layer is a table: `name`, `color`, `normal`, `surface`, `scale`")?;
+        let text = |key: &str| match table.get(key) {
+            None => Ok(None),
+            Some(toml::Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
+            Some(_) => Err(format!("a layer's `{key}` is text, and not empty")),
+        };
+        if let Some(other) = table.keys().find(|k| !matches!(k.as_str(), "name" | "color" | "normal" | "surface" | "scale")) {
+            return Err(format!("a layer has no `{other}`: it has `name`, `color`, `normal`, `surface` and `scale`"));
+        }
+        let name = text("name")?.ok_or("a layer needs a `name`")?;
+        let scale = match table.get("scale") {
+            None => 4.0,
+            Some(v) => v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).unwrap_or(f64::NAN) as f32,
+        };
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err(format!("layer `{name}`: `scale` is how many metres it goes before it repeats, over 0"));
+        }
+        let color = text("color")?.ok_or_else(|| format!("layer `{name}` needs a `color`: a texture"))?;
+        Ok(Self { color, normal: text("normal")?, surface: text("surface")?, scale, name })
+    }
 }
 
 /// A note in a graph (`[comments]`): on a node (drawn above it), or free
@@ -96,7 +141,7 @@ pub struct FunctionGraph {
     pub layout: Vec<(String, [f32; 2])>,
     /// Notes for people (`[comments]`, optional), as a material's.
     pub comments: Vec<Comment>,
-    /// Written in WGSL (a `.wgsl` file): then its graph is empty, and a
+    /// Written in code (a `.wgsl` or `.rs` file): then its graph is empty, and a
     /// call of it is one instruction.
     pub wgsl: Option<std::sync::Arc<super::WgslFunction>>,
 }
@@ -379,6 +424,7 @@ impl MaterialGraph {
                 graph,
                 layout,
                 comments,
+                layers: Vec::new(),
             }),
             _ => Err(errors),
         }
@@ -393,12 +439,28 @@ impl FunctionGraph {
         super::wgsl_function::parse(path.rsplit(['/', ':']).next().unwrap_or(path), text)
     }
 
-    /// One written in Rust, read from the WGSL made of it.
+    /// What its file is written in.
+    pub fn kind(&self) -> super::FunctionKind {
+        match &self.wgsl {
+            None => super::FunctionKind::Graph,
+            Some(code) if code.cpu.is_some() => super::FunctionKind::Rust,
+            Some(_) => super::FunctionKind::Wgsl,
+        }
+    }
+
+    /// Read a function written in Rust (docs/design/materials.md §2.7):
+    /// `text`, of the file at `path` (`functions/stripes`, without its
+    /// extension), whose function is named as the file.
+    pub fn parse_rust(path: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+        super::wgsl_function::parse_rust(path.rsplit(['/', ':']).next().unwrap_or(path), text)
+    }
+
+    /// One of the engine's, in Rust, read from the WGSL made of it.
     pub fn from_rust(function: &'static crate::functions::RustFunction) -> Result<FunctionGraph, Vec<GraphError>> {
         let mut read = Self::parse_wgsl(function.name, function.wgsl)?;
         if let Some(wgsl) = read.wgsl.as_mut().and_then(std::sync::Arc::get_mut) {
             wgsl.source = function.source.to_owned();
-            wgsl.cpu = Some(super::OnCpu(function.run));
+            wgsl.cpu = Some(super::OnCpu::Compiled(function.run));
         }
         Ok(read)
     }

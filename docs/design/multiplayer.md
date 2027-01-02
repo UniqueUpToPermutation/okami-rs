@@ -243,6 +243,9 @@ brush makes it whenever, and the block that lets it fall doesn't count there. On
 **Things made from other things aren't sent as they're made**: the tiles of a grid, the mesh of a CSG
 object. Each side makes its own from the component they come from. **What happens to one since is**, as to any
 other shared entity: a crate that was pushed, a goal that was reached. Each is called by what it was made from (§8).
+A CSG object's meshes and collider never change by themselves, so nothing is said of them (`Component::made_changes`), but
+they have such names too: a player's `Touching` refers to the collider. (Without, a client was told that it touched
+nobody, never agreed, and was put right every tick: `two_walk_the_courtyard` in okami-demos, one time in four.)
 
 **What a grid that isn't predicted makes may be**: the maze's crates and elevators say so themselves
 (`Server { predicted: true }` on what the brush makes; the nearest mark counts), as a player pushes and rides

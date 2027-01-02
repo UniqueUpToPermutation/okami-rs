@@ -1,0 +1,31 @@
+# The engine's billboard material (`engine:materials/billboard.material.toml`):
+# what the card of a `with_billboard` prefab is drawn in, its two pictures made
+# with it by the content build (import/capture.rs). `color` is the prefab without the
+# scene's light, `normals` which way it faces, in the prefab's own space: the card's
+# normal is the prefab's front, turned with it, or towards the camera if it has only the
+# one view. Lit like `lambert`, except where what it shows wasn't lit (`normals`' alpha).
+
+[generators.billboard]
+
+[generators.billboard.parameters]
+color   = { type = "texture" }   # sRGB; a: 0 where nothing is
+normals = { type = "texture" }   # linear: xyz in 0..1, a: how much the lights count
+
+[generators.billboard.nodes]
+texel  = { op = "sample", texture = "color", uv = "uv" }
+facing = { op = "sample", texture = "normals", uv = "uv" }
+base   = { op = "mul", a = "texel.rgb", b = "vertex_color.rgb" }
+local  = { op = "sub", a = { op = "mul", a = "facing.rgb", b = 2.0 }, b = 1.0 }
+right  = { op = "cross", a = [0.0, 1.0, 0.0], b = "world_normal" }
+across = { op = "add", a = { op = "mul", a = "right", b = "local.x" }, b = { op = "mul", a = "world_normal", b = "local.z" } }
+normal = { op = "normalize", x = { op = "add", a = "across", b = { op = "vec3", x = 0.0, y = "local.y", z = 0.0 } } }
+lit    = { op = "engine:functions/lambert", base_color = "base", normal = "normal" }
+
+[generators.billboard.comments]
+what = { text = "The engine's billboard material: a prefab's picture, lit by the scene as the prefab would be." }
+
+[generators.billboard.outputs.material]
+op = "material"
+domain = "sprite"
+color = { op = "mix", a = "base", b = "lit.color", t = "facing.a" }
+discard = { op = "lt", a = "texel.a", b = 0.5 }

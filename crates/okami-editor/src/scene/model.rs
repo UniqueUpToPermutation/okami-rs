@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, ClipEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use toml::{Table, Value};
 
 use super::{animations, machines, text_of};
+use crate::pictures::{Picture, Pictures};
 
 /// An entity's number in its scene, for as long as the scene is open: its
 /// place in the file when it was read, or the next free one. Never
@@ -59,6 +60,9 @@ pub enum Change {
     SetField { entity: SceneId, component: String, path: Vec<String>, value: Option<Value> },
     /// With the tracks animating it.
     Remove { entity: SceneId, component: String },
+    /// Of `entity`'s `Points`, the one whose lasting number is `point`, with
+    /// the overrides of what it made.
+    RemovePoint { entity: SceneId, point: u32 },
     Spawn(NewEntity),
     /// The entity and everything under it, with their tracks.
     Despawn(SceneId),
@@ -72,9 +76,13 @@ pub enum Change {
     Track(TrackEdit),
     Animation(AnimationEdit),
     Sound(SoundEdit),
+    Clip(ClipEdit),
     /// The frame rate keys snap to.
     Fps(f32),
     Machine(MachineEdit),
+    /// What the picture at `file` shows, sculpted or painted (`None`: as its
+    /// file has it). See [`SceneModel::pictures`].
+    Picture { file: String, picture: Option<Picture> },
     /// Another state of the scene, whole (its file, changed on disk).
     Replace(Box<SceneModel>),
 }
@@ -132,6 +140,11 @@ pub struct SceneModel {
     pub parts: Table,
     /// The next free number.
     pub next: u32,
+    /// The heightmaps sculpted since it was opened, by their paths in the
+    /// content folder (docs/design/terrain-brushes.md §4): files of their
+    /// own, changed, undone and saved with the scene. One undone to what it
+    /// was stays here, as it was.
+    pub pictures: Pictures,
 }
 
 /// `name`, or it with the first number no `taken` has: `cube`, `cube 2`.
@@ -183,12 +196,13 @@ impl SceneModel {
         let entities: BTreeMap<SceneId, Authored> =
             self.entities.iter().map(|(id, e)| (map(id), Authored { parent: e.parent.as_ref().map(map), ..e.clone() })).collect();
         let next = entities.keys().map(|id| id.0 + 1).max().unwrap_or(0);
-        Self { entities, order: self.order.iter().map(map).collect(), parts: self.parts.clone(), next }
+        Self { entities, order: self.order.iter().map(map).collect(), parts: self.parts.clone(), next, pictures: self.pictures.clone() }
     }
 
     /// `read`, the same scene from its file, with this one's ids for the
     /// entities that are this one's: those of the same name; without one, or
     /// renamed, the one listed at the same place. The others get new ones.
+    /// Its pictures are this one's (its file says nothing of them).
     pub fn recognize(&self, read: &SceneModel) -> SceneModel {
         let mut ids: BTreeMap<SceneId, SceneId> = BTreeMap::new();
         let mut free: BTreeSet<SceneId> = self.order.iter().copied().collect();
@@ -212,6 +226,8 @@ impl SceneModel {
         }
         let mut scene = read.renumbered(&ids);
         scene.next = next;
+        let read = std::mem::replace(&mut scene.pictures, self.pictures.clone());
+        scene.pictures.extend(read); // (a backup's)
         scene
     }
 
@@ -288,11 +304,15 @@ impl SceneModel {
                 let (component, value) = entity.components.remove(at);
                 let name = entity.name.clone();
                 let mut undo = vec![Change::Set { entity: *id, component: component.clone(), value, at: Some(at) }];
-                undo.extend(self.drop_tracks(|track| {
+                undo.extend(self.drop_from("track", |track| {
                     let field = text_of(track, "field").unwrap_or_default();
                     name.is_some() && text_of(track, "entity") == name.as_deref() && field.split('.').next() == Some(&component)
                 })?);
                 Ok(undo)
+            }
+            Change::RemovePoint { entity, point } => {
+                let changes = super::points::remove(self, *entity, *point)?;
+                self.apply(&changes)
             }
             Change::Spawn(new) => self.spawn(new),
             Change::Despawn(id) => self.despawn(*id),
@@ -314,8 +334,16 @@ impl SceneModel {
             Change::Track(edit) => self.edit_parts(|_, parts| animations::track(parts, edit)),
             Change::Animation(edit) => self.edit_parts(|_, parts| animations::animation(parts, edit)),
             Change::Sound(edit) => self.edit_parts(|_, parts| animations::sound(parts, edit)),
+            Change::Clip(edit) => self.edit_parts(|_, parts| animations::clip(parts, edit)),
             Change::Fps(fps) => self.edit_parts(|_, parts| animations::fps(parts, *fps)),
             Change::Machine(edit) => self.edit_parts(|_, parts| machines::edit(parts, edit)),
+            Change::Picture { file, picture } => {
+                let before = match picture {
+                    Some(picture) => self.pictures.insert(file.clone(), picture.clone()),
+                    None => self.pictures.remove(file),
+                };
+                Ok(vec![Change::Picture { file: file.clone(), picture: before }])
+            }
             Change::Replace(scene) => {
                 let next = self.next.max(scene.next);
                 let old = std::mem::replace(self, SceneModel { next, ..(**scene).clone() });
@@ -386,17 +414,19 @@ impl SceneModel {
             undo.insert(0, Change::Spawn(NewEntity { id: Some(e), entity, before }));
         }
         undo.extend(parents);
-        undo.extend(self.drop_tracks(|track| text_of(track, "entity").is_some_and(|e| names.contains(e)))?);
+        for part in ["track", "clip"] {
+            undo.extend(self.drop_from(part, |t| text_of(t, "entity").is_some_and(|e| names.contains(e)))?);
+        }
         Ok(undo)
     }
 
-    /// The scene without the tracks `gone` says; what undoes it.
-    fn drop_tracks(&mut self, gone: impl Fn(&Value) -> bool) -> Result<Vec<Change>, String> {
-        let Some(Value::Array(tracks)) = self.parts.get("track").filter(|t| t.as_array().is_some_and(|t| t.iter().any(&gone))) else {
+    /// The scene without the tracks or clips (`part`) `gone` says; what undoes it.
+    fn drop_from(&mut self, part: &str, gone: impl Fn(&Value) -> bool) -> Result<Vec<Change>, String> {
+        let Some(Value::Array(tracks)) = self.parts.get(part).filter(|t| t.as_array().is_some_and(|t| t.iter().any(&gone))) else {
             return Ok(Vec::new());
         };
         let kept: Vec<Value> = tracks.iter().filter(|t| !gone(t)).cloned().collect();
-        self.change(&Change::SetPart { part: "track".into(), value: (!kept.is_empty()).then_some(Value::Array(kept)) })
+        self.change(&Change::SetPart { part: part.into(), value: (!kept.is_empty()).then_some(Value::Array(kept)) })
     }
 
     /// Do `edit` to the scene's own tables (a list left empty isn't there);
@@ -426,7 +456,7 @@ impl SceneModel {
         }
     }
 
-    /// `id` named `name`, and the tracks and behaviours naming it, too.
+    /// `id` named `name`, and the tracks, clips and behaviours naming it, too.
     fn rename(&mut self, id: SceneId, name: Option<&str>) -> Result<Vec<Change>, String> {
         let old = self.get(id)?.name.clone();
         if let Some(name) = name {
@@ -439,14 +469,14 @@ impl SceneModel {
         };
         if let Some(old) = old.as_deref().filter(|old| Some(*old) != name) {
             match name {
-                None if used(self, old) => return Err(format!("`{old}` is named by a track or a behaviour")),
+                None if used(self, old) => return Err(format!("`{old}` is named by a track, a clip or a behaviour")),
                 None if self.entities.values().any(|e| e.parent == Some(id)) => return Err(format!("`{old}` has entities under it")),
                 None => {}
                 Some(name) => {
-                    for part in ["track", "behaviours"] {
+                    for part in ["track", "clip", "behaviours"] {
                         let Some(mut value) = self.parts.get(part).cloned() else { continue };
                         match part {
-                            "track" => rename_in_tracks(&mut value, old, name),
+                            "track" | "clip" => rename_in_tracks(&mut value, old, name),
                             _ => each_entity_node(&mut value, &mut |_, named| {
                                 if named.as_str() == Some(old) {
                                     *named = Value::String(name.to_owned());
@@ -481,8 +511,9 @@ impl SceneModel {
     }
 }
 
+/// Its tracks and clips.
 fn tracks(parts: &Table) -> impl Iterator<Item = &Value> {
-    parts.get("track").and_then(Value::as_array).into_iter().flatten()
+    ["track", "clip"].into_iter().filter_map(|part| parts.get(part)?.as_array()).flatten()
 }
 
 fn rename_in_tracks(tracks: &mut Value, old: &str, name: &str) {

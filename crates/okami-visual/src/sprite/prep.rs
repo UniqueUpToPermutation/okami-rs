@@ -3,13 +3,15 @@
 use okami_asset::{AssetKey, ShaderKind};
 use glam::Mat4;
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::Assets;
+use okami_ecs::{Assets, Query};
 
 use super::SpriteDraw;
 use crate::{
-    MaterialBackend, SortOffsetQuery, SpriteQuery,
+    MaterialBackend, SortOffsetQuery, SpriteQuery, VisibleRange,
+    backend::Look,
     draws::{DrawList, SPRITE_DRAWS},
     frame::{FRAME, FrameInfo},
+    levels::CARD_TINT,
     visibility::{VISIBLE, Visible},
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
@@ -45,7 +47,7 @@ impl SpriteRaw {
             uv_rect: d.uv_rect,
             size_anchor: [d.size.x, d.size.y, d.anchor.x, d.anchor.y],
             spin: d.spin,
-            billboard: d.billboard.index(),
+            billboard: d.billboard.index() | d.views.count() << 8 | u32::from(d.top) << 16,
             param_slot: 0, // assigned in upload
             entity,
         }
@@ -96,6 +98,8 @@ pub struct SpritePrep {
     /// What's moved in the transparent pass's order.
     #[input]
     pub offsets: In<SortOffsetQuery>,
+    #[input]
+    pub ranges: In<Query<(VisibleRange,)>>,
     #[output(provides = SPRITE_DRAWS)]
     pub list: Out<DrawList>,
     #[state]
@@ -119,22 +123,34 @@ impl Block for SpritePrep {
         let visible = io.read(self.visible);
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
-        for (entity, (draw, transform, values)) in draws.view().iter() {
+        let ranges = io.read(self.ranges);
+        let ranges = ranges.view();
+        let view = draws.view();
+        for &entity in draws.entities() {
             // Sprites are drawn by the cameras' passes only.
-            let seen = visible.mask(entity) & frame.camera_frustums();
+            let seen = visible.any(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
+            let Some((draw, transform, values)) = view.get(entity) else { continue };
             let material_key = draw.material.key();
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Sprite) else {
                 continue;
             };
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, mesh: () };
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
-            let instance = SpriteRaw::new(&draw, world, crate::draws::entity_id(entity));
             let at = SortPoint { center: draw.world_bounds(world).center(), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
-            instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            // (*Mesh levels*: a card in place of something nearer, in its own colour.)
+            let card = || ranges.get(entity).is_some_and(|(range,)| range.from > 0.0);
+            let tint = (frame.show_levels && material.pipelines.tints() && card()).then_some(CARD_TINT);
+            visible.drawn(entity, seen, material.pipelines.fades(), |fade, seen| {
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, look: Look::of(fade, tint.is_some()), mesh: () };
+                let mut instance = SpriteRaw::new(&draw, world, crate::draws::faded_id(entity, fade));
+                if let Some(tint) = tint {
+                    instance.color = tint.to_array();
+                }
+                instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
+            });
         }
         instances.upload(frame);
         if instances.batches().is_empty() {
@@ -149,8 +165,8 @@ impl Block for SpritePrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| c.material != key.material) {
-                list.pipeline(&material.pipelines);
+            if current.is_none_or(|c| (c.material, c.look) != (key.material, key.look)) {
+                list.pipeline(material.pipelines.of(key.look));
                 list.bind_group(1, &material.bind_group);
             }
             current = Some(key);

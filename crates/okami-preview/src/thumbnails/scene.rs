@@ -14,15 +14,15 @@ use std::{
 
 use okami_ecs::{Entity, Parent, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
-    Ambient, Camera, EditorIcon, Light, ParticleEmitter, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
+    Camera, EditorIcon, ParticleEmitter, PlacedCamera, RenderDelta, RenderSceneGlobals,
     okami_asset::{
         ContentPort, Loaded, Registry,
         import::{
-            ContentError, FontImporter, HeightmapImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
+            ContentError, FontImporter, HeightmapImporter, WeightsImporter, DensityImporter, Importer, LoadContext, MaterialImporter, MeshImporter, ParticlesImporter, ShaderImporter,
             SkeletonImporter, TextureImporter,
         },
     },
-    glam::{EulerRot, Mat4, Quat, Vec3, Vec4},
+    glam::{Mat4, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -61,7 +61,7 @@ fn port<I: Importer>(cx: &LoadContext, out: &Path, mail: Option<Mail<Loaded<I::A
 }
 
 /// Nested scenes as their port loaded them.
-type Nested = Arc<Mutex<Vec<Loaded<Prefab>>>>;
+pub(crate) type Nested = Arc<Mutex<Vec<Loaded<Prefab>>>>;
 
 impl SceneView {
     /// The scene `path` of the compiled content `out`, its assets in
@@ -114,23 +114,6 @@ impl SceneView {
         for top in tops {
             world.insert(top, Parent::new(root));
         }
-        // Without lights of its own (a glTF file's scene): a warm key and a
-        // cool fill, from the material preview's directions, and a faint
-        // ambient (the default `Ambient`), so nothing is black.
-        if world.storage::<Light>().is_none_or(|s| s.is_empty()) {
-            if world.storage::<Ambient>().is_none_or(|s| s.is_empty()) {
-                let ambient = world.spawn();
-                world.insert(ambient, Parent::new(root));
-                world.insert(ambient, Ambient::default());
-            }
-            let lights = [(-0.6, -0.9, Vec3::new(1.0, 0.95, 0.88), 2.5), (2.2, -0.35, Vec3::new(0.55, 0.65, 0.9), 0.8)];
-            for (yaw, pitch, color, intensity) in lights {
-                let light = world.spawn();
-                world.insert(light, Parent::new(root));
-                world.insert(light, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)));
-                world.insert(light, Light::directional(color, intensity));
-            }
-        }
         propagate_transforms(&mut world);
         fn none<T: okami_ecs::Component>(world: &World) -> bool {
             world.storage::<T>().is_none_or(|s| s.is_empty())
@@ -143,7 +126,7 @@ impl SceneView {
             icons.show(&mut world); // (the sprites keep their materials)
         }
         let globals = root;
-        world.insert(globals, RenderSceneGlobals { clear_color: clear, ..Default::default() });
+        world.insert(globals, RenderSceneGlobals { clear_color: clear, preview_lights: true, ..Default::default() });
         // (A layer's doesn't show the scene.)
         let of_layer = |e| world.get::<okami_visual::LayerCamera>(e).is_some();
         let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().filter(|&(e, _)| !of_layer(e)).count());
@@ -184,17 +167,21 @@ impl SceneView {
 /// glTF file's scene, another scene file) kept as they load (loads block:
 /// all are in by the time what names them is), to be spawned as the
 /// prefabs' children.
-fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, Nested) {
+pub(crate) fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, Nested) {
     let load = LoadContext::new(registry.clone());
     load.set_port(port::<TextureImporter>(&load, out, Some(mail.textures.clone())));
     load.set_port(port::<FontImporter>(&load, out, Some(mail.fonts.clone())));
     load.set_port(port::<okami_visual::okami_asset::import::SoundImporter>(&load, out, None));
+    load.set_port(port::<okami_visual::okami_asset::import::ClipImporter>(&load, out, None));
+    load.set_port(port::<okami_visual::okami_asset::import::AnimationImporter>(&load, out, None));
     load.set_port(port::<ShaderImporter>(&load, out, Some(mail.shaders.clone())));
     load.set_port(port::<MeshImporter>(&load, out, Some(mail.meshes.clone())));
     load.set_port(port::<SkeletonImporter>(&load, out, Some(mail.skeletons.clone())));
     load.set_port(port::<MaterialImporter>(&load, out, Some(mail.materials.clone())));
     load.set_port(port::<ParticlesImporter>(&load, out, Some(mail.particles.clone())));
     load.set_port(port::<HeightmapImporter>(&load, out, Some(mail.heightmaps.clone())));
+    load.set_port(port::<WeightsImporter>(&load, out, None));
+    load.set_port(port::<DensityImporter>(&load, out, None));
     let nested: Nested = Arc::new(Mutex::new(Vec::new()));
     let keep = nested.clone();
     load.set_port(port::<PrefabImporter>(

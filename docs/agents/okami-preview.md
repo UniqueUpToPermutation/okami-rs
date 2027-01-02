@@ -55,7 +55,7 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   a texture's bake); a variable of a function in code is
   `call/<function>:<name>#<which>@<time>` (`graph::view_variable`: a call
   of a copy recording it, given to `load_graph` beside the graph; not in
-  textures); a mesh's nodes aren't shown; all done by
+  textures); a mesh's node is the mesh it makes, alone (`MeshPlan::build_node`); all done by
   `bake_if_asked`). Those that come before it's built are held until it
   is; another output shown is tried at once if the first doesn't build.
 - **events** (`Event`, each with its `tab`): `loaded { domain, output, outputs }` (at
@@ -92,7 +92,7 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   From 16 to 2048 a side; 512 until told.
 - **Unsaved files** (`unsaved { files }`: path → text, every one there is):
   what an editor has is shown before Ctrl+S, whatever it's in: the generator
-  file, a function (`.wgsl`, `.function.toml`), another generator it reads.
+  file, a function (`.wgsl`, `.rs`, `.function.toml`), another generator it reads.
   The extension sends every dirty one of the content folder
   (`materialPanel.js`, `tellUnsaved`), at most every 100 ms while changes go
   on. okami-asset's `Unsaved` holds the texts: `CompileContext`, `load_file`
@@ -147,9 +147,10 @@ thread of its own; the rest are the helper's:
 - **Targets on demand** (`TargetMail::Add { on_demand }`, `Draw { names }`;
   the editor's tabs too): a step draws the ones asked for, so previews at 60
   a second don't draw the scenes again. `Readback` mails each side only the
-  answer to what it asked for. The `Draw` goes before the delta. If the
-  renderer takes it in a step already begun, the picture is one frame old and
-  the next frame puts it right.
+  answer to what it asked for. The `Draw` goes before the delta,
+  and `Target` takes it in the step the delta wakes, though that began before
+  it came. If the renderer takes it in the step before, the picture is one
+  frame old and the next frame puts it right.
 - **Assets:** in the project's global registry, so a preview's own are at
   `gen:preview/<n>/...` (`Assets::prefix`) and its font at
   `gen:preview/fonts/`. Shaders are at `@shaders/<key>`, shared with what
@@ -239,6 +240,18 @@ everything, which stdin can't do portably).
   workstream, no address: the extension routes these lines to a session
   of its own (okami-vscode.md, "Piped sessions").
 
+## An animation tree's character
+
+`open` of a `.animation.toml` makes a `TreePreview` (`src/tree.rs`) instead of a `Preview`; both are the tab's `Drawing`.
+
+- **The editor plays the tree** and sends where it is (`pose { state }`, `TreeState`); here it's made a pose by okami-sim's
+  `TreePoser` (what `PlayTrees` does, without feet held). A state that doesn't fit the tree (sent before the last edit) is
+  passed over, for how the tree starts.
+- **The character is from the compiled content** (the tree's `clips` file, or its first clip's), read with `okami_content::load`
+  itself, not through the registry: a scene that has it open holds the prefab already, and its data would come to nobody. Its
+  meshes, clips and materials are shared with that scene.
+- **The floor goes by** (`floor.material.toml`'s `went`) by the tree's own time, so it stands while the editor is paused.
+
 ## Editor icons (`src/icons.rs`, `src/icon.wgsl`)
 
 `EditorIcons::show(world)` gives every entity with an `EditorIcon` (and no
@@ -282,9 +295,11 @@ scene's from there when it's there. `Item::for_key` names the pictures for both.
   with a `PrefabInstance` of it, so its default scene, as a scene naming it would
   place it. Seen through its own camera, else a three-quarter view
   framed on the meshes' world boxes (the prefabs' too; the entities'
-  places if there's no mesh); lit by its own lights, else the material
-  preview's key and fill (brighter), on the project's `clear_color` (`config/engine.toml`).
-  Drawn at 256 pixels, made 128 (`small_png`).
+  places if there's no mesh); lit by its own lights, else the renderer's
+  (`RenderSceneGlobals::preview_lights`), on the project's `clear_color` (`config/engine.toml`).
+  Drawn at 384 pixels, made 128 (`small_png`). **A mesh is cut out**: drawn alone
+  (`Preview::stand_alone`) before black, then before white; what differs is see-through
+  (`looping::cut_out`), and what's there fills the picture (`small_cut`), in its `[preview]` colour.
 - **Keys:** each asset's key is what it's drawn from (an output's shared
   file, named by what it computes; a picture's MD5; a scene's compiled
   files and the content manifest) plus `VERSION` (2 since prefabs are

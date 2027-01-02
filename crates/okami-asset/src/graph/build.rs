@@ -10,6 +10,9 @@
 //!   mesh ops) make a mesh from their sizes ([`MeshSource`]).
 //! - **Prefab ops** (`entity`, `place`, `scatter`, ...) make entities
 //!   ([`Entities`]).
+//! - **`scene`** has the entities of a scene file, read when planning.
+//! - **Line ops** (`lines`, `curve`, ...) take the points and lines drawn in
+//!   a scene and change them ([`Lines`]); `pipe` and `ribbon` make meshes along them.
 //! - **The output** passes on the mesh or the entities its `value` reads.
 //!
 //! Neither graph has stage inputs (no point, no texel), calls
@@ -20,7 +23,7 @@ use std::{collections::HashMap, sync::Arc};
 use okami_block::{Block, Child, In, Io, Key, LinkError, Linker, Nothing, Out, Phase, Phased, Ports, Registrar, Spec, Workstream};
 
 use super::{
-    Constant, Entities, FunctionGraphs, Graph, GraphError, Input, MaterialGraph, ParamDefault, Parameter, Ref, Type, Typed,
+    Constant, Entities, FunctionGraphs, Lines, Graph, GraphError, Input, MaterialGraph, ParamDefault, Parameter, Ref, Type, Typed,
     Value, apply_op, check_material, eval::swizzle, ops,
 };
 use crate::{MeshGeometry, import::mesh::MeshSource};
@@ -34,6 +37,8 @@ pub enum Made {
     Mesh(Arc<MeshGeometry>),
     /// A prefab op's entities.
     Prefab(Arc<Entities>),
+    /// A line op's points and lines.
+    Lines(Arc<Lines>),
     /// Nothing: what went wrong (a size out of range), or what it read
     /// failed.
     Failed(String),
@@ -63,6 +68,10 @@ enum Kind {
     Primitive(&'static ops::Op),
     /// A prefab op, with what's written on its node: entities out.
     Prefab(&'static ops::Op, toml::Table),
+    /// A `scene` op: the entities it read.
+    Scene(&'static ops::Op, Arc<Entities>),
+    /// A line op: points and lines out.
+    Lines(&'static ops::Op),
     /// The output: the mesh or entities its value reads.
     Output,
 }
@@ -102,7 +111,7 @@ impl MeshPlan {
     pub fn build(&self) -> Result<MeshGeometry, String> {
         match self.run(self.nodes.len().checked_sub(1).ok_or("nothing to build")?)? {
             Made::Mesh(mesh) => Ok(Arc::unwrap_or_clone(mesh)),
-            Made::Value(_) | Made::Prefab(_) => Err("its output isn't a mesh".into()),
+            Made::Value(_) | Made::Prefab(_) | Made::Lines(_) => Err("its output isn't a mesh".into()),
             Made::Failed(message) => Err(message),
         }
     }
@@ -111,7 +120,7 @@ impl MeshPlan {
     pub fn build_prefab(&self) -> Result<Entities, String> {
         match self.run(self.nodes.len().checked_sub(1).ok_or("nothing to build")?)? {
             Made::Prefab(entities) => Ok(Arc::unwrap_or_clone(entities)),
-            Made::Value(_) | Made::Mesh(_) => Err("its output isn't a prefab".into()),
+            Made::Value(_) | Made::Mesh(_) | Made::Lines(_) => Err("its output isn't a prefab".into()),
             Made::Failed(message) => Err(message),
         }
     }
@@ -169,16 +178,26 @@ fn upstream(nodes: &[Planned], at: usize) -> Vec<usize> {
     order
 }
 
+/// Reads the entities of the scene at a path (`None`: the scene the graph
+/// is in), for a `scene` node.
+pub type Scenes<'a> = &'a dyn Fn(Option<&str>) -> Result<Entities, String>;
+
+/// [`Scenes`] of a graph with no files around it: none.
+pub fn no_scenes(_: Option<&str>) -> Result<Entities, String> {
+    Err("no scene can be read here".into())
+}
+
 /// Check `graph` (a mesh graph: domain `geometry`, one output) and plan
 /// its build: `functions` for checking, `values` for its parameters (in
-/// place of their defaults).
+/// place of their defaults), `scenes` for what it reads.
 pub fn plan_mesh(
     graph: &MaterialGraph,
     functions: &dyn FunctionGraphs,
     values: &[(String, Constant)],
+    scenes: Scenes<'_>,
 ) -> Result<MeshPlan, Vec<GraphError>> {
     let typed = check_material(graph, functions)?;
-    let mut planner = Planner { graph, values, typed, nodes: Vec::new(), done: HashMap::new(), errors: Vec::new() };
+    let mut planner = Planner { graph, values, scenes, typed, nodes: Vec::new(), done: HashMap::new(), errors: Vec::new() };
     planner.refuse_what_a_mesh_lacks(&graph.graph);
     if planner.errors.is_empty() {
         planner.output();
@@ -192,13 +211,15 @@ pub fn plan_prefab(
     graph: &MaterialGraph,
     functions: &dyn FunctionGraphs,
     values: &[(String, Constant)],
+    scenes: Scenes<'_>,
 ) -> Result<MeshPlan, Vec<GraphError>> {
-    plan_mesh(graph, functions, values)
+    plan_mesh(graph, functions, values, scenes)
 }
 
 struct Planner<'g> {
     graph: &'g MaterialGraph,
     values: &'g [(String, Constant)],
+    scenes: Scenes<'g>,
     typed: Typed,
     nodes: Vec<Planned>,
     /// Node id → its index in `nodes`, once planned.
@@ -336,6 +357,21 @@ impl Planner<'_> {
         }
         let kind = if op.makes_mesh() {
             Kind::Primitive(op)
+        } else if op.makes_lines() {
+            Kind::Lines(op)
+        } else if op.name == "scene" {
+            let setting = |name: &str| node.settings.get(name).and_then(|v| v.as_str());
+            let read = (self.scenes)(setting("path")).map_err(|message| ("path", message)).and_then(|all| match setting("entity") {
+                Some(name) => all.only(name).map_err(|message| ("entity", message)),
+                None => Ok(all),
+            });
+            match read {
+                Ok(entities) => Kind::Scene(op, Arc::new(entities)),
+                Err((setting, message)) => {
+                    self.errors.push(GraphError::at(id, setting, message));
+                    return None;
+                }
+            }
         } else if op.makes_prefab() {
             Kind::Prefab(op, node.settings.clone())
         } else {
@@ -401,6 +437,23 @@ impl Block for MeshGraph {
     }
 }
 
+/// The points and lines given for the input `name`.
+fn given_lines(values: &[(String, Made)], name: &str) -> Result<Arc<Lines>, String> {
+    match values.iter().find(|(n, _)| n == name) {
+        Some((_, Made::Lines(lines))) => Ok(lines.clone()),
+        _ => Err(format!("{name} isn't lines")),
+    }
+}
+
+/// The number given for `op`'s input `name`, or its default.
+fn given_number(op: &ops::Op, values: &[(String, Made)], name: &str) -> Result<f32, String> {
+    match values.iter().find(|(n, _)| n == name) {
+        Some((_, Made::Value(v))) => Ok(v.as_f32()),
+        Some(_) => Err(format!("{name} isn't a number")),
+        None => op.default_of(name).ok_or_else(|| format!("no {name}")),
+    }
+}
+
 /// A mesh graph's node: computes its value, or makes its mesh, from what
 /// it reads.
 pub struct MeshNode {
@@ -437,6 +490,26 @@ impl MeshNode {
             .collect()
     }
 
+    fn lines(&self, op: &ops::Op, values: &[(String, Made)]) -> Result<Lines, String> {
+        let number = |name: &str| given_number(op, values, name);
+        match op.name {
+            "lines" => match values.iter().find(|(name, _)| name == "scene") {
+                Some((_, Made::Prefab(entities))) => Lines::of(entities),
+                _ => Err("scene isn't a prefab".into()),
+            },
+            "numbered" => match number("number")? {
+                n if n >= 0.0 && n.fract() == 0.0 => Ok(given_lines(values, "lines")?.numbered(n as u32)),
+                n => Err(format!("number: a whole number, 0 or more, not {n}")),
+            },
+            "curve" => match number("steps")? {
+                n if (1.0..=1000.0).contains(&n) && n.fract() == 0.0 => given_lines(values, "lines")?.curved(n as u32),
+                n => Err(format!("steps: a whole number, 1 to 1000, not {n}")),
+            },
+            "resample" => given_lines(values, "lines")?.resampled(number("spacing")?, number("corner")?),
+            other => Err(format!("`{other}` makes no lines")),
+        }
+    }
+
     fn make(&self, io: &Io) -> Made {
         let values = match self.values(io) {
             Ok(values) => values,
@@ -450,6 +523,21 @@ impl MeshNode {
                     return Made::Failed(format!("`{}`: a mesh where a number goes", self.planned.id));
                 }
                 Made::Value(apply_op(op.name, &args, self.planned.ty))
+            }
+            Kind::Scene(_, entities) => Made::Prefab(entities.clone()),
+            Kind::Lines(op) => match self.lines(op, &values) {
+                Ok(lines) => Made::Lines(Arc::new(lines)),
+                Err(message) => Made::Failed(format!("`{}`: {message}", self.planned.id)),
+            },
+            Kind::Primitive(op) if op.makes_mesh_along() => {
+                let made = given_lines(&values, "lines").and_then(|lines| match op.name {
+                    "pipe" => lines.pipe(given_number(op, &values, "radius")?, given_number(op, &values, "around")?),
+                    _ => lines.ribbon(given_number(op, &values, "width")?),
+                });
+                match made {
+                    Ok(mesh) => Made::Mesh(Arc::new(mesh.into())),
+                    Err(message) => Made::Failed(format!("`{}`: {message}", self.planned.id)),
+                }
             }
             Kind::Primitive(op) => {
                 let mut sizes = Vec::new();
@@ -480,7 +568,7 @@ impl MeshNode {
                     Some(Made::Prefab(entities)) => Ok(Entities::clone(entities)),
                     _ => Err(format!("{name} isn't a prefab")),
                 };
-                match Entities::make(op.name, settings, &number, &entities) {
+                match Entities::make(op.name, settings, &number, &entities, &|name| given_lines(&values, name)) {
                     Ok(made) => Made::Prefab(Arc::new(made)),
                     Err(message) => Made::Failed(format!("`{}`: {message}", self.planned.id)),
                 }
@@ -507,6 +595,7 @@ impl Ports for MeshNode {
         let name = match self.planned.ty {
             Type::Mesh => "mesh",
             Type::Prefab => "entities",
+            Type::Lines => "drawn",
             _ => "value",
         };
         self.out = r.output(name, Made::default());
@@ -514,7 +603,7 @@ impl Ports for MeshNode {
 
     fn doc(&self) -> &'static str {
         match &self.planned.kind {
-            Kind::Op(op) | Kind::Primitive(op) | Kind::Prefab(op, _) => op.doc,
+            Kind::Op(op) | Kind::Primitive(op) | Kind::Prefab(op, _) | Kind::Scene(op, _) | Kind::Lines(op) => op.doc,
             Kind::Output => "The graph's output: the mesh or prefab it makes.",
         }
     }
@@ -545,6 +634,7 @@ mod tests {
             graph: Graph { nodes, output: vec![("mesh".into(), output)] },
             layout: Vec::new(),
             comments: Vec::new(),
+            layers: Vec::new(),
         }
     }
 
@@ -593,13 +683,13 @@ mod tests {
             Input::Ref(Ref::to("ball")),
             vec![detail],
         );
-        let plan = plan_mesh(&g, &library, &[]).unwrap();
+        let plan = plan_mesh(&g, &library, &[], &no_scenes).unwrap();
         let ws = plan.workstream().unwrap();
         assert!(ws.parallel::<MeshGraph>().is_some(), "a block per node, in the build's Parallel phase");
         // 8 segments around, 16 rings (its default): (8 + 1) × (16 + 1).
         assert_eq!(vertices(&plan.build().unwrap()), 9 * 17);
         // A value for the parameter: 3 × 2 = 6 segments.
-        let six = plan_mesh(&g, &library, &[("detail".into(), Constant::F32(3.0))]).unwrap();
+        let six = plan_mesh(&g, &library, &[("detail".into(), Constant::F32(3.0))], &no_scenes).unwrap();
         assert_eq!(vertices(&six.build().unwrap()), 7 * 17);
         assert!(matches!(plan.build_node("around").unwrap(), Made::Value(v) if v.floats()[0] == 8.0));
         assert!(matches!(plan.build_node("ball").unwrap(), Made::Mesh(_)));
@@ -613,15 +703,15 @@ mod tests {
             Input::Ref(Ref::to("c")),
             Vec::new(),
         );
-        let errors = plan_mesh(&uv, &library, &[]).err().unwrap();
+        let errors = plan_mesh(&uv, &library, &[], &no_scenes).err().unwrap();
         assert!(errors.iter().any(|e| e.message.contains("built once")), "{errors:?}");
         // A number isn't a mesh; a mesh isn't a number.
         let number_out = graph(vec![node("n", "add", &[("a", number(1.0)), ("b", number(2.0))])], Input::Ref(Ref::to("n")), Vec::new());
-        let errors = plan_mesh(&number_out, &library, &[]).err().unwrap();
+        let errors = plan_mesh(&number_out, &library, &[], &no_scenes).err().unwrap();
         assert!(errors.iter().any(|e| e.message.contains("a mesh (a primitive")), "{errors:?}");
         // A size out of range fails when built, not when planned.
         let flat = graph(vec![node("c", "cube", &[("size", number(0.0))])], Input::Ref(Ref::to("c")), Vec::new());
-        let err = plan_mesh(&flat, &library, &[]).unwrap().build().unwrap_err();
+        let err = plan_mesh(&flat, &library, &[], &no_scenes).unwrap().build().unwrap_err();
         assert!(err.contains("size must be > 0"), "{err}");
     }
 }

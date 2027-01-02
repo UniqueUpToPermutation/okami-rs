@@ -1,13 +1,14 @@
 //! [`GpuUploader`]: from assets to backends (render-blocks.md §2).
 
+use crate::terrain::LayerArrays;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 use okami_asset::{
     Asset, AssetKey, BlendMode, Contents, Font, Heightmap, HeightmapData, Loaded, Material, MaterialData, Mesh, MeshGeometry, ParticleSystem, Release, Shader,
-    Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat,
+    Skeleton as SkeletonAsset, Texture, TextureDimension, TextureFormat, mesh::SkinnedVertex,
 };
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Waited};
 use wgpu::util::DeviceExt;
@@ -296,7 +297,7 @@ impl Block for GpuUploader {
             .materials
             .iter()
             .filter(|(key, data)| {
-                let depends = changed.contains(&data.shader) || data.textures.iter().flatten().any(|t| changed.contains(t));
+                let depends = changed.contains(&data.shader) || textures(data).any(|t| changed.contains(&t));
                 depends || (!known.built.contains(key) && !known.broken.contains(key))
             })
             .map(|(key, _)| *key)
@@ -304,7 +305,7 @@ impl Block for GpuUploader {
         for key in todo {
             let data = known.materials[&key].clone();
             let Some(shader) = known.shaders.get(&data.shader).cloned() else { continue }; // not yet
-            if data.textures.iter().take(MAX_TEXTURES).flatten().any(|t| !known.textures.contains_key(t)) {
+            if textures(&data).any(|t| !known.textures.contains_key(&t)) {
                 continue; // not yet
             }
             match material_backend(&ctx, known, &data, &shader) {
@@ -361,7 +362,8 @@ fn upload_texture(ctx: &RenderContext, contents: &Contents<Texture>) -> Result<w
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            // (Copied into a terrain's layers.)
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         },
         wgpu::util::TextureDataOrder::LayerMajor,
@@ -387,20 +389,24 @@ fn heightmap_backend(ctx: &RenderContext, contents: &Contents<Heightmap>) -> Res
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             bytes,
         );
-        Ok(texture.create_view(&Default::default()))
+        Ok(texture)
     };
     let finest = data.levels.first().ok_or("no heights")?;
     let texels: Vec<u16> = data.levels.iter().flat_map(|level| &level.texels).copied().collect();
     let heights =
         upload("heights", (finest.width, finest.height), data.levels.len(), wgpu::TextureFormat::R16Uint, bytemuck::cast_slice(&texels))?;
-    let slopes = upload("slopes", (map.width, map.height), data.slopes.len(), wgpu::TextureFormat::Rg16Float, &data.slopes.concat())?;
-    Ok(HeightmapBackend { heights, slopes, tree: data.tree.clone() })
+    let samples = map.heights().size();
+    let steep = data.slopes.concat();
+    let slopes =
+        upload("slopes", (samples.x, samples.y), data.slopes.len(), wgpu::TextureFormat::Rg16Float, bytemuck::cast_slice(&steep))?;
+    let views = [&heights, &slopes].map(|texture| texture.create_view(&Default::default()));
+    Ok(HeightmapBackend { heights, slopes, views, now: map.heights().clone(), pyramid: data.pyramid.clone() })
 }
 
 fn font_backend(ctx: &RenderContext, contents: &Contents<Font>) -> Result<FontBackend, String> {
@@ -464,13 +470,45 @@ fn mesh_backend(ctx: &RenderContext, geometry: &MeshGeometry, mesh: &Mesh) -> Re
     let buffer = |label, contents, usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
     };
+    // Every level's indices, one after another ([`Mesh::levels`]).
+    let all: Vec<u32>;
+    let index_data = match geometry.coarser() {
+        [] => indices,
+        coarser => {
+            all = indices.iter().chain(coarser.iter().flat_map(|l| &l.indices)).copied().collect();
+            &all
+        }
+    };
     Ok(MeshBackend {
         vertex_buffer: buffer("mesh vertices", vertices, wgpu::BufferUsages::VERTEX),
-        index_buffer: buffer("mesh indices", bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
+        index_buffer: buffer("mesh indices", bytemuck::cast_slice(index_data), wgpu::BufferUsages::INDEX),
         index_count: indices.len() as u32,
+        levels: mesh.levels.clone(),
         skinned,
         bounds: okami_geometry::Aabb::new(mesh.min, mesh.max),
+        held: match geometry {
+            MeshGeometry::Static(_) => Arc::default(),
+            MeshGeometry::Skinned(m) => held(&m.vertices),
+        },
     })
+}
+
+/// Each joint that holds any vertex, and the box round those it holds.
+fn held(vertices: &[SkinnedVertex]) -> Arc<[(u16, okami_geometry::Aabb)]> {
+    let mut boxes: BTreeMap<u16, okami_geometry::Aabb> = BTreeMap::new();
+    for v in vertices {
+        let at = v.position.into();
+        for (joint, _) in v.joints.into_iter().zip(v.weights).filter(|&(_, weight)| weight > 0.0) {
+            let round = boxes.entry(joint).or_insert(okami_geometry::Aabb::EMPTY);
+            *round = round.union(okami_geometry::Aabb::new(at, at));
+        }
+    }
+    boxes.into_iter().collect()
+}
+
+/// Every texture a material is built from, its layers' too.
+fn textures(data: &MaterialData) -> impl Iterator<Item = AssetKey> + '_ {
+    data.textures.iter().take(MAX_TEXTURES).chain(data.layers.iter().flat_map(|l| &l.textures)).flatten().copied()
 }
 
 /// Uniform buffers are sized in multiples of 16 bytes.
@@ -550,7 +588,12 @@ fn material_backend(
             wgpu::BindGroupEntry { binding: 8, resource: sampler(3) },
         ],
     });
+    let layers = match data.layers.is_empty() {
+        true => ctx.no_layers.clone(),
+        false => Arc::new(LayerArrays::new(ctx.gpu(), &data.layers, |key| known.textures.get(&key).cloned())),
+    };
     Ok(MaterialBackend {
+        layers,
         kind: shader.kind,
         shader: data.shader,
         blend: data.blend,

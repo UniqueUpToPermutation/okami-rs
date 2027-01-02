@@ -122,6 +122,39 @@ macro_rules! transparent_pass {
     };
 }
 
+/// Defines a kind's occlusion depth sub-block and its tag.
+macro_rules! occlusion_depth {
+    ($name:ident, $tag:ident, $kind:literal, $what:literal) => {
+        #[doc = concat!("The tag of [`", stringify!($name), "`]'s output: [`OcclusionPass`](crate::OcclusionPass) waits for it.")]
+        pub const $tag: okami_block::Tag<bool> = okami_block::Tag::named(concat!("okami_visual::render::occlusion::", $kind));
+
+        #[doc = concat!("Draws how far away ", $what, " are, for ambient occlusion: the kind's list \
+            (input `list`, linked by its renderer), depth only, what's opaque of the first layer, \
+            into the depth of each view whose scene asks for it \
+            ([`Ambient::occlusion_radius`](crate::Ambient)), submitted. Output `drawn`.")]
+        #[derive(okami_block::Ports, Default)]
+        pub struct $name {
+            #[input(requests = $crate::frame::FRAME)]
+            pub frame: okami_block::In<Option<$crate::frame::FrameInfo>>,
+            #[input]
+            pub list: okami_block::In<$crate::draws::DrawList>,
+            #[output(provides = $tag)]
+            pub drawn: okami_block::Out<bool>,
+        }
+
+        #[okami_block::block]
+        impl okami_block::Block for $name {
+            fn process(&mut self, io: &okami_block::Io) {
+                let frame = io.read(self.frame);
+                let drawn = frame.as_ref().is_some_and(|frame| {
+                    $crate::occlusion::draw_depth(frame, &io.read(self.list), concat!("okami ", $kind, " occlusion depth"))
+                });
+                *io.write(self.drawn) = drawn;
+            }
+        }
+    };
+}
+
 /// Defines a kind's shadow pass sub-block and its tag.
 macro_rules! shadow_pass {
     ($name:ident, $tag:ident, $kind:literal, $what:literal) => {
@@ -158,4 +191,4 @@ macro_rules! shadow_pass {
     };
 }
 
-pub(crate) use {color_pass, id_pass, shadow_pass, transparent_pass};
+pub(crate) use {color_pass, id_pass, occlusion_depth, shadow_pass, transparent_pass};

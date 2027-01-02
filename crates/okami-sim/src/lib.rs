@@ -67,6 +67,9 @@ mod behaviour_blocks;
 mod behaviours;
 mod blocks;
 pub mod clicks;
+mod clips;
+mod feet;
+mod trees;
 pub mod collision;
 pub mod collisions;
 pub mod csg;
@@ -82,6 +85,7 @@ pub mod play;
 mod remote;
 mod scene2d;
 mod follow;
+mod laid;
 mod share;
 mod rust_behaviours;
 mod signals;
@@ -107,7 +111,8 @@ pub mod voxel {
     pub type Palette = crate::brush::BrushSet;
 }
 
-pub use animate::Animate;
+pub use animate::{Animate, Keyed};
+pub use laid::{LAID, Laid, LaidClip, LaidOut, Moment, Rehearsal, TREE_VALUES};
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
 pub use collisions::{COLLISIONS, Collisions, FindCollisions, Touching};
 pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
@@ -116,6 +121,8 @@ pub use blocks::{
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
+pub use clips::{ClipPlayer, PlayClips};
+pub use trees::{PlayTrees, TreePlayer, TreePoser, TreeState, TreeValues};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
@@ -409,6 +416,7 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
         log::warn!("Csg: {err}");
     }
+    register_clips(&mut registry).unwrap_or_else(|err| log::warn!("clips: {err}"));
     register_sound(&mut registry).unwrap_or_else(|err| log::warn!("sounds: {err}"));
     register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
@@ -433,6 +441,9 @@ pub fn register_components() {
         ("PointBvh", "list-tree"),
         ("FaceBvh", "type-hierarchy-sub"),
         ("BrushOverride", "replace"),
+        ("ClipPlayer", "play-circle"),
+        ("TreePlayer", "git-merge"),
+        ("TreeValues", "symbol-parameter"),
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
@@ -459,12 +470,24 @@ pub fn register_components() {
     }
 }
 
+/// What plays a clip, or an animation tree, on a character.
+fn register_clips(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    registry.add::<TreePlayer>("TreePlayer")?;
+    registry.add_with_defaults::<TreeValues>(TREE_VALUES)?;
+    registry.add::<ClipPlayer>("ClipPlayer")?;
+    if let Ok(defaults) = clips::DEFAULTS.parse::<toml::Table>() {
+        registry.set_defaults("ClipPlayer", defaults)?;
+    }
+    Ok(())
+}
+
 /// What plays sounds, and who hears them.
 fn register_sound(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
     registry.add::<Sound>("Sound")?;
     if let Ok(defaults) = okami_audio::scene::SOUND_DEFAULTS.parse::<toml::Table>() {
         registry.set_defaults("Sound", defaults)?;
     }
+    registry.set_range("Sound", "volume_db", -60.0..=12.0)?; // as a bus's
     registry.add_with_defaults::<Listener2D>("Listener2D")?;
     registry.add_with_defaults::<Listener3D>("Listener3D")?;
     registry.add_with_defaults::<AudioProfile>("AudioProfile")

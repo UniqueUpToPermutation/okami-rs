@@ -11,7 +11,7 @@ use okami_visual::{
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
-    terrain::Terrain,
+    TextureCollection, terrain::Terrain,
     text::{TextAlign, TextDraw},
 };
 
@@ -43,8 +43,9 @@ towards_camera = -5.0
 
 [[entity]]
 name = "land"
+[entity.TextureCollection]
+textures.height = { file = "hills.heightmap.png", use = "height" }
 [entity.Terrain]
-heightmap = "hills.heightmap.png"
 material = "assets.gen.toml#ground.material"
 size = [500.0, 300.0]
 
@@ -92,8 +93,9 @@ fn draws_read_from_a_scene_file() {
     );
     assert_eq!(data.get::<SortOffset>(id("tree")), Some(&SortOffset { towards_camera: -5.0 }));
     let land = data.get::<Terrain>(id("land")).unwrap();
+    let heights = data.get::<TextureCollection>(id("land")).unwrap().height().unwrap();
     assert_eq!(
-        (land.heightmap.path(), land.size, land.height, land.detail),
+        (heights.file.path(), land.size, land.height, land.detail),
         ("hills.heightmap.png", Vec2::new(500.0, 300.0), 100.0, 1.0)
     );
     let badge = data.get::<SpriteDraw>(id("badge")).unwrap();

@@ -558,14 +558,14 @@ its own panel container "Scenes", `media/scenes.svg`; owner, 2026-12-22:
 "just the content browser with a flag switched") is a second `Panel` of
 the same code: the app `scenes` (`ContentBrowser::scenes`, `scenes_only`)
 lists every `.scene.toml` of the content folder (owner: no prefabs), whatever
-folder it's in, as one flat list, each tile labelled by its stem with no kind line (filter by path; no folders, Import,
+folder it's in, as one flat list, each tile labelled by its stem (filter by path; no folders, Import,
 New Folder or going inside: a double-click opens the scene); it shows the folder the Content view last showed
 (`showContent` → `retarget`), else the workspace project's `content/`.
 Only the Content view registers its folder's poster and importer; the
 Scenes view's Properties source is keyed `scenes:<folder>`; its tiles drag
 out (no drops in). The view's description
-names the project/folder, so the app's top line is just the path and
-icon buttons (each tooltip starts with the button's name;
+names the project/folder, so the app's top line is just the path, the filter,
++ (New Folder, Import), the tiles' size and Build ([settings-look](../design/settings-look.md);
 `history::named` also sets `on_disabled_hover_text`, since egui shows
 `on_hover_text` only on enabled widgets). It becomes the Properties
 source on a pick and when it becomes visible. The Projects view lists each project's
@@ -626,7 +626,7 @@ refuses a taken name, `steps.move` is all or nothing; into another content
 folder it's a copy. **A move or a rename (the browser's too) takes references
 along** (`references.js`, in `undo.js`'s `move`, one step): whole string values
 in the content folder's `.toml`s and the project's `config/engine.toml`
-(`file`, `file#part`, an `op`'s function without `.function.toml` or `.wgsl`), only of
+(`file`, `file#part`, an `op`'s function without `.function.toml`, `.wgsl` or `.rs`), only of
 files that exist; not comments, keys, or `name`/`text`/`comment`/`doc`. Undo is
 the same move backwards, so later edits stay. Refused with unsaved changes in
 a file it would touch, a function in use moved to the top folder, and the
@@ -849,7 +849,7 @@ in a project. Builds go to `target/<rel>` of the okami folder
   no preview): **an entity's behaviours** (`EntityView::behaviours`: the
   `Behaviour` component as a list, from `entityModel`'s `runs`
   (`sceneModel.behaviourRuns`, either form) and `behaviours`
-  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph, ✕, its variables (own values, ↺; the graph's
+  (`sceneModel.behaviourInfo`: each graph's variables); each run's graph (right-click: Delete), its variables (own values, ↺; the graph's
   dimmed), one to add; a change is `behaviours { runs }`, written by
   `sceneEdits.js` as one `run = [...]` (numbers like the
   graph's); *Add component* offers `Behaviour` when the scene has some;
@@ -942,7 +942,7 @@ inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 handler), or *Inspect* above a function's graph opened from a material
 (`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
 stepping into its call shows its code (coloured, as the Shader tab's:
-okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` as text;
+okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` or `.rs` as text (`InspectedFunction::file`), or, for the engine's functions and built-in ops written in Rust (`tuft`; materials.md §2.8), okami's source at its line (`InspectedFunction::source`, `open_source { file, line }`, in the okami `cargoManifest` names);
 a variable clicked there is previewed (`show { node:
 "lit/ggx:denom#1@0" }`, materials.md §2.6; the places come with the
 inspection, `InspectedFunction::variables`). `--inspect` on a function fills
@@ -1093,11 +1093,11 @@ argument `{ project: { path }, content, file }`; hidden from the palette
   `type-hierarchy-sub`, `extensions`, `symbol-parameter` (a function's
   Inputs and outputs: `arrow-swap`), `code`, `pass` or `error` and the
   count); the header's *Open file* (`go-to-file`)
-  and *Refresh* (`refresh`) and the graph bar's *Reset layout*
+  and *Refresh* (`refresh`) and, beside the tabs, the graph's *Reset layout*
   (`discard`), *Fit* (`screen-full`) and a function crumb's *Inspect*
   (`inspect`) are frameless icon buttons (`icon_button`, the glyph by
-  name: `okami_ui::icons::by_name`). *Authored* or a *Compiled: <stage>*
-  is picked in one dropdown. The graph is okami-ui's `MaterialGraphView`
+  name: `okami_ui::icons::by_name`). *As written* or a *Compiled · <stage>*
+  is picked in one dropdown (if it's compiled; [settings-look](../design/settings-look.md)). The graph is okami-ui's `MaterialGraphView`
   (`okami-ui/src/material_graph.rs`; owner, 2026-12-04: "very close to the
   workstream viewer"; since 2026-12-05 drawn on the same canvas,
   `okami_ui::canvas::GraphCanvas`, in its material configuration):
@@ -1108,9 +1108,9 @@ argument `{ project: { path }, content, file }`; hidden from the palette
     and lights have square pins. Hover: the type and what it is.
   - **Nodes look like the workstream viewer's** (owner: the same
     design; shared code in `okami_ui::canvas`): one box with no shadow, an
-    icon and the **op on top** (`mul`, `glow`), the stage it runs in under
-    it (`per pixel`; stages as written; none inside a function, whose
-    stages are its caller's; no empty line without one), pins on the box's
+    icon and the **op on top** (`mul`, `glow`), the stage it runs in after
+    it, smaller (`per pixel`; stages as written; none inside a function, whose
+    stages are its caller's), pins on the box's
     edge, each label as far from its pin as in the workstream viewer and
     the type icon inward of it. Icons: `symbol-method` built-in op,
     `symbol-namespace` function call or `for_each`, `symbol-constant`,
@@ -1417,6 +1417,27 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   that stops tells every tab, and the next tab starts another. Stopped
   with the extension (`stopAll` in `deactivate`). Tests:
   `test/sharedHelper.test.js` (a fake process).
+- **Sculpting** (brush mode with a terrain selected, `paint-allowed`'s
+  `base: "terrain"`): `#sculpt-tools` in the brush's bar (raise, flatten,
+  smooth, noise, erode; size, strength, softness), `[` and `]` the size, sent as
+  `sculpt { kind, radius, strength, softness }` and kept in the page's
+  state. It needs no brush types: the brush button shows once a terrain is
+  selected. A stroke can come in between an undo asked for and its answer:
+  `sceneSession.js` knows it by a step never seen. *Save As* sends `backup`
+  with `save_as`, so heightmaps go into their files, not beside it.
+  **Painting** is its sixth tool, with the layer chosen in the Brush
+  Palette (`paint_sets`' `layers`; tiles of kind `layer:<name>`,
+  `palette.layerGroups`; 1–9 as for brushes), sent as `sculpt { kind:
+  "paint", layer }`. A layer's picture is its texture's thumbnail, found
+  by the built file it was drawn from (`content.thumbnailDrawnFrom`).
+  **Planting** is the seventh, likewise: `paint_sets`' `plants` (the kinds of
+  its `GroundCover`), tiles `plant:<name>`, `sculpt { kind: "plant", plant }`.
+  **Placing** is the eighth: `paint_sets`' `placed` (the prefabs in its
+  `PointBrushes`), tiles `place:<number>`, and `place:+`, which asks for a
+  prefab and adds it to the palette (`addPlaced`). A prefab's spacing, sizes,
+  lean and steepest slope are rows in Properties (`withPlaced`). What's placed
+  is listed under the terrain in the Scene panel; Delete sends `remove_point`.
+
 - **The page is plain HTML** (no WebAssembly: the tree and properties
   are VS Code views): the frame in an `<img>` filling the tab, acknowledged
   on arrival (`frame`); a `ResizeObserver` sends the size in device
@@ -1445,7 +1466,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   4)"; pressing or letting go of Ctrl, Cmd or Shift with the pointer
   over the viewport sends a `move` where it last was, so the preview
   turns to erasing and back without a move; not while playing; a badge
-  at the viewport's bottom right while painting (clear of the toolbar, top right, and the snap bar, bottom left; at most half the width, wrapping) says what a click does,
+  at the viewport's bottom while painting, over the brush's bar (`#bottom`, a column in the middle), says what a click does,
   Add / Replace / Erase, following the keys as the page sees them;
   `test/sceneView.test.js` runs the page on a fake DOM; keys reach the
   page only while the viewport has focus, as in any webview, so while
@@ -1458,12 +1479,17 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   and enabled by the helper's `camera { through, available }`, so it
   goes out when the view is turned; not kept across a restart; lit too while a
   camera is flown from the Timeline, and ends it);
-  **views** (`#views`, top left: `#side-free`, `-top`, `-front`, `-side`,
-  `#split` and `#wireframe`; in the webview's state as `look`, sent as `view {
+  **the bars** (settings-look.md, "The scene editor's bars"): `#views` top left,
+  `#playing` top middle (at the right in a narrow view), `#rest` ("…": `#dump`,
+  `#help`), `#tools` down the left (`#modes`, `#snap`), `#brush-bar` at the
+  bottom, there only when one of its groups is `on`; what a button opens is a
+  `.pop`, one open at a time (`showPop`);
+  **views** (`#view-menu`, which says the one chosen: `#side-free`, `-top`, `-front`, `-side`,
+  `#split`; and `#wireframe`; in the webview's state as `look`, sent as `view {
   side, split, wireframe }` on change and on `ready`; the sides locked while
   playing; `#pane-names` over the four panes; the camera button on a side goes
   to the free view first);
-  **snapping** (`#snap`: a magnet button and the translate / rotate° /
+  **snapping** (`#snap`: a magnet button and, in what `#snap-more` opens, the translate / rotate° /
   scale increments, in the webview's state as `snap`, sent as `snap {
   on, translate, rotate_degrees, scale }` on change and on `ready`; a
   pointer event carries `ctrl` (Ctrl or Cmd), which inverts it while
@@ -1473,7 +1499,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   X-ray's and the modes' meanwhile) and sends the whole of what they say at
   each as `transform { phase, mode, axis, plane, local, amount }`; a press
   of a button, Enter, Space or Escape ends it, losing focus or a Ctrl/Cmd
-  shortcut cancels it; `#transform-mode`, bottom right, says it; the
+  shortcut cancels it; `#transform-mode`, at the bottom, says it; the
   helper's `transforming { on: false }`: nothing to transform, or over there;
   not while painting a grid (S, G and R do nothing); a status while the helper builds and starts, and *Restart the
   helper* if it stops (cargo's last stderr lines shown); a load error as
@@ -1519,7 +1545,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `sceneEditor.js` → `sceneMenu.js`, `sceneEdits.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while
   playing, posts `context_menu`; the editor answers `context-menu` with
-  `sceneMenu.menu`: **Add Entity ▸** Particles (▸ the content folder's
+  `sceneMenu.menu`: **Add Entity ▸** Line (two points and a line, for a generator to read; P in point mode draws on), Particles (▸ the content folder's
   effects, at most 24: `effectItems`), Light (▸ Directional, Point: `kind` set, a
   directional one turned to slant down, `rotation_degrees = [-50, 30, 0]`), Camera, Voxel Grid, Pixel
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`
@@ -1553,7 +1579,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
 - **The Brush Palette view** (`paletteView.js`, webview view `okami.palette`
   in the okami sidebar; its logic in `palette.js`, its page
   `media/palette.js`). **A CSG object** (`paint_sets { base: csg }`, csg.md
-  §9 step 3; the scene editor's toolbar then shows object, face and
+  §9 step 3; the bar at the scene editor's bottom then shows object, face and
   vertex mode (`#csg-object`, `#csg-face`, `#csg-vertex`; Tab cycles
   them) and in vertex mode the X-ray toggle (`#csg-xray`, or X; on unless turned off),
   `csg_edit { mode, xray }` kept in the page's state, resent to a
@@ -1627,44 +1653,42 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   page (`setPaletteKeys` → `palette-keys`), where 1–9 pick a brush (not
   while playing). Tests: test/palette.test.js, test/sceneView.test.js.
 - **The Scene panel** (`sceneTree.js`, view `okami.scene` in the okami
-  sidebar): the entities of the scene editor last active (`sceneEditor`'s
-  hub: `currentEditor()`, `onDidChange` on a switch or a text change,
-  `onDidPick` when a click in the viewport picked an entity: the helper's
-  `picked` event, which `editor.select`s it like a click here; the panel
-  reveals it, selected, unfocused; a click on nothing deselects in the
-  editor and Properties, while the panel's highlight stays: a tree view
-  can't be told to select nothing); under a voxel grid, what its brushes
-  made (the helper's `made`, kept as `editor.madeList`): a group per cell
-  or chunk, collapsed, their entities greyed (`contextValue`
-  `sceneMade`/`sceneMadeGroup`: none of the file's commands), chosen by
-  `editor.selectMade` (`select { made }`), revealed when the viewport
-  picks one (`onDidPick`'s `made`); test/sceneTree.test.js fakes
-  `vscode` and the editor to check it,
-  **as the helper told them** (`session.copy.list()`), so empty until one is
-  up. Items show names only, not their
-  components (owner, 2026-12-05: those are in the Properties tab). Elements are ids; item ids are
-  `id:label`. Selecting one is `editor.select(id)`: the helper's
-  `select` (sent again when it's ready). A rename from elsewhere (the
-  Properties tab, the text) replaces the selected item, and VS Code then
-  reports an empty selection: while the entity is still there it stays
-  selected (its new item revealed with `select`, no focus), so the
-  Properties tab keeps showing it; only a delete deselects. **Several
-  at once** (`canSelectMany`; the editor's `selection` and `selected`,
-  the active one: the gizmo's, Properties shows it; `selectMany` sends
-  `select { entity, entities }`): the tree's Shift/Ctrl/Cmd-clicks, or
-  Ctrl/Cmd-clicks in the viewport (`picked { entity, entities }`). The
-  active one is the one just added, else the one that was. The tree
-  can't be told to select several: an entity the panel reveals itself
-  (`show`, after a viewport click or a paste) is selected there alone,
-  and that one selection change is ignored (`revealing`, cleared after
-  500 ms) so the editor keeps the rest. Delete, Copy, Cut and Duplicate
-  take the whole selection (an entity's menu outside it: that one);
-  a paste selects every top entity pasted. A new helper is always told
+  sidebar; its page `media/sceneTree.js`): the entities of the scene editor
+  last active (`sceneEditor`'s hub: `currentEditor()`, `onDidChange` on a
+  switch or a text change), **as the helper told them**
+  (`session.copy.list()`), so empty until one is up. **A webview, not a tree
+  view**: VS Code never tells an extension what the pointer is over in a tree
+  view. (`resolveTreeItem` is called on a hover, but after the tooltip's
+  delay, once per item, and nothing says the pointer left.) So the page does
+  what a tree view would: folding (kept per scene in the page's state),
+  Shift/Ctrl/Cmd-clicks, arrows, Home/End, typing a name's start, dragging,
+  VS Code's menu (`webview/context` in package.json, a row's
+  `data-vscode-context` naming its entity), *Collapse All* in the title bar.
+  `sceneRows.js` makes the rows (no `vscode`), each with its depth: entities
+  under their parents and, under a voxel grid, what its brushes made (the
+  helper's `made`, kept as `editor.madeList`): a group per cell or chunk,
+  folded at first, their entities greyed and without the file's commands.
+  Rows show names only, not their components (owner, 2026-12-05: those are in
+  the Properties tab). Icons are Codicons as SVG (`media/menuIcons.js`): one
+  more kind of icon is one more there.
+  **Hovering** a row outlines what it is in the viewport: `hover { id }` from
+  the page, `editor.hover`, the helper's `hover { entity }`, or `{ made,
+  group }` for what a brush made (`group`: all its cell or chunk has). Left,
+  the panel hidden or another scene shown: `hover` with nothing.
+  **What's selected is the editor's** (`selection`, and `selected`, the active
+  one: the gizmo's, Properties shows it; or `made`), and the page shows it:
+  `onDidSelect` fires whenever it changes, from anywhere, and `onDidPick`
+  (a click in the viewport) also brings the row into view. The page says
+  `select { ids, active }`: `editor.selectMany`, or `editor.selectMade` for a
+  brush's, alone. test/sceneTree.test.js fakes `vscode`, the page and the
+  editor. A new helper is always told
   the Timeline's animation (`time`, even `main` at 0): told nothing it
   would draw every animation's tracks, while a gizmo move is keyed only
   into the Timeline's (else written as the entity's own value, which
   another animation's track then puts back: the lights example's lamps,
-  each bobbing, wouldn't move). Commands: Add Entity (title
+  each bobbing, wouldn't move). Delete, Copy, Cut and Duplicate
+  take the whole selection (an entity's menu outside it: that one);
+  a paste selects every top entity pasted. Commands: Add Entity (title
   bar), Add Child (inline, menu), Rename… (F2, Enter on macOS: refuses a
   taken or empty name, renames the `parent =` lines naming it), Delete
   (inline, Delete / Cmd+Backspace; asks when it has children, which go
@@ -1672,7 +1696,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   as `clipboard { action: "delete" }`; the panel takes Delete and
   Cmd/Ctrl+Backspace on every platform); Copy, Cut, Paste, Duplicate (menu; Ctrl/Cmd+C, X, V, D with
   the panel focused, or in the viewport: VS Code runs C/X/V there as the
-  page's copy/cut/paste events, `sceneView.js` posts `clipboard`, once
+  page's copy/cut/paste events, `sceneView.js` posts `clipboard` (the panel's page the same way, as `command`), once
   within 150 ms as one can come twice; D is its keydown; the extension
   runs the same commands and gives the tab the keyboard back): the
   entity and everything under it as a scene's text on VS Code's clipboard
@@ -1768,9 +1792,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   Selecting makes the tab follow this scene editor (`properties.follow`)
   but doesn't open it (owner 2026-12-22: only a double-click should): a
   double-click in the viewport (`dblclick` → `show_properties`; not
-  painting, not playing) or on a Scene panel row (each row's `command`,
-  `okami.sceneEntityClicked`: the same row twice within 500 ms; the tree
-  has no double-click event) calls `editor.showProperties()`, which
+  painting, not playing) or on a Scene panel row (`open`) calls `editor.showProperties()`, which
   reveals it without focus. Picking in the Scene
   panel doesn't make the editor's tab active, so Properties kept showing
   what it followed before (a content browser's selection).
@@ -1849,7 +1871,7 @@ entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the
   `Graph::Gradient`), `draw_graph` samples it every other pixel and just
   before and at each key (a constant key's jump). `marks` is the helper's
   `ready { field_marks }`, kept as `editor.fieldMarks`; Properties gets the
-  colours as `Field::color` (`sceneModel.withColors`). While a key is
+  colours as `Field::color` and the ranges as `Field::range` (`sceneModel.withMarks`). While a key is
   dragged the track drawn is `dragged(…)`. A number's key dragged up or down
   (`KeyDrag { upright, by, raise }`) changes its value: `graph` still reads the row's own
   keys, so the scale holds; let go, `move_keys` asks for a `set_key` per number, then `move_keys` if
@@ -1889,6 +1911,9 @@ entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the
   (config/audio.toml, whose buses it offers, and the content folder's sound files): `timelinePanel.js` sends each only
   when it changes or another editor is shown (waveforms are large). `time` carries `playing: true` as it plays; pausing says `time`
   once more without it, so `setTime` mustn't drop one with the same time.
+- **Clips on characters** (`timeline/poses.rs`, design/timeline.md §10): `Line::Clips`, a line per lane under the character's. Asks
+  `clip_edits { edits: [{ kind: add | set | delete, … }] }`, as sounds' are. Told `clips { files }` (`gltfClips.js`: the `.glb` files'
+  animations, lengths and joints, read from their JSON, again only when a file changes) and, with the scene, `characters` (`sceneModel.js`).
 - **A sound's volume and pan** (`part_row`, `part_of`, `sound_key`): two rows under each open lane (`Sounds::open`), of all its
   sounds; their keys are selected on their own (`Sounds::keys`: sound, which, place), never with sounds or tracks' keys. Times are
   from the sound's start; a drag shows `as_dragged`, by the same `drag_keys` that makes the edit. Every change is a `set` of the whole sound.
@@ -1973,7 +1998,7 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   It follows `sceneEditor.currentEditor()` like the Timeline: `scene
   { file, text, time, animation }` or `clear`.
 - **The graph is `GraphCanvas`**, its viewer `Viewer`: a node per state
-  (★ initial, its animations the subtitle), one input pin (entered), an
+  (a tab *Start* over the initial one, its animations under its rows; green while the preview is in it), one input pin (entered), an
   output row per transition leaving it (a selectable label: ⚡ trigger or
   *on finish*, the blend, ▸ its animation), wired to the target's input; an
   *any state* node for `from = "*"`, when there are any. Places are the
@@ -2003,8 +2028,27 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
   transition's from, to, trigger or on finish, blend, animation, delete),
   whose `machine_edit`s come back to the panel. Undo/redo there go to the
   scene editor.
+- **The bar** is `graph_bar.rs`'s, which the Behaviours view shares: the one shown, + and a gear (its name, deleting it; a name
+  typed counts as the menu closes), and at the right fit and an ⓘ that says how the graph is used.
 - **The edits are the helper's** (okami-editor `scene/machines.rs`): a state renamed is renamed in its transitions and `initial`;
   deleted, its transitions go; a machine renamed or deleted takes its tables along.
+
+## The Animation Tree editor (`okami-webview/src/tree.rs`, `tree_text.rs`, `tree_form.rs`, `treePanel.js`)
+
+Design: [design/third-person.md](../design/third-person.md) §6.
+
+- **A custom text editor** (`okami.animationTree`, the default of `*.animation.toml`), apart from the scene editor: a tree is a
+  file of its own. `webviewHtml(…, "animation_tree")` runs `AnimationTreeApp`. The document is VS Code's.
+- **The view alone makes edits**: a `TreeEdit` (okami-animation `tree_edit.rs`) is applied to the text by `tree_text::edited`
+  (toml_edit, comments kept) and sent as `edit { before, after }`. Properties' edits (`tree_edit`) go to the view too. The
+  extension puts them in one after another, over `before` only (else the view gets the text again).
+- **Undo is `textHistory.js`**, not VS Code's: that reaches only the active editor, and half the edits are made in Properties.
+  Ctrl+Z comes by a keybinding (`okami.undoTree`); the view mustn't also listen for it. Changes within 300 ms are one step.
+- **It plays in the view**: `Tree::advance` each frame, `Tree::weights` for what's green. `gltfInfo.js` reads the clips' lengths
+  and the joints from the glTF's JSON (`models`).
+- **The character** is a `LivePreview` in the helper ([okami-preview](okami-preview.md#an-animation-trees-character)), told where
+  the tree is each frame (`pose { state }`) and the file's unsaved text.
+- Looked at with `screenshot -- animation_tree <file> <out.png> models=<json>` (and `inside=`, `select=`, `"velocity:=[0,5.7]"`, `preview=<jpg>`).
 
 ## The Behaviours view (`okami-webview/src/behaviours.rs`, `behavioursPanel.js`)
 
@@ -2031,15 +2075,16 @@ Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.
   hoisting writes it so), an action's first input its exec input, the
   catalogue's data pins after it, text pins (component, field, signal,
   animation, …) in the body; exec outputs then data outputs on the right.
-  Each kind has its icon and a strip of colour across the top. A `then`
-  list's order is drawn over the targets. Places are `[behaviours.<name>
+  Each kind has its icon and its heading's colour. A `then`
+  list's order is in its pin's tooltip (numbers over the targets were
+  removed: the owner, "get rid of them"). Places are `[behaviours.<name>
   .places]` (`name = [x, y]`); a node without one is laid out (`lay_out`:
   columns by exec depth from the events, each column wide enough for its
   nodes' inline ones, which stack left of their owner and `INLINE_DROP`
   below its top, under the exec wire coming in; a named value node (no
   exec wires) sits the same way by the action first reading it; nodes go
-  in the order they run, depth first, so a fan-out's `1` row is above its
-  `2` and a chain is level). Exec and data
+  in the order they run, depth first, so a fan-out's first row is above its
+  second and a chain is level). Exec and data
   colours follow the theme (`exec_color`, `data_color`). A drag writes the
   dragged node's place **and every laid-out node's**, so laying out again
   can't shift the ones not moved.

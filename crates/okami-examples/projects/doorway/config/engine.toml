@@ -1,0 +1,18 @@
+# A cutscene with a character: it walks to a door, opens it and goes through, then
+# it's the player's (docs/design/third-person.md, 4).
+# cargo run -p okami-examples -- doorway
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "doorway"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.45, 0.6, 0.8]
+scene = "scenes/main.scene.toml"

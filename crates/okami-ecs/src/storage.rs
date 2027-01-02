@@ -2,8 +2,9 @@
 //! the same in the asset section.
 
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -29,19 +30,45 @@ pub struct SparseSet<T> {
     /// same, so equal stamps mean an equal value (how a snapshot knows what
     /// changed since, without comparing values).
     stamps: Vec<u64>,
+    /// See [`shape`](Self::shape) and [`written`](Self::written).
+    shape: u64,
+    written: u64,
 }
 
-/// The next write's stamp.
-static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+/// A map by component type. A `TypeId` is a good hash already, and the maps are looked in
+/// for every component read: hashing it again (std's hash holds off attackers, of which there are none
+/// here) cost more than the rest of reading one.
+pub(crate) type TypeMap<V> = HashMap<TypeId, V, BuildHasherDefault<TypeHasher>>;
 
-fn stamp() -> u64 {
+#[derive(Default)]
+pub(crate) struct TypeHasher(u64);
+
+impl Hasher for TypeHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        // Not what a `TypeId` does today; right all the same if it ever does.
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+}
+
+/// The next write's stamp. (0: nothing was ever written.)
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn stamp() -> u64 {
     // Only unique, in no order: nothing else is read by it.
     NEXT_STAMP.fetch_add(1, Ordering::Relaxed)
 }
 
 impl<T> Default for SparseSet<T> {
     fn default() -> Self {
-        Self { pages: Vec::new(), entities: Vec::new(), values: Vec::new(), stamps: Vec::new() }
+        Self { pages: Vec::new(), entities: Vec::new(), values: Vec::new(), stamps: Vec::new(), shape: 0, written: 0 }
     }
 }
 
@@ -73,7 +100,8 @@ impl<T> SparseSet<T> {
         if self.entities[slot] != entity {
             return None;
         }
-        self.stamps[slot] = stamp();
+        self.written = stamp();
+        self.stamps[slot] = self.written;
         Some(&mut self.values[slot])
     }
 
@@ -84,18 +112,23 @@ impl<T> SparseSet<T> {
     /// Give `entity` a value, replacing any it had (or a stale entity's
     /// with the same index). Returns the one it had.
     pub fn insert(&mut self, entity: Entity, value: T) -> Option<T> {
+        self.written = stamp();
         match self.slot(entity.index()) {
             Some(slot) => {
                 let was = std::mem::replace(&mut self.entities[slot], entity);
                 let old = std::mem::replace(&mut self.values[slot], value);
-                self.stamps[slot] = stamp();
+                self.stamps[slot] = self.written;
+                if was != entity {
+                    self.shape = self.written;
+                }
                 (was == entity).then_some(old)
             }
             None => {
                 self.set_slot(entity.index(), self.entities.len() as u32);
                 self.entities.push(entity);
                 self.values.push(value);
-                self.stamps.push(stamp());
+                self.stamps.push(self.written);
+                self.shape = self.written;
                 None
             }
         }
@@ -130,6 +163,8 @@ impl<T> SparseSet<T> {
         if self.entities[slot] != entity {
             return None;
         }
+        self.written = stamp();
+        self.shape = self.written;
         self.set_slot(entity.index(), EMPTY);
         self.entities.swap_remove(slot);
         self.stamps.swap_remove(slot);
@@ -146,6 +181,17 @@ impl<T> SparseSet<T> {
 
     pub fn is_empty(&self) -> bool {
         self.entities.is_empty()
+    }
+
+    /// Says which entities have a value, and in which order: while it's the same (of any two sets of this
+    /// type in the process), they are. What's made from that alone needn't be made again.
+    pub fn shape(&self) -> u64 {
+        self.shape
+    }
+
+    /// As [`shape`](Self::shape), and the values are the same too.
+    pub fn written(&self) -> u64 {
+        self.written
     }
 
     /// The entities that have a value, in storage order.
@@ -168,6 +214,8 @@ pub(crate) trait AnyStorage: Send + Sync {
     fn stamp(&self, entity: Entity) -> Option<u64>;
     /// [`Component::made_from`].
     fn made_from(&self, entity: Entity) -> Option<(Entity, String)>;
+    /// [`Component::made_changes`].
+    fn made_changes(&self, entity: Entity) -> bool;
     /// Every entity [made](Component::made_from) from another's.
     fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String)));
     /// [`Component::MADE`].
@@ -203,6 +251,9 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn made_from(&self, entity: Entity) -> Option<(Entity, String)> {
         self.get(entity)?.made_from()
+    }
+    fn made_changes(&self, entity: Entity) -> bool {
+        self.get(entity).is_none_or(|value| value.made_changes())
     }
     fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String))) {
         self.iter().for_each(|(e, value)| {

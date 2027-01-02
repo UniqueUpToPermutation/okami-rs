@@ -1,0 +1,63 @@
+# The same cabins as cards (`#cabin.shown`) or, with `card` made `model`, as
+# the meshes they're pictures of: what tests compare.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 27.6, 298.9]
+rotation_degrees = [-5, 0, 0]
+[entity.Camera]
+# From afar through a long lens: next to no perspective, as in the cards.
+fov_y = 0.04
+near = 100
+far = 600
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-38.0, 40.0, 0.0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.92, 0.78]
+intensity = 1.5
+shadows = false
+[entity.Ambient]
+color = [0.6, 0.72, 1.0]
+intensity = 0.55
+occlusion_radius = 0.5      # less than a crown is deep: through its holes the far side would be black
+
+[[entity]]
+name = "at 0"
+[entity.Transform]
+translation = [-8.1, 0, 0]
+rotation_degrees = [0, 0, 0]
+[entity.PrefabInstance]
+prefab = "#cabin.card"
+
+[[entity]]
+name = "at 90"
+[entity.Transform]
+translation = [-2.7, 0, 0]
+rotation_degrees = [0, 90, 0]
+[entity.PrefabInstance]
+prefab = "#cabin.card"
+
+[[entity]]
+name = "at 180"
+[entity.Transform]
+translation = [2.7, 0, 0]
+rotation_degrees = [0, 180, 0]
+[entity.PrefabInstance]
+prefab = "#cabin.card"
+
+[[entity]]
+name = "at 270"
+[entity.Transform]
+translation = [8.1, 0, 0]
+rotation_degrees = [0, 270, 0]
+[entity.PrefabInstance]
+prefab = "#cabin.card"
+
+[generators.cabin.outputs]
+model = { op = "prefab", path = "prefabs/cabin.prefab.toml" }
+card  = { op = "with_billboard", prefab = "model", from = 0.01, views = "four", top = true, size = 256 }

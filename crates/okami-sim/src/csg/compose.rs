@@ -392,7 +392,11 @@ impl Block for CsgComposer {
                 }
             }
             if parts.is_empty() {
-                self.caches.remove(&object);
+                let cached = self.caches.remove(&object).is_some();
+                // (Most of what's moved or parented never was an object: nobody need hear of it.)
+                if item.is_none() && !cached && composites.get(object).is_none() {
+                    continue;
+                }
                 if let Some((_, faces)) = composites.get(object) {
                     if is_composed(faces) {
                         outs.remove(io, object);

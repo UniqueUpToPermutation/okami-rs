@@ -55,7 +55,7 @@ P5. **Every kind is a block with a sub-block per pass it takes part in**
   - **The cut-off is a pipeline constant**, `override okami_cutoff`: the
     shader doesn't know its material's blend, the pipeline does (0.5
     blended, 0 opaque).
-  - **`entity` is the entity's index + 1**, not an index into a table of
+  - **`entity` is the entity's index + 1** (its low 24 bits; the high byte says how much is drawn while it fades, lod.md §6), not an index into a table of
     the frame's drawn entities: the prep blocks run side by side and
     would need one shared table, while the render world mirrors the sim's
     ids (one id space), so the ID pass maps an index back through it
@@ -266,7 +266,8 @@ compiled per variant, sharing the vertex stage:
   not in the light"): `distance` (how far from the camera, default 30),
   `cascades` (1 to `MAX_CASCADES` = 4, default 4) and `map_size` (default
   1024 since 2026-12-11, was 2048; Renderer Settings offers 512, 1024, 1536 and
-  2048, `SHADOW_MAP_SIZES`; a file may say any from 256 to the GPU's limit). They reach `Frame` when the
+  2048, `SHADOW_MAP_SIZES`; a file may say any from 256 to the GPU's limit), and
+  `blend` (default 0.2, below). They reach `Frame` when the
   render workstream is built (`runtime::root(.., &RenderSettings)`; the
   scene editor and the examples' golden harness read the project's
   `config/render.toml` too). `Frame` owns the maps (one `Depth32Float`
@@ -288,10 +289,17 @@ compiled per variant, sharing the vertex stage:
   binding 2: the cascades' matrices, far ends and biases; the array at 3;
   a comparison sampler at 4) with `okami_shadow(position)`: the cascade
   by the point's distance in front of the camera, 3×3 filtered samples,
-  fading to lit over the last tenth of the distance. The compiler's
+  fading to lit over the last tenth of the distance. Near a cascade's far
+  end (`blend`, the last fifth of each slice by default, 0 for none) it's
+  mixed with the next one's, `ShadowUniform::blend_from` saying where that
+  starts, so no line shows where a coarser map takes over; each map is
+  fitted over the part of the slice before that blends into it too. Only
+  there are two maps read (18 filtered samples instead of 9): on flat
+  ground about 5 to 25% of the picture, by where the camera looks. The
+  map rendering costs nothing more. The compiler's
   `okami_light_attenuation` multiplies it in for the light whose `shadow`
   flag is 1: **every lit material has shadows with no change.** Examples
-  `shadow_pass` and `shadow_cascades` (golden with 4 cascades and with 1).
+  `shadow_pass` and `shadow_cascades` (golden with 4 cascades and with 1, and blending).
 
 - **Colour and ID passes by kind (P5, 2026-12-10):** every kind is a
   renderer composite (`SkyRenderer`, `MeshRenderer`, `SkinnedRenderer`,

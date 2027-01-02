@@ -1,0 +1,19 @@
+# A mannequin imported from glTF with its skeleton and its clips: one of it
+# idle, others walking, jogging, sprinting and going sideways
+# (docs/design/third-person.md, step 1).
+# cargo run -p okami-examples -- mannequin
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "mannequin"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.5, 0.62, 0.78]
+scene = "scenes/main.scene.toml"

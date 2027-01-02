@@ -131,6 +131,31 @@ test = true
 name = "terrain"
 test = true
 
+# A terrain painted with its material's layers (terrain-brushes.md §5).
+[[example]]
+name = "terrain_paint"
+test = true
+
+# Levels of detail: a field of knots, far ones of fewer triangles (lod.md).
+[[example]]
+name = "lod"
+test = true
+
+# Corners and creases darker under ambient light (ssao.md).
+[[example]]
+name = "occlusion"
+test = true
+
+# Trees swapped for cards far away (lod.md §6).
+[[example]]
+name = "visible_range"
+test = true
+
+# Grass, flowers and pebbles growing on a terrain (terrain-brushes.md §6).
+[[example]]
+name = "ground_cover"
+test = true
+
 # Smooth edges: none, FXAA and MSAA (antialiasing.md).
 [[example]]
 name = "antialiasing"

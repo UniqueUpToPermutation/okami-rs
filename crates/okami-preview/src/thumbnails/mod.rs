@@ -6,7 +6,7 @@
 //! | asset | drawn as |
 //! |---|---|
 //! | a picture (`.png`, `.jpg`) | itself, made small (no GPU) |
-//! | a generator's output (`file#gen.out`) | the preview's stand-in ([`Preview`](crate::Preview)): a material on its domain's scene, a texture on a card, a mesh in clay, an effect in full flow |
+//! | a generator's output (`file#gen.out`) | the preview's stand-in ([`Preview`](crate::Preview)): a material on its domain's scene, a texture on a card, an effect in full flow; a mesh on its own, cut out (no background), in the colour its generator's `[preview]` gives it, or clay |
 //! | a scene | its entities through its camera, the engine's components only ([`scene::SceneView`]) |
 //!
 //! What changes by itself (an effect, a scene with an emitter, a material
@@ -26,7 +26,7 @@
 
 pub mod blocks;
 pub mod looping;
-mod scene;
+pub(crate) mod scene;
 
 use std::{
     collections::BTreeMap,
@@ -66,9 +66,9 @@ pub const INDEX: &str = "index.json";
 /// Pixels on a side of a thumbnail.
 pub const SIZE: u32 = 128;
 /// Pixels on a side drawn (made small after: smoother edges).
-pub const DRAWN: u32 = 256;
+pub const DRAWN: u32 = 384;
 /// Bump when thumbnails would look different: every one is drawn again.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// What `index.json` holds: each asset's thumbnail, by its path
 /// (`textures/logo.png`, `scenes/main.scene.toml`,
@@ -180,11 +180,12 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
         if let Some((generators, ())) =
             std::fs::read(&compiled).ok().and_then(|bytes| GeneratorImporter::load(&bytes, &Default::default()).ok())
         {
+            let written = std::fs::read_to_string(content.join(rel)).ok().and_then(|text| GeneratorFile::parse(&text).ok());
             // Its main output is named by the file's path alone too.
-            let main = std::fs::read_to_string(content.join(rel))
-                .ok()
+            let main = written
+                .as_ref()
                 .filter(|_| GeneratorFile::is_library(name))
-                .and_then(|text| GeneratorFile::parse(&text).ok()?.main_output())
+                .and_then(|file| file.main_output())
                 .map(|part| format!("{}.{}", part.generator, part.output));
             for (part, shared) in generators.outputs {
                 let kind = match shared.split('/').next() {
@@ -194,7 +195,9 @@ pub fn plan(content: &Path, out: &Path) -> Vec<Job> {
                     Some("@particles") => "particles",
                     _ => continue,
                 };
-                let key = format!("output {VERSION} {shared}");
+                // (The mesh is the same in another colour; its picture isn't.)
+                let color = part.split_once('.').and_then(|(generator, output)| written.as_ref()?.generator(generator)?.preview_color(output));
+                let key = format!("output {VERSION} {shared}{}", color.map(|c| format!(" {c:?}")).unwrap_or_default());
                 let job = Job { path: format!("{rel}#{part}"), key, kind: kind.into(), how: How::Output };
                 if main.as_ref() == Some(&part) {
                     jobs.push(Job { path: rel.clone(), ..job.clone() });

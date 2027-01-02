@@ -659,7 +659,7 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                     self.l.errors.push(GraphError::node(
                         call,
                         "it's written in WGSL, which only a material can call: textures are baked on the CPU, which \
-                         runs graphs (a `.function.toml`) and the engine's functions in Rust",
+                         runs graphs (a `.function.toml`) and functions in Rust (a `.rs`)",
                     ));
                 }
                 if self.stage == Stage::Vertex && wgsl_of(&term).is_some_and(|w| w.derivatives) {
@@ -669,6 +669,14 @@ impl<'l, 'm> StageLowering<'l, 'm> {
                     && let Some(op) = wgsl_of(&term).and_then(|w| w.picture)
                 {
                     self.l.errors.push(GraphError::node(call, ops::no_picture(op)));
+                }
+                if wgsl_of(&term).is_some_and(|w| w.ground) {
+                    let wrong = match self.l.material.domain == ShaderKind::Terrain {
+                        false => Some("it reads a terrain's painted layers: only a material of the `terrain` domain can"),
+                        true if self.l.material.layers.is_empty() => Some("it reads the material's layers, and it has none: give its generator `[[layers]]`, each a `name` and a `color` texture"),
+                        true => None,
+                    };
+                    self.l.errors.extend(wrong.map(|message| GraphError::node(call, message)));
                 }
                 let args: Vec<Operand> = function.inputs.iter().map(|i| self.input(key, &i.name)).collect();
                 let at = match self.l.functions.iter().position(|f| f.wgsl == function.wgsl) {

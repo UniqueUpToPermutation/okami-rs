@@ -24,9 +24,13 @@ pub mod headless;
 pub mod chess;
 pub mod csg;
 pub mod cutscene;
+pub mod doorway;
 pub mod fence;
 pub mod first_person;
+pub mod garden;
 pub mod lights;
+pub mod locomotion;
+pub mod mannequin;
 pub mod notes;
 pub mod post;
 pub mod signals;
@@ -37,6 +41,8 @@ pub mod static_mesh;
 pub mod tentacles;
 pub mod terrain;
 pub mod text;
+pub mod third_person;
+pub mod wood;
 
 /// What a scene's module gives the sim: its game blocks (and the
 /// components its scene file uses).
@@ -58,9 +64,13 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "chess", about: "A chess set imported from glTF, under a low sun", game: chess::game },
     Example { name: "csg", about: "A room made of boxes and a wedge: walls, a doorway, a window, a ramp", game: csg::game },
     Example { name: "cutscene", about: "Walking into a trigger starts a cutscene: a camera flown by an animation as a gate opens", game: cutscene::game },
+    Example { name: "doorway", about: "A cutscene with a character: it walks to a door, opens it and goes through, then it's yours", game: doorway::game },
     Example { name: "fence", about: "A fence made of points and edges, and a gate with beams along its edges", game: fence::game },
     Example { name: "first_person", about: "The first person character: stairs, a ramp, crates, a low passage", game: first_person::game },
+    Example { name: "garden", about: "A garden made from points and lines: a path, lamps, a fence and trees, by a generator", game: garden::game },
     Example { name: "lights", about: "A sun and three coloured lamps over ridged shapes", game: lights::game },
+    Example { name: "locomotion", about: "A character on an animation tree: walking, running, strafing, backing up, turning, a jump", game: locomotion::game },
+    Example { name: "mannequin", about: "A character from glTF, idle, walking, jogging, sprinting and strafing", game: mannequin::game },
     Example { name: "notes", about: "A twelve-key keyboard playing a melody", game: notes::game },
     Example { name: "post", about: "Lanterns down a street: fog, glow and a vignette from a prefab under the camera", game: post::game },
     Example { name: "signals", about: "A conductor's beat running along a row of cubes, all behaviours", game: signals::game },
@@ -71,6 +81,8 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "tentacles", about: "Skinned tentacles swaying under a dusk sky", game: tentacles::game },
     Example { name: "terrain", about: "Hills from a heightmap, drawn in patches finer near the camera", game: terrain::game },
     Example { name: "text", about: "MSDF text under a violet sky", game: text::game },
+    Example { name: "third_person", about: "The third person character: run, walk, strafe and jump round a course, the camera behind it", game: third_person::game },
+    Example { name: "wood", about: "A wood of trees and cabins, far away the flat cards the content build drew of them", game: wood::game },
 ];
 
 /// The folder of the project named `name` (`projects/<name>`).

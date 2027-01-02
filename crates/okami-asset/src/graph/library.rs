@@ -1,9 +1,9 @@
 //! Material functions by path: read, checked, cached
 //! (docs/design/materials.md §2.2, §7).
 //!
-//! A path names a `.function.toml` file (a graph) or a `.wgsl` one without
-//! its extension: `functions/glow` is `<content>/functions/glow.function.toml`
-//! or `<content>/functions/glow.wgsl`. `engine:functions/lambert` is one of the
+//! A path names a `.function.toml` file (a graph), a `.wgsl` or a `.rs` one
+//! without its extension: `functions/glow` is
+//! `<content>/functions/glow.function.toml`, `glow.wgsl` or `glow.rs` there. `engine:functions/lambert` is one of the
 //! engine's: a file embedded in it ([`ENGINE_FUNCTIONS`]), or written in Rust ([`functions::engine`]).
 
 use std::{
@@ -22,6 +22,7 @@ pub static ENGINE_FUNCTIONS: &[(&str, &str)] = &[
     ("functions/blinn_phong", include_str!("../../content/functions/blinn_phong.wgsl")),
     ("functions/lambert", include_str!("../../content/functions/lambert.wgsl")),
     ("functions/cook_torrance", include_str!("../../content/functions/cook_torrance.wgsl")),
+    ("functions/layers", include_str!("../../content/functions/layers.wgsl")),
     ("functions/sample_inside", include_str!("../../content/functions/sample_inside.wgsl")),
     ("functions/triplanar", include_str!("../../content/functions/triplanar.wgsl")),
 ];
@@ -39,27 +40,48 @@ pub fn engine_functions() -> Vec<String> {
 pub const ENGINE: &str = "engine:";
 
 /// The file extension of a function that's a graph, after its path.
-pub const EXTENSION: &str = ".function.toml";
+pub const EXTENSION: &str = FunctionKind::Graph.extension();
 
-/// The file extension of a function written in WGSL, after its path.
-pub const WGSL_EXTENSION: &str = ".wgsl";
+/// What a function's file is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionKind {
+    Graph,
+    Wgsl,
+    Rust,
+}
 
-/// A function file's text, by what it's written in.
+impl FunctionKind {
+    pub const ALL: [Self; 3] = [Self::Graph, Self::Wgsl, Self::Rust];
+
+    /// What its file's name ends in, after its path.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Graph => ".function.toml",
+            Self::Wgsl => ".wgsl",
+            Self::Rust => ".rs",
+        }
+    }
+}
+
+/// A function file's text, and what it's written in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FunctionText {
-    Graph(String),
-    Wgsl(String),
+pub struct FunctionText {
+    pub kind: FunctionKind,
+    pub text: String,
 }
 
 /// The file of the function at `path`, given which files there are: its
-/// name in the content folder, and whether it's WGSL.
-pub fn function_files(path: &str, exists: impl Fn(&str) -> bool) -> Result<(String, bool), String> {
-    let (graph, wgsl) = (format!("{path}{EXTENSION}"), format!("{path}{WGSL_EXTENSION}"));
-    match (exists(&graph), exists(&wgsl)) {
-        (true, true) => Err(format!("both {graph} and {wgsl} are `{path}`: rename one")),
-        (true, false) => Ok((graph, false)),
-        (false, true) => Ok((wgsl, true)),
-        (false, false) => Err(format!("no function at `{path}` ({graph} or {wgsl})")),
+/// name in the content folder, and what it's written in.
+pub fn function_files(path: &str, exists: impl Fn(&str) -> bool) -> Result<(String, FunctionKind), String> {
+    let files = FunctionKind::ALL.map(|kind| (format!("{path}{}", kind.extension()), kind));
+    let mut found = files.iter().filter(|(file, _)| exists(file));
+    match (found.next(), found.next()) {
+        (Some((a, _)), Some((b, _))) => Err(format!("both {a} and {b} are `{path}`: rename one")),
+        (Some(file), None) => Ok(file.clone()),
+        _ => {
+            let [(graph, _), (wgsl, _), (rust, _)] = files;
+            Err(format!("no function at `{path}` ({graph}, {wgsl} or {rust})"))
+        }
     }
 }
 
@@ -69,24 +91,27 @@ pub trait FunctionSource {
     fn read(&self, path: &str) -> Result<FunctionText, String>;
 }
 
-/// A content folder: `path` is `<folder>/<path>.function.toml`, or `.wgsl`.
+/// A content folder: `path` is `<folder>/<path>.function.toml`, `.wgsl` or `.rs`.
 pub struct Folder(pub PathBuf);
 
 impl FunctionSource for Folder {
     fn read(&self, path: &str) -> Result<FunctionText, String> {
-        let (file, wgsl) = function_files(path, |file| self.0.join(file).is_file())?;
+        let (file, kind) = function_files(path, |file| self.0.join(file).is_file())?;
         let file = self.0.join(file);
         let text = std::fs::read_to_string(&file).map_err(|err| format!("can't read {}: {err}", file.display()))?;
-        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
+        Ok(FunctionText { kind, text })
     }
 }
 
-/// Function texts by path (a WGSL one's with its `.wgsl`), for tests and tools.
+/// Function texts by path (one in code's with its `.wgsl` or `.rs`), for tests and tools.
 impl FunctionSource for BTreeMap<String, String> {
     fn read(&self, path: &str) -> Result<FunctionText, String> {
-        let wgsl = self.get(&format!("{path}{WGSL_EXTENSION}")).cloned().map(FunctionText::Wgsl);
-        let graph = self.get(path).cloned().map(FunctionText::Graph);
-        graph.or(wgsl).ok_or_else(|| format!("no function at `{path}`"))
+        let file = |kind: FunctionKind| match kind {
+            FunctionKind::Graph => self.get(path),
+            _ => self.get(&format!("{path}{}", kind.extension())),
+        };
+        let found = FunctionKind::ALL.iter().find_map(|&kind| Some(FunctionText { kind, text: file(kind)?.clone() }));
+        found.ok_or_else(|| format!("no function at `{path}`"))
     }
 }
 
@@ -166,7 +191,7 @@ impl<S: FunctionSource> Library<S> {
                 if let Some(function) = engine.strip_prefix("functions/").and_then(rust) {
                     return FunctionGraph::from_rust(function).map(Rc::new).map_err(broken);
                 }
-                find(ENGINE_FUNCTIONS).map(FunctionText::Wgsl).ok_or_else(|| {
+                find(ENGINE_FUNCTIONS).map(|text| FunctionText { kind: FunctionKind::Wgsl, text }).ok_or_else(|| {
                     format!("the engine has no such function (it has {})", engine_functions().join(", "))
                 })?
             }
@@ -178,11 +203,11 @@ impl<S: FunctionSource> Library<S> {
                 self.source.read(path)?
             }
         };
-        let text = match text {
-            FunctionText::Graph(text) => text,
-            FunctionText::Wgsl(text) => return FunctionGraph::parse_wgsl(path, &text).map(Rc::new).map_err(broken),
+        let function = match text.kind {
+            FunctionKind::Graph => FunctionGraph::parse(&text.text).map_err(broken)?,
+            FunctionKind::Wgsl => return FunctionGraph::parse_wgsl(path, &text.text).map(Rc::new).map_err(broken),
+            FunctionKind::Rust => return FunctionGraph::parse_rust(path, &text.text).map(Rc::new).map_err(broken),
         };
-        let function = FunctionGraph::parse(&text).map_err(broken)?;
         check_function(&function, self).map_err(broken)?;
         Ok(Rc::new(function))
     }

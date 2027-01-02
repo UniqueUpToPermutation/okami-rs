@@ -15,7 +15,9 @@
 //! camera turns, and it's snapped to whole texels, so shadows don't shimmer
 //! as the camera moves. A shader picks the map by how far the point is
 //! from the camera: every map has the same texels, so near shadows are
-//! sharp and far ones coarse.
+//! sharp and far ones coarse. The last part of each slice ([`ShadowSettings::blend`])
+//! turns gradually into the next one's map, so no line shows where the
+//! coarser one takes over; each map reaches back over that part too.
 
 use glam::{Mat4, Vec3, Vec4Swizzles, camera};
 use crate::{Light, Variant, camera::PlacedCamera, draws::DrawList, frame::FrameInfo};
@@ -44,6 +46,10 @@ pub struct ShadowSettings {
     /// GPU allows it. Bigger is sharper and costs memory: 4 bytes a
     /// texel, per cascade.
     pub map_size: u32,
+    /// How much of each slice, at its far end, blends into the next one's
+    /// map, 0 to 1. What's there reads two maps instead of one. 0: none, a
+    /// line can show where a coarser map takes over.
+    pub blend: f32,
     /// Which of the project's layers cast shadows (of its
     /// `layers`; every lit layer still gets them). `None`: the first only.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,7 +58,7 @@ pub struct ShadowSettings {
 
 impl ShadowSettings {
     /// The defaults, usable in a `const` (`Default::default` isn't).
-    pub const DEFAULT: Self = Self { distance: 30.0, cascades: 4, map_size: 1024, layers: None };
+    pub const DEFAULT: Self = Self { distance: 30.0, cascades: 4, map_size: 1024, blend: 0.2, layers: None };
 
     /// The cascades, kept to 1 to [`MAX_CASCADES`].
     pub(crate) fn cascade_count(&self) -> usize {
@@ -87,6 +93,8 @@ pub(crate) struct ShadowUniform {
     pub splits: [f32; MAX_CASCADES],
     /// Each cascade's depth bias, in its map's depth (0..1).
     pub bias: [f32; MAX_CASCADES],
+    /// Where each cascade starts blending into the next, in front of the camera.
+    pub blend_from: [f32; MAX_CASCADES],
     pub texel: f32,
     pub count: u32,
     pub _pad: [f32; 2],
@@ -97,6 +105,8 @@ pub(crate) struct ShadowUniform {
 pub(crate) struct Cascade {
     /// Where the slice ends, in front of the camera.
     pub far: f32,
+    /// Where it starts blending into the next one (`far`: it doesn't).
+    pub blend_from: f32,
     pub view: Mat4,
     pub view_proj: Mat4,
     pub bias: f32,
@@ -109,6 +119,7 @@ impl ShadowUniform {
             uniform.view_proj[i] = c.view_proj.to_cols_array_2d();
             uniform.splits[i] = c.far;
             uniform.bias[i] = c.bias;
+            uniform.blend_from[i] = c.blend_from;
         }
         uniform
     }
@@ -138,11 +149,15 @@ pub(crate) fn splits(near: f32, far: f32, count: usize) -> Vec<f32> {
 pub(crate) fn cascades(settings: &ShadowSettings, world: Mat4, camera: &PlacedCamera, aspect: f32) -> Vec<Cascade> {
     let far = settings.distance.min(camera.camera.far).max(camera.camera.near * 2.0);
     let ends = splits(camera.camera.near, far, settings.cascade_count());
+    let blend = settings.blend.clamp(0.0, 1.0);
     let mut near = camera.camera.near;
+    // Where the map has to reach back to: the slice before's blended part.
+    let mut from = near;
     ends.into_iter()
         .map(|far| {
-            let c = cascade(settings, world, camera, aspect, near, far);
-            near = far;
+            let blend_from = far - (far - near) * blend;
+            let c = Cascade { blend_from, ..cascade(settings, world, camera, aspect, from, far) };
+            (near, from) = (far, blend_from);
             c
         })
         .collect()
@@ -183,7 +198,7 @@ pub(crate) fn cascade(settings: &ShadowSettings, world: Mat4, camera: &PlacedCam
     let projection = Mat4::from_translation(Vec3::new(snap(origin.x), snap(origin.y), 0.0)) * projection;
     // Two texels' worth of world, in the map's depth: bigger maps need more.
     let texel = 2.0 * radius / settings.map_size as f32;
-    Cascade { far, view, view_proj: projection * view, bias: 2.0 * texel / depth }
+    Cascade { far, blend_from: far, view, view_proj: projection * view, bias: 2.0 * texel / depth }
 }
 
 /// A view's shadow maps this frame, made (and cleared) by
@@ -300,5 +315,32 @@ mod tests {
             near = c.far;
         }
         assert!(all.windows(2).all(|w| w[1].bias > w[0].bias), "bigger maps, more bias");
+    }
+
+    /// Where two cascades blend, both maps see it: the next one's reaches
+    /// back to where the blending starts. Without blending there's no such part.
+    #[test]
+    fn blending_cascades_overlap() {
+        let world = Mat4::from_rotation_y(0.6) * Mat4::from_rotation_x(-0.9);
+        let camera = PlacedCamera::looking_at(Camera::default(), Vec3::new(3.0, 2.0, 8.0), Vec3::new(0.0, 0.5, 0.0));
+        let aspect = 16.0 / 9.0;
+        let to_world = camera.view().inverse();
+        for blend in [0.2, 1.0] {
+            let all = cascades(&ShadowSettings { blend, ..ShadowSettings::DEFAULT }, world, &camera, aspect);
+            for (i, w) in all.windows(2).enumerate() {
+                let near = if i == 0 { camera.camera.near } else { all[i - 1].far };
+                let part = (w[0].far - w[0].blend_from) / (w[0].far - near);
+                assert!((part - blend).abs() < 1e-3, "{part} of slice {i}, not {blend}");
+                let d = w[0].blend_from;
+                let h = camera.camera.half_height_at(d, aspect);
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let at = to_world * glam::Vec4::new(x * h * aspect, y * h, -d, 1.0);
+                    let p = w[1].view_proj.project_point3(at.xyz());
+                    assert!(p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z), "{p} in {:?}", w[1]);
+                }
+            }
+        }
+        let none = cascades(&ShadowSettings { blend: 0.0, ..ShadowSettings::DEFAULT }, world, &camera, aspect);
+        assert!(none.iter().all(|c| c.blend_from == c.far));
     }
 }

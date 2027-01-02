@@ -65,7 +65,7 @@ impl Example for AmbientExample {
         sim.globals().clear_color = Vec4::new(0.02, 0.02, 0.03, 1.0);
         sim.set_camera(camera().camera, camera().eye, Vec3::ZERO);
         let light = sim.spawn();
-        sim.set(light, Ambient::new(Vec3::ONE, AMBIENT));
+        sim.set(light, Ambient::new(Vec3::ONE, AMBIENT).with_occlusion(0.0));
         for (i, metal, material) in materials {
             let color = if metal { GOLD } else { RED };
             let entity = sim.spawn();

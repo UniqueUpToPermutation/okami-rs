@@ -17,6 +17,7 @@
 //! the process draws the next only then, so a slow or hidden view isn't
 //! flooded.
 
+use crate::entity::{axis_edge, color_row, number_box};
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
@@ -85,6 +86,8 @@ pub enum PreviewCommand {
     Home,
     /// Draw frames of this many pixels a side: the window's.
     Size { side: u32 },
+    /// An animation tree's character, as it's posed there.
+    Pose { state: okami_animation::tree::TreeState },
     /// What to show: output `output` (none: the one shown), and in it node
     /// `node`'s value (a material drawn with it as its colour; a texture's
     /// node's textures); no node: the output.
@@ -329,6 +332,13 @@ impl LivePreview {
         std::mem::take(&mut self.commands)
     }
 
+    /// Pose the character shown, if anyone looks.
+    pub fn pose(&mut self, state: &okami_animation::tree::TreeState) {
+        if self.open && self.status == Status::Running {
+            self.commands.push(PreviewCommand::Pose { state: state.clone() });
+        }
+    }
+
     /// The value set for parameter `name`, if one is.
     pub fn value(&self, name: &str) -> Option<&[f32]> {
         self.values.get(name).map(Vec::as_slice)
@@ -561,30 +571,26 @@ pub fn editable(ty: &str) -> Option<usize> {
     }
 }
 
-/// An editor for a parameter's value: a colour button for a vec3 or vec4
-/// (linear, as materials take colours), then each number. Whether it changed.
-pub fn value_editor(ui: &mut Ui, value: &mut [f32]) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        match value {
-            [r, g, b] => {
-                let mut rgb = [*r, *g, *b];
-                if ui.color_edit_button_rgb(&mut rgb).changed() {
-                    [*r, *g, *b] = rgb;
-                    changed = true;
-                }
-            }
-            [r, g, b, a] => {
-                let mut rgba = [*r, *g, *b, *a];
-                if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-                    [*r, *g, *b, *a] = rgba;
-                    changed = true;
-                }
-            }
-            _ => {}
+/// An editor for a parameter's value, as wide as there's room: a swatch for a
+/// colour (linear, as materials take them), else a box for each number.
+/// Whether it changed.
+pub fn value_editor(ui: &mut Ui, value: &mut [f32], color: bool) -> bool {
+    if color && value.len() >= 3 {
+        let mut wide: Vec<f64> = value.iter().map(|v| f64::from(*v)).collect();
+        let changed = color_row(ui, &mut wide);
+        if changed {
+            value.iter_mut().zip(wide).for_each(|(v, w)| *v = w as f32);
         }
-        for x in value.iter_mut() {
-            changed |= ui.add(egui::DragValue::new(x).speed(0.01).max_decimals(3)).changed();
+        return changed;
+    }
+    let (mut changed, count) = (false, value.len());
+    ui.horizontal(|ui| {
+        for (i, x) in value.iter_mut().enumerate() {
+            let shown = number_box(ui, egui::DragValue::new(x).speed(0.01).max_decimals(3), count - i);
+            changed |= shown.changed();
+            if (2..=3).contains(&count) {
+                axis_edge(ui, &shown, i);
+            }
         }
     });
     changed

@@ -30,7 +30,8 @@ use crate::{
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
-    terrain::Terrain,
+    terrain::{GroundCover, Terrain},
+    textures::TextureCollection,
     text::TextDraw,
 };
 
@@ -38,7 +39,8 @@ use crate::{
 
 
 /// A skinned mesh's pose: the *local* transform of each joint, in skeleton
-/// order (start from the skeleton's
+/// order, of every [`SkinnedDraw`] on the entity and under it, but for those
+/// with a pose nearer to them (start from the skeleton's
 /// [`rest_pose`](crate::skinned_mesh::SkeletonDesc::rest_pose) and change
 /// what moves). Missing trailing joints use the rest pose; without a pose,
 /// the rest pose is drawn.
@@ -138,7 +140,7 @@ pub(crate) fn white() -> glam::Vec4 {
 }
 
 /// Register the scene's components that scene files can hold
-/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`,
+/// (`MeshDraw`, `SkinnedDraw`, `SpriteDraw`, `TextDraw`, `TextString`, `ParticleEmitter`, `Terrain`, `GroundCover`,
 /// `Pose`, `Camera`, `CullCamera`, `Sky`, `SortOffset`, `Layer`, `LayerCamera`, `PostProcess`, `RenderProfile`, `EditorIcon`) in `registry`, under their type names. [`register`](crate::register)
 /// does it for the global one.
 pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), ComponentError> {
@@ -148,6 +150,8 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add::<TextDraw>("TextDraw")?;
     registry.add::<ParticleEmitter>("ParticleEmitter")?;
     registry.add::<Terrain>("Terrain")?;
+    registry.add::<TextureCollection>("TextureCollection")?;
+    registry.add::<GroundCover>("GroundCover")?;
     registry.add::<TextString>("TextString")?;
     registry.add::<Pose>("Pose")?;
     registry.add_state::<InstanceValues>("InstanceValues")?;
@@ -159,6 +163,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
     registry.add_with_defaults::<SortOffset>("SortOffset")?;
     registry.add_with_defaults::<Layer>("Layer")?;
     registry.add_with_defaults::<LayerCamera>("LayerCamera")?;
+    registry.add_with_defaults::<crate::VisibleRange>("VisibleRange")?;
     registry.add_with_defaults::<crate::PostProcess>("PostProcess")?;
     registry.add_with_defaults::<crate::RenderProfile>("RenderProfile")?;
     registry.add_with_defaults::<EditorIcon>("EditorIcon")?;
@@ -168,6 +173,8 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("SpriteDraw", "file-media"),
         ("ParticleEmitter", "sparkle"),
         ("Terrain", "globe"),
+        ("TextureCollection", "library"),
+        ("GroundCover", "flame"),
         ("SkinnedDraw", "robot"),
         ("Pose", "type-hierarchy"),
         ("TextDraw", "text-size"),
@@ -181,6 +188,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Compo
         ("Layer", "layers"),
         ("LayerCamera", "device-camera"),
         ("SortOffset", "sort-precedence"),
+        ("VisibleRange", "telescope"),
         ("PostProcess", "wand"),
         ("RenderProfile", "settings"),
     ])?;
@@ -216,7 +224,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
     ("SkinnedDraw", "color = [1.0, 1.0, 1.0, 1.0]"),
     (
         "SpriteDraw",
-        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
+        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"\nviews = \"front\"\ntop = false",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
     ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),
@@ -342,11 +350,14 @@ pub struct RenderSceneGlobals {
     /// Linear RGBA, visible wherever nothing is drawn. Unused while a sky
     /// covers the screen.
     pub clear_color: Vec4,
+    /// Without a light of its own, it's drawn as if it had some: a prefab opened by itself (a tree, a
+    /// boulder), or its picture, would be black. An editor's to say; never a game's.
+    pub preview_lights: bool,
 }
 
 impl Default for RenderSceneGlobals {
     fn default() -> Self {
-        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
+        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0), preview_lights: false }
     }
 }
 
@@ -451,8 +462,11 @@ pub type RenderSet = (
     SortOffset,
     Layer,
     LayerCamera,
+    crate::VisibleRange,
     crate::PostProcess,
     Terrain,
+    TextureCollection,
+    GroundCover,
     crate::RenderProfile,
 );
 
@@ -488,15 +502,18 @@ pub type LightQuery = Query<EvenDisabled<(Light, Option<Shown<WorldTransform>>)>
 pub type MeshQuery = Query<EvenDisabled<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What's moved in the transparent pass's order.
 pub type SortOffsetQuery = Query<EvenDisabled<(SortOffset,)>>;
-/// Skinned meshes.
-pub type SkinnedQuery =
-    Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>>;
+/// Skinned meshes. Which [`Pose`] is theirs: `world.marked_by::<Pose>(entity)`.
+pub type SkinnedQuery = Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// Poses, for the skinned meshes on their entities and under them.
+pub type PoseQuery = Query<EvenDisabled<(Shown<Pose>,)>>;
 /// Sprites.
 pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What gives off particles.
 pub type EmitterQuery = Query<EvenDisabled<(ParticleEmitter, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// The ground.
-pub type TerrainQuery = Query<EvenDisabled<(Terrain, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+pub type TerrainQuery = Query<EvenDisabled<(Terrain, TextureCollection, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// What grows on it.
+pub type CoverQuery = Query<EvenDisabled<(GroundCover, Terrain, TextureCollection, Option<Shown<WorldTransform>>)>>;
 /// Texts (those that have a string).
 pub type TextQuery = Query<EvenDisabled<(Shown<TextDraw>, TextString, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 

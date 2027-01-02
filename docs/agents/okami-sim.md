@@ -318,7 +318,7 @@ Rebuilt 2026-12-20 on okami-geometry's collision world
   for `Mesh { mesh: Resource<CollisionMesh> }` (CSG objects' colliders)
   the shared `Arc<TriangleMesh>` the asset's front end holds
   (`NodeCollider::Asset`), or, for `Terrain` (`shape = "terrain"`), the
-  ground of the entity's `Terrain` (a `HeightField`; `waiting` while its
+  ground of the entity's `Terrain` and `TextureCollection` (a `HeightField`, a new one when the heights are changed; `waiting` while its
   heightmap loads; design/terrain.md §6). `Collider` isn't `Copy` (the mesh's
   `Resource`); a mesh can't be a kinematic body's shape.
 - `Collider2D { shape, offset, layers, mask }` (`ColliderShape2D`: `rect
@@ -558,8 +558,22 @@ taken from `COMPOSITES_MADE`, so all is in the step it's composed in. Types:
 (`MadeKey::Point`, `Edge`); no overrides, and dumps leave them out, as faces'
 (`MadeKey::is_of_mesh`).
 
+Points with the channel `id` have lasting numbers instead (`ElementId::Lasting`,
+`MadeKey::PointId`), and can be overridden (`BrushOverride` with `point = N`).
+Beside a `Terrain` a point's y is its height over the ground (`brush/ground.rs`,
+`Ground`): nothing is made until the heights are loaded, and a point runs again
+when the ground under it changed. The engine's type `prefab` (`PrefabBrush`)
+then answers `Output::Move`: the same entities, put where they are now by the
+spawner. Design: design/terrain-brushes.md §6.
+
 `mesh trees` (`BvhKeeper`) brings `PointBvh` and `FaceBvh` up to the mesh data
 of the entities that have one: in the world a step after the data.
+
+**Many new items are made over several steps** (`Later`, in the data `Heard` keeps; [lod](../design/lod.md) §8):
+until its turn an item's number is 0, as if it had no brush, so a diff makes it when it comes. Prefabs are
+counted by their entities once they've loaded: more than 50 points wait for that. The order is by the
+nearest player in a scene for several, else the camera; of a tick's steps on a client only the first makes any. `is_making(world)` says
+whether any are to come (the editor goes on drawing frames till then).
 
 Tests: `tests/elements.rs`; the `fence` example, with a golden image.
 
@@ -681,3 +695,21 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   gone), the unit tests in `grid.rs` (binary form, re-chunking, diffs,
   file form), and okami-examples' editor test
   `voxels_in_the_editor_and_play`.
+
+## Characters posed by clips
+
+`PlayClips` (`clips.rs`, "play clips", in the Parallel phase and the editor's
+blocks): each `ClipPlayer { clip, speed, start, looping }` becomes the `Pose` of its
+entity, by the scene's time alone ([third-person](../design/third-person.md) §1). A clip is bound
+to the skeleton of the first `SkinnedDraw` under the entity by joints' names; nothing is written
+until both are loaded, nor while the pose stays the same. In the scene editor it stands at `start`.
+
+`PlayTrees` (`trees.rs`, "play trees") poses by an animation tree instead (§2): `TreePlayer { tree }`, `TreeValues` (its
+parameters the game sets, by name), `TreeState` (made and kept by the block: where it is in the tree, and where its entity was,
+to measure how it moves). A tree is worked out on a skeleton once (`Bound`: joints by name, where each clip's stride starts, layers' joints).
+With `[feet]` in the tree, `feet.rs` (`stand`) then bends the legs (§5): a foot down stays where it was put, on the ground a ray finds; where
+each is held is kept in `TreeState`. The block runs after `propagate transforms` (`PLACED`), so it knows where things end this step.
+**A timeline's clips** (§4): `Animate` says by `LAID` (`laid.rs`, `LaidOut`) which clips lie over whom and how much, and whose
+`Transform` has keys; `PlayTrees` and `PlayClips` blend them over their pose before the feet are held, kinematic bodies are put where
+the keys say, and `ThirdPersonWalk` lets go of a player who's led.
+`examples`: `locomotion`, `doorway`; `tests/all/locomotion.rs` measures how far the feet slide (`cargo test --workspace --test all locomotion -- --nocapture`).

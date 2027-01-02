@@ -157,9 +157,10 @@ test("fields of collision layers are given the project's; those a tool writes ar
 
   // One the helper says is a colour is told so; a range changes nothing here.
   const lamp = model.entityModel(scene([["lamp", null, { Lamp: "glow = [1, 0, 0]\npower = 2" }]]), 0);
-  const marked = model.withColors(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
+  const marked = model.withMarks(lamp, { Lamp: { glow: { kind: "color" }, power: { kind: "range", min: 0, max: 5 } } });
   assert.deepEqual(marked.components[0].fields.map((f) => f.color), [true, undefined]);
-  assert.deepEqual(model.withColors(lamp, {}), lamp);
+  assert.deepEqual(marked.components[0].fields.map((f) => f.range), [undefined, [0, 5]]);
+  assert.deepEqual(model.withMarks(lamp, {}), lamp);
 });
 
 test("a sprite shows both its texture and its material, the one it hasn't got empty", () => {
@@ -171,6 +172,15 @@ test("a sprite shows both its texture and its material, the one it hasn't got em
   assert.deepEqual(looks('size = [1, 2]\nmaterial = "a.material.toml"'), [["texture", "", "texture"], ["material", "a.material.toml", undefined], ["size", [1, 2], undefined]]);
   assert.deepEqual(looks('texture = "a.png"'), [["texture", "a.png", undefined], ["material", "", "material"]]);
   assert.deepEqual(looks("").map(([key]) => key), ["texture", "material"]);
+});
+
+test("a texture collection's textures are fields naming their files", () => {
+  const rows = (/** @type {string} */ text) =>
+    model.withTextures(model.entityModel(scene([["land", null, { TextureCollection: text }]]), 0)).components[0].fields.map((f) => [f.key, f.label, f.value, f.asset]);
+  const height = ["textures.height", "height", "a.heightmap.png", undefined];
+  assert.deepEqual(rows('textures = { height = { file = "a.heightmap.png", use = "height" } }'), [height]);
+  assert.deepEqual(rows(""), [["textures.height", "height", "", "heightmap"]]);
+  assert.deepEqual(rows('textures = { plants = { file = "", use = "density" } }'), [["textures.plants", "plants", "", "density"]]);
 });
 
 test("an entity has the same icon in Properties as in the scene tree", () => {

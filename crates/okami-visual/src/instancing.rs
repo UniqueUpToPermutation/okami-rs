@@ -33,6 +33,7 @@
 use std::{cmp::Ordering, ops::Range};
 
 use glam::Vec3;
+use crate::backend::Look;
 use okami_asset::AssetKey;
 
 use crate::{
@@ -82,6 +83,8 @@ pub(crate) struct BatchKey<S, M> {
     pub blended: bool,
     pub shader: S,
     pub material: AssetKey,
+    /// By which of the material's pipelines ([`Pipelines::of`](crate::backend::Pipelines::of)).
+    pub look: Look,
     pub mesh: M,
 }
 

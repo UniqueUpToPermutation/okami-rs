@@ -65,6 +65,10 @@
 //! nobody until the host says so. (Another *player's* near one's own is stepped here
 //! too: [`near`](crate::near).)
 //!
+//! **An animation's tracks** of a body's `Transform` have it while the animation goes on
+//! ([`LAID`]): it goes where they say, through anything, as a body of infinite mass does, and
+//! whoever stands on it rides along. What the game tells it meanwhile counts for nothing.
+//!
 //! It never writes the collision world: that changes between steps, as
 //! everywhere.
 
@@ -83,7 +87,7 @@ use okami_geometry::{
 use okami_visual::Transform;
 use serde::{Deserialize, Serialize};
 
-use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, SIM_STEP, SimStep, effective_collider, flattened};
+use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, LAID, LaidOut, SIM_STEP, SimStep, effective_collider, flattened};
 
 /// A body the game moves by a desired velocity, constrained by the
 /// collision world and by other bodies, by mass (see the module docs).
@@ -340,11 +344,19 @@ const MAX_PUSHES: usize = 4;
 /// Rounds of the contact solve: each shares every overlap by mass, from the
 /// places the round before left (a chain settles over several).
 const SOLVE_ROUNDS: usize = 8;
+/// Further than this in a second, metres, an animation puts a body somewhere else rather than
+/// moving it there (a cut: it isn't drawn on its way).
+const CUT: f32 = 50.0;
 /// An edge holds the body up only if it touches no further than about 75°
 /// from straight under it (the contact normal's up part at least this):
 /// a rounded foot on a ledge's rim stands; one past it, grazing the rim
 /// with its side, slips off.
 const EDGE_SUPPORT: f32 = 0.25;
+
+/// A body too slow to get its foot over a ledge's rim in one step (walking, or just starting)
+/// steps up by going this much further on, in metres beyond its `skin`: enough for the rim to hold
+/// it ([`EDGE_SUPPORT`]).
+const STEP_ON: f32 = 0.02;
 
 /// Every body's step against `world` and each other (the module docs'
 /// three parts). `ignore`: the world's copies of the bodies, every node
@@ -462,7 +474,12 @@ fn move_alone(world: Within<'_>, b: &BodyInput, carried: Vec3, cx: &mut QueryCon
     let flat = |v: Vec3| v - up * v.dot(up);
     if b.was_grounded && step > 0.0 && slid.blocked_by_wall {
         let wanted = flat(desired * dt);
-        if let Some(stepped) = solver.step_up(start, wanted, desired, step, cx)
+        let least = wanted.normalize_or_zero() * (skin + STEP_ON);
+        let mut stepped = solver.step_up(start, wanted, desired, step, cx);
+        if stepped.is_none() && wanted.length_squared() < least.length_squared() {
+            stepped = solver.step_up(start, least, desired, step, cx);
+        }
+        if let Some(stepped) = stepped
             && flat(stepped.offset - start).length() > flat(slid.offset - start).length() + 1e-5
         {
             slid = stepped;
@@ -646,7 +663,7 @@ fn settle(world: Within<'_>, bodies: &[BodyInput], moving: &mut [Moving], i: usi
     let reach = 2.0 * solver.skin;
 
     // The nearest ground: (normal, how far down, the body it is).
-    let mut ground: Option<(Vec3, f32, Option<u64>)> = solver.land(offset, reach, cx).map(|g| (g.normal, g.down, None));
+    let mut ground: Option<(Vec3, f32, Option<u64>)> = solver.stand(offset, reach, cx).map(|g| (g.normal, g.down, None));
     let me = b.shape.translated(offset);
     for (j, other) in bodies.iter().enumerate() {
         if j == i || !meet(b, other) {
@@ -806,9 +823,20 @@ impl<'a> Solver<'a> {
         self.walkable(normal).then_some(Ground { normal, point, down: hit.t * reach })
     }
 
+    /// What the shape at `offset` stands on within `reach`: as [`land`](Self::land), or right under
+    /// its middle, where its side grazes a ledge's rim before its foot gets to the ground.
+    fn stand(&self, offset: Vec3, reach: f32, cx: &mut QueryContext) -> Option<Ground> {
+        self.land(offset, reach, cx).or_else(|| {
+            let bounds = self.shape.translated(offset).bounds();
+            let half = (0.5 * (bounds.max - bounds.min)).dot(self.up.abs());
+            let under = self.world.raycast(Ray::new(bounds.center(), -self.up), half + reach, cx)?;
+            self.walkable(under.normal).then_some(Ground { normal: under.normal, point: under.point, down: (under.t - half).max(0.0) })
+        })
+    }
+
     /// Whether there's ground under the shape at `offset` within `reach`.
     fn ground(&self, offset: Vec3, reach: f32, cx: &mut QueryContext) -> Option<Vec3> {
-        self.land(offset, reach, cx).map(|g| g.normal)
+        self.stand(offset, reach, cx).map(|g| g.normal)
     }
 
     /// Moves by `motion` from `offset`, sliding along what it hits: each
@@ -864,7 +892,7 @@ impl<'a> Solver<'a> {
     /// `None` if there's none. (Measured face to face: a rounded foot
     /// catching a higher ledge's rim mustn't climb it stage by stage.)
     fn step_up(&self, start: Vec3, across: Vec3, velocity: Vec3, step: f32, cx: &mut QueryContext) -> Option<Slid> {
-        let standing = self.land(start, 2.0 * self.skin + 1e-3, cx)?;
+        let standing = self.stand(start, 2.0 * self.skin + 1e-3, cx)?;
         let rise = match self.cast_hit(start, self.up * step, cx) {
             Some(hit) => (hit.t * step - self.skin).max(0.0),
             None => step,
@@ -951,6 +979,9 @@ pub struct MoveKinematicBodies {
     /// Every block's commands this step ([`BodyCommandLinks`]).
     #[input(merge = Drain)]
     pub commands: In<BodyCommands>,
+    /// Where animations have bodies.
+    #[input(requests = LAID)]
+    pub laid: In<LaidOut>,
     #[input]
     pub bodies: In<BodyQuery>,
     #[input]
@@ -1014,6 +1045,8 @@ impl Block for MoveKinematicBodies {
             }
         }
 
+        let laid = io.read(self.laid);
+
         // The bodies this step, and the world's copies of them and their children.
         let view = bodies.view();
         let mut inputs = Vec::new();
@@ -1060,9 +1093,18 @@ impl Block for MoveKinematicBodies {
                 Some(m) if dt > 0.0 && !followed => m.moved / dt,
                 _ => Vec3::ZERO,
             };
-            let body_now = match followed {
-                true => KinematicBody { velocity: Vec3::ZERO, mass: f32::INFINITY, ..*body },
-                false => KinematicBody { velocity, ..*body },
+            let place = laid.place(entity).filter(|_| !followed);
+            let body_now = match place {
+                _ if followed => KinematicBody { velocity: Vec3::ZERO, mass: f32::INFINITY, ..*body },
+                Some(place) => {
+                    let above = parent.and_then(|p| parents.get(p.get())).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
+                    let by = above.transform_vector3(place.translation - transform.translation);
+                    if by.length() > CUT * dt {
+                        io.write(self.jumps).set(entity, Jump(index));
+                    }
+                    KinematicBody { velocity: if dt > 0.0 { by / dt } else { Vec3::ZERO }, mass: f32::INFINITY, ..*body }
+                }
+                None => KinematicBody { velocity, ..*body },
             };
             inputs.push(BodyInput {
                 id: entity.to_bits(),
@@ -1075,7 +1117,7 @@ impl Block for MoveKinematicBodies {
                 on: last.and_then(|m| m.ground).map(Entity::to_bits),
                 planar,
             });
-            entities.push((entity, transform, parent, *body));
+            entities.push((entity, transform, parent, *body, place));
         }
 
         // Each scene's bodies on their own, against their own scene
@@ -1105,12 +1147,19 @@ impl Block for MoveKinematicBodies {
                 moved[i] = motion;
             }
         }
-        for ((entity, transform, parent, body), motion) in entities.into_iter().zip(moved) {
+        for ((entity, transform, parent, body, place), mut motion) in entities.into_iter().zip(moved) {
+            if let Some(place) = place {
+                // (As the tracks say, not added up; and a character stands there.)
+                motion.grounded = body.inverse_mass() > 0.0;
+                if place != transform {
+                    transforms.set(entity, *place);
+                }
+            }
             // The record: what it goes at now, what blocked it taken out.
             if motion.velocity != body.velocity && motion.velocity.is_finite() {
                 velocities.set(entity, KinematicBody { velocity: motion.velocity, ..body });
             }
-            if motion.moved != Vec3::ZERO {
+            if motion.moved != Vec3::ZERO && place.is_none() {
                 // The move is in the world; the Transform is in the parent's space.
                 let parent_world = parent
                     .and_then(|p| parents.get(p.get()))
@@ -1334,7 +1383,7 @@ mod tests {
             .map(|i| hill((i % 129) as f32 * 0.5 - 32.0, (i / 129) as f32 * 0.5 - 32.0) / size.y * 65535.0)
             .map(|h| h as u16)
             .collect();
-        let field = okami_geometry::HeightField::new(129, 129, heights.into(), size).unwrap();
+        let field = okami_geometry::HeightField::new(okami_geometry::Heights::new(129, 129, &heights).unwrap(), size).unwrap();
         let mut world = CollisionWorld::new();
         let mut delta = CollisionWorldDelta::new(Owner::Sim);
         delta.add_scene(LEVEL);
@@ -1375,6 +1424,21 @@ mod tests {
         let high = level(20.0, 0.5);
         let (feet, _) = walk(&high, Vec3::new(0.0, 0.01, 1.0), Vec3::new(0.0, 0.0, 1.0), 20);
         assert!(feet.z < 1.71 && feet.y < 0.05, "stopped at its side: {feet}");
+    }
+
+    #[test]
+    fn however_slow_it_steps_up_a_low_ledge() {
+        for speed in [0.05, 0.3, 1.5] {
+            let low = level(20.0, 0.25);
+            let mut feet = Vec3::new(0.0, 0.01, 1.69);
+            let mut grounded = true;
+            for _ in 0..(0.2 / (speed * 0.01)) as usize {
+                let motion = step(&low, feet, Vec3::Z * speed, grounded, 0.01);
+                (feet, grounded) = (feet + motion.moved, motion.grounded);
+            }
+            // (Its round foot may still be on the rim.)
+            assert!((feet.y - 0.26).abs() < 0.05 && grounded, "at {speed} m/s, on the ledge: {feet}");
+        }
     }
 
     #[test]

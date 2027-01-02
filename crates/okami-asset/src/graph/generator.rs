@@ -71,7 +71,7 @@ use super::file::{
 };
 use super::view::rewrite_node;
 use super::{
-    Comment, Domain, Functions, ParticlesOutput, Graph, GraphError, Input, MaterialGraph, Node, ParamDefault, Parameter, Per,
+    Comment, Domain, Functions, ParticlesOutput, Graph, GraphError, Input, LayerTextures, MaterialGraph, Node, ParamDefault, Parameter, Per,
     Ref, TextureOverride, TextureSettings, Type, check_material, is_identifier,
 };
 use crate::{BlendMode, ShaderKind, TextureFilter};
@@ -104,6 +104,11 @@ pub struct Generator {
     /// Where the editor draws each node, as a material's `[layout]`.
     pub layout: Vec<(String, [f32; 2])>,
     pub comments: Vec<Comment>,
+    /// `[[layers]]`: what its terrain materials' ground can be painted with.
+    pub layers: Vec<LayerTextures>,
+    /// `[preview]`: the colour (linear) a mesh output's pictures are drawn in, by its name. A
+    /// mesh has none of its own: what draws it does, and a picture of it alone is clay without.
+    pub preview: Vec<(String, [f32; 3])>,
 }
 
 impl Generator {
@@ -120,6 +125,11 @@ impl Generator {
             return Some(Part::here(&self.name, bare));
         }
         Part::parse(name).ok().filter(|p| p.file.is_none())
+    }
+
+    /// The colour the pictures of its output `name` are drawn in, if it says.
+    pub fn preview_color(&self, name: &str) -> Option<[f32; 3]> {
+        self.preview.iter().find(|(output, _)| output == name).map(|(_, rgb)| *rgb)
     }
 
     /// The ids of the nodes `output` reads, through others: its graph's
@@ -197,7 +207,8 @@ impl OutputKind {
             (_, Some(Type::Mesh)) => Self::Mesh,
             // (A tileset alone is refused, saying what it needs.)
             (_, Some(Type::Brushes | Type::Tileset)) => Self::Brushes,
-            (_, Some(Type::Prefab)) => Self::Prefab,
+            // (Lines alone are refused, saying what an output can be.)
+            (_, Some(Type::Prefab | Type::Lines)) => Self::Prefab,
             _ => Self::Texture(TextureOverride::default()),
         }
     }
@@ -428,15 +439,17 @@ impl GeneratorFile {
 
     /// The top-level keys of a scene's own (its entities, animations and
     /// state machines), not its generators': skipped here.
-    pub const SCENE_KEYS: [&str; 9] = ["entity", "animation", "track", "sound", "timeline", "machine", "state", "transition", "behaviours"];
+    pub const SCENE_KEYS: [&str; 10] = ["entity", "animation", "track", "sound", "clip", "timeline", "machine", "state", "transition", "behaviours"];
 
     /// What of a scene's (or library's) text is its generators: the file
-    /// without its own tables ([`Self::SCENE_KEYS`]), as TOML (`None`: no generators or
+    /// without its own tables ([`Self::SCENE_KEYS`]), but for the entities if
+    /// one reads them (a `scene` node without a `path`), as TOML (`None`: no generators or
     /// parameters in it, or it doesn't parse). What a build checks to know
     /// whether a scene's generators changed.
     pub fn section(text: &str) -> Option<String> {
         let mut table = text.parse::<toml::Table>().ok()?;
-        for key in Self::SCENE_KEYS {
+        let reads_own = table.get("generators").is_some_and(reads_its_scene);
+        for key in Self::SCENE_KEYS.into_iter().filter(|key| *key != "entity" || !reads_own) {
             table.remove(key);
         }
         if !table.contains_key("generators") && !table.contains_key("parameters") {
@@ -529,6 +542,8 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
         outputs: Vec::new(),
         layout: Vec::new(),
         comments: Vec::new(),
+        layers: Vec::new(),
+        preview: Vec::new(),
     };
     let mut outputs = None;
     let written = table.get("nodes").and_then(|n| n.as_table()).cloned().unwrap_or_default();
@@ -572,11 +587,22 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
                     generator.comments = read_comments(t, errors);
                 }
             }
+            "layers" => read_layers(value, &mut generator.layers, errors),
+            "preview" => {
+                for (output, color) in table_of("preview", errors).into_iter().flatten() {
+                    let list = color.as_array().map(Vec::as_slice).unwrap_or_default();
+                    let parts: Vec<f32> = list.iter().filter_map(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).map(|f| f as f32).collect();
+                    match <[f32; 3]>::try_from(parts) {
+                        Ok(rgb) if rgb.iter().all(|c| c.is_finite() && *c >= 0.0) => generator.preview.push((output.clone(), rgb)),
+                        _ => errors.push(GraphError::file(format!("`[preview]`: `{output}` is a colour, like [0.2, 0.5, 0.1]"))),
+                    }
+                }
+            }
             "domain" | "output" | "textures" => errors.push(GraphError::file(format!(
                 "`{key}` is a graph file's: a generator's outputs are in `[outputs]`, each a value by its name"
             ))),
             other => errors.push(GraphError::file(format!(
-                "unknown key `{other}` (a generator has size, srgb, mips, [parameters], [nodes], [outputs], [layout], [comments])"
+                "unknown key `{other}` (a generator has size, srgb, mips, [parameters], [nodes], [outputs], [[layers]], [preview], [layout], [comments])"
             ))),
         }
     }
@@ -587,12 +613,22 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
             generator.outputs.push(output);
         }
     }
+    for (name, _) in &generator.preview {
+        let mesh = generator.output(name).is_some_and(|o| o.kind.name() == "mesh");
+        if !mesh && errors.is_empty() {
+            errors.push(GraphError::file(format!("`[preview]`: `{name}` isn't one of its mesh outputs")));
+        }
+    }
     for (id, node) in written.iter().filter(|(_, node)| whole(node).is_some()) {
         let saved = |value: &toml::Value| value.get("value").unwrap_or(value).as_str() == Some(id);
         if !outputs.values().any(saved) {
             let op = whole(node).unwrap_or_default();
             errors.push(GraphError::node(id, format!("a `{op}` is for an output to save: none is wired to it (`[outputs]` {op} = \"{id}\")")));
         }
+    }
+    let terrain = |o: &GeneratorOutput| matches!(o.kind, OutputKind::Material { domain: ShaderKind::Terrain, .. });
+    if !generator.layers.is_empty() && !generator.outputs.iter().any(terrain) {
+        errors.push(GraphError::file("`[[layers]]` are a terrain material's: none of its outputs is one (`domain = \"terrain\"`)"));
     }
     if generator.outputs.is_empty() && errors.is_empty() {
         errors.push(GraphError::file("no `[outputs]`: a generator makes at least one asset"));
@@ -612,6 +648,36 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
         }
     }
     errors.is_empty().then_some(generator)
+}
+
+/// Whether a `scene` node without a `path` is written anywhere in `value`.
+fn reads_its_scene(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Table(t) => {
+            let op = t.get("op").and_then(|op| op.as_str());
+            (op == Some("scene") && !t.contains_key("path")) || t.values().any(reads_its_scene)
+        }
+        toml::Value::Array(list) => list.iter().any(reads_its_scene),
+        _ => false,
+    }
+}
+
+/// `[[layers]]`, in order.
+fn read_layers(value: &toml::Value, layers: &mut Vec<LayerTextures>, errors: &mut Vec<GraphError>) {
+    let Some(list) = value.as_array() else {
+        errors.push(GraphError::file("`[[layers]]` is a list of tables"));
+        return;
+    };
+    for value in list {
+        match LayerTextures::read(value) {
+            Ok(layer) if layers.iter().any(|l| l.name == layer.name) => errors.push(GraphError::file(format!("two layers are named `{}`", layer.name))),
+            Ok(layer) => layers.push(layer),
+            Err(message) => errors.push(GraphError::file(message)),
+        }
+    }
+    if layers.len() > crate::MAX_LAYERS {
+        errors.push(GraphError::file(format!("{} layers: a terrain's material takes at most {}", layers.len(), crate::MAX_LAYERS)));
+    }
 }
 
 /// The op of `node` as written, if it's one only an output is wired to: a
@@ -875,6 +941,7 @@ impl GeneratorFile {
             graph: Graph::default(),
             layout: Vec::new(),
             comments: Vec::new(),
+            layers: Vec::new(),
         };
         Some(Split::Particles { graph, particles: Box::new(particles), elsewhere })
     }
@@ -932,6 +999,43 @@ impl GeneratorFile {
         for (key, part) in missing {
             fail(GraphError::at(&node.id, &key, format!("`{part}`: no generator makes it")));
         }
+    }
+
+    /// The generator's layers, this file's textures they name in full; those go to `reads`.
+    fn layers_in_full(&self, generator: &Generator, reads: &mut Vec<Part>, fail: &mut dyn FnMut(GraphError)) -> Vec<LayerTextures> {
+        let mut layers = generator.layers.clone();
+        for layer in &mut layers {
+            let name = layer.name.clone();
+            for (what, path) in layer.textures_mut() {
+                let part = match generator.names_output(path) {
+                    Some(part) => part,
+                    None => match Part::parse(path) {
+                        Ok(part) => part,
+                        Err(_) if !path.contains(['#', '.']) => {
+                            fail(GraphError::file(format!("layer `{name}`: `{what}`: the generator makes no `{path}`")));
+                            continue;
+                        }
+                        Err(_) => continue, // a file's
+                    },
+                };
+                *path = part.to_string();
+                if part.file.is_none() {
+                    let wrong = match self.output(&part) {
+                        Some(o) if matches!(o.kind, OutputKind::Texture(_)) => None,
+                        Some(o) => Some(format!("a {}, not a texture", o.kind.name())),
+                        None => Some("no generator makes it".into()),
+                    };
+                    if let Some(wrong) = wrong {
+                        fail(GraphError::file(format!("layer `{name}`: `{what}`: `{part}`: {wrong}")));
+                        continue;
+                    }
+                }
+                if !reads.contains(&part) {
+                    reads.push(part);
+                }
+            }
+        }
+        layers
     }
 
     /// The graph that makes texture or material `output`: its nodes, its
@@ -1018,8 +1122,9 @@ impl GeneratorFile {
         for node in &graph.nodes {
             let made = super::ops::builtin(&node.op).and_then(|o| o.makes());
             let fits = match output.kind {
-                OutputKind::Mesh => matches!(made, None | Some(Type::Mesh)),
-                OutputKind::Prefab => matches!(made, None | Some(Type::Prefab)),
+                // (From what's drawn in a scene: read, never saved with it.)
+                OutputKind::Mesh => matches!(made, None | Some(Type::Mesh | Type::Prefab | Type::Lines)),
+                OutputKind::Prefab => matches!(made, None | Some(Type::Prefab | Type::Lines)),
                 OutputKind::Brushes => {
                     if made.is_none() {
                         // Its tiles are read as written: nothing computes them.
@@ -1117,7 +1222,12 @@ impl GeneratorFile {
             }
         }
 
+        let layers = match output.kind {
+            OutputKind::Material { domain: ShaderKind::Terrain, .. } => self.layers_in_full(generator, reads, fail),
+            _ => Vec::new(),
+        };
         let made = MaterialGraph {
+            layers,
             domain: match output.kind {
                 OutputKind::Material { domain, .. } => Domain::Shader(domain),
                 OutputKind::Mesh => Domain::Geometry,

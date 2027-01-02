@@ -39,6 +39,7 @@ blocks?"):
  editor       an ECS workstream of blocks (blocks/, below), on the play's world
  render       the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
  preview      the inspectors' live previews, on the same renderer, each tab its own target ([okami-preview](okami-preview.md))
+ generate     what generators make from the open scenes, made again as they're edited (`blocks/generate.rs`) ──MadeAgain──▶ await editor
  encode       send frame's frames as JPEG ──▶ vscode-link; unsent ──▶ await editor (okami-preview's)
  play         the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
  content      the project's
@@ -140,6 +141,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   - `describe scene` (`DescribeScene`): `scene_opened`, then `scene_changed` with only what did, compared with what it last told.
   - `scene { text }` (thumbnails, tests) goes the same way: the text's entities
     recognized (`recognize`), what differs applied, the ids then renumbered to places. Nothing is told, `loaded` aside.
+- `ask generators` (`AskGenerators`): mails the tabs' scenes to `generate`
+  when one changed (scene-generators.md §2.2). Its answer, `MadeAgain`, is
+  taken by `await editor` (kept there while Play has the world) and goes by
+  the tag `MADE_AGAIN` to `apply edits`, which gives the prefabs' entities
+  to the world and sets the components naming what was made again
+  (`EditedSceneState::stale`: in the next diff as if they'd changed).
+  `generate` compares with what content built, so opening a scene makes
+  nothing again. Tested by okami-examples `tests/all/scene_generators.rs`
+  (`OKAMI_PICTURES=<folder>` saves pictures).
 - `tool edits` (`ToolEdits`): what the gizmo, painting and CSG tools said (`TOOLS_DID`), kept on the tab for `apply edits`, which runs
   before them: it takes them at the next step (`scene/tools.rs`), as one undo step. The world has their values already, so `placed` gets
   them too. An animated `Transform` dragged is keyed at the playhead (the whole of it); a brush's entity gets an override,
@@ -163,6 +173,9 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   them as it makes it (no frame shown on a rebuild); only a tab's current
   scene un-hidden (an edit's old one keeps its marks while still shown). `paint` says `paint_sets { base: csg }` then (no
   painting; the gizmo edits the primitives).
+- `mesh_tool`s (csg.md §9, "Mesh tools") are `elements`' too: one a step
+  (`ElementsState::tools`), on the mesh's own components, not the object's
+  composite (a step behind), said by `reshaped`, selected by `ElementPick`.
 - `elements` (`Elements`, csg.md §9 step 3): reads mesh data, not shapes
   (`edited_mesh`: the CSG object, else the active entity if it has
   `Points`, said as `paint_sets { base: mesh }`); a mesh with
@@ -232,6 +245,30 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   `LEAST_SIDE` keeps the last valid place. Let go (or the pointer gone):
   `reshaped { entity, components }` (each its TOML), written into the
   scene (`tool edits`). Nothing hovered meanwhile.
+- `sculpt` (`Sculpt`, `blocks/sculpt.rs`): brush mode on a terrain
+  ([terrain-brushes](../design/terrain-brushes.md) §4). A left drag makes a
+  `Stroke` on the terrain's `TextureCollection`; the renderer mails the
+  heights back (`SCULPTED`), and a finished one is in its `SculptState`
+  (`count`, `done`) for `apply edits`. It also keeps every terrain's
+  `changed` heights as its scene's `pictures` say, the play's copy too. The
+  view and the gizmo leave left presses to it (`sculpted_terrain`).
+  Held still it goes on (`held`); `await editor` keeps frames coming for it, and
+  lets `Save` and `Backup` through while it's pulled without ending it
+  (`waits_for_a_stroke`). A press while the last is on its way back is kept (`queued`).
+  Its tool `paint` is worked out in the block (`Painting`), no renderer
+  asked. Its edit can change the scene's `TextureCollection` too
+  (`StrokeDone::textures`). Ground never painted names a file that isn't
+  there yet: a `Resource` inserted by `pictures::unsaved` stands in, held
+  by `Sculpt` (and by `SceneFiles` for a backup's). What `apply edits` set
+  this step (`TEXTURES_SET`) `sculpt` leaves alone: its own write, from the
+  world as it was, would put the old component back.
+  `place` (`Placing`) adds points to the terrain's `Points` as it's dragged,
+  or with Ctrl/Cmd takes them away, with the overrides of theirs: an edit like
+  the element tools' (`reshaped`), no picture written. `scene/points.rs` has
+  what an edit does to points: `remove_point` (Delete on a placed thing), and
+  the gizmo on one, which changes its point, not an override (`point_moved`).
+  `await editor` holds undo, save, edits and ▶ while a stroke is on its way
+  (`waits_for_a_stroke`). `pictures.rs`: the PNGs read and written, backups.
 - `paint` (`Paint`): the painting tool (brushes.md, "As built (step
   4)"), on while brush mode is (`brush { on }`, csg.md §9): the grid
   painted is `brush_grid`'s (the selected one, or the one holding what's
@@ -239,7 +276,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   the gizmo asking the same function; what a brush made selected: the grid
   its `MadeRef` names, since the entity itself goes and comes as cells are
   painted), said with its sets as
-  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, none; held
+  `paint_sets { sets, base }` (`base`: `voxels`, `pixels`, `csg`, `mesh`, `terrain`, none; held
   while the selection is marked again after an edit, or made again by its brush), the ray through its cells
   (`VoxelGrid::raycast`), the cell a click would change drawn as a ghost
   with the face it grows from, its layer's grid and a line to the floor;
@@ -288,6 +325,10 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   override (the file's, `BrushMade` too): its components as the world has
   them (the brush's and the file's), `made_components { entity,
   components }`, said when it's selected and whenever they change.
+- `hover` (`HoverBlock`): the Scene panel's row under the pointer
+  (`hover { entity }`, or `{ made, group }`; nothing: none) as a `Hovered`
+  mark on what it is, found again whenever it's made again; `group`: all
+  a cell's brush or a chunk's generator made. Not while playing.
 - `hear timeline` (`HearTimeline`, timeline.md §9; only with the project's `audio` module, whose `PREVIEW` it mails):
   the scene's sounds at the playhead. `time { playing: true }`: each voice is said to play half a second
   on from the last `time` (a Timeline closed goes quiet by itself), started again only if it's 0.1 s from where the
@@ -295,7 +336,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   at all, or the same again: quiet.
 - `waveforms` (`Waveforms`): every clip the scene's sounds name, once loaded, said to the Timeline as
   `waveforms { clips }`: its length and up to 200 peaks a second (lowest and highest, a byte each, base64).
-- `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
+- `playhead` (`Playhead`, timeline.md §4; a character with a tree is run from the animation's start to it, third-person.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
   named: every animation), nested scenes' too, only when due (a new time, a
@@ -309,8 +350,8 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   (sparks) and the scene's cameras (their
   own icon, else a camera), not for one within 1.5 units of the view's eye (from Home the
   view is there); not while playing (the game gets none).
-- `outline` (`Outline`, on top, 3 px): a box round each selected entity,
-  the active one brighter: one mesh's bounds, sprite's quad (its anchor and
+- `outline` (`Outline`, on top, 3 px; rings where a selected entity's `VisibleRange` begins and ends): a box round each selected entity,
+  the active one brighter, and round what's `Hovered` (blue, selected or not): one mesh's bounds, sprite's quad (its anchor and
   spin counted; a billboard's box holds it whichever way it faces) or text's
   glyphs (`TextDraw::local_bounds`) or terrain's whole size and height, turned with it; several (a
   group, a nested scene, down its `Children`) one world box; nothing drawn
@@ -667,9 +708,17 @@ What `apply edits` works on ([scene-session](../design/scene-session.md)):
 
 - `SceneModel`: entities by `SceneId` (`Authored`: name, parent, components as TOML tables), their order, and the file's other tables
   (`parts`). `apply(&[Change])` does all or nothing and returns the `Change`s that undo it.
+- `SceneModel::pictures`: the heightmaps sculpted, the weights painted and the plants planted (`Picture`), by file; no part of the scene's text, nor of `SceneDiff`.
 - `SceneDiff::between(old, new)`: what differs: how the world and VS Code are brought up to date.
 - `EditHistory`: those by step; edits with the last one's `step` join it.
 - `file::read`, `file::write(text, ids, scene)`: writing changes only values that differ, with `toml_edit`. `ids` are the entities the
   file has, in order (from when it was read or last written).
 - `toml_edit` writes tables by their `position`, not by their place in the document: a table added in the middle is given the next
   one's position, or it lands at the end.
+
+## Scenes without lights
+
+A scene with no `Light` and no `Ambient` (a prefab, usually) is drawn with a key, a fill and the
+default ambient: `apply edits` sets `RenderSceneGlobals::preview_lights` on an edited scene's root,
+and the renderer's `Frame` packs them (`light::preview_lights`). No entity has them, so they're in no
+tree, pick, dump or file; played, the scene is as the game has it. Its thumbnails are lit alike.

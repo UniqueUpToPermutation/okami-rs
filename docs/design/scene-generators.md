@@ -76,6 +76,10 @@ G15. **What an output is wired to says what's saved** (owner, 2026-12-30:
     then it saves that"). Prefabs and brush sets are types a graph passes
     (§2.1). `kind` is gone from outputs; this also builds G11.
 
+G16. **A generator reads scenes** (owner, 2027-01-01: "draw points and lines
+    in the editor and then have those points and lines feed into a
+    generator that will produce a new scene"; built, §2.2).
+
 ## 1. Words
 
 - **Generators' file:** a scene (`<name>.scene.toml`: its entities,
@@ -194,6 +198,9 @@ material = "prefabs/rock.gen.toml#rock.material"     # another file's output (G8
 - **Editing stays per table:** the graph editor writes a generator's
   `[layout]` and `[comments]` into its own table (`toml_edit`, as
   today), so the rest of the file keeps its formatting.
+- **`[generators.<name>.preview]`** says what colour a mesh output is drawn
+  in in the inspector and its thumbnail (`tuft = [0.24, 0.44, 0.08]`, linear), as its
+  material is whatever it's drawn with; without one, clay.
 
 ### 2.1 Outputs are values (G15)
 
@@ -230,7 +237,8 @@ noise = { value = "height", size = 128, srgb = false } # a number: a texture, wi
   prefab, glTF file or another output, placed as it is; `combine { a, b }`;
   `attach { prefab, to }`, as children of `to`'s first; `place { prefab, at,
   turn, scale }`; `repeat { prefab, count, step }`; `scatter { prefab, count,
-  area, seed }`. Counts and places are numbers, computed like a mesh's sizes.
+  area, seed }`; `with_billboard { prefab, from, views, top, size }` (a flat card of it from
+  `from` metres on: lod.md §7). Counts and places are numbers, computed like a mesh's sizes.
 - **In an entity's components** a string starting `#` names an output:
   `#bulb` of this generator, `#other.mesh` of this file. That's how a brush
   set reaches a grid: `PixelGrid = { sets = ["#brushes"] }`.
@@ -244,6 +252,51 @@ noise = { value = "height", size = 128, srgb = false } # a number: a texture, wi
   `#camp.camp` in the scene file making it.
 - **Not yet:** thumbnails and a live preview of a prefab output, behaviours
   and animations in one, functions called in a mesh or prefab graph.
+
+### 2.2 Scenes as inputs (G16)
+
+What's drawn in a scene (`Points`, and the lines between them,
+`EdgeTopology`) goes into a graph, which makes a scene or a mesh from it:
+
+```toml
+[generators.garden.nodes]
+drawn = { op = "scene", entity = "fence" }   # this scene's; another's: path = "scenes/plan.scene.toml"
+fence = { op = "resample", lines = { op = "lines", scene = "drawn" }, spacing = 1.1 }
+posts = { op = "on_points", prefab = "post", lines = "fence" }
+rails = { op = "on_lines", prefab = "rail", lines = "fence" }
+
+[generators.garden.outputs]
+all  = { op = "combine", a = "posts", b = "rails" }   # a scene
+pipe = { op = "pipe", lines = "fence", radius = 0.05 } # a mesh
+```
+
+| op | gives | |
+|---|---|---|
+| `scene { path, entity }` | prefab | A scene's entities, copied; only `entity` and all under it, if named. Without `path`, the scene the generator is in |
+| `lines { scene }` | lines | Its points and lines, where they are in it |
+| `numbered { lines, number }` | lines | Only those with that brush number |
+| `curve { lines, steps }` | lines | Smooth, through the same points |
+| `resample { lines, spacing, corner }` | lines | Points evenly apart; a turn of `corner` degrees (30) or more keeps its point |
+| `on_points { prefab, lines, turn, scale }` | prefab | A copy on each point, its +x along the line; by the point's `scale` channel too |
+| `on_lines { prefab, lines, length }` | prefab | A copy along each line, from a prefab `length` long on x, stretched to fit |
+| `pipe { lines, radius, around }` | mesh | A tube along them |
+| `ribbon { lines, width }` | mesh | A flat strip, its `v` in metres along it |
+
+- **`lines` is a type** of its own, not a prefab: a wire says what it
+  carries, and a node that wants lines can't be given a scene by mistake.
+- **`prefab { path }` places** a scene (an instance, whatever it has);
+  **`scene` reads** it: its entities are in the graph, so they can be used.
+- **Content builds it** from files, and again when the scene read changes.
+- **In the scene editor it follows each edit**, unsaved: the `generate`
+  workstream (okami-editor `blocks/generate.rs`) is mailed the open scenes
+  when one changes, makes the meshes and prefabs again that they name and
+  that read one of them (through other outputs too), and what came out
+  different replaces the asset at its path (`Registry::replace`); `apply
+  edits` then sets the components naming it again. Undo and Play follow
+  too. It's made when an edit lands, so on letting go of a dragged point.
+- **A scene can't place what it's read by, read whole**: name the `entity`
+  that has what's drawn, or what's made would be in what it's made from.
+- The example is `garden`.
 
 ## 3. Mixing kinds in one generator (G7, Proposal)
 
@@ -381,6 +434,9 @@ One graph, three ways a value is computed:
   could be a later "generate in the sim" path.
 - ~~Generators that make entities~~: built (§2.1), but for reading a
   terrain's height to stand on.
+
+- **Filling an outline** (a closed line) with copies, and following a drag
+  before it's let go: later.
 
 ## 10. Build order (Proposal)
 

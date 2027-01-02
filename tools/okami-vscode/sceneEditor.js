@@ -40,6 +40,7 @@ const recentScenes = require("./recentScenes");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
 const assetListing = require("./assetListing");
+const { clipFiles } = require("./gltfClips");
 const projectSettings = require("./projectSettings");
 const palette = require("./palette");
 const brushTypes = require("./brushTypes");
@@ -49,6 +50,11 @@ const VIEW_TYPE = "okami.sceneEditor";
 /** Said when an edit is refused because the scene is playing. */
 const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolbar) to edit it.";
 
+/**
+ * What the pointer is over in the Scene panel: an entity of the file's, one a
+ * brush made, or (`group`) all its cell or chunk has.
+ * @typedef {{ entity: number } | { made: import("./sceneModel").MadeRef, group: boolean }} Hovered
+ */
 /**
  * An open scene editor, as the Scene panel (sceneTree.js) sees it.
  * @typedef {{
@@ -63,12 +69,19 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   voxelSets: { name: string, kinds: string[], grids?: string[] }[],
  *   paintSets: string[],
  *   paintBase: string | null,
+ *   groundLayers: { name: string, image: string }[],
+ *   groundPlants: { name: string, image: string }[],
+ *   groundPlaced: { number: number, name: string, image: string }[],
+ *   placeNext: number | null,
+ *   addPlaced: () => Promise<void>,
+ *   groundKind: string | null,
  *   paintModes: string[],
  *   paintKind: string | null,
  *   pickKind: (kind: string) => void,
  *   iconFile: (image: string) => string | null,
  *   select: (index: number | null) => void,
  *   selectMade: (ref: import("./sceneModel").MadeRef) => void,
+ *   hover: (over: Hovered | null) => void,
  *   showProperties: () => void,
  *   selectMany: (indices: number[], active: number | null, face?: string | null, elements?: CsgElement[]) => void,
  *   face: string | null,
@@ -84,6 +97,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   setTime: (seconds: number, animation?: string, playing?: boolean) => void,
  *   waveforms: Record<string, { seconds: number, peaks: string }>,
  *   sounds: { config: string, listing: any },
+ *   clipFiles: import("./gltfClips").ClipFile[],
  *   looking: number | null,
  *   lookThrough: (name: string, on: boolean) => boolean,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
@@ -120,6 +134,8 @@ const changed = new vscode.EventEmitter();
 /** Fired when an editor's selection changes from its viewport (a click
  * picked an entity, or nothing): `{ editor, index }`, for the Scene panel. */
 const picked = new vscode.EventEmitter();
+/** Fired with an editor when what's selected in it changes, from anywhere. */
+const selected = new vscode.EventEmitter();
 
 /** The scene editor the Scene panel shows, if any. */
 function currentEditor() {
@@ -180,7 +196,7 @@ function validElements(list) {
 const AUDIO_CONFIG = "config/audio.toml";
 
 /** What says how the scene's values are animated. */
-const TRACK_PARTS = ["timeline", "animation", "track", "sound"];
+const TRACK_PARTS = ["timeline", "animation", "track", "sound", "clip"];
 
 /** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
 function partsOf(document, names) {
@@ -239,6 +255,9 @@ function attach(context, panel, document, dir, rel, file, log) {
   /** What the painting tool paints (`paint` command), likewise. */
   /** @type {any} */
   let paint;
+  /** The tip a terrain is sculpted with (`sculpt` command), likewise. */
+  /** @type {any} */
+  let sculpt;
   /** What the helper said: the component names it knows, the words its enum fields take, its last load error. */
   /** @type {string[]} */
   let components = [];
@@ -246,6 +265,8 @@ function attach(context, panel, document, dir, rel, file, log) {
   let rustBehaviours = [];
   /** @type {Record<string, Record<string, string[]>>} */
   let choices = {};
+  /** The icons of those words that have one (the project's audio buses). @type {Record<string, Record<string, Record<string, string>>>} */
+  let choiceIcons = {};
   /** Its components' fields' defaults (what Properties shows for fields the file leaves out). */
   /** @type {Record<string, import("./sceneModel").FieldDefault[]>} */
   let defaults = {};
@@ -338,6 +359,13 @@ function attach(context, panel, document, dir, rel, file, log) {
     // What brush mode works on (the helper's `paint_sets`' `base`: the
     // selected grid's `voxels` or `pixels`; null: nothing to paint).
     paintBase: null,
+    // A terrain's material's layers, and the one it's painted with now (null: it's sculpted).
+    groundLayers: [],
+    groundPlants: [],
+    groundPlaced: [],
+    // A prefab just added to place: placed once the helper says it's there.
+    placeNext: null,
+    groundKind: null,
     // The modes the selected mesh can be edited in (`modes`).
     paintModes: [],
     // The brush type the painting tool paints now (the page's `paint`).
@@ -346,6 +374,33 @@ function attach(context, panel, document, dir, rel, file, log) {
     pickKind(kind) {
       panel.webview.postMessage({ type: "pick-kind", kind });
     },
+    // Another prefab to place on the terrain selected, asked for: one of the
+    // project's, which brush mode then places.
+    async addPlaced() {
+      const terrain = editor.selected;
+      if (terrain === null || editor.paintBase !== "terrain") return;
+      const found = sceneMenu.menu(contentRoot, file).prefabs;
+      if (!found.length) {
+        vscode.window.showInformationMessage("The content folder has no prefabs (.prefab.toml files) to place.");
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        found.map((p) => ({ label: p.label, description: p.folder, path: p.path })),
+        { placeHolder: "A prefab to place on the terrain" },
+      );
+      if (!picked) return;
+      let number = 0;
+      const done = await editor.run((session) =>
+        session.edit((copy) => {
+          const added = sceneEdits.addPlaced(copy, terrain, picked.path);
+          number = added.number;
+          return added.changes;
+        }),
+      );
+      if (!done) return;
+      if (editor.groundPlaced.some((p) => p.number === number)) editor.pickKind(`place:${number}`);
+      else editor.placeNext = number;
+    },
     // The picture an icon's image is shown from: the content file itself (a
     // picture), else the asset's thumbnail; null if neither exists yet.
     iconFile(image) {
@@ -353,8 +408,9 @@ function attach(context, panel, document, dir, rel, file, log) {
         const file = path.join(contentRoot, ...image.split("/"));
         if (file.startsWith(contentRoot + path.sep) && fs.existsSync(file)) return file;
       }
-      const item = content.readThumbnails(out).items[image];
-      return item ? path.join(out, content.THUMBNAILS, item.file) : null;
+      // (A material's own texture is named as it was built, which its thumbnail was drawn from.)
+      const drawn = image.startsWith("@") ? content.thumbnailDrawnFrom(out, image) : content.readThumbnails(out).items[image]?.file;
+      return drawn ? path.join(out, content.THUMBNAILS, drawn) : null;
     },
     // An entity a brush made, chosen in the Scene panel: the helper selects
     // it and says it back (`picked { made, components }`), as a click does.
@@ -365,7 +421,13 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.elements = [];
       editor.made = { ref, components: [] };
       if (helper && ready) helper.send({ type: "select", entity: null, entities: [], made: ref });
+      selected.fire(editor);
       showEntity();
+    },
+    // The Scene panel's row under the pointer: the helper outlines it in
+    // the viewport, the selection as it is.
+    hover(over) {
+      if (helper && ready) helper.send({ type: "hover", ...over });
     },
     select(index) {
       editor.selectMany(index === null ? [] : [index], index);
@@ -383,6 +445,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       editor.face = kept;
       editor.elements = elements;
       if (helper && ready) helper.send(selectCommand());
+      selected.fire(editor);
       // The palette tells how many faces it would finish.
       if (!sameElements && current === editor) changed.fire(undefined);
       showEntity();
@@ -418,6 +481,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     // buses) and the content folder's sound files.
     waveforms: {},
     sounds: { config: "", listing: {} },
+    // The content folder's glTF files with animations.
+    clipFiles: [],
     // `playing`: it moves by itself (the sounds it gets to play on).
     setTime(seconds, animation = editor.animation, playing = false) {
       if (!Number.isFinite(seconds) || seconds < 0 || typeof animation !== "string" || animation === "") return;
@@ -547,6 +612,11 @@ function attach(context, panel, document, dir, rel, file, log) {
   const sendAssets = () => {
     const assets = assetListing.assets(contentRoot, out, { file, text: partsOf(document) });
     properties.setContext(source, assets);
+    const clips = clipFiles(contentRoot, assets.listing.files);
+    if (JSON.stringify(clips) !== JSON.stringify(editor.clipFiles)) {
+      editor.clipFiles = clips;
+      if (current === editor) changed.fire(undefined);
+    }
     const listing = assetListing.sounds(assets.listing);
     if (JSON.stringify(listing) !== JSON.stringify(editor.sounds.listing)) {
       editor.sounds = { ...editor.sounds, listing };
@@ -607,7 +677,7 @@ function attach(context, panel, document, dir, rel, file, log) {
       type: "entity",
       source: source.key,
       model: model && {
-        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withSpriteLooks(sceneModel.withColors(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)), effects, file), choices), layerFields, collisionLayers),
+        ...sceneModel.withLayers(withChoices(sceneModel.withEffects(sceneModel.withPlaced(sceneModel.withTextures(sceneModel.withSpriteLooks(sceneModel.withMarks(withSets(sceneModel.withoutToolFields(sceneModel.withNotes(model, toolFields, defaults), toolFields)), editor.fieldMarks)))), effects, file), choices, choiceIcons), layerFields, collisionLayers),
         file: path.basename(file),
         scene: file,
         available: components,
@@ -669,6 +739,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             components = Array.isArray(event.components) ? event.components : [];
             rustBehaviours = Array.isArray(event.rust_behaviours) ? event.rust_behaviours : [];
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
+            choiceIcons = event.choice_icons && typeof event.choice_icons === "object" ? event.choice_icons : {};
             defaults = event.defaults && typeof event.defaults === "object" ? event.defaults : {};
             editor.componentIcons = event.component_icons && typeof event.component_icons === "object" ? event.component_icons : {};
             toolFields = event.tool_fields && typeof event.tool_fields === "object" ? event.tool_fields : {};
@@ -702,6 +773,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             if (brush) handle.send(brush);
             if (csgEdit) handle.send(csgEdit);
             if (paint) handle.send(paint);
+            if (sculpt) handle.send(sculpt);
             if (!panel.visible) handle.send({ type: "visible", on: false });
             document.open((command) => handle.send(command));
             // Always: without it the helper draws every animation's
@@ -757,7 +829,7 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.voxelKinds = merged.voxelKinds;
             editor.voxelSets = merged.voxelSets;
             editor.voxelIcons = merged.voxelIcons;
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
+            panel.webview.postMessage(paintAllowed(editor));
             if (current === editor) changed.fire(undefined);
             break;
           }
@@ -765,7 +837,14 @@ function attach(context, panel, document, dir, rel, file, log) {
             editor.paintSets = Array.isArray(event.sets) ? event.sets.filter((s) => typeof s === "string") : [];
             editor.paintBase = typeof event.base === "string" ? event.base : null;
             editor.paintModes = Array.isArray(event.modes) ? event.modes.filter((m) => typeof m === "string") : [];
-            panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
+            editor.groundLayers = named(event.layers);
+            editor.groundPlants = named(event.plants);
+            editor.groundPlaced = placeable(event.placed);
+            panel.webview.postMessage(paintAllowed(editor));
+            if (editor.groundPlaced.some((p) => p.number === editor.placeNext)) {
+              editor.pickKind(`place:${editor.placeNext}`);
+              editor.placeNext = null;
+            }
             if (current === editor) changed.fire(undefined);
             break;
           case "made":
@@ -784,6 +863,7 @@ function attach(context, panel, document, dir, rel, file, log) {
               editor.made = { ref: event.made, components: Array.isArray(event.components) ? event.components : [] };
               showEntity();
               properties.follow(source);
+              selected.fire(editor);
               picked.fire({ editor, index: null, made: event.made });
               break;
             }
@@ -816,8 +896,9 @@ function attach(context, panel, document, dir, rel, file, log) {
             showEntity();
             break;
           case "choices":
-            // The project's profiles or render layers edited: offered at once.
+            // The project's profiles, render layers or audio buses edited: offered at once.
             choices = event.choices && typeof event.choices === "object" ? event.choices : {};
+            choiceIcons = event.choice_icons && typeof event.choice_icons === "object" ? event.choice_icons : {};
             showEntity();
             break;
           case "scene_changed": {
@@ -971,7 +1052,7 @@ function attach(context, panel, document, dir, rel, file, log) {
     switch (message && message.type) {
       case "ready":
         panel.webview.postMessage({ type: "palette-keys", keys: paletteKeys });
-        panel.webview.postMessage({ type: "paint-allowed", kinds: palette.allowedKinds(editor), base: editor.paintBase, modes: editor.paintModes });
+        panel.webview.postMessage(paintAllowed(editor));
         start();
         return;
       case "restart":
@@ -1082,6 +1163,14 @@ function attach(context, panel, document, dir, rel, file, log) {
         }
         if (command.type === "gizmo") gizmo = command;
         if (command.type === "brush") brush = command;
+        if (command.type === "sculpt") {
+          sculpt = command;
+          const kind = command.kind === "paint" ? `layer:${command.layer}` : command.kind === "plant" ? `plant:${command.plant}` : command.kind === "place" ? `place:${command.brush}` : null;
+          if (kind !== editor.groundKind) {
+            editor.groundKind = kind;
+            if (current === editor) changed.fire(undefined);
+          }
+        }
         if (command.type === "csg_edit") {
           csgEdit = command;
           editor.csgMode = typeof command.mode === "string" ? command.mode : "object";
@@ -1152,7 +1241,7 @@ const ICONS = [
   ],
   [
     "paint",
-    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a CSG object or a mesh, edit its points, edges and faces; nothing selected, clicks select",
+    "Brush mode (B): on the selected grid, paint its cells with the kind chosen (click or drag against a face to add, Ctrl/Cmd to erase; right-drag turns the view); on a CSG object or a mesh, edit its points, edges and faces; on a terrain, sculpt or paint it; nothing selected, clicks select",
     // A paintbrush: a handle, its ferrule, the bristles' tip.
     `<svg viewBox="0 0 16 16"><path d="M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"/></svg>`,
   ],
@@ -1171,8 +1260,50 @@ const CSG_GEOMETRY_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.
 const MESH_POINT_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" opacity=".3"/><g fill="currentColor"><circle cx="2.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="3" r="1.3"/><circle cx="12.5" cy="5.5" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="2.5" cy="10.5" r="1.3"/><circle cx="12.5" cy="10.5" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></g></svg>`;
 /** Its edges' icon: a box faint, one of its edges thick. */
 const MESH_EDGE_ICON = `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5" opacity=".45"/><path d="M7.5 8v5" stroke-width="2.8"/></svg>`;
+/** The tools on the elements selected: the helper's name for each, its tooltip, its name, its icon. */
+const ELEMENT_TOOLS = [
+  // Two edges of a face cut in their middles, and the face between them.
+  ["subdivide", "Subdivide (D): cut the selected edges in their middles, and the face between two of them; or a selected face into four. Then drag one of the pieces to extrude it", "Subdivide", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z"/><path d="M8 2.5v11" stroke-width="2"/><g fill="currentColor"><circle cx="8" cy="2.5" r="1.3"/><circle cx="8" cy="13.5" r="1.3"/></g></svg>`],
+  // A box, cut all the way round.
+  ["loop_cut", "Loop cut (L): cut the selected edge, and every edge across a four-sided face from it, all the way round", "Loop cut", `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" opacity=".5"/><path d="M2.5 8l5 2.5 5-2.5" stroke-width="2"/></svg>`],
+  // A line, and its next point.
+  ["extend", "Extend (P): a new point past the selected one, joined to it by a line. Drag it where it goes, then P again", "Extend", `<svg viewBox="0 0 16 16"><path d="M2.5 12.5l5-4"/><path d="M7.5 8.5l5-4" stroke-dasharray="1.6 1.6"/><g fill="currentColor"><circle cx="2.5" cy="12.5" r="1.3"/><circle cx="7.5" cy="8.5" r="1.3"/></g><circle cx="12.8" cy="4.2" r="1.7"/></svg>`],
+  // A face cut from corner to corner.
+  ["connect", "Connect (J): cut the face between the selected points, from one to the other; or join two points of a line", "Connect", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z" opacity=".55"/><path d="M2.5 13.5l11-11" stroke-width="2"/><g fill="currentColor"><circle cx="2.5" cy="13.5" r="1.5"/><circle cx="13.5" cy="2.5" r="1.5"/></g></svg>`],
+  // A face inside a face.
+  ["inset", "Inset (I): a smaller face inside the selected one. Drag it to extrude it; S scales it", "Inset", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM2.5 2.5l3 3M13.5 2.5l-3 3M2.5 13.5l3-3M13.5 13.5l-3-3" opacity=".6"/><path d="M5.5 5.5h5v5h-5z" fill="currentColor" fill-opacity=".6"/></svg>`],
+  // Two points brought together.
+  ["merge", "Merge (M): make the selected points, or an edge's ends, one point in their middle", "Merge", `<svg viewBox="0 0 16 16"><path d="M2 8h3.5M4 6l2 2-2 2M14 8h-3.5M12 6l-2 2 2 2"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>`],
+  // A face whose cut is going.
+  ["dissolve", "Dissolve (Shift+D): take away the selected edges between faces in one plane, and points they leave on a straight side", "Dissolve", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z"/><path d="M8 2.5v11" stroke-dasharray="1.6 1.8"/></svg>`],
+];
 /** The painting tool's replace toggle's icon: two arrows round a square. */
 const REPLACE_ICON = `<svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6"/><path d="M2.5 6.5a5.5 5.5 0 0 1 9.4-3.4M13.5 9.5a5.5 5.5 0 0 1-9.4 3.4M12 1v2.3H9.7M4 15v-2.3h2.3"/></svg>`;
+/** A terrain's layers or plants, as the helper says them. @param {any} list @returns {{ name: string, image: string }[]} */
+const named = (list) => (Array.isArray(list) ? list : []).filter((l) => l && typeof l.name === "string" && typeof l.image === "string");
+/** What can be placed on it, likewise. @param {any} list @returns {{ number: number, name: string, image: string }[]} */
+const placeable = (list) => /** @type {any[]} */ (named(list)).filter((p) => Number.isInteger(p.number));
+/** What the page is told of what's painted. @param {any} editor */
+const paintAllowed = (editor) => ({
+  type: "paint-allowed",
+  kinds: palette.allowedKinds(editor),
+  base: editor.paintBase,
+  layers: editor.groundLayers.map((/** @type {any} */ l) => l.name),
+  plants: editor.groundPlants.map((/** @type {any} */ p) => p.name),
+  placed: editor.groundPlaced.map((/** @type {any} */ p) => ({ number: p.number, name: p.name })),
+  modes: editor.paintModes,
+});
+/** A terrain's sculpting tools: the `sculpt` command's `kind`, what the button says, its icon. */
+const SCULPT = /** @type {[string, string, string, string][]} */ ([
+  ["raise", "Raise", "Raise the ground where you drag or hold (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
+  ["flatten", "Flatten", "Flatten the ground to the height where the drag begins", "M1.5 11.5h13M3 5.5c1.5-2 3-2 4.5 0s3.5 2 5.5 0M8 7.5v2.5"],
+  ["smooth", "Smooth", "Smooth the ground", "M1.5 9.5c2.2-4 4.3-4 6.5 0s4.3 4 6.5 0"],
+  ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
+  ["erode", "Erode", "Let rain wear the ground: gullies where it's steep, and what they lose left at their feet", "M1.5 14c2.5 0 3-3.5 6-5.5S12 6.5 14.5 6.5M4 1.5v2.5M8 1v3M12 1.5v2M6.5 11l1.5 3M10.5 9l1.5 5"],
+  ["paint", "Paint", "Paint the ground with the layer chosen in the Brush Palette (Ctrl/Cmd: the first layer again)", "M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"],
+  ["plant", "Plant", "Plant what's chosen in the Brush Palette: more of it grows where you drag (Ctrl/Cmd: less)", "M1.5 14h13M8 14V3M8 9C7 6 5 5 2.5 5M8 11c1-3 3-4.5 5.5-4.5M8 6c0-2 .5-3.5 2-4.5"],
+  ["place", "Place", "Place the prefab chosen in the Brush Palette where you drag: trees, boulders (Ctrl/Cmd: take them away)", "M1.5 14h13M8 14v-3.5M8 1.5L4.8 6h1.5L3.5 10.5h9L9.7 6h1.5z"],
+]);
 /** The snap button's icon: a horseshoe magnet. */
 const MAGNET_ICON = `<svg viewBox="0 0 16 16"><path d="M3 2.5v6a5 5 0 0 0 10 0v-6h-3v6a2 2 0 0 1-4 0v-6zM3 5.5h3M10 5.5h3"/></svg>`;
 /**
@@ -1203,8 +1334,13 @@ const STOP_ICON = `<svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" heig
 const WINDOW_ICON = `<svg viewBox="0 0 16 16"><path d="M8 3.5H1.5v11h11V8M10 1.5h4.5V6M14.5 1.5L7.5 8.5"/></svg>`;
 /** The dump button's icon: an arrow down into a tray. */
 const DUMP_ICON = `<svg viewBox="0 0 16 16"><path d="M8 1.5v8.5M4.5 6.5L8 10l3.5-3.5M1.5 10.5v4h13v-4"/></svg>`;
-/** The Home button's icon: a house. */
+/** The shortcuts' icon: a question mark. */
 const HELP_ICON = `<svg viewBox="0 0 16 16"><path d="M5 5.6a3 3 0 1 1 4.6 2.6c-1 .6-1.6 1.1-1.6 2.3M8 13.4v.1" stroke-width="1.6"/></svg>`;
+/** A menu button's: an arrow down. (The snap steps', to the right, where they open.) */
+const CHEVRON_ICON = `<svg class="chevron" viewBox="0 0 16 16"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>`;
+/** The button for all the rest: three dots. */
+const MORE_ICON = `<svg viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></g></svg>`;
+/** The Home button's icon: a house. */
 const HOME_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 7.5L8 1.8l6.5 5.7M3.5 6v8.5h3.5v-4h2v4h3.5V6"/></svg>`;
 
 /**
@@ -1215,14 +1351,15 @@ const HOME_ICON = `<svg viewBox="0 0 16 16"><path d="M1.5 7.5L8 1.8l6.5 5.7M3.5 
  * `model` with each field the helper gave words for (an enum's) carrying
  * them as `choices`, for a drop-down.
  * @template {{ components: { name: string, fields: { key: string }[] }[] }} M
- * @param {M} model @param {Record<string, Record<string, string[]>>} choices @returns {M}
+ * @param {M} model @param {Record<string, Record<string, string[]>>} choices
+ * @param {Record<string, Record<string, Record<string, string>>>} icons the icons of those words that have one (`choice_icons`) @returns {M}
  */
-function withChoices(model, choices) {
+function withChoices(model, choices, icons) {
   const components = model.components.map((component) => {
     const words = choices[component.name];
     if (!words) return component;
     const fields = component.fields.map((field) =>
-      Array.isArray(words[field.key]) ? { ...field, choices: words[field.key] } : field,
+      Array.isArray(words[field.key]) ? { ...field, choices: words[field.key], choice_icons: icons[component.name]?.[field.key] ?? {} } : field,
     );
     return { ...component, fields };
   });
@@ -1255,60 +1392,103 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
   .capture-hint { display: none; position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); pointer-events: none; z-index: 10; padding: 6px 12px;
     border-radius: 4px; background: var(--vscode-editorWidget-background); color: var(--vscode-editorWidget-foreground); border: 1px solid var(--vscode-editorWidget-border, transparent); }
   .drop-label { display: none; position: fixed; left: 0; top: 0; pointer-events: none; z-index: 10; padding: 3px 8px;
-    border-radius: 3px; font: 12px sans-serif; background: var(--vscode-editorWidget-background);
+    border-radius: 3px; font-size: 13px; background: var(--vscode-editorWidget-background);
     color: var(--vscode-foreground); border: 1px solid var(--vscode-focusBorder); }
   #view { width: 100%; height: 100%; display: block; user-select: none; }
-  #toolbar { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
-  /* The snap bar: the magnet and its steps, bottom left. */
-  #snap { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 1px; align-items: stretch; }
   button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
            border: none; padding: 3px 9px; border-radius: 2px; cursor: pointer; font: inherit; }
-  /* How the scene is shown, top left. */
-  #views { position: absolute; top: 6px; left: 6px; display: flex; gap: 4px; }
-  #sides { display: flex; gap: 1px; }
+  /*
+   * The bars over the scene, solid, so that what's in them is read over any
+   * picture: how it's shown (top left), play (top middle), the rest (top
+   * right), the gizmo's tools (down the left), a brush's (bottom).
+   */
+  body { --bar: var(--vscode-editorWidget-background, #252526); --edge: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground, #ccc) 22%, var(--bar)));
+         --hover: color-mix(in srgb, var(--vscode-foreground, #ccc) 14%, var(--bar)); --text: color-mix(in srgb, var(--vscode-foreground, #ccc) 35%, #fff); }
+  body.vscode-light { --text: color-mix(in srgb, var(--vscode-foreground, #333) 60%, #000); }
+  body.vscode-high-contrast { --text: var(--vscode-foreground); }
+  .bar, .pop { box-sizing: border-box; background: var(--bar); color: var(--text); border: 1px solid var(--edge); font-size: 13px;
+               box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
+  .bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 7px; white-space: nowrap; }
+  .bar button, .pop button { box-sizing: border-box; min-width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center;
+                 gap: 6px; border-radius: 5px; background: none; color: inherit; }
+  .bar button.named { padding: 0 9px; }
+  .bar svg, .pop svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .bar svg.chevron { width: 12px; height: 12px; }
+  .bar button:hover, .pop button:hover, .bar button[aria-expanded="true"] { background: var(--hover); }
+  .bar button:disabled:hover { background: none; }
+  .bar button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  .line { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--edge); }
+  /* What a button opens: rows, each its icon and name. */
+  .pop { display: none; position: absolute; z-index: 12; padding: 4px; border-radius: 7px; }
+  .pop.on { display: block; }
+  .pop button { width: 100%; padding: 0 10px; gap: 9px; justify-content: flex-start; white-space: nowrap; }
+  .pop button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  .pop .key { margin-left: auto; padding-left: 20px; }
+  .pop .line { width: auto; height: 1px; margin: 4px 0; }
+
+  #views { top: 8px; left: 8px; }
+  #view-pop { top: calc(100% + 5px); left: -1px; min-width: 170px; }
+  #view-icon { display: flex; }
+  #playing { top: 8px; left: 50%; transform: translateX(-50%); }
+  #rest { top: 8px; right: 8px; }
+  #more-pop { top: calc(100% + 5px); right: -1px; min-width: 220px; }
+  #tools { top: 52px; left: 8px; flex-direction: column; }
+  #tools > .line { width: 18px; height: 1px; margin: 3px 0; }
+  #modes { display: flex; flex-direction: column; gap: 2px; }
+  #snap { position: relative; display: flex; flex-direction: column; gap: 2px; }
+  #snap #snap-more { height: 16px; }
+  #snap-more svg { transform: rotate(-90deg); }
+  #snap-pop { left: calc(100% + 9px); top: -4px; padding: 9px 12px; }
+  #snap-pop label { display: flex; align-items: center; justify-content: space-between; gap: 18px; height: 32px; }
+  #snap-pop label > span { display: flex; align-items: center; gap: 5px; }
+  #snap-pop i { width: 10px; font-style: normal; }
+  .bar input[type="number"] { box-sizing: border-box; width: 68px; height: 26px; padding: 0 6px; font: inherit; border-radius: 4px;
+                background: var(--vscode-input-background); color: var(--text); border: 1px solid var(--vscode-input-border, var(--edge)); }
+  .bar input:focus-visible, .bar button:focus-visible, .pop button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  /* At the bottom, in the middle: what a click does (the keys held), why a tool did nothing, over the brush's tools. */
+  #bottom { position: absolute; left: 50px; right: 50px; bottom: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+  #brush-bar { position: static; display: none; flex-wrap: wrap; justify-content: center; max-width: 100%; pointer-events: auto; }
+  #brush-bar:has(> .on) { display: flex; }
+  #brush-bar > div { display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
+  #brush-bar > div.on { display: flex; }
+  #sculpt-tip { display: flex; flex-wrap: wrap; justify-content: center; }
+  #sculpt-tools label { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 7px; }
+  #sculpt-tools input[type="range"] { width: 76px; accent-color: var(--vscode-button-background); }
+  #bottom > div:not(#brush-bar) { display: none; box-sizing: border-box; max-width: 100%; padding: 5px 12px; border-radius: 7px; font-size: 13px; text-align: center;
+           background: var(--bar); color: var(--text); border: 1px solid var(--edge); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
+  #bottom > div:not(#brush-bar).on { display: block; }
+  #bottom > div:not(#brush-bar)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #3794ff; }
+  #bottom > #tool-note:not(#brush-bar)::before, #bottom > #paint-mode.replace:not(#brush-bar)::before { background: #e2a52b; }
+  #bottom > #paint-mode.erase:not(#brush-bar)::before { background: #f14c4c; }
+  /* No room in the middle: play beside the rest. Less yet: the view's menu without its name. */
+  @media (max-width: 720px) { #playing { left: auto; right: 52px; transform: none; } }
+  /* (The tip's settings on a line of their own.) */
+  @media (max-width: 790px) { #sculpt-tools > .line { display: none; } }
+  @media (max-width: 460px) { #view-name, #play span { display: none; } }
   /* Each pane's name, at the corner in the middle: the edges are the bars'. */
   #pane-names { display: none; }
   #pane-names.on { display: block; }
-  #pane-names span { position: absolute; padding: 1px 6px; margin: 5px; border-radius: 2px; font-size: 11px; pointer-events: none;
-                     color: #ddd; background: rgba(0, 0, 0, 0.45); }
+  #pane-names span { position: absolute; padding: 2px 8px; margin: 5px; border-radius: 4px; font-size: 13px; pointer-events: none;
+                     color: var(--text); background: var(--bar); border: 1px solid var(--edge); }
   #pane-names span:nth-child(odd) { right: 50%; }
   #pane-names span:nth-child(even) { left: 50%; }
   #pane-names span:nth-child(-n + 2) { bottom: 50%; }
   #pane-names span:nth-child(n + 3) { top: 50%; }
-  #toolbar button, #snap button, #views button { width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
-  #toolbar svg, #snap svg, #views svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
-                 stroke-linecap: round; stroke-linejoin: round; }
   button:hover { background: var(--vscode-button-secondaryHoverBackground); }
   button:disabled { opacity: 0.4; cursor: default; }
   button:disabled:hover { background: var(--vscode-button-secondaryBackground); }
-  button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-  #modes { display: flex; gap: 1px; margin-right: 6px; }
-  /* Painting: no brush button while brush mode has nothing to work on, the kind and replace only while painting. */
-  #modes button[data-mode="paint"].none { display: none; }
-  #csg-xray.none, #mesh-xray.none { display: none; }
-  #paint-tools, #csg-tools, #mesh-tools { display: none; gap: 1px; margin-right: 6px; }
-  #paint-tools.on, #csg-tools.on, #mesh-tools.on { display: flex; }
-  /* What a click does while painting (the keys held), bottom right: the toolbar is top right, the snap
-     bar bottom left; at most half the width, wrapping, so it reaches neither however narrow the view. */
-  #paint-mode, #transform-mode { display: none; position: absolute; right: 6px; bottom: 6px; max-width: 50%; text-align: right; padding: 3px 10px;
-                border-radius: 2px; font-size: 12px; pointer-events: none; color: #fff; background: rgba(40, 150, 200, 0.85); }
-  #paint-mode.on, #transform-mode.on { display: block; }
-  #paint-mode.replace { background: rgba(200, 150, 30, 0.9); }
-  #paint-mode.erase { background: rgba(200, 50, 40, 0.9); }
-  #snap input { width: 64px; height: 26px; box-sizing: border-box; padding: 0 4px; font: inherit; border-radius: 2px;
-                background: var(--vscode-input-background); color: var(--vscode-input-foreground);
-                border: 1px solid var(--vscode-input-border, transparent); }
-  #snap:not(.on) input { opacity: 0.55; }
+  /* No brush button while brush mode has nothing to work on; X-ray and the tools only in the modes they're for. */
+  #modes .none, #brush-bar .none { display: none; }
   /* Playing: the editing tools wait for Stop. */
   .locked { opacity: 0.4; pointer-events: none; }
-  #play.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   #play svg { fill: currentColor; }
+  #play:not(.on) svg { color: var(--vscode-debugIcon-startForeground, #89d185); }
   /* Until the first frame: a spinner and a short line under it, in the middle;
      the helper stopped: why, and Restart. */
   #status-box { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column;
                 align-items: center; justify-content: center; gap: 14px; padding: 0 2em; }
   #status-box button { pointer-events: auto; }
-  #status { text-align: center; white-space: pre-wrap; color: var(--vscode-descriptionForeground); font-size: 12px; }
+  #status { text-align: center; white-space: pre-wrap; color: var(--vscode-foreground); font-size: 13px; }
   #spinner { width: 30px; height: 30px; border-radius: 50%; box-sizing: border-box;
              border: 3px solid color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
              border-top-color: var(--vscode-progressBar-background, #0e70c0); animation: spin 0.8s linear infinite; }
@@ -1316,8 +1496,8 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
   @media (prefers-reduced-motion: reduce) { #spinner { animation-duration: 2.4s; } }
   #restart { display: none; }
   /* Every shortcut (? or its button), under the toolbar, scrolling where the view is short. */
-  #help-panel { display: none; position: absolute; z-index: 15; top: 38px; right: 6px; width: 400px; max-width: calc(100% - 12px);
-                max-height: calc(100% - 44px); box-sizing: border-box; flex-direction: column; border-radius: 5px; font-size: 12px;
+  #help-panel { display: none; position: absolute; z-index: 15; top: 52px; right: 8px; width: 440px; max-width: calc(100% - 16px);
+                max-height: calc(100% - 60px); box-sizing: border-box; flex-direction: column; border-radius: 7px; font-size: 13px;
                 background: var(--vscode-editorWidget-background, #252526); color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
                 border: 1px solid var(--vscode-widget-border, transparent); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); }
   #help-panel.on { display: flex; }
@@ -1325,12 +1505,12 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
   #help-head button { background: none; color: inherit; }
   #help-head button:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.3)); }
   #help-list { overflow-y: auto; padding: 0 12px 10px; }
-  #help-list h3 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; }
-  #help-list small { font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
-  #help-list dl { display: grid; grid-template-columns: 165px 1fr; gap: 4px 10px; margin: 0; align-items: baseline; }
+  #help-list h3 { margin: 12px 0 5px; font-size: 13px; font-weight: 600; }
+  #help-list small { font-size: 12px; font-weight: normal; color: var(--vscode-descriptionForeground); }
+  #help-list dl { display: grid; grid-template-columns: 185px 1fr; gap: 4px 10px; margin: 0; align-items: baseline; }
   #help-list dt { display: flex; flex-wrap: wrap; gap: 3px; }
   #help-list dd { margin: 0; }
-  #help-list kbd { font: inherit; font-size: 11px; padding: 0 5px; border-radius: 3px; white-space: nowrap;
+  #help-list kbd { font: inherit; font-size: 12px; padding: 0 5px; border-radius: 3px; white-space: nowrap;
                    background: var(--vscode-keybindingLabel-background, rgba(128, 128, 128, 0.17)); color: var(--vscode-keybindingLabel-foreground, inherit);
                    border: 1px solid var(--vscode-keybindingLabel-border, rgba(128, 128, 128, 0.4)); }
   /* The viewport's menu (a right click): VS Code's menu colours. */
@@ -1346,11 +1526,11 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
                   color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground)); }
   /* Its text faded, not the row (a faded row would fade what's inside it). */
   .menu-item.disabled > span { opacity: 0.55; }
-  .menu-item.menu-heading > span { opacity: 0.65; }
-  .menu-item.menu-heading { font-size: 11px; padding-top: 2px; padding-bottom: 2px; }
+  .menu-item.menu-heading > span { opacity: 0.8; }
+  .menu-item.menu-heading { font-size: 12px; padding-top: 2px; padding-bottom: 2px; }
   .menu-icon { width: 16px; height: 16px; flex: none; margin: 0 -4px 0 -4px; }
   .menu-icon svg { width: 16px; height: 16px; display: block; }
-  .menu-detail { margin-left: auto; opacity: 0.6; font-size: 11px; }
+  .menu-detail { margin-left: auto; opacity: 0.8; font-size: 12px; }
   .has-submenu::after { content: "›"; position: absolute; right: 8px; }
   .submenu { display: none; position: absolute; left: 100%; top: -5px; min-width: 170px; padding: 4px 0; border-radius: 5px;
              background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
@@ -1364,11 +1544,57 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
 <body>
 <div id="viewport"><img id="view" alt=""></div>
 <div id="pane-names">${SIDES.map(([, name]) => `<span>${name}</span>`).join("")}</div>
-<div id="views"><div id="sides">${SIDES.map(([side, , title, face]) => `<button id="side-${side}" title="${title}" aria-label="${title}">${sideIcon(face)}</button>`).join("")}<button id="split" title="All four at once: perspective, top, front and side" aria-label="Four views">${SPLIT_ICON}</button></div><button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button><button id="fly" title="Fly camera (C): hold the right button to look around and fly with W A S D, E up, Q down, Shift faster, the wheel for the speed. Off: a drag turns the view around what's ahead" aria-label="Fly camera" data-controller="${camera.controller === "fly" ? "fly" : "orbit"}">${FLY_ICON}</button></div>
-<div id="toolbar"><button id="play" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" aria-label="Play" data-play="${encodeURIComponent(PLAY_ICON)}" data-stop="${encodeURIComponent(STOP_ICON)}">${PLAY_ICON}</button><button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button><div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div><div id="paint-tools"><button id="paint-replace" title="Repaint the cell under the pointer instead of adding one against its face" aria-label="Replace">${REPLACE_ICON}</button><button id="paint-rect" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)" aria-label="Rectangle">${RECT_ICON}</button></div><div id="csg-tools"><button id="csg-object" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="csg-face" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it" aria-label="Face mode">${CSG_FACE_ICON}</button><button id="csg-vertex" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Vertex mode">${CSG_GEOMETRY_ICON}</button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><div id="mesh-tools"><button id="mesh-object" title="Object mode (Tab cycles the modes): click entities to select them, the gizmo moves them" aria-label="Object mode">${CSG_OBJECT_ICON}</button><button id="mesh-point" title="Points (1; Tab cycles the modes): click a point to select it, Ctrl/Cmd-click for more; drag a box to select the points in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Points">${MESH_POINT_ICON}</button><button id="mesh-edge" title="Edges, if it has any (2; Tab cycles the modes): click an edge to select it, Ctrl/Cmd-click for more; drag a box to select the edges in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected" aria-label="Edges">${MESH_EDGE_ICON}</button><button id="mesh-face" title="Faces, if it has any (3; Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners" aria-label="Faces">${CSG_FACE_ICON}</button><button id="mesh-xray" class="none" title="X-ray (X): every point and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div><button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button><button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button><button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again" aria-label="Dump the world to a scene file">${DUMP_ICON}</button><button id="help" title="Keyboard and mouse shortcuts (?)" aria-label="Shortcuts" aria-expanded="false" aria-controls="help-panel">${HELP_ICON}</button></div>
-<div id="snap"><button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"></div>
-<div id="paint-mode"></div>
-<div id="transform-mode"></div>
+<div id="views" class="bar">
+  <div id="sides">
+    <button id="view-menu" class="named" title="Where the scene is seen from" aria-haspopup="true" aria-expanded="false"><span id="view-icon">${sideIcon("")}</span><span id="view-name">${SIDES[0][1]}</span>${CHEVRON_ICON}</button>
+    <div id="view-pop" class="pop">
+      ${SIDES.map(([side, name, title, face]) => `<button id="side-${side}" title="${title}">${sideIcon(face)}<span>${name}</span></button>`).join("")}
+      <div class="line"></div>
+      <button id="split" title="All four at once: perspective, top, front and side">${SPLIT_ICON}<span>All Four</span></button>
+    </div>
+  </div>
+  <div class="line"></div>
+  <button id="wireframe" title="Meshes as wireframes" aria-label="Wireframe">${WIREFRAME_ICON}</button>
+  <button id="fly" title="Fly camera (C): hold the right button to look around and fly with W A S D, E up, Q down, Shift faster, the wheel for the speed. Off: a drag turns the view around what's ahead" aria-label="Fly camera" data-controller="${camera.controller === "fly" ? "fly" : "orbit"}">${FLY_ICON}</button>
+  <button id="through" title="Look through the scene's camera, at the playhead (turning the view leaves it; while playing, the mouse is then the game's)" aria-label="Look through the scene's camera" disabled>${CAMERA_ICON}</button>
+  <button id="home" title="The camera back where it started" aria-label="Home">${HOME_ICON}</button>
+</div>
+<div id="playing" class="bar">
+  <button id="play" class="named" title="Play the scene as the game would (its behaviours, animations and the game's blocks); edits wait until it stops" data-play="${encodeURIComponent(PLAY_ICON + "<span>Play</span>")}" data-stop="${encodeURIComponent(STOP_ICON + "<span>Stop</span>")}">${PLAY_ICON}<span>Play</span></button>
+  <button id="run" title="Run the scene in a window of its own: saves it, then builds and starts the game with it, in a terminal" aria-label="Run in a separate window">${WINDOW_ICON}</button>
+</div>
+<div id="rest" class="bar">
+  <button id="more" title="More" aria-label="More" aria-haspopup="true" aria-expanded="false">${MORE_ICON}</button>
+  <div id="more-pop" class="pop">
+    <button id="dump" title="Save the world as it is now as a scene file (while playing: the played world), to load again and see a bug again">${DUMP_ICON}<span>Save World as Scene…</span></button>
+    <button id="help" title="Keyboard and mouse shortcuts (?)" aria-expanded="false" aria-controls="help-panel">${HELP_ICON}<span>Keyboard Shortcuts</span><span class="key">?</span></button>
+  </div>
+</div>
+<div id="tools" class="bar">
+  <div id="modes">${ICONS.map(([mode, title, svg]) => `<button data-mode="${mode}" title="${title}" aria-label="${title}"${mode === "paint" ? ' class="none"' : ""}>${svg}</button>`).join("")}</div>
+  <div class="line"></div>
+  <div id="snap">
+    <button id="snap-on" title="Snap the gizmo's drags to steps (Ctrl/Cmd held while dragging: the other way)" aria-label="Snap">${MAGNET_ICON}</button>
+    <button id="snap-more" title="The steps it snaps to" aria-label="Snap steps" aria-haspopup="true" aria-expanded="false">${CHEVRON_ICON}</button>
+    <div id="snap-pop" class="pop">
+      <label>Move<span><input id="snap-translate" type="number" min="0" step="0.05" title="Move step" aria-label="Move step"><i>m</i></span></label>
+      <label>Rotate<span><input id="snap-rotate" type="number" min="0" step="1" title="Turn step (degrees)" aria-label="Turn step in degrees"><i>°</i></span></label>
+      <label>Scale<span><input id="snap-scale" type="number" min="0" step="0.05" title="Scale step" aria-label="Scale step"><i></i></span></label>
+    </div>
+  </div>
+</div>
+<div id="bottom">
+  <div id="paint-mode"></div>
+  <div id="transform-mode"></div>
+  <div id="tool-note" role="status"></div>
+  <div id="brush-bar" class="bar">
+    <div id="paint-tools"><button id="paint-replace" class="named" title="Repaint the cell under the pointer instead of adding one against its face">${REPLACE_ICON}<span>Replace</span></button><button id="paint-rect" class="named" title="Drag out a rectangle (from the cell the drag begins on to the one it ends on) instead of painting every cell the pointer crosses; hold Shift while dragging to raise it into a box (its height across the face it began on)">${RECT_ICON}<span>Rectangle</span></button></div>
+    <div id="csg-tools"><button id="csg-object" class="named" title="Object mode (Tab cycles the modes): click primitives to select them, the gizmo moves them">${CSG_OBJECT_ICON}<span>Object</span></button><button id="csg-face" class="named" title="Face mode (Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners; a Brush Palette tile, or its number key, finishes it">${CSG_FACE_ICON}<span>Face</span></button><button id="csg-vertex" class="named" title="Vertex mode (Tab cycles the modes): click a vertex, else an edge, to select it, Ctrl/Cmd-click for more; drag a box to select the vertices in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected">${CSG_GEOMETRY_ICON}<span>Vertex</span></button><button id="csg-xray" class="none" title="X-ray (X): every vertex and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div>
+    <div id="mesh-tools"><button id="mesh-object" class="named" title="Object mode (Tab cycles the modes): click entities to select them, the gizmo moves them">${CSG_OBJECT_ICON}<span>Object</span></button><button id="mesh-point" class="named" title="Points (1; Tab cycles the modes): click a point to select it, Ctrl/Cmd-click for more; drag a box to select the points in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected">${MESH_POINT_ICON}<span>Point</span></button><button id="mesh-edge" class="named" title="Edges, if it has any (2; Tab cycles the modes): click an edge to select it, Ctrl/Cmd-click for more; drag a box to select the edges in it (Ctrl/Cmd adds, Ctrl/Cmd+Alt takes away); the gizmo moves what's selected">${MESH_EDGE_ICON}<span>Edge</span></button><button id="mesh-face" class="named" title="Faces, if it has any (3; Tab cycles the modes): press a face to select it, drag it to push it along its normal; the gizmo moves its corners">${CSG_FACE_ICON}<span>Face</span></button><button id="mesh-xray" class="none" title="X-ray (X): every point and edge drawn and picked, seen or not" aria-label="X-ray">${CSG_XRAY_ICON}</button></div>
+    <div id="element-tools"><div class="line"></div>${ELEMENT_TOOLS.map(([tool, title, name, svg]) => `<button id="tool-${tool}" class="none" title="${title}" aria-label="${name}">${svg}</button>`).join("")}</div>
+    <div id="sculpt-tools">${SCULPT.map(([kind, name, title, d]) => `<button id="sculpt-${kind}" title="${title}" aria-label="${name}"><svg viewBox="0 0 16 16"><path d="${d}"/></svg></button>`).join("")}<div class="line"></div><div id="sculpt-tip"><label title="The tip's radius, in metres ([ and ] in the viewport)">Size<input id="sculpt-size" type="number" min="0.1" step="any">m</label><label title="How much a drag does">Strength<input id="sculpt-strength" type="range" min="0.02" max="1" step="0.02"></label><label title="How much of the tip fades out towards its edge">Softness<input id="sculpt-softness" type="range" min="0" max="1" step="0.05"></label></div></div>
+  </div>
+</div>
 <div id="help-panel" role="dialog" aria-label="Shortcuts"><div id="help-head"><span>Shortcuts</span><button id="help-close" title="Close (Escape)" aria-label="Close">✕</button></div><div id="help-list"></div></div>
 <div id="context-menu" role="menu"></div>
 <div id="status-box"><div id="spinner" role="progressbar" aria-label="Loading"></div><div id="status">Starting…</div><button id="restart">Restart the helper</button></div>
@@ -1377,4 +1603,4 @@ function pageHtml(webview, media, /** @type {{ controller?: string }} */ camera)
 </html>`;
 }
 
-module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, partsOf, setPaletteKeys };
+module.exports = { register, VIEW_TYPE, currentEditor, onDidChange: changed.event, onDidPick: picked.event, onDidSelect: selected.event, partsOf, setPaletteKeys };

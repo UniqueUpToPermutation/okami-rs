@@ -92,11 +92,19 @@ depend on this crate and find each other by its tags.
     list), and `functions::engine` (Rust); `engine_functions()` names all.
   - `src/functions.rs`: **functions in Rust** (materials.md §2.5):
     `#[material_functions] mod engine`, from which the macro
-    (`crates/okami-material-derive`; `src/wgsl.rs` translates) makes
+    (`crates/okami-material-derive`; `okami-material-rust` translates) makes
     `FUNCTIONS: &[RustFunction]`: the WGSL, the Rust as written (shown by
     the inspector), and `run`, which `eval.rs` calls (`WgslFunction::cpu`).
     `functions/math.rs` is WGSL's maths in Rust, by `eval.rs`'s formulas.
-    Changing what one computes: raise `GeneratorImporter::VERSION`.
+    Changing what one computes: raise `GeneratorImporter::VERSION`; what the compiler writes into shaders: `graph::SHADER_VERSION`, which glTF files go by too.
+  - **A project's `functions/<name>.rs`** (materials.md §2.7): `FunctionGraph::parse_rust`
+    (`wgsl_function.rs`): `okami_material_rust::file` writes the WGSL (and which
+    line each of its lines is from, for naga's errors), `read` takes it as any
+    `.wgsl`, and `interpret.rs`'s `Program` is made of naga's module: registers
+    and steps, run by `eval.rs` through `OnCpu::run` (the engine's: `OnCpu::Compiled`).
+    A new function in `functions/math.rs` goes in okami-material-rust's
+    `BUILTIN` and in `interpret.rs`'s `maths` too. `tests/rust_functions.rs`
+    runs the engine's functions both ways.
   - `variable.rs`: **a variable of a function in code, seen** (materials.md §2.6):
     `WgslFunction::variables` finds the places, `seeing` makes the copy that records one
     (`view.rs`'s `view_variable` calls it in place of the function).
@@ -128,8 +136,10 @@ depend on this crate and find each other by its tags.
     asset of its own so content has one loader per type. A `#part` in its
     scene resolves to the file (`LoadContext::resolve` takes glTF files
     as it does generator files) and `compiled_extension` sends every load
-    of a glTF file, any kind, to its `.model`. Not drawn: skins,
-    animations, cameras, lights, points/lines, emissive maps (a material
+    of a glTF file, any kind, to its `.model`. Skins and animations (`import/gltf/skin.rs`, design/third-person.md §1):
+    parts `#skin.<i>` (`@skeletons/`), `#anim.<name>` (`@clips/`, `import/clip.rs`) and
+    `#material.<i>.skinned`; every skin has all the file's joints and the nodes above them;
+    a skinned mesh is an entity at the top, joints aren't entities. Not drawn: shape keys, cameras, lights, points/lines, emissive maps (a material
     binds four textures), glass (`KHR_materials_transmission`: opaque).
   - `import/engine.rs`: other engine files under `engine:` paths
     (`ENGINE_FILES`, `include_str!` of `content/`): `GLTF_MATERIAL` (the
@@ -168,15 +178,23 @@ depend on this crate and find each other by its tags.
     `apply_op(op, args, ty)`: one built-in op on values (the baker's
     per-texel ops). For tests, previews and baking; it panics on an op it
     doesn't know, so add each new op there too. A function in a `.wgsl`
-    file gives zeros (nothing runs WGSL on the CPU); its values are tested on the GPU,
+    file gives zeros (only those in Rust run on the CPU); its values are tested on the GPU,
     okami-visual's `tests/shading.rs`.
   - `prefab.rs` (scene-generators.md §2.1): **the prefab ops** (`entity`,
-    `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`: `Entities`,
-    `[[entity]]` tables), run by `build.rs` a block per node (`plan_prefab`),
+    `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`,
+    `with_billboard`: `Entities`,
+    `[[entity]]` tables; `with_billboard`: a half shown near by and a card's request, which
+    `import/billboard.rs` answers once the prefab is made, drawing it on the CPU with
+    `import/capture.rs`, design/lod.md §7), run by `build.rs` a block per node (`plan_prefab`),
     saved as `@prefabs/<key>.scene`, which okami-ecs's `PrefabImporter`
     loads as a scene. What's written on a node beside its inputs is
     `Node::settings` (`Op::settings`: an entity's `components`, a
     tileset's `tiles`), strings in it naming outputs made full by `split`.
+  - `lines.rs` (scene-generators.md §2.2): **lines**, what's drawn in a
+    scene (`scene` → `lines`): `curve`, `resample`, `numbered`; copies
+    on them (`on_points`, `on_lines`, prefab ops) and meshes along them
+    (`pipe`, `ribbon`). `LinePoint::way` is the way a line went, kept when
+    `numbered` leaves a point alone.
   - `bake.rs` (asset-graphs.md): **a texture graph (a generator's texture
     output, split out) baked a texture at a time.** `plan_bake(graph, functions, values, pictures)` → `BakePlan`
     (checked as a material, then planned from the output: per node a
@@ -223,7 +241,7 @@ depend on this crate and find each other by its tags.
     likewise a graph of one output (domain `geometry`, not in
     `Domain::ALL`: no file names it), its value typed `mesh` (`Type::Mesh`,
     not in `Type::ALL`: nothing is declared one) by the op table's mesh
-    ops (`cube`, `quad`, `sphere`, `tube`: `Rule::Mesh`, inputs `f32`, some
+    ops (`cube`, `quad`, `sphere`, `tube`, `tuft`: `Rule::Mesh`, inputs `f32`, some
     with defaults: `Op::defaults`, `default_of`; the checker lets those be
     left out, the inspector shows `default 16.0`). Added checks: only texture outputs are read
     in graphs; a node read by a material and by a texture or mesh output is
@@ -246,7 +264,7 @@ depend on this crate and find each other by its tags.
   - Tests: `tests/graph.rs`, `tests/functions.rs`, `tests/compile.rs`,
     `tests/generators.rs`,
     `tests/builtins.rs` (each engine function's values, through `evaluate`),
-    `tests/wgsl_functions.rs`;
+    `tests/wgsl_functions.rs`, `tests/rust_functions.rs`;
     the WGSL is validated in okami-visual's `tests/material_wgsl.rs`.
 - `key.rs`: `AssetKey { id, generation }` (`Copy`, not counted): `id`
   names the path for the life of the process, `generation` counts its
@@ -265,6 +283,9 @@ depend on this crate and find each other by its tags.
   (key and generation), `take_released` (for content). One mutex over
   path entries and, per kind (`TypeId` → `Kind<T>`), the live map
   (id → generation + `Weak`) and the release queue.
+- **`Registry::replace`**: another asset live at a path that has one, under a
+  new generation; whoever holds the old one keeps it till they let go, and
+  whoever names the path must load it again (the scene editor's `generate`).
 - `message.rs`: `LoadRequest<T>` (`Load(weak)` / `Insert(weak, data)`),
   `Loaded<T> { key, path, result }` (sent for failures too; `result` is
   `Contents { front: Arc<T>, data: Arc<T::Data> }` or the error;
@@ -310,15 +331,27 @@ depend on this crate and find each other by its tags.
   (`tangents(positions, normals, uvs, indices)`: per-vertex tangents
   from the triangles' UVs, Lengyel's method; glTF's convention, bitangent
   = `cross(normal, tangent.xyz) * w`). The primitives compute theirs. The
-  `.mesh` format is 2 (tangents), and `MeshImporter::VERSION` 2 with it,
-  so content rebuilds every mesh: bump both together, or old compiled
-  meshes fail to load and draw nothing.
+  `.mesh` format is 3 (a table of levels), and `MeshImporter::VERSION` 4
+  with it, so content rebuilds every mesh: bump both together (and
+  `GltfImporter`'s and `GeneratorImporter`'s, which write meshes too), or
+  old compiled meshes fail to load and draw nothing.
+- `mesh/levels.rs`: levels of detail ([lod](../design/lod.md)):
+  `MeshGeometry::with_levels()` adds simpler versions (`Coarser`: other
+  indices into the same vertices, and an error in the mesh's units), by
+  meshoptimizer's Rust port (`meshopt-pure`, library name `meshoptimizer`,
+  called only here). Importers call it; `Mesh::levels` is the table, finest first, never
+  empty. The simplifier joins vertices by the exact bits of their
+  position, so `places` first gives those a rounding error apart one
+  place, or a seam cracks open. `levels = false` in `<file>.glb.toml` leaves them out.
 - `collision_mesh.rs`: `CollisionMesh { mesh: Arc<TriangleMesh> }`
   (okami-geometry's), data `()`: the front end is everything (no backend);
   `CollisionMesh::insert(registry, port, path, vertices, triangles)` builds
   the BVH once. What `ColliderShape::Mesh` names (okami-sim). Made in code
   only; content's `Inserts`/`Releases` serve it.
-- `skeleton.rs`: `Skeleton { parents, rest_pose }` (was okami-visual's
+- `animation_tree.rs`: `AnimationTree { tree, clips }` (`.animation.toml`, `import/animation.rs`; the file and its rules are okami-animation's `tree.rs`).
+- `pose_clip.rs`: `PoseClip { length, joints }` (a glTF animation: `JointKeys` by joint name, `Keys<T>` with straight lines between;
+  `bind` to a skeleton once, then `pose(time, ..)`; `wrap`; design/third-person.md).
+- `skeleton.rs`: `Skeleton { parents, rest_pose, names, inverse_bind }` (the last two may be empty; was okami-visual's
   `SkeletonDesc`; `chain`, `joint_count`, `check`, `model_space`,
   `data`, `insert`), `SkeletonData { inverse_bind }`.
 - `material.rs`: `BlendMode` (moved from okami-visual), `TextureFilter`, `ParamValue`
@@ -368,7 +401,7 @@ depend on this crate and find each other by its tags.
   build graph can run them in parallel. `detached()` (no folder: reads
   fail) for `import`.
   - `generator.rs`: **`GeneratorImporter`** (`gen.toml` → `gen`, config
-  `generators.toml`, no params, `READS = ["function.toml", "wgsl"]`,
+  `generators.toml`, no params, `READS = ["function.toml", "wgsl", "rs"]`,
   `REDIRECTS = false`: its compiled file is the redirect, a part per
   output, and loading it gives a `Generators` front end listing them).
   Every generated asset is a generator's output (owner, 2026-12-07: "No
@@ -450,7 +483,7 @@ depend on this crate and find each other by its tags.
   a tileset (`FreeWant`).
   - `mesh.rs`: `MeshImporter` (no source extensions: a mesh is a
   generator's output; loads `mesh` files, `@meshes/<key>`): `MeshSource`
-  is a primitive (`cube | quad | sphere | tube`, `PRIMITIVES` the op
+  is a primitive (`cube | quad | sphere | tube | tuft`, `PRIMITIVES` the op
   table's `MESH_PRIMITIVES`; `from_sizes` from a primitive node's numbers,
   unknown fields refused; `geometry()`), written with `write_mesh`: `OKAMIMSH`, format 1, kind
   (0 static, 1 skinned), vertex and index counts (`u32`, native
@@ -468,6 +501,7 @@ depend on this crate and find each other by its tags.
   `@shaders/<key>.shader` files = kind and source as TOML, which
   `compiled_file` writes; `compile` refuses).
   - `ktx.rs`: KTX2 for 8-bit RGBA (`Rgba8`: width, height, srgb, levels).
+  `write_compressed`: by zlib, for files kept in a project (paint); both are read.
   Reading, header/level-index serialisation and the data format
   descriptor (`dfd::Basic::from_format`) come from the `ktx2` crate; it
   has no whole-file writer, so `write` lays out header, level index, DFD
@@ -493,9 +527,21 @@ depend on this crate and find each other by its tags.
     16-bit samples; `SoundParams { mono }`, `sounds.toml`) → `SoundClip` (`Arc<SoundSamples>`, okami-core's).
   - `heightmap.rs`: `HeightmapImporter` (`heightmap.png`, config
   `heightmaps.toml`, nothing to set; docs/design/terrain.md): a grey picture as
-  16-bit samples (`OKHM`, the size, `u16`s); loading makes the
+  16-bit samples (`OKHM`, the size, `u16`s); the front end's `Heights`
+  (okami-geometry) are in shared sections; loading makes the
   `HeightmapData`: levels of detail (every other sample), slopes with
-  mips (`Rg16Float`), the `HeightTree` (lowest and highest per patch).
+  mips (`Rg16Float`, each level from the one above as stored, so a part made again
+  is the same), and the `HeightPyramid`, which makes both again where sections changed
+  (`update`), with the `HeightTree` (lowest and highest per patch).
+  - `density.rs`: `DensityImporter` (`density.ktx2`; design/terrain-brushes.md §6): what's planted on a terrain,
+  `Density` (`src/density.rs`: a `u16` a sample and plant, `UNPAINTED` the middle; `paint`, `painted`, `changed`),
+  written by `write_density`. The plants' names aren't in it (`DensityTexture::kinds`).
+  - `weights.rs`: `WeightsImporter` (`weights.ktx2`, config `weights.toml`, nothing to
+  set; design/terrain-brushes.md §5): a terrain's paint, `Weights` (`src/weights.rs`:
+  sections of 9 × 9 samples, four layers' numbers each; `paint`, `changed`,
+  `texels`/`from_texels`), written by `write_weights` and compiled as it is. The layers
+  themselves are the material's: `[[layers]]` of a generator with a `terrain`
+  material (`Material::layers`, `GroundLayer`), read by `engine:functions/layers`.
   - `font.rs`: `FontImporter` (`ttf`/`otf` → `ktx2`; `FontParams { chars
   (default DEFAULT_CHARS), glyph_px 48, range_px 6 }`, folder file
   `fonts.toml`), `build_atlas(bytes, params) -> okami_core::FontAtlas`

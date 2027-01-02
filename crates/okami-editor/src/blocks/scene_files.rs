@@ -2,13 +2,18 @@
 //! (docs/design/scene-session.md §7). Apart, so what's saved has the edits
 //! that came with the `save`.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+};
 
 use okami_block::{Block, In, Io, Out, Ports};
 use okami_ecs::{Query, Store};
 use okami_protocol::scene::{SceneCommand, SceneEvent, TabCommand, TabEvent};
 
-use super::{COMMANDS, EditorTab, PerTab, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid, commands_for};
+use super::{COMMANDS, EditorTab, PerTab, SAVED_PICTURES, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid, commands_for};
+use crate::pictures::{self, Picture, SavedPictures};
 use crate::scene::{SceneId, SceneModel, file};
 
 /// Each tab's file, on the tab. None of its text is kept: which entity
@@ -36,8 +41,11 @@ fn read(file: &str) -> Result<String, String> {
 /// Reads scenes: `load_file`, and `reload` when VS Code sees the file
 /// change on disk (one the editor just wrote is known by its hash, and left
 /// alone). `apply edits` does the rest.
-#[derive(Ports, Default)]
+#[derive(Ports)]
 pub struct SceneFiles {
+    content: PathBuf,
+    /// Paint a backup has and the content folder doesn't yet.
+    unsaved: Vec<pictures::Unsaved>,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input]
@@ -48,6 +56,27 @@ pub struct SceneFiles {
     pub events: Out<Vec<TabEvent>>,
 }
 
+impl SceneFiles {
+    /// `content`: the project's content folder.
+    pub fn new(content: PathBuf) -> Self {
+        Self { content, unsaved: Vec::new(), commands: In::default(), tabs: In::default(), read: Out::default(), events: Out::default() }
+    }
+
+    /// The scene in `file`, and with the edits of its `backup`.
+    fn open(&mut self, file: &str, backup: Option<&str>) -> Result<(SceneModel, Option<SceneModel>), String> {
+        let mut scene = file::read(&read(file)?)?;
+        let Some(backup) = backup else { return Ok((scene, None)) };
+        let mut unsaved = file::read(&read(backup)?)?;
+        (scene.pictures, unsaved.pictures) = pictures::restore(&self.content, backup)?;
+        for (file, picture) in &scene.pictures {
+            if !self.content.join(file).exists() {
+                self.unsaved.extend(pictures::Unsaved::new(file, picture));
+            }
+        }
+        Ok((scene, Some(unsaved)))
+    }
+}
+
 #[okami_block::block]
 impl Block for SceneFiles {
     fn process(&mut self, io: &Io) {
@@ -56,10 +85,9 @@ impl Block for SceneFiles {
         for (tab, (EditorTab { id }, state)) in tabs.view().iter() {
             for command in commands_for(&commands, id) {
                 let scene = match command {
-                    SceneCommand::LoadFile { file, path, backup } => read(file).and_then(|text| {
-                        let unsaved = backup.as_deref().map(|backup| file::read(&read(backup)?)).transpose()?;
-                        Ok(Some(SceneRead { path: path.clone(), scene: file::read(&text)?, unsaved, reload: false }))
-                    }),
+                    SceneCommand::LoadFile { file, path, backup } => self
+                        .open(file, backup.as_deref())
+                        .map(|(scene, unsaved)| Some(SceneRead { path: path.clone(), scene, unsaved, reload: false })),
                     SceneCommand::Reload => match state.and_then(|s| Some((s.file.as_deref()?, s))) {
                         None => continue,
                         Some((file, state)) => read(file).and_then(|text| {
@@ -84,9 +112,12 @@ impl Block for SceneFiles {
 
 /// Writes scenes: `save` into the scene's file (or another: `file`),
 /// changing there only the values that differ; `backup`, the same into a
-/// file of VS Code's own, the scene still unsaved.
-#[derive(Ports, Default)]
+/// file of VS Code's own, the scene still unsaved. The heightmaps the
+/// scene changed go with it: into their own files in the content folder, and
+/// beside the backup.
+#[derive(Ports)]
 pub struct SaveScene {
+    pictures: SavedPictures,
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = SCENE_READ)]
@@ -97,11 +128,28 @@ pub struct SaveScene {
     pub tabs: In<Query<(EditorTab, Option<SceneFileState>)>>,
     #[output]
     pub states: Out<Store<SceneFileState>>,
+    /// Shown by scenes that haven't changed them: content has them as they were.
+    #[output(provides = SAVED_PICTURES)]
+    pub saved: Out<HashMap<String, Picture>>,
     #[output]
     pub events: Out<Vec<TabEvent>>,
 }
 
 impl SaveScene {
+    /// `content`: the project's content folder.
+    pub fn new(content: PathBuf) -> Self {
+        Self {
+            pictures: SavedPictures::new(content),
+            commands: In::default(),
+            read: In::default(),
+            scenes: In::default(),
+            tabs: In::default(),
+            states: Out::default(),
+            saved: Out::default(),
+            events: Out::default(),
+        }
+    }
+
     /// `scene` as the text of its file, from what the file has now.
     fn text(state: &SceneFileState, scene: &SceneModel) -> Result<String, String> {
         let Some(Ok(text)) = state.file.as_deref().map(read) else { return file::write("", &[], scene) };
@@ -153,6 +201,7 @@ impl Block for SaveScene {
                         let to = file.clone().or_else(|| state.file.clone());
                         let written = to.ok_or_else(|| "the scene has no file".to_owned()).and_then(|to| {
                             let text = Self::text(&state, scene)?;
+                            self.pictures.save(&scene.pictures)?;
                             std::fs::write(&to, &text).map_err(|err| format!("{to}: {err}"))?;
                             Ok((to, text))
                         });
@@ -166,8 +215,12 @@ impl Block for SaveScene {
                             Err(message) => SceneEvent::SaveFailed { message },
                         }
                     }
-                    SceneCommand::Backup { file } => {
-                        let written = Self::text(&state, scene).and_then(|text| std::fs::write(file, text).map_err(|err| format!("{file}: {err}")));
+                    SceneCommand::Backup { file, save_as } => {
+                        let written = Self::text(&state, scene).and_then(|text| std::fs::write(file, text).map_err(|err| format!("{file}: {err}")))
+                            .and_then(|()| match save_as {
+                                true => self.pictures.save(&scene.pictures),
+                                false => pictures::back_up(file, &scene.pictures),
+                            });
                         match written {
                             Ok(()) => SceneEvent::Saved { file: file.clone(), backup: true },
                             Err(message) => SceneEvent::SaveFailed { message },
@@ -181,5 +234,6 @@ impl Block for SaveScene {
                 io.write(self.states).set(tab, state);
             }
         }
+        *io.write(self.saved) = self.pictures.written();
     }
 }

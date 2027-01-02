@@ -45,7 +45,7 @@ use super::{
 use crate::{
     Asset, LoadRequest, Loaded, Release,
     graph::{
-        self, BakePlan, Constant, MeshPlan, Field, FunctionGraphs, GeneratorError, GeneratorFile, Library, MaterialGraph, ParamDefault, Part, Split,
+        self, BakePlan, Constant, Entities, MeshPlan, Field, FunctionGraphs, GeneratorError, GeneratorFile, Library, MaterialGraph, ParamDefault, Part, Split,
         SplitOutput, TextureSettings, Type,
     },
 };
@@ -60,7 +60,7 @@ pub const MESHES: &str = "@meshes";
 
 /// How deep generator files may read each other's textures (a file read
 /// through others back to itself would never end).
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 
 /// Generator files: see the [module docs](self).
 pub struct GeneratorImporter;
@@ -94,8 +94,8 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 13; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers
-    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
+    const VERSION: u32 = 19 * 1000 + crate::graph::SHADER_VERSION; // (the shaders' own, then) 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers; 14: meshes' levels of detail; 15: copies' names, scenes read; 16: `okami_fade`; 17: `okami_tint`; 18: billboards of eight views; 19: `okami_occluded`, pixels left out last
+    const READS: &'static [&'static str] = &["function.toml", "wgsl", "rs"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
     const HOSTED_IN: &'static [&'static str] = super::SCENE_EXTENSIONS;
@@ -153,7 +153,7 @@ pub fn build(text: &str, cx: &CompileContext) -> Result<Vec<Built>, ContentError
     let functions = Library::new(ContextFunctions(cx));
     let split = file.split(&functions).map_err(broken)?;
     let others = RefCell::default();
-    let baker = Baker { cx, functions: &functions, depth: 0, others: &others, values: &[] };
+    let baker = Baker { cx, functions: &functions, depth: 0, others: &others, values: &[], text };
     let mut baked: HashMap<Part, Baked> = HashMap::new();
     let mut out = Vec::new();
     for output in split {
@@ -167,11 +167,14 @@ pub fn build(text: &str, cx: &CompileContext) -> Result<Vec<Built>, ContentError
 /// parameters), each with the textures it reads baked first. What's built
 /// is shared into its [`CompileContext`] ([`shared`](Self::shared)).
 pub struct GeneratorBuild {
-    cx: CompileContext,
+    pub(super) cx: CompileContext,
+    text: String,
     values: Vec<(String, Constant)>,
     outputs: Vec<SplitOutput>,
-    baked: HashMap<Part, Baked>,
+    pub(super) baked: HashMap<Part, Baked>,
     others: RefCell<HashMap<String, Baked>>,
+    /// As [`Baker::depth`].
+    pub(super) depth: usize,
 }
 
 impl GeneratorBuild {
@@ -182,13 +185,18 @@ impl GeneratorBuild {
     pub fn new(text: &str, cx: CompileContext, values: Vec<(String, Constant)>) -> Result<Self, ContentError> {
         let file = GeneratorFile::parse(text).map_err(broken)?;
         let outputs = file.split(&Library::new(ContextFunctions(&cx))).map_err(broken)?;
-        Ok(Self { cx, values, outputs, baked: HashMap::new(), others: RefCell::default() })
+        Ok(Self { cx, text: text.to_owned(), values, outputs, baked: HashMap::new(), others: RefCell::default(), depth: 0 })
     }
 
     /// Every output and its kind (`texture`, `material`, `mesh`), in build
     /// order.
     pub fn outputs(&self) -> Vec<(Part, &'static str)> {
         self.outputs.iter().map(|o| (o.part.clone(), kind(&o.made))).collect()
+    }
+
+    /// The output the file's own path loads ([`GeneratorFile::main_output`]).
+    pub(super) fn main_output(&self) -> Option<Part> {
+        GeneratorFile::parse(&self.text).ok()?.main_output()
     }
 
     /// What makes the output `part` (this file's), as split; `None`: the
@@ -201,7 +209,7 @@ impl GeneratorBuild {
     pub fn build(&mut self, part: &Part) -> Result<Built, ContentError> {
         let output = self.prepare(part)?;
         let functions = Library::new(ContextFunctions(&self.cx));
-        let baker = Baker { cx: &self.cx, functions: &functions, depth: 0, others: &self.others, values: &self.values };
+        let baker = Baker { cx: &self.cx, functions: &functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text };
         baker.make(output, &mut self.baked)
     }
 
@@ -240,6 +248,12 @@ impl GeneratorBuild {
         self.baker(&functions).mesh_plan(graph)
     }
 
+    /// The prefab graph `graph` (a prefab output's): its entities, the cards they ask for not drawn.
+    pub(super) fn entities(&self, graph: &MaterialGraph) -> Result<Entities, ContentError> {
+        let functions = Library::new(ContextFunctions(&self.cx));
+        self.baker(&functions).prefab_plan(graph)?.build_prefab().map_err(ContentError::Invalid)
+    }
+
     /// The shared outputs made so far: a path (`@textures/<key>.ktx2`) and
     /// its bytes.
     pub fn shared(&self) -> Vec<(String, Vec<u8>)> {
@@ -247,7 +261,7 @@ impl GeneratorBuild {
     }
 
     fn baker<'a>(&'a self, functions: &'a dyn FunctionGraphs) -> Baker<'a> {
-        Baker { cx: &self.cx, functions, depth: 0, others: &self.others, values: &self.values }
+        Baker { cx: &self.cx, functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text }
     }
 
     /// `part`'s output, every texture of this file it reads (through
@@ -265,7 +279,7 @@ impl GeneratorBuild {
             }
         }
         let functions = Library::new(ContextFunctions(&self.cx));
-        let baker = Baker { cx: &self.cx, functions: &functions, depth: 0, others: &self.others, values: &self.values };
+        let baker = Baker { cx: &self.cx, functions: &functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text };
         for output in &self.outputs[..at] {
             if let Split::Texture(graph) = &output.made
                 && needed.contains(&output.part)
@@ -303,22 +317,24 @@ fn broken(errors: Vec<GeneratorError>) -> ContentError {
 
 /// A texture output, baked: its key and its texels as a graph reads them.
 #[derive(Clone)]
-struct Baked {
-    key: String,
-    field: Field,
+pub(super) struct Baked {
+    pub(super) key: String,
+    pub(super) field: Field,
 }
 
 /// Builds outputs: what's baked is kept, so a texture is read by later
 /// outputs as its texels.
-struct Baker<'a> {
-    cx: &'a CompileContext,
+pub(super) struct Baker<'a> {
+    pub(super) cx: &'a CompileContext,
     functions: &'a dyn FunctionGraphs,
     /// How many generator files deep this is (reading another's texture).
-    depth: usize,
+    pub(super) depth: usize,
     /// Other files' textures already baked here.
     others: &'a RefCell<HashMap<String, Baked>>,
     /// Values for this file's parameters' defaults (a preview's).
-    values: &'a [(String, Constant)],
+    pub(super) values: &'a [(String, Constant)],
+    /// This file's.
+    pub(super) text: &'a str,
 }
 
 impl Baker<'_> {
@@ -339,17 +355,19 @@ impl Baker<'_> {
             }
             Split::Mesh(graph) => {
                 let geometry = self.mesh_plan(&graph).map_err(at)?.build().map_err(|e| at(ContentError::Invalid(e)))?;
-                let bytes = write_mesh(&geometry);
+                let bytes = write_mesh(&geometry.with_levels());
                 let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
                 self.cx.share(&path, bytes).map_err(at)?;
                 Built { part, kind: "mesh", path }
             }
             Split::Prefab(graph) => {
-                let scene = self
-                    .prefab_plan(&graph)
-                    .map_err(at)?
-                    .build_prefab()
-                    .and_then(|entities| entities.to_scene())
+                let entities = self.prefab_plan(&graph).map_err(at)?.build_prefab();
+                let scene = entities
+                    .and_then(|entities| super::billboard::draw_cards(entities, self, baked))
+                    .and_then(|entities| match entities.places(&part.to_string()) {
+                        true => Err("places itself: read only some of the scene it's in (its `scene` node's `entity`)".into()),
+                        false => entities.to_scene(),
+                    })
                     .map_err(|e| at(ContentError::Invalid(e)))?;
                 let path = format!("{PREFABS}/{:016x}.scene", graph::fnv1a(scene.as_bytes()));
                 self.cx.share(&path, scene.into_bytes()).map_err(at)?;
@@ -369,12 +387,21 @@ impl Baker<'_> {
 
     /// A mesh graph of one output, planned: a block per node.
     fn mesh_plan(&self, graph: &MaterialGraph) -> Result<MeshPlan, ContentError> {
-        graph::plan_mesh(graph, self.functions, self.values).map_err(|errors| broken_graph(&errors))
+        graph::plan_mesh(graph, self.functions, self.values, &|path| self.scene(path)).map_err(|errors| broken_graph(&errors))
+    }
+
+    /// The entities of the scene at `path` (`None`: of this file), as its
+    /// file has them.
+    fn scene(&self, path: Option<&str>) -> Result<Entities, String> {
+        let Some(path) = path else { return Entities::of_scene(self.text, None) };
+        let bytes = self.cx.read(path).map_err(|err| err.to_string())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| format!("`{path}`: not UTF-8"))?;
+        Entities::of_scene(text, Some(path)).map_err(|err| format!("`{path}`: {err}"))
     }
 
     /// A prefab graph of one output, planned as a mesh's is.
     fn prefab_plan(&self, graph: &MaterialGraph) -> Result<MeshPlan, ContentError> {
-        graph::plan_prefab(graph, self.functions, self.values).map_err(|errors| broken_graph(&errors))
+        graph::plan_prefab(graph, self.functions, self.values, &|path| self.scene(path)).map_err(|errors| broken_graph(&errors))
     }
 
     /// A texture graph of one output: baked, shared, and its texels kept.
@@ -436,7 +463,7 @@ impl Baker<'_> {
         let split = file.split(self.functions).map_err(|e| broken(e).to_string())?;
         let here = Part::here(&part.generator, &part.output);
         let others = RefCell::default();
-        let inner = Baker { cx: self.cx, functions: self.functions, depth: self.depth + 1, others: &others, values: &[] };
+        let inner = Baker { cx: self.cx, functions: self.functions, depth: self.depth + 1, others: &others, values: &[], text: &text };
         let mut baked = HashMap::new();
         // Its outputs in order until the one asked for: the textures it reads come first.
         for output in split {
@@ -462,9 +489,12 @@ impl Baker<'_> {
 /// A material's texture parameters naming this file's outputs, bound to
 /// the baked textures (`@textures/<key>`); another file's stay its path.
 fn bind_baked(graph: &mut MaterialGraph, baked: &HashMap<Part, Baked>) {
-    for parameter in graph.parameters.iter_mut().filter(|p| p.ty == Type::Texture) {
-        if let ParamDefault::Texture(Some(path)) = &mut parameter.default
-            && let Ok(part) = Part::parse(path)
+    let parameters = graph.parameters.iter_mut().filter(|p| p.ty == Type::Texture).filter_map(|p| match &mut p.default {
+        ParamDefault::Texture(Some(path)) => Some(path),
+        _ => None,
+    });
+    for path in parameters.chain(graph.layers.iter_mut().flat_map(|l| l.textures_mut().map(|(_, path)| path))) {
+        if let Ok(part) = Part::parse(path)
             && part.file.is_none()
             && let Some(texture) = baked.get(&part)
         {
@@ -483,7 +513,7 @@ pub(crate) fn share_material(file: &MaterialFile, cx: &CompileContext) -> Result
 
 /// Baked 8-bit texels as a graph reads them: RGBA, decoded from sRGB to
 /// linear when they're colour (as a shader sampling them gets).
-fn texels_field(image: &RgbaImage, srgb: bool) -> Field {
+pub(super) fn texels_field(image: &RgbaImage, srgb: bool) -> Field {
     let (width, height) = image.dimensions();
     let data: Vec<f32> = image
         .pixels()
@@ -535,6 +565,51 @@ value = { op = "cube", size = 1.0 }
         assert_eq!(super::super::redirect(&redirect, Some("rock.mesh")).unwrap().as_deref(), Some(built[1].path.as_str()));
         let (front, ()) = GeneratorImporter::load(&redirect, &LoadContext::default()).unwrap();
         assert_eq!(front.outputs.len(), 3);
+    }
+
+    /// A terrain's material lists its layers' baked textures; what's wrong with one is said.
+    #[test]
+    fn a_terrains_material_has_layers() {
+        let text = r##"
+[generators.land.nodes]
+ground = { op = "engine:functions/layers" }
+[generators.land.outputs]
+grass = { op = "vec3", x = "uv.x", y = 0.5, z = 0.25 }
+bumps = { op = "vec3", x = 0.5, y = 0.5, z = 1.0 }
+[generators.land.outputs.material]
+op = "material"
+domain = "terrain"
+color = "ground.color"
+[[generators.land.layers]]
+name = "grass"
+color = "grass"
+normal = "bumps"
+[[generators.land.layers]]
+name = "rock"
+color = "rock.png"
+scale = 2.5
+"##;
+        let cx = CompileContext::detached();
+        let built = build(text, &cx).unwrap();
+        let shared = cx.finish().shared;
+        let material = shared.iter().find(|(p, _)| p.starts_with(MATERIALS)).unwrap();
+        let file: toml::Table = std::str::from_utf8(&material.1).unwrap().parse().unwrap();
+        let layers = file["layers"].as_array().unwrap();
+        let of = |i: usize, key: &str| layers[i].get(key).and_then(toml::Value::as_str);
+        let baked = |part: &str| built.iter().find(|b| b.part.to_string() == part).map(|b| b.path.trim_end_matches(".ktx2"));
+        assert_eq!((of(0, "name"), of(0, "color"), of(0, "normal")), (Some("grass"), baked("#land.grass"), baked("#land.bumps")));
+        assert_eq!((of(1, "name"), of(1, "color"), of(1, "normal")), (Some("rock"), Some("rock.png"), None));
+        assert_eq!(layers[1]["scale"].as_float(), Some(2.5));
+
+        let refused = |from: &str, to: &str, why: &str| {
+            assert!(text.contains(from));
+            let said = format!("{:?}", build(&text.replace(from, to), &CompileContext::detached()).err());
+            assert!(said.contains(why), "{from} → {to}: {said}");
+        };
+        refused("color = \"grass\"", "color = \"gras\"", "makes no `gras`");
+        refused("color = \"grass\"", "color = \"material\"", "not a texture");
+        refused("name = \"rock\"", "name = \"grass\"", "two layers are named");
+        refused("domain = \"terrain\"", "domain = \"mesh\"", "domain");
     }
 
     #[test]

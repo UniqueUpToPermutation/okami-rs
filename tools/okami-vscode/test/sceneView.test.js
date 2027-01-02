@@ -102,7 +102,20 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(looks().at(-1), { type: "view", side: "top", split: true, wireframe: true });
   assert.ok(page.byId("pane-names").classList.contains("on") && !page.byId("side-top").classList.contains("on"));
   const playing = (on) => page.fire("window", "message", { data: { type: "event", event: { type: "playing", on } } });
+  // A bar's menu: one open at a time; a row picked, Escape or Play closes it.
+  const open = () => ["view-pop", "snap-pop", "more-pop"].filter((id) => page.byId(id).classList.contains("on"));
+  page.fire("view-menu", "click", {});
+  page.fire("snap-more", "click", {});
+  assert.deepStrictEqual(open(), ["snap-pop"]);
+  const escape = { key: "Escape", preventDefault() {}, stopImmediatePropagation() {} };
+  page.fire("window", "keydown", escape);
+  assert.deepStrictEqual(open(), []);
+  page.fire("more", "click", {});
+  page.fire("more-pop", "click", {});
+  assert.deepStrictEqual(open(), []);
+  page.fire("view-menu", "click", {});
   playing(true);
+  assert.deepStrictEqual(open(), []);
   assert.ok(!page.byId("pane-names").classList.contains("on") && page.byId("sides").classList.contains("locked"), "a play: one view");
   playing(false);
   assert.ok(page.byId("pane-names").classList.contains("on"), "four again");
@@ -221,7 +234,32 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(edits(), ["edge", "object", "point"], "Tab passes faces by");
   mesh("object", "point");
   assert.deepStrictEqual(disabled(), ["edge", "face"], "points alone");
+  // The tools on what's selected: those the mode has something for, by their
+  // button or key; why one did nothing, said.
+  const ALL = ["subdivide", "loop_cut", "extend", "connect", "inset", "merge", "dissolve"];
+  const shown = () => (page.byId("element-tools").classList.contains("on") ? ALL.filter((t) => !page.byId(`tool-${t}`).classList.contains("none")) : []);
+  const used = () => page.sent.splice(0).filter((m) => m.command && m.command.type === "mesh_tool").map((m) => m.command.tool);
+  assert.deepStrictEqual(shown(), ["extend", "connect", "merge", "dissolve"], "points");
+  mesh("object", "point", "edge", "face");
+  page.fire("window", "keydown", { ...tab, key: "3" });
+  assert.deepStrictEqual(shown(), ["subdivide", "inset"], "faces");
+  page.fire("window", "keydown", { ...tab, key: "i" });
+  page.fire("window", "keydown", { ...tab, key: "l" });
+  assert.deepStrictEqual(used(), ["inset"], "no loop cut of a face");
+  page.fire("window", "keydown", { ...tab, key: "2" });
+  assert.deepStrictEqual(shown(), ["subdivide", "loop_cut", "merge", "dissolve"], "edges");
+  page.fire("window", "keydown", { ...tab, key: "D" });
+  page.fire("window", "keydown", { ...tab, key: "D", shiftKey: true });
+  page.fire("window", "keydown", { ...tab, key: "d", ctrlKey: true });
+  page.fire("tool-loop_cut", "click", {});
+  assert.deepStrictEqual(used(), ["subdivide", "dissolve", "loop_cut"], "D (Caps Lock or not), Shift+D, the button; Ctrl+D is duplicate");
+  page.fire("window", "message", { data: { type: "event", event: { type: "tool_refused", message: "Loop cut: select an edge first" } } });
+  assert.ok(page.byId("tool-note").classList.contains("on"));
+  assert.strictEqual(page.byId("tool-note").textContent, "Loop cut: select an edge first");
+  page.fire("tool-merge", "click", {});
+  assert.ok(!page.byId("tool-note").classList.contains("on"), "another tool: gone");
   page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "csg" } });
+  assert.deepStrictEqual(shown(), [], "object mode: none");
   assert.deepStrictEqual(edits(), ["object"], "a CSG object: its own mode, as it was left");
   page.sent.length = 0;
   page.fire("window", "keydown", tab);
@@ -238,6 +276,7 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(csgEdits(), [{ type: "csg_edit", mode: "vertex", xray: true }], "Tab again: vertex mode, X-ray on");
   assert.ok(!page.byId("csg-xray").classList.contains("none"), "vertex mode: X-ray");
   assert.ok(page.byId("csg-xray").classList.contains("on"), "X-ray on to start");
+  assert.deepStrictEqual(shown(), ["subdivide", "loop_cut", "connect", "merge", "dissolve"], "a CSG object's vertices and edges: the same tools");
   page.fire("csg-xray", "click", {});
   assert.deepStrictEqual(csgEdits().at(-1), { type: "csg_edit", mode: "vertex", xray: false }, "X-ray off");
   page.fire("csg-xray", "click", {});
@@ -469,6 +508,76 @@ test("a game that asks has the cursor after a click: the mouse as how far it mov
 
   event({ type: "playing", on: false });
   assert.strictEqual(document.pointerLockElement, null, "given back when the play stops");
+});
+
+test("brush mode on a terrain: its tools, the tip's size by [ and ], Ctrl lowers; no brush types needed", async () => {
+  const page = fakePage();
+  const brushButton = page.byId("brush-button");
+  document.querySelector = (query) => (query.includes("paint") ? brushButton : null);
+  await import(`${pathToFileURL(path.join(__dirname, "..", "media", "sceneView.js")).href}?sculpt`);
+  const key = (k, more = {}) => page.fire("window", "keydown", { key: k, repeat: false, ctrlKey: false, metaKey: false, altKey: false, target: {}, preventDefault() {}, ...more });
+  const sent = (type) => page.sent.splice(0).map((m) => m.command).filter((c) => c && c.type === type);
+  page.fire("window", "message", { data: { type: "event", event: { type: "ready", voxel_kinds: [] } } });
+  assert.ok(brushButton.classList.contains("none"), "a game without brushes, nothing selected");
+  assert.deepStrictEqual(sent("sculpt"), [{ type: "sculpt", kind: "raise", radius: 8, strength: 0.5, softness: 0.7, layer: "", plant: "", brush: 0 }], "the helper knows the tip from the start");
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain" } });
+  assert.ok(!brushButton.classList.contains("none"));
+  assert.ok(!page.byId("sculpt-tools").classList.contains("on"));
+  key("b");
+  assert.deepStrictEqual(sent("brush"), [{ type: "brush", on: true }]);
+  assert.ok(page.byId("sculpt-tools").classList.contains("on") && !page.byId("paint-tools").classList.contains("on"));
+  assert.match(page.byId("paint-mode").textContent, /^Raise/);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Lower/);
+  page.sent.length = 0;
+  key("]");
+  key("[");
+  key("[");
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.radius), [9.6, 8, 6.67]);
+  page.fire("sculpt-smooth", "click", {});
+  page.byId("sculpt-strength").value = "0.25";
+  page.fire("sculpt-strength", "input", {});
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.strength]), [["smooth", 0.5], ["smooth", 0.25]]);
+  page.fire("sculpt-erode", "click", {});
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.kind), ["erode"]);
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  // Painting: the layer after the ground's own, until one is picked.
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["grass", "rock", "snow"] } });
+  page.fire("sculpt-paint", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Paint rock/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "layer:snow" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "layer:lava" } });
+  page.fire("window", "message", { data: { type: "palette-keys", keys: { 1: "layer:rock", 2: "wall" } } });
+  key("1");
+  key("2");
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.layer]), [["paint", "rock"], ["paint", "snow"], ["paint", "rock"]]);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Paint grass/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", layers: ["mud"] } });
+  assert.deepStrictEqual(sent("sculpt").map((c) => c.layer), ["mud"], "another terrain's");
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  page.fire("sculpt-plant", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Nothing grows/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", plants: ["reeds", "ferns"] } });
+  assert.match(page.byId("paint-mode").textContent, /^More reeds/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "plant:ferns" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "plant:lava" } });
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.plant]), [["plant", ""], ["plant", "reeds"], ["plant", "ferns"]]);
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Less ferns/);
+  page.fire("window", "keyup", { key: "Control", ctrlKey: false, metaKey: false });
+  sent("sculpt");
+  page.fire("sculpt-place", "click", {});
+  assert.match(page.byId("paint-mode").textContent, /^Nothing to place/);
+  page.fire("window", "message", { data: { type: "paint-allowed", kinds: null, base: "terrain", placed: [{ number: 2, name: "oak" }, { number: 5, name: "rock" }] } });
+  assert.match(page.byId("paint-mode").textContent, /^Place oak/);
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "place:5" } });
+  page.fire("window", "message", { data: { type: "pick-kind", kind: "place:+" } });
+  key("Control", { ctrlKey: true });
+  assert.match(page.byId("paint-mode").textContent, /^Take away rock/);
+  assert.deepStrictEqual(sent("sculpt").map((c) => [c.kind, c.brush]), [["place", 0], ["place", 2], ["place", 5]]);
+  page.fire("window", "message", { data: { type: "event", event: { type: "playing", on: true } } });
+  assert.ok(!page.byId("sculpt-tools").classList.contains("on"), "not while playing");
 });
 
 test("? or its button lists the shortcuts, and it stays until it's closed; playing, ? is the game's", async () => {

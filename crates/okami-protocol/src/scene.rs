@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, ClipEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -41,6 +41,9 @@ pub enum EditChange {
         value: Option<String>,
     },
     Remove { entity: u32, component: String },
+    /// What's placed on a terrain (a tree): the point of its `Points` whose
+    /// lasting number is `point`, and the overrides of what it made.
+    RemovePoint { entity: u32, point: u32 },
     /// A new entity, before the scene's `before` (none: last). `id`: its
     /// number, for the edit's other changes to name it: one no entity ever
     /// had (none: the next).
@@ -82,6 +85,8 @@ pub enum EditChange {
     Animation { edit: AnimationEdit },
     /// A sound in an animation (`[[sound]]`).
     Sound { edit: SoundEdit },
+    /// A clip a character plays in an animation (`[[clip]]`).
+    Clip { edit: ClipEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
     Machine { edit: MachineEdit },
@@ -135,8 +140,14 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
     },
-    /// Write the scene into `file`, still unsaved in its own.
-    Backup { file: String },
+    /// Write the scene into `file`, still unsaved in its own. `save_as`: a
+    /// scene of its own, not a backup: the heightmaps changed are written
+    /// into their files, as by a save (else kept beside `file`).
+    Backup {
+        file: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        save_as: bool,
+    },
     /// Do `changes` to the scene, all or none ([`SceneEvent::Refused`]).
     /// Edits after one another with the same `step` (a value dragged) are
     /// undone as one.
@@ -172,6 +183,19 @@ pub enum SceneCommand {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         elements: Vec<CsgElement>,
     },
+    /// What the pointer is over in the Scene panel, outlined in the viewport:
+    /// an `entity` of the file's, or one a brush `made`; none of them,
+    /// nothing. The selection stays as it is.
+    Hover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<MadeRef>,
+        /// Everything the brush of `made`'s cell (or its chunk's generator)
+        /// made, whatever its name: the panel's row for a cell or chunk.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        group: bool,
+    },
     /// What the gizmo does: move, rotate or scale (`translate` to start),
     /// or no gizmo but the painting tool (`paint`).
     Gizmo { mode: GizmoMode },
@@ -206,6 +230,12 @@ pub enum SceneCommand {
         #[serde(default = "yes")]
         xray: bool,
     },
+    /// A tool used on the vertices, edges or faces selected in brush mode
+    /// ([`CsgEdit`](Self::CsgEdit)), a CSG object's and a mesh's alike: said
+    /// as a drag of them is ([`SceneEvent::Reshaped`]), and what it made
+    /// selected (`picked { elements }`). If it can't,
+    /// [`SceneEvent::ToolRefused`] says why.
+    MeshTool { tool: MeshTool },
     /// What the painting tool paints: `kind`, one of [`SceneEvent::Ready`]'s
     /// `voxel_kinds`; `replace`: the cell under the pointer is repainted
     /// instead of one added against its face; `shape`: what a drag paints.
@@ -216,6 +246,8 @@ pub enum SceneCommand {
         #[serde(default)]
         shape: PaintShape,
     },
+    /// The tip brush mode sculpts a terrain with (docs/design/terrain-brushes.md).
+    Sculpt(SculptTip),
     /// The pointer over the viewport, in the frame's pixels.
     Pointer(Pointer),
     /// A key over the viewport while the scene plays: the game's. `key` is
@@ -529,6 +561,75 @@ pub enum BrushBase {
     /// An entity with mesh data of its own, of no CSG object: its points,
     /// edges and faces selected (and its mesh edited, if the file has it).
     Mesh,
+    /// A terrain: its heights sculpted, its ground painted ([`SceneCommand::Sculpt`]).
+    Terrain,
+}
+
+/// What a terrain's sculpting tool does where its tip goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SculptKind {
+    /// Up (Ctrl/Cmd held at the press: down).
+    #[default]
+    Raise,
+    /// Towards the height where the stroke began.
+    Flatten,
+    Smooth,
+    /// Uneven.
+    Noise,
+    /// Worn by rain: gullies where it's steep, what they lose left at their feet.
+    Erode,
+    /// Not its heights: the ground is the tip's `layer` (Ctrl/Cmd held at the press: the
+    /// material's first layer again).
+    Paint,
+    /// What grows on it: more of the tip's `plant` (Ctrl/Cmd held at the press: less).
+    Plant,
+    /// Things on it: trees, boulders, each a prefab at a point of its
+    /// `Points`, made by the brush `brush` of its `PointBrushes` (Ctrl/Cmd
+    /// held at the press: that brush's are taken away).
+    Place,
+}
+
+/// The sculpting tool and its tip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SculptTip {
+    pub kind: SculptKind,
+    /// In the terrain's units (metres).
+    pub radius: f32,
+    /// 0 to 1.
+    pub strength: f32,
+    /// How much of the radius it fades out over: 0 none, 1 all.
+    pub softness: f32,
+    /// What `paint` paints: one of the terrain's material's layers, by name.
+    pub layer: String,
+    /// What `plant` plants: one of the kinds of the terrain's `GroundCover`, by name.
+    pub plant: String,
+    /// What `place` places: the number of one of the brushes of its `PointBrushes`.
+    pub brush: u32,
+}
+
+impl Default for SculptTip {
+    fn default() -> Self {
+        Self { kind: SculptKind::Raise, radius: 8.0, strength: 0.5, softness: 0.7, layer: String::new(), plant: String::new(), brush: 0 }
+    }
+}
+
+impl SculptTip {
+    /// Within what a tip can be (what isn't a number: the usual).
+    pub fn sane(self) -> Self {
+        let usual = Self::default();
+        let within = |x: f32, usual: f32, least: f32, most: f32| if x.is_finite() { x.clamp(least, most) } else { usual };
+        Self {
+            kind: self.kind,
+            radius: within(self.radius, usual.radius, 0.01, 10_000.0),
+            strength: within(self.strength, usual.strength, 0.0, 1.0),
+            softness: within(self.softness, usual.softness, 0.0, 1.0),
+            layer: self.layer,
+            plant: self.plant,
+            brush: self.brush,
+        }
+    }
 }
 
 /// What a drag of the painting tool paints, on the plane it began on.
@@ -605,6 +706,9 @@ impl CollisionLayersInfo {
     }
 }
 
+/// By component, then field, then word: the word's icon, a Codicon's name.
+pub type ChoiceIcons = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
+
 /// The helper → the scene editor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -618,6 +722,10 @@ pub enum SceneEvent {
         components: Vec<String>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        /// The icons of those words that have one (the project's buses, by
+        /// component and field): Codicon names.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
         /// For each component that has them, its fields' values when a
         /// file leaves them out, in its fields' order, as TOML text: what
         /// Properties shows for a field the file doesn't write. An empty
@@ -686,8 +794,12 @@ pub enum SceneEvent {
     /// Properties offers now.
     CollisionLayers { collision_layers: CollisionLayersInfo },
     /// `ready`'s `choices` changed with the project's config (its render
-    /// profiles): all of them, as they are now.
-    Choices { choices: BTreeMap<String, BTreeMap<String, Vec<String>>> },
+    /// profiles, its audio buses): all of them, as they are now.
+    Choices {
+        choices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        choice_icons: ChoiceIcons,
+    },
     /// A scene text was taken: it's what's drawn now.
     Loaded { entities: usize },
     /// The scene opened ([`SceneCommand::LoadFile`]), all of it, its
@@ -765,6 +877,8 @@ pub enum SceneEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         more: bool,
     },
+    /// A [`SceneCommand::MeshTool`] did nothing: why, for the user.
+    ToolRefused { message: String },
     /// Whether a transform by keys goes on ([`SceneCommand::Transform`]):
     /// said when it ends unasked, or can't begin (nothing selected it can
     /// move).
@@ -862,6 +976,15 @@ pub enum SceneEvent {
         sets: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<BrushBase>,
+        /// A terrain's: its material's layers, in order, which it's painted with.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<GroundLayer>,
+        /// And what grows on it (its `GroundCover`'s kinds), each with its mesh's content path.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        plants: Vec<GroundLayer>,
+        /// And what can be placed on it: its `PointBrushes`' prefabs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        placed: Vec<PlacedBrush>,
         /// A mesh of its own (`base` [`BrushBase::Mesh`]): the modes it can
         /// be edited in: object and point, edge and face if it has any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -907,6 +1030,23 @@ pub struct VoxelIcon {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<[f32; 4]>,
+}
+
+/// One of a terrain's material's layers ([`SceneEvent::PaintSets`]): its name, and its
+/// colours' content path (a picture, or a generator's output).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroundLayer {
+    pub name: String,
+    pub image: String,
+}
+
+/// A brush that places a prefab on a terrain ([`SceneEvent::PaintSets`]):
+/// its number, and its prefab's name and content path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacedBrush {
+    pub number: u32,
+    pub name: String,
+    pub image: String,
 }
 
 /// A brush set ([`SceneEvent::Ready`]): its name and brush types, in order.
@@ -1016,6 +1156,42 @@ fn yes() -> bool {
     true
 }
 
+/// What a [`SceneCommand::MeshTool`] does to what's selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshTool {
+    /// Edges cut in their middles, and the faces between two or more of
+    /// them; a face, into four (or as many as it has sides).
+    Subdivide,
+    /// An edge, and all those across four-sided faces from it, cut.
+    LoopCut,
+    /// A new point past each selected one, joined to it: a line drawn on.
+    Extend,
+    /// Faces cut from one selected point to another; points of no face, joined.
+    Connect,
+    /// A smaller face inside each.
+    Inset,
+    /// Points made one, in their middle.
+    Merge,
+    /// Edges between faces in one plane taken away, and points on a straight way.
+    Dissolve,
+}
+
+impl MeshTool {
+    /// Its name, for the user.
+    pub fn title(self) -> &'static str {
+        match self {
+            MeshTool::Subdivide => "Subdivide",
+            MeshTool::LoopCut => "Loop cut",
+            MeshTool::Extend => "Extend",
+            MeshTool::Connect => "Connect",
+            MeshTool::Inset => "Inset",
+            MeshTool::Merge => "Merge",
+            MeshTool::Dissolve => "Dissolve",
+        }
+    }
+}
+
 /// Geometry editing's modes ([`SceneCommand::CsgEdit`]): a CSG object's
 /// are object, face and vertex; a mesh of its own's object, point, edge and face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -1060,7 +1236,7 @@ impl CsgMode {
 
 /// What a brush made (brushes.md §7): the file's entity of its grid (`grid`), and what an override of it
 /// names: its cell (a brush's) or its chunk and generator (a chunk
-/// generator's), and the name its maker gave it.
+/// generator's), or its point's lasting number, and the name its maker gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeRef {
     pub grid: usize,
@@ -1072,6 +1248,9 @@ pub struct MadeRef {
     pub chunk: Option<Vec<i32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<String>,
+    /// The lasting number of the point it was made at (`grid`'s `Points`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<u32>,
     pub name: String,
 }
 
@@ -1179,6 +1358,10 @@ mod tests {
         );
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"vertex","xray":true}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Vertex, xray: true });
+        let sculpt: SceneCommand = serde_json::from_str(r#"{"type":"sculpt","kind":"smooth","radius":3}"#).unwrap();
+        assert_eq!(sculpt, SceneCommand::Sculpt(SculptTip { kind: SculptKind::Smooth, radius: 3.0, ..SculptTip::default() }));
+        let tool: SceneCommand = serde_json::from_str(r#"{"type":"mesh_tool","tool":"loop_cut"}"#).unwrap();
+        assert_eq!(tool, SceneCommand::MeshTool { tool: MeshTool::LoopCut });
         let edit: SceneCommand = serde_json::from_str(r#"{"type":"csg_edit","mode":"face"}"#).unwrap();
         assert_eq!(edit, SceneCommand::CsgEdit { mode: CsgMode::Face, xray: true }, "X-ray on unless said");
     }
@@ -1227,6 +1410,10 @@ mod tests {
         assert!(matches!(space, SceneCommand::Pointer(Pointer { space: true, .. })), "Space held, as the webview says it");
         let select: SceneCommand = serde_json::from_str(r#"{"type":"select"}"#).unwrap();
         assert_eq!(select, SceneCommand::Select { entity: None, entities: vec![], made: None, face: None, elements: vec![] });
+        let left: SceneCommand = serde_json::from_str(r#"{"type":"hover"}"#).unwrap();
+        assert_eq!(left, SceneCommand::Hover { entity: None, made: None, group: false });
+        let over: SceneCommand = serde_json::from_str(r#"{"type":"hover","entity":2}"#).unwrap();
+        assert_eq!(over, SceneCommand::Hover { entity: Some(2), made: None, group: false });
         let several: SceneCommand = serde_json::from_str(r#"{"type":"select","entity":2,"entities":[0,2]}"#).unwrap();
         assert_eq!(several, SceneCommand::Select { entity: Some(2), entities: vec![0, 2], made: None, face: None, elements: vec![] });
         let unknown: SceneCommand = serde_json::from_str(r#"{"type":"later"}"#).unwrap();

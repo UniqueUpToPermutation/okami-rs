@@ -101,15 +101,8 @@ fn session() -> Session {
 /// (layers_are_edited_where_they_are_seen).
 fn project() -> PathBuf {
     let (from, to) = (okami_examples::project_dir("static_mesh"), PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editor_project"));
-    fn copy(from: &std::path::Path, to: &std::path::Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let (from, to) = (entry.as_ref().unwrap().path(), to.join(entry.unwrap().file_name()));
-            if from.is_dir() { copy(&from, &to) } else { std::fs::write(to, std::fs::read(from).unwrap()).unwrap() }
-        }
-    }
     for part in ["config", "content"] {
-        copy(&from.join(part), &to.join(part));
+        crate::copy(&from.join(part), &to.join(part));
     }
     std::fs::copy(from.join("okami.toml"), to.join("okami.toml")).unwrap();
     let config = to.join("config/render.toml");
@@ -120,7 +113,7 @@ fn project() -> PathBuf {
     std::fs::create_dir_all(to.join("config/profiles/render")).unwrap();
     std::fs::write(to.join("config/profiles/render/plain.toml"), "").unwrap();
     // Ground (terrain_is_picked_and_outlined).
-    copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
+    crate::copy(&okami_examples::project_dir("terrain").join("content/terrain"), &to.join("content/terrain"));
     // An effect (the_orbit_view_has_the_scene_cameras_effects): only the green.
     let effect = "[generators.green.nodes]\npicture = { op = \"picture\", uv = \"screen_uv\" }\n[generators.green.outputs.material]\nop = \"material\"\ndomain = \"post\"\ncolor = { op = \"vec3\", x = 0.0, y = \"picture.x\", z = 0.0 }\n";
     std::fs::write(to.join("content/green.material.toml"), effect).unwrap();
@@ -290,6 +283,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     let marks = okami_editor::field_marks();
     assert_eq!(marks["Light"]["color"], FieldMark::Color);
     assert_eq!(marks["SpriteDraw"]["anchor"], FieldMark::Range { min: 0.0, max: 1.0 });
+    assert_eq!(marks["Sound"]["volume_db"], FieldMark::Range { min: -60.0, max: 12.0 });
     every_component_has_an_icon();
     let grid: Vec<_> = okami_editor::defaults()["VoxelGrid"].iter().map(|d| d.field.clone()).collect();
     assert!(!grid.iter().any(|f| f == "sets" || f == "cells"), "{grid:?}");
@@ -517,8 +511,10 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     csg_geometry_edit_picks_elements(&mut session);
     transformed_by_keys(&mut session);
     points_edges_and_faces_are_edited(&mut session);
+    mesh_tools_cut_and_extrude(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
+    lit_while_it_has_no_lights(&mut session);
     icons_show(&mut session);
     sprites_show_a_texture(&mut session);
     components_are_put_on_their_entities(&mut session);
@@ -824,7 +820,58 @@ fn selection_outlined(session: &mut Session) {
     };
     assert_eq!(boxed(&plain), 0, "nothing selected: no box");
     assert!(boxed(&outlined) > 10, "a box round the cube (much of it under the gizmo, the frame small): {} pixels", boxed(&outlined));
+
+    // Hovered in the Scene panel: a box in its own colour (a bright blue),
+    // selected or not, the selection as it was; gone once it's left.
+    let hovered = |image: &Image| {
+        (0..image.height)
+            .flat_map(|y| (0..image.width).map(move |x| Vec2::new(x as f32, y as f32)))
+            .filter(|&at| {
+                let [r, g, b] = pixel(image, at);
+                r < 130 && (180..240).contains(&g) && b > 220
+            })
+            .count()
+    };
+    assert_eq!((hovered(&plain), hovered(&outlined)), (0, 0), "nothing hovered");
+    session.hover(Some(1));
+    let both = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_HOVER") {
+        image::save_buffer(path, &both.pixels, both.width, both.height, image::ColorType::Rgba8).unwrap();
+    }
+    assert!(hovered(&both) > 10 && boxed(&both) == 0, "selected and hovered: {} pixels", hovered(&both));
     session.select(None);
+    let alone = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_HOVER") {
+        image::save_buffer(path, &alone.pixels, alone.width, alone.height, image::ColorType::Rgba8).unwrap();
+    }
+    assert!(hovered(&alone) > 10, "only hovered: {} pixels", hovered(&alone));
+    assert_eq!((session.selected(), session.gizmo_drawn().is_some()), (None, false), "not selected");
+    // No such entity: nothing.
+    session.hover(Some(99));
+    assert_eq!(hovered(&session.render().unwrap()), 0);
+    session.hover(Some(1));
+    session.hover(None);
+    assert_eq!(hovered(&session.render().unwrap()), 0, "left");
+
+    // A range: a ring (a light blue) as far off as it ends, drawn while
+    // it's selected; seen from further away, the cube isn't there.
+    let ranged = |to: f32| format!("{SCENE}\n[entity.VisibleRange]\nto = {to:?}\n");
+    assert_eq!(session.scene(&ranged(1.0)), Ok(2));
+    session.select(None);
+    let gone = session.render().unwrap();
+    let centre = Vec2::new(WIDTH as f32 / 2.0, HEIGHT as f32 / 2.0);
+    assert!(pixel(&gone, centre).iter().all(|&c| c <= 40), "out of range: {:?}", pixel(&gone, centre));
+    session.select(Some(1));
+    let ringed = session.render().unwrap();
+    if let Ok(path) = std::env::var("OKAMI_SAVE_RANGE") {
+        image::save_buffer(path, &ringed.pixels, ringed.width, ringed.height, image::ColorType::Rgba8).unwrap();
+    }
+    let rings = ringed.pixels.chunks(4).filter(|p| (150..210).contains(&p[0]) && p[1] > 220 && p[2] > 240).count();
+    assert!(rings > 50, "its ring: {rings} pixels");
+    assert_eq!(session.scene(&ranged(1000.0)), Ok(2));
+    session.select(None);
+    render_until_drawn(session);
+    assert_eq!(session.scene(SCENE), Ok(2));
 }
 
 /// Several selected: the gizmo on the active one, a drag moves them all
@@ -1295,6 +1342,18 @@ fn points_edges_and_faces_are_edited(session: &mut Session) {
     assert_eq!(session.paint_modes, [CsgMode::Object, CsgMode::Point, CsgMode::Edge]);
     mode(session, CsgMode::Point);
     assert_eq!(click(session, Vec3::new(0.0, 0.0, 2.0)), [], "an edge, in point mode");
+    // Drawn on from a point, one with no line yet too.
+    for (scene, edges) in [(format!("{points}{edges}"), 5), (points.clone(), 1)] {
+        open(session, &scene);
+        mode(session, CsgMode::Point);
+        assert_eq!(click(session, corners[1]), [ElementPart::Vertex(1)]);
+        let said = session.mesh_tool(okami_protocol::scene::MeshTool::Extend);
+        let Some(SceneEvent::Reshaped { components, .. }) = said.iter().find(|e| matches!(e, SceneEvent::Reshaped { .. })) else { panic!("{said:?}") };
+        let (drawn, lines): (okami_geometry::Points, okami_geometry::EdgeTopology) =
+            (toml::from_str(&components[0].text).unwrap(), toml::from_str(&components[1].text).unwrap());
+        assert_eq!((names(components), drawn.positions.len(), lines.len()), (vec!["Points".into(), "EdgeTopology".into()], corners.len() + 1, edges));
+    }
+    open(session, &format!("{points}{edges}"));
     mode(session, CsgMode::Edge);
     assert_eq!(click(session, corners[0] + Vec3::X * 0.05).len(), 1, "at a corner, an edge in edge mode");
     // (Its gizmo is where the next click goes: cleared first.)
@@ -1333,6 +1392,115 @@ fn points_edges_and_faces_are_edited(session: &mut Session) {
     assert_eq!(click(session, corners[1]), []);
     session.set_csg_edit(CsgMode::Object, false);
     session.select(None);
+    session.picks.clear();
+    session.picked_faces.clear();
+    session.picked_elements.clear();
+}
+
+/// The tools on what's selected, alike on a CSG object's piece and on a mesh
+/// of its own: two edges subdivided cut the face between them, and one of the
+/// two halves moved (dragged, or by the gizmo) is extruded; undone, whole again.
+fn mesh_tools_cut_and_extrude(session: &mut Session) {
+    use okami_protocol::scene::{CsgElement, CsgMode, ElementPart, KeyTransform, MeshTool, TransformAxis, TransformPhase};
+    use okami_visual::glam::Vec3;
+    let floor = piece(slab(6.0, 1.0), CsgOp::Union, 5);
+    let bare = &floor[floor.find("[entity.Points]").unwrap()..];
+    let camera = "[[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 7, 9]\nrotation_degrees = [-38, 0, 0]\n[entity.Camera]\n\n";
+    let low = "[entity.Transform]\ntranslation = [0, -0.5, 0]\n";
+    let object = format!("{camera}[[entity]]\nname = \"room\"\n[entity.Transform]\n[entity.Csg]\n\n[[entity]]\nname = \"floor\"\nparent = \"room\"\n{low}{floor}");
+    let mesh = format!("{camera}[[entity]]\nname = \"floor\"\n{low}{bare}");
+    fn settle(session: &mut Session) {
+        for _ in 0..6 {
+            session.render().unwrap();
+        }
+    }
+    let at = |session: &Session, p: Vec3| {
+        let clip = session.view().view_proj(WIDTH as f32 / HEIGHT as f32) * p.extend(1.0);
+        Vec2::new((clip.x / clip.w + 1.0) * 0.5 * WIDTH as f32, (1.0 - clip.y / clip.w) * 0.5 * HEIGHT as f32)
+    };
+    let reshaped = |said: &[SceneEvent], entity: usize| match said.last() {
+        Some(SceneEvent::Reshaped { entity: of, components, more: false }) if *of == entity => mesh_of(components),
+        _ => panic!("{said:?}"),
+    };
+    let now = |session: &Session, entity: usize| {
+        let (world, entity) = (session.world(), session.entity(entity).unwrap());
+        let faces = world.get::<okami_geometry::FaceTopology>(entity).unwrap();
+        (faces.len(), world.get::<okami_geometry::Points>(entity).unwrap().positions.len())
+    };
+    for (scene, entity, mode) in [(object, 2, CsgMode::Vertex), (mesh, 1, CsgMode::Edge)] {
+        assert_eq!(session.scene(&scene), Ok(entity + 1));
+        session.select(None);
+        session.home();
+        session.set_brush(true);
+        session.select(Some(entity));
+        session.set_csg_edit(mode, true);
+        settle(session);
+        let why = session.mesh_tool(MeshTool::Subdivide);
+        assert_eq!(why, [SceneEvent::ToolRefused { message: "Subdivide: select an edge first".into() }]);
+        // The top's front edge, and its back one.
+        let element = |part| CsgElement { entity, part };
+        session.picked_elements.clear();
+        for (z, ctrl) in [(3.0, false), (-3.0, true)] {
+            let edge = at(session, Vec3::new(-1.5, 0.0, z));
+            session.pointer(Pointer { ctrl, ..pointer(PointerKind::Down, edge) });
+            session.pointer(Pointer { ctrl, ..pointer(PointerKind::Up, edge) });
+            settle(session);
+        }
+        let sides = [[6, 7], [2, 3]].map(|ends| element(ElementPart::Edge(ends)));
+        assert_eq!(session.picked_elements.last().unwrap()[..], sides);
+        let cut = reshaped(&session.mesh_tool(MeshTool::Subdivide), entity);
+        assert_eq!((cut.faces.len(), cut.points.positions.len()), (7, 10));
+        assert_eq!(cut.faces.channels.get::<u32>(okami_geometry::BRUSH).unwrap().iter().filter(|b| **b == 5).count(), 2, "its brush on both halves");
+        settle(session);
+        assert_eq!(session.picked_elements.last().unwrap()[..], [element(ElementPart::Edge([8, 9]))], "the cut is selected");
+
+        // A half dragged up: the other stays, a wall between them.
+        session.set_csg_edit(CsgMode::Face, false);
+        session.set_snap(Snap { on: false, ..Snap::default() });
+        settle(session);
+        let half = at(session, Vec3::new(1.5, 0.0, 1.0));
+        session.pointer(pointer(PointerKind::Down, half));
+        session.pointer(pointer(PointerKind::Move, half - Vec2::new(0.0, 12.0)));
+        session.pointer(pointer(PointerKind::Move, half - Vec2::new(0.0, 25.0)));
+        let made = reshaped(&session.pointer(pointer(PointerKind::Up, half - Vec2::new(0.0, 25.0))), entity);
+        settle(session);
+        assert_eq!((made.faces.len(), made.points.positions.len()), (8, 12), "extruded");
+        let image = session.render().unwrap();
+        let png = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone()).unwrap();
+        png.save(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("extruded_{entity}.png"))).unwrap();
+        let left = made.points.positions.iter().filter(|p| p.x < 0.0).map(|p| p.y).fold(f32::MIN, f32::max);
+        let right = made.points.positions.iter().filter(|p| p.x > 0.0).map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!(left == 0.5 && right > 0.8, "{left}, {right}");
+
+        // Undone; the same half by the gizmo's keys, G Y 1; cancelled, as it was.
+        session.queue(okami_protocol::scene::SceneCommand::Undo);
+        settle(session);
+        assert_eq!(now(session, entity), (7, 10));
+        let up = KeyTransform { mode: GizmoMode::Translate, axis: Some(TransformAxis::Y), amount: Some(1.0), ..KeyTransform::default() };
+        session.transform(up);
+        settle(session);
+        assert_eq!(now(session, entity), (8, 12), "extruded as it's held");
+        session.transform(KeyTransform { phase: TransformPhase::Cancel, ..up });
+        settle(session);
+        assert_eq!(now(session, entity), (7, 10));
+        session.transform(up);
+        let made = reshaped(&session.transform(KeyTransform { phase: TransformPhase::Done, ..up }), entity);
+        assert_eq!(made.points.positions.iter().filter(|p| p.y == 1.5).count(), 4);
+        settle(session);
+        // Inset what's selected, still that face.
+        let inset = reshaped(&session.mesh_tool(MeshTool::Inset), entity);
+        assert_eq!(inset.faces.len(), 12);
+        for faces in [8, 7, 6] {
+            settle(session);
+            session.queue(okami_protocol::scene::SceneCommand::Undo);
+            settle(session);
+            assert_eq!(now(session, entity).0, faces);
+        }
+        session.set_csg_edit(CsgMode::Object, false);
+        session.set_brush(false);
+        session.select(None);
+    }
+    session.set_snap(Snap::default());
     session.picks.clear();
     session.picked_faces.clear();
     session.picked_elements.clear();
@@ -1745,7 +1913,7 @@ fn default_material(session: &mut Session) {
     let (mut purple, mut orange) = (0, 0);
     for y in (HEIGHT / 4..HEIGHT * 3 / 4).step_by(2) {
         for x in (WIDTH / 4..WIDTH * 3 / 4).step_by(2) {
-            let [r, g, b] = pixel(&image, Vec2::new(x as f32, y as f32));
+            let [r, g, b] = pixel(&image, Vec2::new(x as f32, y as f32)).map(i32::from);
             if b > g + 20 && r > g + 10 {
                 purple += 1;
             }
@@ -1755,6 +1923,30 @@ fn default_material(session: &mut Session) {
         }
     }
     assert!(purple > 20 && orange > 20, "a purple and orange checker: {purple} purple, {orange} orange");
+}
+
+/// A scene without lights (a prefab, usually) is lit while it's looked at; with one of its own it's as dark as that makes it,
+/// and played it's as the game has it.
+fn lit_while_it_has_no_lights(session: &mut Session) {
+    let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");
+    let brightness = |session: &mut Session| {
+        session.select(None);
+        session.home();
+        let image = render_until_drawn(session);
+        pixel(&image, Vec2::new(WIDTH as f32, HEIGHT as f32) / 2.0).iter().map(|c| u32::from(*c)).sum::<u32>()
+    };
+    assert_eq!(session.scene(&plain), Ok(2));
+    let lit = brightness(session);
+    assert_eq!(session.all::<okami_visual::Light>().len(), 0, "no light is added to it");
+    assert!(session.play());
+    session.render().unwrap();
+    let played = pixel(&session.render().unwrap(), Vec2::new(WIDTH as f32, HEIGHT as f32) / 2.0).iter().map(|c| u32::from(*c)).sum::<u32>();
+    session.stop_play();
+    // Above the cube: its icon isn't in the middle, where the brightness is read.
+    let off = format!("{plain}\n[[entity]]\nname = \"off\"\n[entity.Transform]\ntranslation = [0, 3, 0]\n[entity.Light]\nintensity = 0\n");
+    assert_eq!(session.scene(&off), Ok(3));
+    let dark = brightness(session);
+    assert!(lit > dark * 2 && lit > played * 2, "{lit} lit, {played} played, {dark} with a light that's off");
 }
 
 /// An edit of components (`components`) is put on the entities there are:
@@ -2063,7 +2255,7 @@ fn clicks_pick(session: &mut Session) {
 
 /// Ground is selected by a click, a box round all of it.
 fn terrain_is_picked_and_outlined(session: &mut Session) {
-    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
+    let scene = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [4.0, 4.0]\nheight = 1.0\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(scene), Ok(1));
     session.select(None);
     session.home();
@@ -2285,7 +2477,7 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     assert!(session.pointer(pointer(PointerKind::Up, centre)).is_empty());
     session.render().unwrap();
     assert!(session.picks.is_empty(), "not the file's grid: {:?}", session.picks);
-    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, name: "box".into() };
+    let made = MadeRef { grid: 1, cell: Some(vec![0, 0, 0]), chunk: None, generator: None, point: None, name: "box".into() };
     let [(picked, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("the box picked once") };
     assert_eq!(*picked, made);
     {
@@ -2324,6 +2516,20 @@ fn made_entities_are_picked_and_moved(session: &mut Session) {
     let [(selected, components)] = &std::mem::take(&mut session.made_picks)[..] else { panic!("said back once") };
     assert_eq!(*selected, made);
     assert!(components.iter().any(|c| c.name == "MeshDraw"), "{components:?}");
+
+    // Hovered there, by name or by its cell's row: marked. Another cell's isn't.
+    let hovered = |session: &mut Session, made: MadeRef, group| {
+        session.command(SceneCommand::Hover { entity: None, made: Some(made), group });
+        session.step(false);
+        let world = session.world();
+        let marked = world.entities().filter(|&e| world.get::<okami_editor::blocks::Hovered>(e).is_some());
+        marked.filter_map(|e| Some(world.get::<okami_sim::brush::BrushMade>(e)?.name.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(hovered(session, made.clone(), false), ["box"]);
+    assert_eq!(hovered(session, MadeRef { name: String::new(), ..made.clone() }, false), [""; 0]);
+    assert_eq!(hovered(session, MadeRef { name: String::new(), ..made.clone() }, true), ["box"]);
+    assert_eq!(hovered(session, MadeRef { cell: Some(vec![5, 0, 0]), ..made.clone() }, true), [""; 0]);
+    session.hover(None);
 
     // Selecting the file's entity: the made one isn't any more.
     session.select(Some(0));
@@ -2469,7 +2675,7 @@ fn the_view_flies(session: &mut Session) {
     switch(session, CameraController::Orbit);
 
     // Over ground: what's in the middle of the picture, on it.
-    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.Terrain]\nheightmap = \"terrain/hills.heightmap.png\"\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
+    let land = "[[entity]]\nname = \"land\"\n[entity.Transform]\n[entity.TextureCollection]\ntextures.height = { file = \"terrain/hills.heightmap.png\", use = \"height\" }\n[entity.Terrain]\nmaterial = \"terrain/ground.material.toml#ground.material\"\nsize = [400.0, 400.0]\nheight = 10.0\n\n\
                 [[entity]]\nname = \"camera\"\n[entity.Transform]\ntranslation = [0, 60, 0]\nrotation_degrees = [-60, 0, 0]\n[entity.Camera]\n[entity.Ambient]\nintensity = 1.0\n";
     assert_eq!(session.scene(land), Ok(2));
     session.home();

@@ -23,6 +23,8 @@ shadows = true
 [entity.Ambient]
 color = [0.7, 0.8, 1.0]
 intensity = 0.15
+occlusion_radius = 1.5     # corners and where things touch darker, from what's this near
+occlusion_strength = 1.5
 
 [[entity]]
 name = "room"

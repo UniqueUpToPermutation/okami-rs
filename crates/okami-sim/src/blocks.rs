@@ -281,7 +281,7 @@ impl std::fmt::Debug for BlockFactory {
 
 /// The sim blocks that run in the scene editor too, okami's and the
 /// game's: every one of `game` and of okami's own that can be made apart
-/// (now: the voxel brushes, `voxels`, CSG objects, `csg`, point and edge brushes, `mesh brushes`, trees over meshes, `mesh trees`, and navigation graphs, `nav keeper`) whose block says so
+/// (now: the voxel brushes, `voxels`, CSG objects, `csg`, point and edge brushes, `mesh brushes`, trees over meshes, `mesh trees`, navigation graphs, `nav keeper`, and characters' clips and animation trees, `play clips` and `play trees`) whose block says so
 /// ([`Block::in_editor`]), asked of one made to see.
 pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::brush::BrushTypes) -> Vec<BlockFactory> {
     let types = voxels.clone();
@@ -293,6 +293,8 @@ pub fn editor_blocks(game: &[BlockFactory], voxels: &crate::brush::BrushTypes) -
         BlockFactory::new("mesh brushes", move || crate::brush::MeshBrushBlocks::new(points.clone(), edges.clone())),
         BlockFactory::new("mesh trees", crate::BvhKeeper::default),
         BlockFactory::new("nav keeper", crate::NavKeeper::default),
+        BlockFactory::new("play clips", crate::PlayClips::default),
+        BlockFactory::new("play trees", crate::PlayTrees::default),
     ];
     okami.into_iter().chain(game.iter().cloned()).filter(|f| f.make().in_editor()).collect()
 }
@@ -399,6 +401,9 @@ impl Block for SimParallel {
         r.child("mesh trees", crate::BvhKeeper::default());
         // Navigation graphs: what `find_path` searches, from their nodes and edges.
         r.child("nav keeper", crate::NavKeeper::default());
+        // Characters' poses, from the clips or the animation trees they play.
+        r.child("play clips", crate::PlayClips::default());
+        r.child("play trees", crate::PlayTrees::default());
         // Late: links the game's track control to `animate` (see `TrackControlLinks`).
         r.late_child("track control links", okami_ecs::TrackControlLinks, LateScope::Parallel);
         // What's heard of the scene, to the audio.

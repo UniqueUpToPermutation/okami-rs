@@ -558,7 +558,7 @@ impl ComponentRegistry {
 
     /// Mark `name`'s field `field` as normally within `range` (`0.0..=1.0`):
     /// the Timeline draws its animation as a curve between the two (a number not marked, between its
-    /// lowest and highest in the animation). A value
+    /// lowest and highest in the animation), and Properties shows a slider. A value
     /// outside still loads. A setting in a table is `table.setting`.
     pub fn set_range(&mut self, name: &str, field: &str, range: std::ops::RangeInclusive<f32>) -> Result<(), ComponentError> {
         self.set_mark(name, field, FieldMark::Range { min: *range.start(), max: *range.end() })

@@ -39,6 +39,8 @@ name = "ambient"
 [entity.Ambient]
 color = [0.8, 0.85, 1.0]
 intensity = 0.1
+occlusion_radius = 0.05    # where the pieces stand darker, from what's this near (metres: a board half a metre wide)
+occlusion_strength = 1.5
 
 # The game: the glTF file's scene, its 33 nodes made children of this one.
 [[entity]]

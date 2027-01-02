@@ -19,6 +19,7 @@ instead of guessing.
 
 ## egui 0.37 / eframe 0.37 API facts (verified)
 
+- The workspace's `egui` has the feature `experimental`: `egui::theme::StyleProvider`, used by okami-ui's `menus.rs`. Its API may change in any egui release.
 - `eframe::App` has `fn ui(&mut self, ui: &mut egui::Ui, frame)` (plus an
   optional `logic`), not `update(ctx, frame)`.
 - Panels: `egui::Panel::top(id)`, `Panel::bottom(id)` and
@@ -80,3 +81,10 @@ gives `Surface<'static>`.
 pointer acceleration in it. The mouse's own movement is in the same event's
 `CGEvent`, fields 170 and 171 (`EventUnacceleratedPointerMovementX/Y`); okami-ui's
 `raw_mouse.rs` reads them in a local event monitor, called within winit's `sendEvent:`.
+
+## Mesa's software renderer (lavapipe)
+
+- It crashes (a segfault, no message) in a fragment shader that reads a texture, or only its size, after a `discard` that left out all eight pixels it works
+  on at once (Mesa 25.2.8, 2027-01-02: it takes the texture from the first pixel left, and there's none). A mesh fading (`VisibleRange`) with
+  `cook_torrance`, which samples the environment BRDF table, did. So a generated `fs_main` works out its colour first (`okami_color`) and leaves pixels out
+  last (okami-asset `graph/wgsl.rs`). Only materials' own functions in WGSL with a `discard` of their own could still meet it, and those aren't allowed.

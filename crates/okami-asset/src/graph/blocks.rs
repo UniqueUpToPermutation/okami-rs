@@ -1346,7 +1346,7 @@ impl NodeBlock {
                     let Some(v) = v else { continue };
                     let message = match want {
                         FreeWant::Mesh if v.ty != Type::Mesh => {
-                            format!("a mesh (a primitive: {}), not {}", ops::MESH_PRIMITIVES.join(", "), v.ty)
+                            format!("a mesh (a primitive: {}; or along lines: {}), not {}", ops::MESH_PRIMITIVES.join(", "), ops::MESHES_ALONG.join(", "), v.ty)
                         }
                         FreeWant::Brushes if v.ty != Type::Brushes => format!("a brush set (a `brush_set` node), not a {}", v.ty),
                         FreeWant::Prefab if v.ty != Type::Prefab => {

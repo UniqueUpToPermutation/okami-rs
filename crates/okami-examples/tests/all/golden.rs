@@ -114,6 +114,11 @@ fn csg() {
 }
 
 #[test]
+fn doorway() {
+    assert_golden("doorway", okami_examples::doorway::game);
+}
+
+#[test]
 fn fence() {
     assert_golden("fence", okami_examples::fence::game);
 }
@@ -121,6 +126,11 @@ fn fence() {
 #[test]
 fn cutscene() {
     assert_golden("cutscene", okami_examples::cutscene::game);
+}
+
+#[test]
+fn third_person() {
+    assert_golden("third_person", okami_examples::third_person::game);
 }
 
 #[test]
@@ -139,8 +149,23 @@ fn post() {
 }
 
 #[test]
+fn garden() {
+    assert_golden("garden", okami_examples::garden::game);
+}
+
+#[test]
 fn lights() {
     assert_golden("lights", okami_examples::lights::game);
+}
+
+#[test]
+fn locomotion() {
+    assert_golden("locomotion", okami_examples::locomotion::game);
+}
+
+#[test]
+fn mannequin() {
+    assert_golden("mannequin", okami_examples::mannequin::game);
 }
 
 #[test]
@@ -181,4 +206,9 @@ fn tentacles() {
 #[test]
 fn text() {
     assert_golden("text", okami_examples::text::game);
+}
+
+#[test]
+fn wood() {
+    assert_golden("wood", okami_examples::wood::game);
 }

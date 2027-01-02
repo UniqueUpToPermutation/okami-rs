@@ -13,8 +13,8 @@ use glam::Vec4;
 
 pub use okami_asset::mesh::{MeshData, Vertex};
 pub use prep::MeshPrep;
-pub use renderer::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshRenderer, MeshShadow, MESH_TRANSPARENT, MeshTransparent};
-pub(crate) use prep::VERTEX_BUFFERS;
+pub use renderer::{MESH_COLOR, MESH_ID, MESH_OCCLUSION, MESH_SHADOW, MeshOcclusion, MeshColorPass, MeshIdPass, MeshRenderer, MeshShadow, MESH_TRANSPARENT, MeshTransparent};
+pub(crate) use prep::{INSTANCE_SIZE, VERTEX_BUFFERS};
 
 /// The WGSL contract prepended to every `mesh` shader (after the globals
 /// and material declarations).

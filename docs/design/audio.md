@@ -18,6 +18,7 @@ device = "default"               # or part of an output's name, or "none"
 [buses.world]
 volume_db = -3.0
 muted = false                    # true: silent, whatever its volume
+icon = "globe"                   # how tools show it: a Codicon's name; not given: a mixer's sliders
 output = "master"                # another bus; not given: master
 filters = [                      # in order
     { kind = "listener_3d" },
@@ -27,6 +28,8 @@ filters = [                      # in order
 ]
 ```
 
+- **Its icon** is chosen by clicking it in Audio Settings. A `Sound`'s `bus` is a drop-down of the buses with theirs (the helper's `choices` and
+  `choice_icons`, sent again as `config/audio.toml` or an audio profile changes), those only a profile has among them.
 - `master` is always there, set up or not: every bus ends in it, and the speakers play it.
 - A bus plays what's sent to it and the buses that output to it, through its filters, at its volume.
 - **Muted** (`muted = true`), a bus is silent, and so is what goes into it. Its sounds stay on it and go on unheard. It's how a

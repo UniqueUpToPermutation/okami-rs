@@ -11,14 +11,14 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use okami_ecs::{Entity, World};
 use okami_visual::{
-    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, Transform,
+    Ambient, Camera, InstanceValues, Light, ParticleEmitter, PlacedCamera, PostEffect, PostProcess, RenderSceneGlobals, Pose, Sky, TextString, TextureCollection, Transform, WeightTexture,
     okami_asset::{
-        Heightmap, Material, ParticleSystem, Resource, ShaderKind, Skeleton,
+        ContentPort, Heightmap, Material, ParticleSystem, Resource, Tip, Weights, ShaderKind, Skeleton,
         graph::Domain,
         Mesh,
         mesh::{MeshData, MeshGeometry, SkinnedMeshData, Vertex},
     },
-    glam::{EulerRot, Quat, Vec2, Vec3, Vec4},
+    glam::{EulerRot, Quat, UVec2, Vec2, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::{Billboard, SpriteDraw},
     static_mesh::MeshDraw,
@@ -61,7 +61,7 @@ impl Orbit {
     }
 
     /// The direction from what's looked at to the eye.
-    fn back(&self) -> Vec3 {
+    pub(crate) fn back(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         Vec3::new(sy * cp, sp, cy * cp)
@@ -83,6 +83,10 @@ pub(crate) struct Stage {
     /// What the camera looks at, and from how far.
     focus: Vec3,
     distance: f32,
+    /// What it stands on.
+    floor: Option<Entity>,
+    /// From the mesh output's middle to what of it is furthest.
+    around: Option<f32>,
 }
 
 /// The preview's own assets, made once (each domain uses some).
@@ -113,6 +117,41 @@ impl Props {
     }
 }
 
+impl Props {
+    /// The floor, in `scene`.
+    pub fn floor(&self, world: &mut World, scene: Entity) {
+        let floor = world.spawn();
+        world.insert(floor, okami_ecs::Parent::new(scene));
+        world.insert(floor, Transform::IDENTITY);
+        world.insert(floor, MeshDraw::new(self.floor_mesh.clone(), self.floor.clone()));
+    }
+
+    pub fn floor_material(&self) -> &Resource<Material> {
+        &self.floor
+    }
+}
+
+/// The backdrop and the lights, `dim` of their full brightness, in `scene`; the lights made.
+pub(crate) fn studio(props: &Props, world: &mut World, scene: Entity, dim: f32) -> [Entity; 2] {
+    world.insert(scene, Sky::new(props.studio.clone()));
+    // A faint light from everywhere (the default `Ambient`): what a
+    // material does with it shows too (a smooth metal reflects it). No
+    // occlusion: a mesh here is of any size, its radius would fit few.
+    let ambient = Ambient::default().with_occlusion(0.0);
+    world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
+    // A warm key light from above and to the left, a cool fill
+    // from the right: shading reads from every side.
+    let key = (-0.6, -0.9, Vec3::new(1.0, 0.95, 0.88), dim);
+    let fill = (2.2, -0.35, Vec3::new(0.55, 0.65, 0.9), 0.35 * dim);
+    [key, fill].map(|(yaw, pitch, color, intensity)| {
+        let light = world.spawn();
+        world.insert(light, okami_ecs::Parent::new(scene));
+        world.insert(light, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)));
+        world.insert(light, Light::directional(color, intensity));
+        light
+    })
+}
+
 /// The preview's own material `part` (`studio.material`, in its content
 /// folder's `materials/studio.material.toml`), compiled.
 pub(crate) fn own_material(assets: &Assets, own: &std::path::Path, part: &str) -> Result<Material, String> {
@@ -134,11 +173,19 @@ pub(crate) struct Model {
     pub low: f32,
     pub high: f32,
     pub reach: f32,
+    /// From halfway up, how far its furthest point is.
+    pub around: f32,
+    /// What it's drawn in: its generator's `[preview]`, or [`CLAY`].
+    pub color: Vec4,
 }
 
+/// The colour of clay.
+const CLAY: Vec3 = Vec3::new(0.72, 0.70, 0.66);
+
 impl Model {
-    /// `geometry`, mailed as `name`; a skinned one swaying on a chain.
-    pub fn new(assets: &Assets, name: &str, geometry: MeshGeometry) -> Self {
+    /// `geometry`, mailed as `name`, drawn in `color` (clay, if none); a skinned one swaying on a chain.
+    pub fn new(assets: &Assets, name: &str, geometry: MeshGeometry, color: Option<[f32; 3]>) -> Self {
+        let color = color.map_or(CLAY, Vec3::from).extend(1.0);
         let chain = match &geometry {
             MeshGeometry::Static(_) => None,
             MeshGeometry::Skinned(data) => {
@@ -160,7 +207,9 @@ impl Model {
         let high = points.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         let reach = points.iter().map(|p| Vec2::new(p[0], p[2]).length()).fold(0.0, f32::max);
         let (low, high) = if low <= high { (low, high) } else { (0.0, 1.0) };
-        Self { mesh: assets.mesh(name, geometry), chain, low, high, reach }
+        let middle = Vec3::Y * (low + high) / 2.0;
+        let around = points.iter().map(|p| Vec3::from(*p).distance(middle)).fold(0.0, f32::max);
+        Self { mesh: assets.mesh(name, geometry), chain, low, high, reach, around, color }
     }
 }
 
@@ -181,7 +230,20 @@ impl Stage {
         scene: Entity,
     ) -> Result<Self, String> {
         let mut stage =
-            Self { domain, entities: Vec::new(), drawn: Vec::new(), effect: None, sway: None, focus: Vec3::ZERO, distance: 3.0 };
+            Self { domain, entities: Vec::new(), drawn: Vec::new(), effect: None, sway: None, focus: Vec3::ZERO, distance: 3.0, floor: None, around: None };
+        // The backdrop and lights (a sky material is its own backdrop).
+        if domain != ShaderKind::Sky {
+            // An effect in a dim room: most glow, and light added to a
+            // bright backdrop hardly shows.
+            let dim = if effect.is_some() { 0.06 } else { 1.0 };
+            stage.entities.extend(studio(props, world, scene, dim));
+            if effect.is_some() {
+                world.remove::<Sky>(scene);
+                if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
+                    globals.clear_color = Vec4::new(0.012, 0.013, 0.016, 1.0);
+                }
+            }
+        }
         let mut spawn = |world: &mut World, transform: Transform| {
             let entity = world.spawn();
             world.insert(entity, okami_ecs::Parent::new(scene));
@@ -189,36 +251,10 @@ impl Stage {
             stage.entities.push(entity);
             entity
         };
-        // The backdrop and lights (a sky material is its own backdrop).
-        if domain != ShaderKind::Sky {
-            // An effect in a dim room: most glow, and light added to a
-            // bright backdrop hardly shows.
-            let dim = if effect.is_some() { 0.06 } else { 1.0 };
-            match effect {
-                None => {
-                    world.insert(scene, Sky::new(props.studio.clone()));
-                }
-                Some(_) => {
-                    world.remove::<Sky>(scene);
-                    if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
-                        globals.clear_color = Vec4::new(0.012, 0.013, 0.016, 1.0);
-                    }
-                }
-            }
-            // A faint light from everywhere (the default `Ambient`): what a
-            // material does with it shows too (a smooth metal reflects it).
-            let ambient = Ambient::default();
-            world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
-            // A warm key light from above and to the left, a cool fill
-            // from the right: shading reads from every side.
-            let key = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -0.6, -0.9, 0.0)));
-            world.insert(key, Light::directional(Vec3::new(1.0, 0.95, 0.88), dim));
-            let fill = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.2, -0.35, 0.0)));
-            world.insert(fill, Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.35 * dim));
-        }
         let floor = |world: &mut World, spawn: &mut dyn FnMut(&mut World, Transform) -> Entity| {
             let floor = spawn(world, Transform::IDENTITY);
             world.insert(floor, MeshDraw::new(props.floor_mesh.clone(), props.floor.clone()));
+            floor
         };
         if let Some(effect) = effect {
             // From just above the floor, with room for them to rise.
@@ -239,7 +275,7 @@ impl Stage {
         };
         match kind {
             ShaderKind::Mesh => {
-                floor(world, &mut spawn);
+                let ground = floor(world, &mut spawn);
                 let Some(model) = model else {
                     let ball = spawn(world, Transform::IDENTITY);
                     world.insert(ball, MeshDraw::new(props.ball.clone(), material.clone()));
@@ -250,20 +286,25 @@ impl Stage {
                 // A mesh output: its foot on the floor, the camera far
                 // enough back to see all of it.
                 let shown = spawn(world, Transform::from_translation(Vec3::Y * -model.low));
-                world.insert(shown, MeshDraw::new(model.mesh.clone(), material.clone()));
+                world.insert(shown, MeshDraw { color: model.color, ..MeshDraw::new(model.mesh.clone(), material.clone()) });
+                stage.floor = Some(ground);
                 stage.drawn.push(shown);
                 let size = (model.high - model.low).max(2.0 * model.reach);
-                (stage.focus, stage.distance) = (Vec3::Y * (model.high - model.low) / 2.0, size * 2.2 + 0.8);
+                (stage.focus, stage.distance) = (Vec3::Y * (model.high - model.low) / 2.0, size * 2.2 + size.min(0.8));
+                stage.around = Some(model.around);
             }
             ShaderKind::Skinned => {
-                floor(world, &mut spawn);
+                let ground = floor(world, &mut spawn);
                 let ((joints, length), mesh, lift) = match model {
                     Some(model) => (model.chain.unwrap_or((1, 1.0)), model.mesh.clone(), -model.low),
                     None => ((10, 2.4), assets.mesh("tube", SkinnedMeshData::tube(0.2, 2.4, 24, 48, 10)), 0.0),
                 };
                 let skeleton = assets.skeleton("chain", Skeleton::chain(joints, length))?;
                 let tube = spawn(world, Transform::from_translation(Vec3::Y * lift));
-                world.insert(tube, SkinnedDraw::new(mesh, skeleton.clone(), material.clone()));
+                let color = model.map_or(Vec4::ONE, |model| model.color);
+                world.insert(tube, SkinnedDraw { color, ..SkinnedDraw::new(mesh, skeleton.clone(), material.clone()) });
+                stage.floor = Some(ground);
+                stage.around = model.map(|model| model.around);
                 stage.drawn.push(tube);
                 stage.sway = Some((tube, skeleton));
                 (stage.focus, stage.distance) = (Vec3::new(0.0, length / 2.0, 0.0), length * if model.is_some() { 2.1 } else { 1.83 });
@@ -297,7 +338,8 @@ impl Stage {
                 })?;
                 let ground = spawn(world, Transform::IDENTITY);
                 let hills = assets.heightmap("hills", hills);
-                world.insert(ground, Terrain::new(hills, material.clone(), Vec2::splat(3.0), 1.1));
+                world.insert(ground, painted(TextureCollection::of_heights(hills), material));
+                world.insert(ground, Terrain::new(material.clone(), Vec2::splat(3.0), 1.1));
                 stage.drawn.push(ground);
                 (stage.focus, stage.distance) = (Vec3::Y * 0.2, 3.7);
             }
@@ -306,7 +348,7 @@ impl Stage {
                 floor(world, &mut spawn);
                 let ball = spawn(world, Transform::IDENTITY);
                 let clay = assets.insert_material("clay ball", props.clay.clone());
-                world.insert(ball, MeshDraw::new(props.ball.clone(), clay));
+                world.insert(ball, MeshDraw { color: CLAY.extend(1.0), ..MeshDraw::new(props.ball.clone(), clay) });
                 stage.effect = Some(material.clone());
                 (stage.focus, stage.distance) = (Vec3::new(0.0, 0.62, 0.0), 3.0);
             }
@@ -320,6 +362,22 @@ impl Stage {
         Ok(stage)
     }
 
+    /// A mesh output on its own, before nothing but `clear`, the camera as near as all of it is seen from: what's drawn
+    /// twice, before black and before white, can be cut out. `false`: something else is shown, and stays as it is.
+    pub fn stand_alone(&mut self, world: &mut World, scene: Entity, clear: Vec4) -> bool {
+        let Some(around) = self.around else { return false };
+        if let Some(floor) = self.floor.take() {
+            self.entities.retain(|e| *e != floor);
+            world.despawn(floor);
+        }
+        world.remove::<Sky>(scene);
+        if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
+            globals.clear_color = clear;
+        }
+        self.distance = around.max(1e-3) / (MESH_FOV / 2.0).sin() * 1.02;
+        true
+    }
+
     /// Take the scene down (for another domain's).
     pub fn remove(self, world: &mut World) {
         for entity in self.entities {
@@ -330,7 +388,9 @@ impl Stage {
     /// Move what moves at `time` (seconds), looking from `orbit`, with
     /// `instance` values on what draws the material (`camera`: the scene's).
     pub fn update(&self, world: &mut World, camera: Entity, time: f64, orbit: Orbit, instance: &InstanceValues) {
-        let lens = |fov_y| Camera { fov_y, ..Camera::default() };
+        // (As near as it has to be: a pebble is looked at from up close.)
+        let near = Camera::default().near.min(self.distance * 0.1);
+        let lens = |fov_y| Camera { fov_y, near, ..Camera::default() };
         let placed = match self.domain {
             // The sky: from the middle, looking out (up as the pitch grows);
             // dragging turns the view.
@@ -344,7 +404,7 @@ impl Stage {
             Domain::Texture | Domain::Shader(ShaderKind::Sprite) => {
                 PlacedCamera::looking_at(lens(CARDS_FOV), self.focus + Vec3::Z * self.distance, self.focus)
             }
-            _ => PlacedCamera::looking_at(lens(40f32.to_radians()), self.focus + orbit.back() * self.distance, self.focus),
+            _ => PlacedCamera::looking_at(lens(MESH_FOV), self.focus + orbit.back() * self.distance, self.focus),
         };
         world.insert(camera, placed.camera);
         world.insert(camera, placed.transform());
@@ -388,6 +448,8 @@ impl Stage {
 /// How wide a texture's cards are, together (a card alone, or the grid).
 pub(crate) const CARDS: f32 = 1.5;
 /// The camera's field of view on them, and on a sprite (radians, vertical).
+/// The same, on a mesh or a material.
+pub(crate) const MESH_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
 const CARDS_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
 
 /// How far off the camera is for [`CARDS`] to fill the frame.
@@ -492,6 +554,21 @@ fn lathe(mesh: &mut MeshData, run: &[(f32, f32)], around: u32, v: impl Fn(f32, f
             mesh.indices.extend([a, b, d, a, d, c]);
         }
     }
+}
+
+/// The hills' ground, with a strip of each of the material's layers, if it has any.
+fn painted(ground: TextureCollection, material: &Resource<Material>) -> TextureCollection {
+    let layers: Vec<String> = material.get().into_iter().flat_map(|m| &m.layers).map(|l| l.name.clone()).collect();
+    let Some(mut weights) = Weights::new(UVec2::splat(129)).filter(|_| layers.len() > 1) else { return ground };
+    let strip = 128.0 / layers.len() as f32;
+    for i in 1..layers.len() {
+        for step in 0..=128 {
+            let middle = Vec2::new((i as f32 + 0.5) * strip, step as f32);
+            weights.paint(&Tip { middle, radius: Vec2::splat(strip * 0.55), softness: 0.3 }, i as u8 + 1, 0.6);
+        }
+    }
+    let file = weights.insert(okami_visual::okami_asset::registry(), &ContentPort::made_in_code(|_| {}), &format!("preview:paint/{}", layers.len()));
+    ground.with_weights(WeightTexture::new(file, layers))
 }
 
 #[cfg(test)]

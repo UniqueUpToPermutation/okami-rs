@@ -29,13 +29,16 @@
 //! (`glow_1f2e3d4c`, by a hash of its text) in the shader, so two files'
 //! helpers never clash.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use naga::{ScalarKind, TypeInner, VectorSize, valid};
 use okami_animation::{Interpolation, Key};
 
 use super::{
-    Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, is_identifier, ops,
+    Constant, FunctionGraph, FunctionInput, Graph, GraphError, InputDefault, OUT, Type, Value, compile::fnv1a, interpret::Program, is_identifier, ops,
     wgsl::{LIGHT_HELPERS, SAMPLE_HELPERS},
 };
 
@@ -61,6 +64,8 @@ pub struct WgslFunction {
     /// What it reads the picture so far with, if it does: only a post
     /// material can call it.
     pub(crate) picture: Option<&'static str>,
+    /// It reads a terrain's painted layers ([`GROUND`]): only a terrain material can call it.
+    pub(crate) ground: bool,
     /// It uses the helpers the compiler writes for lights.
     pub(crate) light_helpers: bool,
 }
@@ -75,9 +80,24 @@ impl WgslFunction {
     }
 }
 
-/// A function in Rust: its inputs in order, its outputs in order.
-#[derive(Debug, Clone, Copy)]
-pub struct OnCpu(pub fn(&[Value]) -> Vec<Value>);
+/// A function in Rust, to run here.
+#[derive(Debug, Clone)]
+pub enum OnCpu {
+    /// One of the engine's: as rustc compiled it.
+    Compiled(fn(&[Value]) -> Vec<Value>),
+    /// A project's, from a file ([`super::interpret`]).
+    Interpreted(Arc<Program>),
+}
+
+impl OnCpu {
+    /// Its outputs in order, given its inputs in order.
+    pub fn run(&self, inputs: &[Value]) -> Vec<Value> {
+        match self {
+            Self::Compiled(run) => run(inputs),
+            Self::Interpreted(program) => program.run(inputs),
+        }
+    }
+}
 
 /// The WGSL beside it says which it is; functions' addresses don't.
 impl PartialEq for OnCpu {
@@ -110,6 +130,13 @@ fn okami_picture(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(); }
 fn okami_picture_distance(uv: vec2<f32>) -> f32 { return 1.0; }
 fn okami_picture_position(uv: vec2<f32>) -> vec3<f32> { return vec3<f32>(); }
 fn okami_picture_size() -> vec2<f32> { return vec2<f32>(1.0); }
+struct OkamiGround {
+    color: vec3<f32>,
+    normal: vec3<f32>,
+    roughness: f32,
+    occlusion: f32,
+};
+fn okami_ground(uv: vec2<f32>, normal: vec3<f32>, contrast: f32) -> OkamiGround { return OkamiGround(); }
 @group(0) @binding(0) var material_sampler: sampler;
 ";
 
@@ -184,6 +211,7 @@ pub(super) fn parse_particle(name: &str, text: &str) -> Result<ParticleFunction,
         derivatives: false,
         samples: false,
         picture: None,
+        ground: false,
         light_helpers: false,
     };
     Ok(ParticleFunction { name, text: renamed, inputs, code })
@@ -218,7 +246,7 @@ fn input(module: &naga::Module, argument: &naga::FunctionArgument, outline: &Out
             Some(default) => Some(default),
             None => {
                 errors.push(GraphError::file(format!(
-                    "input `{input}`: its default `{written}` isn't a {ty} (`//= 0.5`, `//= [1.0, 0.0, 0.0]`, or a stage input: `//= world_normal`)"
+                    "input `{input}`: its default `{written}` isn't a {ty} (a number, `[1.0, 0.0, 0.0]`, or a stage input: `world_normal`)"
                 )));
                 None
             }
@@ -249,6 +277,39 @@ fn track_default(written: &str) -> Result<Vec<Key>, String> {
 /// Read `text`, the file whose function is called `name` (the file's name
 /// without `.wgsl`). Every problem found is returned, naga's one at a time.
 pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+    read(name, text).map(|(function, ..)| function)
+}
+
+/// Read `text`, the `.rs` file whose function is called `name`
+/// (docs/design/materials.md §2.7): as the WGSL made of it, which is also
+/// what runs here.
+pub(super) fn parse_rust(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphError>> {
+    if !is_identifier(name) {
+        return Err(vec![GraphError::file(format!("`{name}.rs`: a function's file is named as the function: letters, digits, `_`"))]);
+    }
+    let text = text.replace("\r\n", "\n");
+    let file = okami_material_rust::file(name, &text)
+        .map_err(|problems| problems.iter().map(|p| GraphError::file(format!("line {}: {}", p.line, p.message))).collect::<Vec<_>>())?;
+    // naga's lines (`located`) are the WGSL's: the Rust's they're made from.
+    let in_rust = |mut error: GraphError| {
+        let line = error.message.strip_prefix("line ").and_then(|rest| rest.split_once(": "));
+        if let Some((line, message)) = line.and_then(|(line, message)| Some((line.parse().ok()?, message))) {
+            error.message = format!("line {}: {message}", file.line(line));
+        }
+        error
+    };
+    let (mut function, module, info) = read(name, &file.wgsl).map_err(|errors| errors.into_iter().map(in_rust).collect::<Vec<_>>())?;
+    let types = (function.inputs.iter().map(|i| i.ty).collect(), function.outputs.iter().map(|(_, ty)| *ty).collect());
+    let program = Program::new(&module, &info, name, types.0, types.1).map_err(|message| vec![GraphError::file(message)])?;
+    if let Some(wgsl) = function.wgsl.as_mut().and_then(Arc::get_mut) {
+        wgsl.source = text;
+        wgsl.cpu = Some(OnCpu::Interpreted(Arc::new(program)));
+    }
+    Ok(function)
+}
+
+/// [`parse`], and what naga made of the file.
+fn read(name: &str, text: &str) -> Result<(FunctionGraph, naga::Module, valid::ModuleInfo), Vec<GraphError>> {
     let one = |message: String| vec![GraphError::file(message)];
     if !is_identifier(name) {
         return Err(one(format!("`{name}.wgsl`: a function's file is named as the function: letters, digits, `_`")));
@@ -258,7 +319,7 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
     let tokens = tokens(&text);
     let outline = Outline::of(&text, &tokens, name).map_err(|(at, message)| one(format!("line {}: {message}", line(&text, at))))?;
 
-    let module = check_with(&text, &format!("{DECLARED}{LIGHT_HELPERS}{SAMPLE}")).map_err(one)?;
+    let (module, info) = check_typed(&text, &format!("{DECLARED}{LIGHT_HELPERS}{SAMPLE}")).map_err(one)?;
 
     let Some((_, function)) = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)) else {
         return Err(one(format!("no `fn {name}`: the function called is the one named as the file")));
@@ -308,16 +369,18 @@ pub(super) fn parse(name: &str, text: &str) -> Result<FunctionGraph, Vec<GraphEr
         derivatives: uses(DERIVATIVES),
         samples: uses(&["okami_sample"]),
         picture: PICTURE.iter().copied().find(|name| uses(&[name])),
+        ground: uses(&[GROUND]),
         light_helpers: uses(&["okami_light_direction", "okami_light_attenuation"]),
     };
-    Ok(FunctionGraph {
+    let function = FunctionGraph {
         inputs,
         outputs,
         graph: Graph::default(),
         layout: Vec::new(),
         comments: Vec::new(),
-        wgsl: Some(std::sync::Arc::new(wgsl)),
-    })
+        wgsl: Some(Arc::new(wgsl)),
+    };
+    Ok((function, module, info))
 }
 
 /// `okami_sample` as a function's file calls it: the sampler is the
@@ -414,10 +477,15 @@ pub(super) fn check_whole(text: &str) -> Result<naga::Module, String> {
 
 /// `text` read and checked by naga, `declared` put after it.
 fn check_with(text: &str, declared: &str) -> Result<naga::Module, String> {
+    check_typed(text, declared).map(|(module, _)| module)
+}
+
+/// The same, with what naga found out about it: every value's type.
+fn check_typed(text: &str, declared: &str) -> Result<(naga::Module, valid::ModuleInfo), String> {
     let whole = format!("{text}\n{declared}");
     let module = naga::front::wgsl::parse_str(&whole)
         .map_err(|e| located(text, e.location(&whole).map(|l| l.line_number), e.message().to_owned()))?;
-    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
+    let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::default()).validate(&module).map_err(|e| {
         // What's wrong is in the innermost error; the outer ones say where.
         let mut message = e.as_inner().to_string();
         let mut source = std::error::Error::source(e.as_inner());
@@ -425,19 +493,24 @@ fn check_with(text: &str, declared: &str) -> Result<naga::Module, String> {
             message = format!("{message}: {inner}");
             source = inner.source();
         }
-        located(text, e.location(&whole).map(|l| l.line_number), message)
+        // The smallest place it names: the others are round it (the function).
+        let places = e.spans().filter_map(|(span, _)| Some((span.to_range()?, span.location(&whole).line_number)));
+        located(text, places.min_by_key(|(range, _)| range.len()).map(|(_, line)| line), message)
     })?;
-    Ok(module)
+    Ok((module, info))
 }
 
 /// What reads the picture so far: declared in post materials' shaders only.
 const PICTURE: &[&str] = &["okami_picture", "okami_picture_distance", "okami_picture_position", "okami_picture_size"];
 
+/// What reads a terrain's painted layers: declared in terrain materials' shaders only.
+pub(super) const GROUND: &str = "okami_ground";
+
 const VALUES: &str = "an f32, a vec2<f32> to vec4<f32> or a bool";
 
 const DERIVATIVES: &[&str] = &[
     "dpdx", "dpdy", "fwidth", "dpdxCoarse", "dpdyCoarse", "fwidthCoarse", "dpdxFine", "dpdyFine", "fwidthFine",
-    "textureSample", "textureSampleBias",
+    "textureSample", "textureSampleBias", GROUND,
 ];
 
 /// `message` with its line, if it's one of the file's (not of what's

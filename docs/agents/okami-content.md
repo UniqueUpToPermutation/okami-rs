@@ -51,9 +51,10 @@ library and the `okami-content-builder` executable (`src/bin/`).
   above), per source file an optional own override (`a.png.toml`) then a
   compile node. **Every node's upstream comes before it** (dirtiness is
   one pass). Unused TOML files → warnings, except files an importer's
-  compiles read (`Importer::READS`: `function.toml`, `wgsl`). A file whose path
+  compiles read (`Importer::READS`: `function.toml`, `wgsl`, `rs`). A file whose path
   starts with `@` is an error: `@` is the output folder's generated part.
-  A `.wgsl` file is a function materials call, not a shader of its own.
+  A `.wgsl` file is a function materials call, not a shader of its own; a `.rs` one a
+  function textures call too.
 - `build.rs`: `build(content, out, importers, options)`. Dirty = checksum
   differs from the manifest, or (compile) the output is missing, a file
   it read (`dependencies`) changed or is gone, or a shared output it

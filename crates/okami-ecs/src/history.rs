@@ -376,6 +376,9 @@ impl<T: Component + Blend> Term for Shown<T> {
     fn candidates(world: &World) -> Option<&[Entity]> {
         Some(world.storage::<T>().map_or(&[], |s| s.entities()))
     }
+    fn shape(world: &World) -> u64 {
+        world.shape_of::<T>()
+    }
 }
 
 impl<T: Component + Blend> Term for Option<Shown<T>> {
@@ -385,6 +388,9 @@ impl<T: Component + Blend> Term for Option<Shown<T>> {
     }
     fn matches(_world: &World, _entity: Entity) -> bool {
         true
+    }
+    fn shape(_world: &World) -> u64 {
+        0
     }
 }
 

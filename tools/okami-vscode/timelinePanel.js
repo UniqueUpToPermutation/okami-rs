@@ -33,7 +33,7 @@ const sceneModel = require("./sceneModel");
 const sceneParts = require("./sceneParts");
 
 /** The scene's own tables it shows. */
-const PARTS = ["timeline", "animation", "track", "sound"];
+const PARTS = ["timeline", "animation", "track", "sound", "clip"];
 
 /**
  * Register the Timeline view (at activation).
@@ -65,7 +65,7 @@ function attach(view, log) {
     if (ready) view.webview.postMessage(message);
   };
   /** What it was last told of sounds: these only when they change (waveforms are big). */
-  /** @type {{ editor?: any, waveforms?: any, sounds?: any }} */
+  /** @type {{ editor?: any, waveforms?: any, sounds?: any, clipFiles?: any }} */
   let told = {};
   /** The scene the view shows, or `clear`. */
   const send = () => {
@@ -86,14 +86,16 @@ function attach(view, log) {
       marks: editor.fieldMarks,
       entity_icons: copy ? sceneModel.entityIcons(copy) : {},
       component_icons: editor.componentIcons,
+      characters: copy ? sceneModel.characters(copy) : [],
       cameras: copy ? sceneModel.cameraNames(copy) : [],
       looking: (copy && editor.looking !== null && copy.nameOf(editor.looking)) || null,
     });
     if (ready) {
-      const { waveforms, sounds } = editor;
+      const { waveforms, sounds, clipFiles } = editor;
       if (told.editor !== editor || told.waveforms !== waveforms) post({ type: "waveforms", clips: waveforms });
       if (told.editor !== editor || told.sounds !== sounds) post({ type: "audio", ...sounds });
-      told = { editor, waveforms, sounds };
+      if (told.editor !== editor || told.clipFiles !== clipFiles) post({ type: "clips", files: clipFiles });
+      told = { editor, waveforms, sounds, clipFiles };
     }
     // What the content browser asked to see, once this scene is shown.
     const asked = ready ? sceneParts.take("animation", editor.document.uri.fsPath) : null;
@@ -132,6 +134,9 @@ function attach(view, log) {
         return;
       case "sound_edits":
         if (Array.isArray(message.edits)) await ask(...message.edits.map((/** @type {any} */ edit) => ({ change: "sound", edit })));
+        return;
+      case "clip_edits":
+        if (Array.isArray(message.edits)) await ask(...message.edits.map((/** @type {any} */ edit) => ({ change: "clip", edit })));
         return;
       case "key":
         await ask({ change: "key", edit: message.edit });

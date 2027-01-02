@@ -168,7 +168,8 @@ How it's built (agent's choices):
 
 ### Built-in functions (shared with materials)
 
-In Rust, `crates/okami-asset/src/functions.rs` (materials.md §2.5), tested by value
+A project's own can be a graph or a `.rs` file (materials.md §2.7). The engine's:
+in Rust, `crates/okami-asset/src/functions.rs` (materials.md §2.5), tested by value
 (`tests/builtins.rs`) and as WGSL (okami-visual `tests/material_wgsl.rs`):
 `checker`, `tile` (each tile's uv and cell), `bricks` (brick/mortar,
 cell, uv), `disc`, `hash2`, `fbm` (five octaves of `noise`, `gain`,

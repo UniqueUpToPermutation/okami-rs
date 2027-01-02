@@ -1,0 +1,53 @@
+# A wood whose trees and cabins are meshes near by, and flat cards far away.
+#
+# The cards are the content build's (`with_billboard`, docs/design/lod.md §7): it draws
+# each prefab from four sides, or eight, and what's far shows the side it's seen
+# from. Change a prefab and its card changes with it.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 9, 42]
+rotation_degrees = [-9, 0, 0]
+[entity.Camera]
+tonemap = "aces"
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-38.0, 40.0, 0.0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.92, 0.78]
+intensity = 1.5
+shadows = true
+[entity.Ambient]
+color = [0.6, 0.72, 1.0]
+intensity = 0.55
+occlusion_radius = 0.5      # less than a crown is deep: through its holes the far side would be black
+
+[[entity]]
+name = "ground"
+[entity.Transform]
+rotation_degrees = [-90.0, 0.0, 0.0]
+[entity.MeshDraw]
+mesh = "parts/parts.gen.toml#shapes.ground"
+material = "parts/parts.gen.toml#grass.material"
+
+[[entity]]
+name = "wood"
+[entity.Transform]
+translation = [0, 0, -45]
+[entity.PrefabInstance]
+prefab = "#wood.all"
+
+# ------------------------------------------------------------------------
+[generators.wood]
+
+[generators.wood.nodes]
+tree  = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/tree.prefab.toml" }, from = 30.0 }
+cabin = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/cabin.prefab.toml" }, from = 45.0, views = "eight" }
+trees = { op = "scatter", prefab = "tree", count = 900, area = [180.0, 0.0, 150.0], seed = 4.0 }
+cabins = { op = "scatter", prefab = "cabin", count = 26, area = [120.0, 0.0, 130.0], seed = 2.0 }
+
+[generators.wood.outputs]
+all = { op = "combine", a = "trees", b = "cabins" }

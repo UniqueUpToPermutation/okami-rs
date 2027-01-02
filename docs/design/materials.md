@@ -530,7 +530,7 @@ fn wrapped(
 - **Checked by naga**, the parser wgpu itself uses, when the content is
   built; errors have the file's line.
 - **Not in textures** (`domain = "texture"`): those are baked on the CPU,
-  which has nothing to run WGSL with. Nor in mesh graphs.
+  which has nothing to run WGSL with: write it in Rust (§2.7). Nor in mesh graphs.
 - **Derivatives** (`dpdx`, `fwidth`): per pixel only (an error where a
   value is computed per vertex), and such a call is never put inside a
   `branch`.
@@ -560,7 +560,7 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
 ```
 
 - **Rust compiles it**, for baking; **the macro writes it in WGSL**
-  (okami-material-derive), read from then on as a `.wgsl` file is
+  (okami-material-derive, by okami-material-rust), read from then on as a `.wgsl` file is
   (§2.4): one instruction where it's called, its code in the shader.
 - **`#[default(..)]`** on an input, **`#[output(name)]`** on a function
   returning one value; a struct of the module's gives an output per field.
@@ -570,8 +570,7 @@ pub fn checker(#[default(uv)] uv: Vec2, #[default([8.0, 8.0])] cells: Vec2) -> f
   `wrapping_mul` (`bits(x)`: a number's). A macro sees no types, so the maths is
   `functions::math`'s, with WGSL's names *and* types: what Rust accepts
   there, WGSL does. Anything else is a compile error at its line.
-- **Not a project's own** (yet): content is built by a program without the
-  game's code. Those are WGSL or graphs.
+- **A project's own** go in files of its content folder, one each: §2.7.
 - **The same numbers on both** is a test (okami-visual
   `tests/shading.rs`): every function at 64 points.
 - **`hash` is made of whole numbers** (PCG2D, on the bits of its point;
@@ -609,6 +608,67 @@ grey, a vec2 red and green, a vec3 its colour, a vec4 its rgb.
   such copy.
 - It's named by its function, name and count (`lit/ggx:denom#1@0`), so an
   edit elsewhere in the file keeps it, drawn again when saved.
+
+### 2.7 A project's function in Rust (built, 2027-01-01)
+
+A function textures and materials both call, in a file of the content
+folder:
+
+```rust
+// functions/stripes.rs, called by { op = "functions/stripes", count = 6.0 }
+use okami_asset::functions::math::*;
+
+/// Soft stripes across `uv`.
+#[output(value)]
+pub fn stripes(#[default(uv)] uv: Vec2, #[default(4.0)] count: f32) -> f32 {
+    smoothstep(0.2, 0.3, abs(fract(uv.x * count) - 0.5))
+}
+```
+
+- **The function named as the file is the node**, as in a `.wgsl` file
+  (§2.4); others, structs and constants help it. `pub` and the `use` line
+  change nothing: with them, the file's text can move into the engine's
+  module as it is.
+- **The same part of Rust as the engine's** (§2.5): no methods but swizzles,
+  no `while`, no crates, `#[default(..)]` and `#[output(..)]`. It can't read
+  lights or textures (that's WGSL's), nor call the engine's functions or a
+  graph: give it what they make as an input.
+- **No compiler is run.** A project's content is built by a program that's
+  already compiled, so a `.rs` is read as it's built: a change is seen at
+  once in the preview, in the browser's bundle there's nothing to load, and
+  a file can't do anything but sums.
+- **In a shader** it's the WGSL written from it, one instruction where it's called.
+- **In a texture** that same WGSL runs on the CPU, as naga typed it
+  (okami-asset `graph/interpret.rs`), a step at a time per
+  texel: about 8 times slower than the engine's compiled ones (512² of `fbm`,
+  five octaves of noise: 0.9 s against 0.1 s, 4 cores). Noise itself is best
+  left to the engine's nodes.
+- **rustc doesn't see it**: naga checks the types, by WGSL's rules, which are
+  nearly Rust's. It takes a few things rustc wouldn't (`x * 2` of an
+  `f32`). Errors have the file's line, though what naga says is about WGSL
+  (`vec3<f32>`, not `Vec3`).
+- **Not for particles** (`start`, `update`: WGSL), nor in mesh graphs, which
+  call no functions yet.
+- **If what the interpreter computes changes**, raise
+  `GeneratorImporter::VERSION`, as for the engine's functions.
+- The example: `static_mesh`'s cobblestones (`functions/cobble.rs`).
+
+### 2.8 Reading the engine's own code (built, 2027-01-02)
+
+A node that is a Rust function of okami's (a mesh's `tuft`, `sphere`, `pipe`;
+a texture's `blur`, `height_normal`; lines' `curve`) opens as a function in
+code does, by the arrow on it, and shows that Rust. There, and for the
+engine's functions (`fbm`, `lambert`), the file button opens okami's source
+at the line.
+
+- **What's shown is what runs**: the text is in okami as it was compiled
+  (okami-asset `graph/source.rs`, a table of op, file and function), the
+  function cut out of its file. A test fails if one is moved or renamed.
+- **The file** is the project's own okami (`.okami`); no button where its
+  source isn't there.
+- **Not for the other built-in ops**: `mix` or `mul` is one instruction,
+  `scatter` a few lines among others'.
+- Its variables can't be seen: it's compiled Rust (§2.6).
 
 ## 3. Domains and outputs (Proposal)
 

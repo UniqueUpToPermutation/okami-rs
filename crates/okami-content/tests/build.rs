@@ -147,7 +147,7 @@ fn a_heightmap_is_not_a_texture() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.compiled, ["hills.heightmap.png", "hills.png"], "each once");
     let (map, _) = load::<HeightmapImporter>(&out, "hills.heightmap.png", &Default::default()).unwrap();
-    assert_eq!((map.width, map.height, map.heights()[5 * 2 + 3]), (5, 4, 30_002));
+    assert_eq!((map.heights().size().to_array(), map.heights().get(3, 2)), ([5, 4], 30_002));
     assert!(load::<TextureImporter>(&out, "hills.heightmap.png", &Default::default()).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -291,6 +291,26 @@ fn a_function_written_in_wgsl_is_read_and_changing_it_rebuilds_what_calls_it() {
     assert!(format!("{:?}", broken.failed).contains("line 1: "), "{broken:?}");
     write(&content.join("functions/glow.function.toml"), "");
     assert!(format!("{:?}", run(&content, &out).failed).contains("rename one"), "two files of one path");
+}
+
+#[test]
+fn a_function_written_in_rust_is_read_and_changing_it_rebuilds_what_calls_it() {
+    let root = scratch("rust_function");
+    let (content, out) = (root.join("content"), root.join("out"));
+    let half = |k: &str| format!("fn half(a: f32) -> f32 {{\n    a * {k}\n}}\n");
+    write(&content.join("functions/half.rs"), &half("0.5"));
+    write(
+        &content.join("lib.gen.toml"),
+        "[generators.a]\nsize = 4\n[generators.a.nodes]\nh = { op = \"functions/half\", a = \"uv.x\" }\n\n[generators.a.outputs.gradient]\nvalue = { op = \"vec3\", x = \"h\", y = 0.0, z = 0.0 }\n",
+    );
+    let first = run(&content, &out);
+    assert!(first.failed.is_empty() && first.warnings.is_empty(), "{first:?}");
+    assert_eq!(first.compiled.len(), 1, "the function itself builds nothing: {first:?}");
+    assert!(run(&content, &out).compiled.is_empty(), "nothing changed");
+    write(&content.join("functions/half.rs"), &half("0.25"));
+    assert_eq!(run(&content, &out).compiled.len(), 1, "what it's called by is built again");
+    write(&content.join("functions/half.rs"), &half("b"));
+    assert!(format!("{:?}", run(&content, &out).failed).contains("line 2: no `b`"));
 }
 
 #[test]
@@ -841,6 +861,43 @@ fn a_generator_reading_a_picture_is_rebuilt_when_it_changes() {
     assert!(report.compiled.contains(&"textures/blurred.gen.toml".to_owned()), "it read the picture: {report:?}");
     assert_ne!(baked(&out), before, "another texture");
     assert!(texture(&out, "textures/blurred.gen.toml#blurred.color").4.abs_diff(200) <= 1);
+}
+
+/// A generator makes a scene from what's drawn in another (scene-generators.md
+/// §2.2), again when that changes.
+#[test]
+fn a_generator_reading_a_scene_is_rebuilt_when_it_changes() {
+    let root = scratch("scene-input");
+    let content = root.join("content");
+    let out = root.join("out");
+    let drawn = |to: f32| {
+        write(
+            &content.join("scenes/drawn.scene.toml"),
+            &format!("[[entity]]\nname = \"line\"\n[entity.Transform]\n[entity.Points]\npositions = [[0, 0, 0], [{to:?}, 0, 0]]\n[entity.EdgeTopology]\nedges = [[0, 1]]\n"),
+        );
+    };
+    drawn(4.0);
+    write(
+        &content.join("fence.gen.toml"),
+        "[generators.fence.nodes]\nline = { op = \"lines\", scene = { op = \"scene\", path = \"scenes/drawn.scene.toml\", entity = \"line\" } }\npost = { op = \"entity\", name = \"post\", components = { Transform = {} } }\n[generators.fence.outputs]\nposts = { op = \"on_points\", prefab = \"post\", lines = { op = \"resample\", lines = \"line\", spacing = 1.0 } }\n",
+    );
+    // How many posts are in the scenes made (each an entity where it stands, and the post under it).
+    let posts = |out: &Path| -> Vec<usize> {
+        let made = std::fs::read_dir(out.join("@prefabs")).unwrap();
+        let mut counts: Vec<usize> = made.filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).map(|text| text.matches("name = \"post").count() / 2).collect();
+        counts.sort_unstable();
+        counts
+    };
+    let report = run(&content, &out);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(posts(&out), [5]);
+
+    drawn(7.0);
+    let report = run(&content, &out);
+    assert!(report.compiled.contains(&"fence.gen.toml".to_owned()), "it read the scene: {report:?}");
+    assert!(posts(&out).contains(&8), "{:?}", posts(&out));
+    let report = run(&content, &out);
+    assert!(!report.compiled.contains(&"fence.gen.toml".to_owned()), "nothing changed: {report:?}");
 }
 
 /// A project packed, written, read back and run without its folder: its

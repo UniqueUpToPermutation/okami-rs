@@ -119,6 +119,14 @@ impl World {
         self.up(entity).find(|&e| marked.contains(e))
     }
 
+    /// `entity` and those above it that have a `T`, upwards: for what adds up,
+    /// where [`marked_by`](Self::marked_by) is for what the nearest decides.
+    /// Cheap when nothing has one.
+    pub fn all_marked_by<T: Component>(&self, entity: Entity) -> impl Iterator<Item = Entity> {
+        let marked = self.storage::<T>().filter(|s| !s.is_empty());
+        marked.into_iter().flat_map(move |marked| self.up(entity).filter(|&e| marked.contains(e)))
+    }
+
     /// `entity` and those above it, upwards: what it's under, or what [made it](SpawnedBy).
     fn up(&self, entity: Entity) -> impl Iterator<Item = Entity> {
         let above = |&e: &Entity| match self.get::<SpawnedBy>(e) {

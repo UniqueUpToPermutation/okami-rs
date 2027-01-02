@@ -5359,6 +5359,60 @@ entity it's about, its state its own fields instead of a component beside it.
   gave a wrong entity. `Part` now says the triangle beside the path (`Part::triangle`); `last` is always the entity.
 - **The first person camera sees 1 km** (it was the default 100 m, which cut mountains off). Depth's precision hardly changes: `near` sets it.
 
+## 2027-01-01: A terrain's heights are a `TextureCollection` beside it
+
+- **Owner's design**: a data type for brushes holding textures with what they're for, and a terrain brush that can make a small section again
+  ([terrain-brushes](../design/terrain-brushes.md)). `Terrain.heightmap` is gone; a scene with it says so (`unknown field`).
+- **Shared sections, compared by pointer**, not a list of edits: an edit list must reach every reader once and in order, and a world gone back to
+  (`Snapshot`) would have to undo it. Two collections can always be compared.
+- **The textures are sent from the render workstream**, by `TerrainBrush`, since GPU handles stay there. The delta carries the component, whose
+  sections are `Arc`s, so nothing is copied on the way.
+- **Slopes' smaller levels come from the 16-bit floats of the level above**, no longer from exact ones, so that a part made again is the same to the bit.
+- **No keeper in the sim yet**, though planned for this step: nothing there makes anything of sections until trees do.
+- A `RenderSet` can now have 30 components.
+
+## 2027-01-01: Sculpting: the GPU works strokes out, the scene holds the heights
+
+- **Owner:** keep the heights on the GPU and edit them with compute shaders, reading back. Read back as one paints, not at the save: the pointer's ray, culling and
+  Play need them.
+- **A stroke is data on the `TextureCollection`**, every dab so far, not edits mailed beside the deltas: one way in, in order, and a renderer that
+  missed a step (none was due) catches up by itself.
+- **What comes back is the whole `Heights`**, sharing the sections that are the same: as cheap as a list of sections, and nothing to put together.
+- **The heights are in `SceneModel`** (`pictures`), so undo, redo, VS Code's list and the unsaved mark needed nothing new. They're in no
+  scene's text, so the model carries them over when its file is read again.
+- **Undone to the first heights, a save puts the first bytes back**: a PNG encoded again would differ though its picture doesn't.
+- **Commands wait for a stroke in `await editor`**, one place, rather than in each block that takes them.
+- **Dabs by distance, not by time**: a stroke is the same at any frame rate. Held still it does nothing more.
+
+## 2027-01-01: Painted ground: layers by number, four a section, on the CPU
+
+- **Layers are a list** (`[[generators.<g>.layers]]`), not a table by name: the first is the ground nobody has painted, so order means something.
+- **Read by a function (`engine:functions/layers`), not a new op**: a WGSL function can already have several outputs, and the graph, the inspector and the compiler needed nothing more.
+- **What paint's numbers mean is on the texture**, not in `BrushSets` as first drawn: the renderer needs it and doesn't know okami-sim.
+- **Numbers and weights in one picture**, not two: an importer gets one file, and one without the other is no use.
+- **Painting isn't a compute shader**: every section's four must agree with its neighbours' before a sample is written, little is written, and nothing is worked out from it.
+- **Each section has its own border samples**: shared ones would mean two things where fours differ. Tested: the picture is that of sections with the same four.
+- **Textures copied into arrays on the GPU**, twice the memory while both are held, rather than baked as arrays: a layer stays an ordinary texture, that other materials can use and the preview draws.
+- **Ctrl paints the first layer** instead of fading the chosen one: ground that's all one layer has nothing to fade to.
+
+## 2027-01-01: Paint is a KTX2 texture, in sections of 8 × 8 cells
+
+- **Owner:** the layers' numbers needn't be at the weights' resolution. Sections went from 32 to 8 cells: the limit of four layers is then a few metres' matter,
+  for 27% more samples and the same work a pixel. Two numbers a sample, blended by hand, would read up to eight layers a pixel.
+- **KTX2, not PNG** (owner): four channels are kept as they are, and the numbers have a place of their own. No old paint was to be kept, so PNGs of paint aren't read.
+- **Compressed by zlib**, which the format allows: mostly one layer, it packs well. `flate2` was compiled already (for PNGs), and is pure Rust, unlike zstd. Built textures stay uncompressed, to load fast.
+- **Heightmaps stay 16-bit PNGs**: other programs make and edit those, and they're compiled to our own format anyway.
+
+## 2027-01-01: Ground cover: what grows is the scene's, placed by a compute shader every frame
+
+- **Nothing per plant is kept**: a hash of each cell of a grid says where a plant stands, so it's the same one every frame, sculpted ground moves it, and only painted density is stored.
+- **`GroundCover` beside `Terrain`**, not `grows` in the material's layers, as first drawn: two scenes with one ground can grow different things.
+- **It grows by layer, and painting changes that**, rather than painting saying how much: grass follows a path painted later.
+- **One indirect draw a kind and camera**, recorded in the render bundles like the other draws: the CPU never learns how many there are. Room for every cell in reach is set aside, so nothing checks for too many.
+- **A grid cell each, no clumps or blue noise**: even enough, and a cell needs to know nothing of its neighbours.
+- **No shadows, no picking**: it would be drawn again for every cascade, and a click on grass is meant for the ground.
+- **An op `tuft`** rather than a mesh file: content made here is made by generators, and grass wanted one.
+
 ## 2027-01-01: Points, edges and faces of a mesh of its own, each a mode
 
 - **Owner:** editor tools for entities with a point set, edges and faces, "very similar to the CSG tools except that they have distinct
@@ -5477,3 +5531,335 @@ entity it's about, its state its own fields instead of a component beside it.
   requests and answers of their own (`DepthRequest`, `DepthRead`), drawn by `IdPass` for now, rather than a depth on `Picked`: what
   is drawn for one can then become the request's to say (render-passes.md §4). The pivot and the speed are told from it, by boxes
   only where nothing is drawn.
+
+## 2027-01-01: A project's functions in Rust, a file each
+
+Owner: "make it possible for generators to call single function rust files in the content folder". ([materials](../design/materials.md)
+§2.7.) The engine's were in Rust already, a project's own had to be a graph to be baked into a texture.
+
+- **Interpreted, not compiled.** Content is built by programs compiled before the file is written (the builder, the editor's helper
+  with its live preview, a page in the browser). Running rustc and loading a library would take seconds an edit, need `unsafe`, and not
+  work in a browser. Slower per texel: fine for what's baked once.
+- **The same small part of Rust as `#[material_functions]`**, by the same code, now a crate of its own (okami-material-rust: a macro's
+  crate can export only macros). So a file works in shaders as well, and can move into the engine unchanged.
+- **What runs is the WGSL made of it, as naga typed it**, not the Rust's own tree: naga has worked out every type, and a texture and a
+  shader can't come to differ over what the code means. The price: naga checks the types, so its errors speak of WGSL, and
+  a few things rustc would refuse pass.
+- **Checked against rustc**: every function of the engine's, read from its text and interpreted, gives what the compiled one does.
+
+## 2027-01-02: Settings pages: less text, two columns
+
+- **Owner:** "The settings panel looks super ugly [...] way too much text"; the plan ([design/settings-look.md](../design/settings-look.md)) agreed,
+  the audio page first.
+- **Explanations are tooltips.** They were read past each time, and pushed the controls apart.
+- **Described sections no longer fold**: a heading and space, as the rest of the page.
+- **Buttons that show on hover are in a right-click menu too**: hidden ones are hard to find.
+
+## 2027-01-02: Components are deleted from a right-click
+
+- **Owner:** "remove the "x" button and change deletion to right click on component -> delete". Behaviours an entity runs go the same way.
+- **Properties has the settings pages' look** ([design/settings-look.md](../design/settings-look.md)): cards, and the same two columns all down.
+
+## 2027-01-02: A bus has an icon, and sounds choose theirs from a list
+
+- **Owner:** "Bus should be a drop down menu, and I would like it if we could have icons for each bus."
+- **`icon` is in `config/audio.toml`** with the rest of the bus, which the audio engine reads and ignores: whoever opens the project sees the same.
+- **A profile can't change it** for one of the project's buses: a profile is about how things sound.
+
+## 2027-01-02: Properties' controls suit what they hold
+
+- **Owner:** "Yes, build all four": axis colours, a wide colour swatch, sliders for fields with a range, units
+  ([design/settings-look.md](../design/settings-look.md)).
+- **Units by the field's name**, not a mark of their own: `_degrees` and `_db` say it already, in files too. `Camera.fov_y` (radians) has none.
+- **The picker's numbers are linear**, 0 to 1, not egui's 0 to 255: with the boxes gone, it's where one reads what the file says.
+
+## 2027-01-02: The Timeline, quieter
+
+- **Owner:** "can you also work on making the timeline prettier too?"
+- **One ground, and a faint grid at the ruler's numbers**, for stripes over rows of two shades: a plaid that fought the keys.
+- **One bar**; an animation's name, length, autoplay, the frame rate and deleting it are behind a gear: set once, and the name was there twice.
+- **Names as in Properties** (`Intensity`, its unit left off), with the value at the playhead beside them.
+- **A track with neither a curve nor a gradient is a soft bar** from its first key to its last: it looked empty.
+
+## 2027-01-01: The node graphs' look
+
+- **Owner:** "Yup. Go ahead", to nodes as solid cards, softer wires, a Start mark, and one calm toolbar ([design/settings-look.md](../design/settings-look.md)).
+- **Done in the canvas**, so every graph view changes at once; a view only chooses a heading's colour.
+- **The wires on the node under the pointer stand out**, as the selection's do: which goes where is seen without clicking.
+- **States can be dragged**: the design said so, but the view never let its nodes move.
+
+## 2027-01-01: Menus as VS Code's
+
+- **Owner:** "the styling on all of the drop down menus looks kinda weak compared to vscode."
+- **By egui's style providers** (its `experimental` feature, in the workspace's `egui`): they're told where a button is, so a button in a menu is
+  drawn as a row without each menu saying so. An ordinary style can't: its hover colour would be every button's.
+- **VS Code's default colours, fixed**: the panels don't follow the editor's theme in anything else either, only dark or light.
+
+## 2027-01-01: Trees and boulders are points of the terrain
+
+- **Owner:** "I think that this should show up as point data on the entity it is painted onto." So nothing new holds them: the
+  terrain's own `Points`, with `PointBrushes` beside it, in the scene file and Properties like any mesh's.
+- **Beside a `Terrain`, a point's y is its height over the ground**, rather than in the world with a flag saying so: sculpting then
+  changes no data of the points, and undoing a stroke brings nothing of theirs back.
+- **Lasting numbers are a channel (`id`), only for points that have it.** Meshes' points stay known by their place: an edit of
+  geometry has no use for them, and would have to keep them up.
+- **`Output::Move` names entities and says where they are**, not by how much: the same answer twice is the same place, so the
+  gizmo, which has moved the tree already, and the brush agree.
+- **The gizmo changes the point**, not an override: a tree moved still stands on the ground when it's sculpted.
+- **No keeper of sections**: each point asks whether the ground under it changed, a few reads. Looking up which are in a changed
+  section can come when it's measured to matter.
+- **The spacing between two kinds is the lesser one's**: bushes stand between trees.
+
+## 2027-01-01: Hovering in the Scene panel outlines in the viewport
+
+- **Owner:** "when I hover over an item in the scene panel, it highlights the object in the scene view".
+- **The panel is a webview now**: VS Code's tree views have no hover event. `resolveTreeItem` was the only other way: called once an item,
+  after the tooltip's delay, and never told when the pointer leaves. The page does by hand what the tree view gave (folding, keys,
+  dragging, menus), and gains what it couldn't: several rows shown selected after a pick in the viewport, and none after a click on nothing.
+- **The selection's box in a colour of its own** (blue), over the selection's: what's hovered is told apart from what's selected, also
+  among several selected. Hovering never selects nor moves the view.
+
+## 2027-01-01: The renderer takes what's asked of it in the step it's asked for
+
+- **Found by CI**: the editor's frames stopped for two seconds while flying, on a busy machine. What to draw
+  (`TargetMail::Draw`) is mailed just before the delta that wakes the renderer, whose step began long before, so `Target`
+  found it a step later: always one behind. A step that began late took two at once, the next found none, drew nothing and
+  answered nobody, and the editor waited out its `RENDER_TIMEOUT`.
+- **`Target` takes all its mail that has come**, as `AwaitDebugDraw` does (a wait of zero), until there's none: a wait
+  raises what a step may take only once it has taken what was there when it began.
+
+## 2027-01-01: Mesh tools, and extruding half of a cut face
+
+- **Owner** asked for a subdivide tool (two edges selected, the face between them cut), for moving one of the two halves to be an
+  extrusion, in the CSG editor and the mesh editor alike, and for "a few other tools that could be useful". "The implementation of these
+  tools will be shared between both": functions of `MeshData` (okami-geometry `mesh_edit.rs`), one block (`elements`), one toolbar group.
+  Only what's checked after differs: a CSG piece must be a solid.
+- **Loops of points while editing, not half-edges in place**: topologies are made whole (data-and-brushes.md §2), and a loop is easy to
+  cut. `MeshData::from_loops` finds the edges again.
+- **Extrusion is told from the geometry** (a face beside it in its plane), not remembered from the cut: it's the same after saving,
+  undoing, or for faces made by hand. Only when it leaves the plane: sliding a cut along stays possible.
+- **The corners' ways**: along the plane of the face across the side and of the wall, so neither bends and no needless triangles appear.
+- **Positions are written to a millionth** (a ten-thousandth before): a slanted face of four corners or more read back rounded was further
+  off its plane than a face may be, and the next edit split it into triangles.
+- **Shift+D, not Ctrl+X, dissolves**, and D subdivides: Ctrl/Cmd keys are VS Code's.
+
+## 2027-01-01: Generators read scenes
+
+- **Owner:** "draw points and lines in the editor and then have those points and lines feed into a generator that will produce a new
+  scene". Points and lines are `Points` and `EdgeTopology`, as the editor's point mode and the `fence` example have them: nothing new to draw.
+- **A `lines` type and ops on it**, not one big "fence" op: curving, spacing, and placing are apart, so a path, its lamps and its paving
+  come from one line.
+- **Point brushes stay**: they're the game's Rust, run in the sim. A generator is made ahead, with no code, and can make meshes.
+- **Edits are followed by a workstream of its own**, through the same build as content's with the unsaved texts on top: one way of
+  making an asset, and a slow one holds up no frame.
+- **An asset made again replaces the one at its path**, under a new generation: names in scenes stay, and the renderer, which goes by
+  generation, needs nothing new.
+- **`resample` keeps corners**: evenly spaced posts alone cut them, and the fence left what was drawn.
+- **Extend (P)** rather than a pen clicking on the ground: it works in any plane, by the gizmo, with the tools there are.
+
+## 2027-01-01: The content browser's files as cards, folders as rows
+
+- **Owner** picked it from a picture of six changes ([settings-look](../design/settings-look.md), "The content browser"). Folders filled the view with black
+  squares, and every file said its kind in words.
+- **Kinds are told by an icon and its colour**, the same as the file icons the extension gives VS Code. Names have less room so; the path is on hover.
+- **Empty sections aren't shown** inside a scene: each said which tab makes what's missing, but four of them hid what was there.
+
+## 2027-01-01: The generator inspector's look
+
+- **Owner** asked for the generator graphs to have the other graphs' look: their toolbar and tabs had three lines, and the graph a frame of its own
+  ([settings-look](../design/settings-look.md), "The generator inspector").
+- **A graph stays fitted until it's moved**: it was fitted once, in the small view VS Code opens with, and stayed tiny in the one it grew to.
+- **A vector parameter is a colour** in a material or texture; in an effect only if its name says so: gravity had a green swatch.
+
+## 2027-01-01: The scene editor's toolbar as bars
+
+- **Owner** picked all six changes from a picture ([settings-look](../design/settings-look.md), "The scene editor's bars"), and asked for text that can be read.
+- **Seeing the scene from a side and changing a snap step take two clicks** now, in exchange for the room. Snapping on and off is still one.
+- **The bars are the theme's editor widget colours, the text brighter than the theme's**: it's read over a picture, not over the editor.
+
+## 2027-01-01: Levels of detail: simpler versions of every mesh, made by the build
+
+- **Owner** chose automatic levels per mesh, over clusters (Nanite: needs what the browser hasn't got) and levels made by hand
+  ([lod](../design/lod.md)).
+- **Owner:** "Is there not a rust version of the meshoptimizer?" There is: `meshopt-pure`, the same results as the C++ to the bit on
+  the chess set, as fast. Young, so pinned and called from one function.
+- **Chosen by error on the screen, from this frame alone**: no distances to set, no fading, no memory of the last frame, so the editor
+  and the picture tests always get the same picture.
+- **A shadow's level is its view's**, not the light's: what casts is what's seen.
+- **Vertices a rounding error apart are one place** to the simplifier. By exact bits, a sphere's seam (`sin(TAU)` isn't 0) opened
+  into cracks, seen first as light specks in the example's picture.
+- **Normals weigh as much as the surface** (1, not the 0.5 tried first): a third more triangles, and no blotches on tight bends.
+- **A skinned mesh's joints weigh in its levels**, as 8 signed sums of their weights: simplified by its rest pose alone, a straight tentacle lost the
+  rings it bends at. Found by the `tentacles` golden image, which wasn't accepted.
+
+## 2027-01-01: Visible ranges
+
+- **Measured from the parent**: two children that swap at 60 m agree where 60 m is, wherever in the tree each is.
+- **In metres, through a 60° lens**, not by size on the screen: easier to picture. The lens, scale and `detail` are counted in, so a
+  sniper's scope sees leaves, not cards.
+- **No end is `to = 0`**, not infinity: Properties then shows a number that can be typed over.
+- **A plain switch, no fade**: first to be looked at (lod.md O4).
+
+## 2027-01-01: Visible ranges fade
+
+- **Owner** chose a fade before merging ([lod](../design/lod.md) §6), over the plain switch.
+- **By distance, not time**: no memory, so a picture still depends on its frame alone, and the editor shows what the game does. Standing
+  still in the middle of a swap shows the pattern; a tenth of the distance is short enough to walk through.
+- **`fade` is a part of the distance**, not metres: one default fits a cup at 5 m and a wood at 600, and the two sides of a swap agree without thinking.
+- **In `entity`'s high byte**, not a new field of each kind's instances: five layouts and two compute shaders stay as they are. It costs IDs past 16.7 million entities.
+- **CI's golden images let a few hundred pixels by** (`OKAMI_CI`), so a wood's fading trees passed as they were before. `visible_range.fading` is close up for that.
+
+## 2027-01-02: Billboards made by the content build
+
+- **Owner** asked for them, from one view or several ([lod](../design/lod.md) §7), and chose that **a prefab asks**, not each mesh.
+- **Drawn on the CPU**, by the evaluator that bakes textures: the build has no GPU on a CI machine or in a container, and every machine gets the same file. Cost: functions in WGSL can't run, so shading models are
+  recognized by their inputs.
+- **Colour and normals, not a lit picture**: the scene's own lights shade a card, so it matches the mesh it swaps with at any time of day.
+- **`SpriteDraw.views`**, not a kind of its own: a card batches, fades, sorts and is picked as sprites are.
+
+## 2027-01-02: *Mesh levels* colours the meshes
+
+- **Owner:** "Is it possible to color the meshes?" Boxes round them, the first version, hid each other in a crowd. Each mesh is now drawn in its level's colour, in pipelines of their own, so what isn't being
+  looked at so costs nothing.
+
+## 2027-01-02: Billboards of eight views, the top apart
+
+- **Owner:** "Could we add an option for 8-way view? (I assume top view is a toggle?)" So `views` is `front`, `four` or `eight`, and `top` a switch beside it, for any of them ([lod](../design/lod.md) §7).
+- `sides` and `sides_and_top`, merged the same day, are gone: nothing but the example used them.
+
+## 2027-01-02: The terrain editor, used
+
+**Owner**, after using it: two circles for softness, painting while held still, strokes that "just stop randomly", an erosion tool, more
+strength, plants that replace each other, readable previews of small plants, and dark prefabs lit ([terrain-brushes](../design/terrain-brushes.md) §4).
+
+- **Erosion is a brush**, not a filter over the land: rain under the tip only, by the same compute shaders, seen as it's dragged and undone as a stroke.
+- **Water on a grid, not single drops**: each round is the same for every sample, so a GPU does it at once and there are no lucky drops to see.
+- **Groups of plants, not "one plant a place"**: poppies stand in grass; tall grass and short grass don't. So a kind says its `group`.
+- **A plant's preview colour is its generator's** (`[preview]`), as the mesh has no material of its own there.
+- **Light for scenes without any is the renderer's, by a flag**, not entities the editor adds: nothing to hide from the tree, picks, dumps and saves.
+
+## 2027-01-02: Nothing is done again for what hasn't changed
+
+**Owner**, shown what big woods cost ([lod](../design/lod.md) §8): "Skip work for what hasn't changed", rather than far trees without entities.
+
+- **Queries keep their lists by stamps, not by lists of changes**: every `SparseSet` has a number that changes whenever its entities or their order do (`shape`), and a query is listed again when one of its
+  numbers is another. Adding to a list in place would have to keep the storages' order (steps stepped again depend on it), and a removal swaps the last one in. Listing again is rare, and side by side it's cheap enough.
+- **`PropagateTransforms` starts from what moved** (this step's writes, and `Changed<Transform>` and `Changed<Parent>`), not from the roots.
+- **`TypeId`s aren't hashed again** to find a storage: std's hash was most of reading a component.
+- **Entities without a box are still asked about each frame**: leaving out kinds known not to draw would silently lose a new kind's.
+
+## 2027-01-02: Ambient occlusion
+
+- **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.
+- **In the lit surfaces' shaders, not over the finished picture**: glass, weapon layers and MSAA come out right, and what glows isn't dimmed.
+- **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
+- **On in every scene with an `Ambient`** (owner, the same day), no longer only where a radius was written: setting the quality alone had shown nothing.
+- **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
+- **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
+
+## 2027-01-02: Many painted trees are made over several steps
+
+**Owner** agreed, having asked how it is for multiplayer ([lod](../design/lod.md) §8).
+
+- **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
+- **By a count, not by the clock**, so the same steps make the same trees.
+- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them. **In a scene for several players, nearest any of them**, asked of the scene, not of who's playing:
+  a host loads its scene before the network tells it that it's one.
+- **Only a tick's first step makes any**, on a client that steps several: each was making as many, 8,000 entities in its first tick.
+- **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.
+
+## 2027-01-02: Animated models, towards a third person character
+
+**Owner** wants a third person character with animation trees, and chose: it faces where it goes, and strafes while the right mouse button is
+held; a timeline's clips go over the tree's pose, not into the tree; in cutscenes position keys move it ([third-person](../design/third-person.md)). Step 1:
+
+- **A `Pose` is for everything under its entity**: a glTF mesh is one draw a material, and clothes are meshes of their own. One `Pose` each would be
+  copies to keep alike, and a game would have to find them.
+- **All a file's skins share one list of joints**, with the nodes above them: that's what lets one pose fit them all.
+- **Clips by joints' names, not numbers**: animation libraries come as files of their own.
+- **`ClipPlayer`'s pose is the scene's time alone**, no state: enough to show a model. What starts and stops is the tree's (step 2).
+- **Its box is its joints' boxes, moved**, instead of the rest pose's and half as much again: exact enough, and right when a clip leaves the spot.
+- **The model is in the repository**: 20 of 120 clips, needless keys left out, 0.9 MB (the original 21). CC0.
+
+## 2027-01-02: Animation trees
+
+[third-person](../design/third-person.md) §2; the plan was the owner's and ours, these came up building it:
+
+- **A tree measures how its character moves** (`from = "velocity"`), rather than being told: keys on a `Transform`, the collision solver and a
+  host's corrections all make it walk, and a cutscene needs no walking clips placed.
+- **One stride for the whole tree**, not one a blend: a run leaning into a turn, or fading from another state, stays in step by itself.
+- **Where a clip's stride starts is found from its feet**, and its speed is written in the file: the first is tedious by hand and always well defined;
+  the second isn't when the feet slide in the clip.
+- **Triangles, not gradient bands, for 2D blends**: three clips at most, and exactly the speed asked for.
+- **States in states are refused**: each machine is in one state whoever shows it; nothing needed it yet.
+
+## 2027-01-02: The third person character
+
+[third-person](../design/third-person.md) §3; facing and strafing were the owner's choice, these came up building it:
+
+- **Going freely, it goes where it faces**, not at once where it's asked: it runs round corners, and its feet needn't slide sideways. At 480°
+  a second a quarter turn takes a fifth of a second, so it still answers.
+- **Its model is a child the scene adds**, not part of the prefab: the engine would have to ship one (the mannequin is 0.9 MB, in every
+  program), and a game replaces it anyway. An entity may be a child of a prefab's instance, so nothing is copied into the project.
+- **A `look` node that says where the head ends up**, rather than one adding an angle: turning clips move the head themselves.
+- **Two kinds of character, two sets of components**, sharing how they speed up, jump and climb stairs (`motion.rs`): a component with
+  both kinds' settings would show in Properties what does nothing. One call registers both: a few allocations a step more for a game with only one.
+
+## 2027-01-02: Feet held on the ground
+
+[third-person](../design/third-person.md) §5; these came up building it:
+
+- **Part of the tree's file and block**, not a component of its own: which clips have a foot down when is the tree's to know.
+- **`PlayTrees` after `PropagateTransforms`** (the tag `PLACED`), not a late block of its own: nothing it writes moves anything, and a
+  character's speed is then this step's too.
+- **A foot is held by its toes, its heel free**: clips roll over the ball of the foot, and a leg too short has somewhere to go.
+- **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
+- **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
+  stopped there, its foot never far enough over the rim in one step for it to hold.
+
+## 2027-01-02: The Animation Tree editor
+
+[third-person](../design/third-person.md) §6; these came up building it:
+
+- **An editor of the file, not a bottom-panel tab**, as the plan had it: state machines and behaviours are parts of a scene and follow the scene
+  editor; a tree is a file many characters share, so it opens as a generator does.
+- **The tree plays in the editor, the helper only poses**: the graph shows what plays without waiting for a process, and the
+  two can't come apart.
+- **Its own undo**: edits made in Properties are undone there or in the editor alike.
+- **Feet aren't held in the preview**: it's where clips' speeds are set, and holding would hide that they're off.
+
+## 2027-01-02: Cascades blend into each other
+
+The owner asked for it ([render-passes](../design/render-passes.md), "Shadows"); these came up building it:
+
+- **Both maps read and mixed, not one picked by a pattern of pixels**: a pattern reads one map, but shows as grain without a temporal
+  antialiasing to smooth it.
+- **A fifth of each slice by default**: at a tenth the line still showed in the trellis picture (`shadow_cascades.blend`).
+- **A setting, `blend`**: what it costs on a real GPU hasn't been measured, and 0 reads one map everywhere, as before.
+
+## 2027-01-02: The code behind a built-in node
+
+The owner asked to see the source of a node such as `tuft` ([materials](../design/materials.md) §2.8):
+
+- **The code comes with the inspection**, cut from the text okami was compiled with, rather than read from `.okami`: it can't differ from what ran.
+- **Opening the file goes to the project's own okami**, which may have been edited since: that's the one to edit.
+
+## 2027-01-02: Running takes shorter, quicker steps
+
+Phil said the run looked too slow. The jog clip was played at its own speed; it takes long steps, 2.1 a second, where people running at
+5 m/s take about 2.7 ([third-person](../design/third-person.md) §5):
+
+- **`speed` beside `moves` changes how many steps, not how fast it goes**: a clip played quicker has its steps made shorter, the feet
+  brought nearer the hips along the way it goes (two-bone IK), so they don't slide. One number in the file, no new clips.
+- **Between 0.3 and 1.6 of a clip's own steps**: outside of that legs look wrong, and the feet slide a little instead.
+- **Walking backwards is the walk played backwards** (a negative `speed`): the slowed jog backwards hopped, 1.3 steps a second.
+
+## 2027-01-02: Clips of a timeline are laid over the tree's pose
+
+Agreed with the owner ([third-person](../design/third-person.md) §4):
+
+- **Over the tree, not inside it**: a cutscene can play any clip without the tree knowing it, and the tree, which runs on, has the
+  right pose when the clip has faded out. A slot inside a tree can come later.
+- **Keys move the character**, not movement recorded in the clip: a path one sees and edits. A clip that travels needs keys to match.
+- **An editor scrubbing runs the tree from the animation's start**: a tree depends on what came before, so a pose worked out from the
+  playhead alone wouldn't be the one the game shows.

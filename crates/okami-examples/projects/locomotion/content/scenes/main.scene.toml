@@ -1,0 +1,98 @@
+# A character posed by an animation tree (`TreePlayer`): it only says which.
+# The game (src/locomotion.rs) takes it round a course by moving "mover", and
+# turns it; the tree measures how it goes, and blends the clips to match.
+
+[[entity]]
+name = "mover"                 # where it is; the camera goes along, and doesn't turn
+[entity.Transform]
+[entity.Runner]
+
+[[entity]]
+name = "camera"
+parent = "mover"
+[entity.Transform]
+translation = [2.6, 1.75, 4.6]
+rotation_degrees = [-9.74, 29.14, 4.78]
+[entity.Camera]
+fov_y = 0.66
+tonemap = "aces"
+
+[[entity]]
+name = "person"
+parent = "mover"
+[entity.Transform]
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.TreePlayer]
+tree = "person.animation.toml"
+[entity.TreeValues]            # the game says when it's in the air
+grounded = true
+
+[[entity]]
+name = "caption"               # what it's doing now
+parent = "camera"
+[entity.Transform]
+translation = [0, -0.93, -3]
+[entity.TextDraw]
+font = "fonts/NotoSans-Regular.ttf"
+material = "#caption.material"
+size = 0.13
+align = "center"
+color = [0.1, 0.13, 0.18, 1.0]
+[entity.TextString]
+text = ""
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-42, 35, 0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.95, 0.86]
+intensity = 1.5
+shadows = true
+[entity.Ambient]
+color = [0.72, 0.82, 1.0]
+intensity = 0.55
+occlusion_radius = 0.5
+occlusion_strength = 1.0
+
+[[entity]]
+name = "ground"
+[entity.Transform]
+rotation_degrees = [-90, 0, 0]
+[entity.MeshDraw]
+mesh = "#ground.mesh"
+material = "#ground.material"
+
+# ------------------------------------------------------------------------
+[generators.ground]
+# A light checker, a metre a square.
+
+[generators.ground.nodes]
+plane   = { op = "quad", size = 120.0 }
+squares = { op = "engine:functions/checker", cells = [60.0, 60.0] }
+base    = { op = "mix", a = [0.2, 0.23, 0.27], b = [0.28, 0.31, 0.35], t = "squares.value" }
+lit     = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.ground.outputs.mesh]
+value = "plane"
+
+[generators.ground.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+# ------------------------------------------------------------------------
+[generators.caption]
+# Plain text.
+
+[generators.caption.nodes]
+fill = { op = "clamp", x = { op = "add", a = "text_distance", b = 0.5 }, low = 0.0, high = 1.0 }
+
+[generators.caption.outputs.material]
+op = "material"
+domain = "text"
+blend = "alpha"
+color = "vertex_color.rgb"
+opacity = "fill"

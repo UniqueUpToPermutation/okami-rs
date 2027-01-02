@@ -30,6 +30,9 @@ pub struct SkinnedVertex {
 pub struct SkinnedMeshData {
     pub vertices: Vec<SkinnedVertex>,
     pub indices: Vec<u32>,
+    /// Its levels of detail after itself, finest first ([`MeshGeometry::with_levels`](super::MeshGeometry::with_levels)). None:
+    /// it\'s drawn as it is from any distance.
+    pub coarser: Vec<super::Coarser>,
 }
 
 impl SkinnedMeshData {

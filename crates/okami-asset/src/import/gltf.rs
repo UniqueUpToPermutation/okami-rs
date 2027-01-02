@@ -6,12 +6,25 @@
 //! |---|---|
 //! | `models/chess.glb` (a [`Scene`](crate) of okami-ecs) | its default scene: an entity per node (`Transform`; `MeshDraw` for a mesh, a child per primitive when it has several), parented as the nodes are |
 //! | `models/chess.glb#mesh.<m>.<p>` | mesh `m`'s primitive `p` (triangles; tangents made when the file has none) |
+//! | `models/person.glb#mesh.<m>.<p>` of a mesh with a skin | the same, held by its skeleton's joints (drawn by a `SkinnedDraw`) |
+//! | `models/person.glb#skin.<i>` | skin `i`'s [`Skeleton`](crate::Skeleton), its joints named as the nodes are |
+//! | `models/person.glb#anim.<name>` | the animation of that name, a [`PoseClip`](crate::PoseClip) |
 //! | `models/chess.glb#material.<i>` | material `i`: the engine's glTF material ([`GLTF_MATERIAL`](super::engine::GLTF_MATERIAL), Cook-Torrance) with its maps and factors |
 //!
 //! Its images become textures (`@textures/<key>.ktx2`), base colour sRGB,
 //! the others linear, scaled down to [`GltfParams::max_texture_size`]
 //! (uncompressed, a 2048² texture is 22 MB: a model's dozens add up).
-//! What isn't drawn yet: skins and animations, cameras and lights,
+//!
+//! A material that skinned meshes wear is made once more for them,
+//! `material.<i>.skinned` (a shader is for one kind of vertices).
+//!
+//! In the scene, a mesh with a skin is an entity at the top: where it is,
+//! its joints say, not its node (glTF's rule). The joints aren't entities,
+//! but for those a mesh without a skin hangs from (it stays where the rest
+//! pose has it). The file's skins share one list of joints, so one
+//! `Pose` on an entity above them moves everything a character wears.
+//!
+//! What isn't drawn yet: shape keys (morph targets), cameras and lights,
 //! points and lines, the glass extensions (`KHR_materials_transmission`:
 //! drawn opaque), emissive maps (a material binds four textures; its
 //! emissive colour is kept).
@@ -20,7 +33,9 @@
 //! entities are made from it: the editor shows them and can't change
 //! them, there's no text of theirs to edit.
 
-use std::collections::HashMap;
+mod skin;
+
+use std::collections::{HashMap, HashSet};
 
 use glam::{Quat, Vec2, Vec3, Vec4};
 use gltf::{Gltf, buffer, image, mesh::Mode};
@@ -29,17 +44,19 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CompileContext, ContentError, Importer, LoadContext,
+    clip::{CLIPS, write_clip},
     generator::{MESHES, share_material},
     material::{ContextFunctions, compile_parsed},
     mesh::write_mesh,
     redirect_parts,
+    skeleton::write_skeleton,
     texture::{TEXTURES, TextureImporter, TextureParams},
 };
 use okami_block::Tag;
 
 use crate::{
-    Asset, BlendMode, Loaded, LoadRequest, Release,
-    graph::{self, Constant, GeneratorFile, Library, MaterialGraph, ParamDefault, Split},
+    Asset, BlendMode, Loaded, LoadRequest, Release, ShaderKind,
+    graph::{self, Constant, Domain, GeneratorFile, Library, MaterialGraph, ParamDefault, Split},
     mesh::{MeshData, MeshGeometry, Vertex},
 };
 
@@ -55,11 +72,13 @@ pub struct GltfParams {
     pub max_texture_size: u32,
     /// Its textures' mip chains (smaller copies for when they're drawn small).
     pub mips: bool,
+    /// Its meshes get levels of detail (simpler versions, drawn far away).
+    pub levels: bool,
 }
 
 impl Default for GltfParams {
     fn default() -> Self {
-        Self { max_texture_size: 1024, mips: true }
+        Self { max_texture_size: 1024, mips: true, levels: true }
     }
 }
 
@@ -82,6 +101,9 @@ impl Asset for Model {
 /// The shared folder of the scenes glTF files make.
 pub const SCENES: &str = "@scenes";
 
+/// The shared folder of glTF files' skeletons.
+pub const SKELETONS: &str = "@skeletons";
+
 /// Whether `file` is one of this importer's (loaded through its redirect).
 pub fn takes(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
@@ -96,7 +118,8 @@ impl Importer for GltfImporter {
     const CONFIG: &'static str = "gltf.toml";
     const EXTENSIONS: &'static [&'static str] = &["glb", "gltf"];
     const OUTPUT: &'static str = "model";
-    const VERSION: u32 = 1;
+    /// 2: levels of detail; 3: `okami_fade`, `okami_tint`; 4: skins and animations. The shaders' own besides.
+    const VERSION: u32 = 4 * 1000 + crate::graph::SHADER_VERSION;
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
 
@@ -108,22 +131,55 @@ impl Importer for GltfImporter {
         let file = Gltf::from_slice(source).map_err(|err| invalid(format!("not a glTF file: {err}")))?;
         let buffers = buffers(&file)?;
         let mut parts = Vec::new();
-
-        // Meshes: a part per primitive.
-        let mut drawn: HashMap<usize, Vec<(String, Option<usize>)>> = HashMap::new();
-        for mesh in file.meshes() {
-            for primitive in mesh.primitives() {
-                if primitive.mode() != Mode::Triangles {
-                    continue;
-                }
-                let part = format!("mesh.{}.{}", mesh.index(), primitive.index());
-                let geometry = read_primitive(&primitive, &buffers).map_err(|err| invalid(format!("`#{part}`: {err}")))?;
-                let bytes = write_mesh(&MeshGeometry::Static(geometry));
-                let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
-                cx.share(&path, bytes)?;
-                drawn.entry(mesh.index()).or_default().push((part.clone(), primitive.material().index()));
-                parts.push((part, path));
+        let names = skin::node_names(&file);
+        let skins = skin::Skins::read(&file, &buffers, &names).map_err(invalid)?;
+        // The meshes worn with a skin, and (the first) which.
+        let mut worn: HashMap<usize, gltf::Skin<'_>> = HashMap::new();
+        for node in file.nodes() {
+            if let (Some(mesh), Some(skin)) = (node.mesh(), node.skin()) {
+                worn.entry(mesh.index()).or_insert(skin);
             }
+        }
+
+        // Meshes: a part per primitive, made (levels and all) in parallel.
+        let mut drawn: HashMap<usize, Vec<(String, Option<usize>)>> = HashMap::new();
+        let primitives: Vec<_> = file
+            .meshes()
+            .flat_map(|mesh| mesh.primitives().map(move |primitive| (mesh.index(), primitive)).collect::<Vec<_>>())
+            .filter(|(_, primitive)| primitive.mode() == Mode::Triangles)
+            .collect();
+        let meshes: Vec<Result<Vec<u8>, String>> = primitives
+            .par_iter()
+            .map(|(mesh, primitive)| {
+                let geometry = read_primitive(primitive, &buffers)?;
+                let geometry = match worn.get(mesh) {
+                    Some(skin) => MeshGeometry::Skinned(skins.skin(geometry, primitive, skin, &buffers)?),
+                    None => MeshGeometry::Static(geometry),
+                };
+                Ok(write_mesh(&if params.levels { geometry.with_levels() } else { geometry }))
+            })
+            .collect();
+        for ((mesh, primitive), bytes) in primitives.iter().zip(meshes) {
+            let part = format!("mesh.{mesh}.{}", primitive.index());
+            let bytes = bytes.map_err(|err| invalid(format!("`#{part}`: {err}")))?;
+            let path = format!("{MESHES}/{:016x}.mesh", graph::fnv1a(&bytes));
+            cx.share(&path, bytes)?;
+            drawn.entry(*mesh).or_default().push((part.clone(), primitive.material().index()));
+            parts.push((part, path));
+        }
+
+        // Skeletons, and the clips that move them.
+        for (i, skeleton) in skins.skeletons.iter().enumerate() {
+            let text = write_skeleton(skeleton)?;
+            let path = format!("{SKELETONS}/{:016x}.skeleton", graph::fnv1a(text.as_bytes()));
+            cx.share(&path, text.into_bytes())?;
+            parts.push((format!("skin.{i}"), path));
+        }
+        for (name, clip) in skin::clips(&file, &buffers, &names).map_err(invalid)? {
+            let bytes = write_clip(&clip);
+            let path = format!("{CLIPS}/{:016x}.clip", graph::fnv1a(&bytes));
+            cx.share(&path, bytes)?;
+            parts.push((format!("anim.{name}"), path));
         }
 
         // Textures, made in parallel (each image once per colour space).
@@ -163,20 +219,32 @@ impl Importer for GltfImporter {
 
         // Materials: the engine's glTF material, filled in.
         let pbr = engine_material(cx)?;
-        for material in file.materials() {
-            let Some(index) = material.index() else { continue };
-            let part = format!("material.{index}");
-            let graph = fill(&pbr, &material, &textures);
+        let mut make = |part: String, material: &gltf::Material<'_>, kind: ShaderKind| -> Result<(), ContentError> {
+            let mut graph = fill(&pbr, material, &textures);
+            graph.domain = Domain::Shader(kind);
             let mut compiled = compile_parsed(&graph, cx).map_err(|err| invalid(format!("`#{part}`: {err}")))?;
             compiled.double_sided = material.double_sided();
             if material.alpha_mode() == gltf::material::AlphaMode::Blend {
                 compiled.blend = BlendMode::Alpha;
             }
             parts.push((part, share_material(&compiled, cx)?));
+            Ok(())
+        };
+        for material in file.materials() {
+            if let Some(index) = material.index() {
+                make(material_part(Some(index), false), &material, ShaderKind::Mesh)?;
+            }
+        }
+        let mut made = HashSet::new();
+        for (_, primitive) in primitives.iter().filter(|(mesh, _)| worn.contains_key(mesh)) {
+            let material = primitive.material();
+            if made.insert(material.index()) {
+                make(material_part(material.index(), true), &material, ShaderKind::Skinned)?;
+            }
         }
 
         // The default scene, as a scene file of entities naming the parts.
-        let scene = scene_text(&file, &drawn)?;
+        let scene = scene_text(&file, &drawn, &skins)?;
         let path = format!("{SCENES}/{:016x}.scene", graph::fnv1a(scene.as_bytes()));
         cx.share(&path, scene.into_bytes())?;
         Ok(redirect_parts(Some(&path), &parts))
@@ -263,6 +331,7 @@ fn read_primitive(primitive: &gltf::Primitive<'_>, buffers: &[Vec<u8>]) -> Resul
     let mut mesh = MeshData {
         vertices: positions.iter().zip(&normals).zip(&uvs).map(|((&p, &n), &uv)| Vertex::new(p, n, uv)).collect(),
         indices,
+        coarser: Vec::new(),
     };
     match tangents {
         Some(tangents) if tangents.len() == mesh.vertices.len() => {
@@ -343,10 +412,25 @@ fn fill(pbr: &MaterialGraph, material: &gltf::Material<'_>, textures: &HashMap<T
     graph
 }
 
+/// What its material `index` is called among the file's parts: as static
+/// meshes wear it, or `skinned` ones (glTF's default, without one).
+fn material_part(index: Option<usize>, skinned: bool) -> String {
+    let index = index.map_or_else(|| "default".to_owned(), |i| i.to_string());
+    format!("material.{index}{}", if skinned { ".skinned" } else { "" })
+}
+
+/// Whether a mesh without a skin is drawn at `node` or under it.
+fn holds_static(node: &gltf::Node<'_>) -> bool {
+    (node.mesh().is_some() && node.skin().is_none()) || node.children().any(|c| holds_static(&c))
+}
+
 /// The default scene (else the first) as a scene file: an entity per
 /// node, named by it (made unique), parented as it is, its transform; a
 /// mesh's primitives drawn on it (one) or on children of it (several).
-fn scene_text(file: &Gltf, drawn: &HashMap<usize, Vec<(String, Option<usize>)>>) -> Result<String, ContentError> {
+///
+/// Skinned meshes are entities at the top, and joints only entities if a
+/// static mesh hangs from them (see the [module docs](self)).
+fn scene_text(file: &Gltf, drawn: &HashMap<usize, Vec<(String, Option<usize>)>>, skins: &skin::Skins) -> Result<String, ContentError> {
     let scene = file.default_scene().or_else(|| file.scenes().next()).ok_or_else(|| invalid("no scene in it".into()))?;
     let mut table = toml::Table::new();
     let mut entities = Vec::new();
@@ -356,36 +440,55 @@ fn scene_text(file: &Gltf, drawn: &HashMap<usize, Vec<(String, Option<usize>)>>)
         *n += 1;
         if *n == 1 { base } else { format!("{base} {n}") }
     };
-    let mut stack: Vec<(gltf::Node<'_>, Option<String>)> = scene.nodes().map(|n| (n, None)).collect();
-    stack.reverse();
-    while let Some((node, parent)) = stack.pop() {
-        let name = unique(node.name().map(str::to_owned).unwrap_or_else(|| format!("node {}", node.index())));
-        let (translation, rotation, scale) = node.transform().decomposed();
-        let mut entity = toml::Table::new();
-        entity.insert("name".into(), name.clone().into());
-        if let Some(parent) = &parent {
-            entity.insert("parent".into(), parent.clone().into());
-        }
-        let mut transform = toml::Table::new();
-        transform.insert("translation".into(), floats(&translation));
-        transform.insert("rotation".into(), floats(&Quat::from_array(rotation).normalize().to_array()));
-        transform.insert("scale".into(), floats(&scale));
-        entity.insert("Transform".into(), transform.into());
-        let primitives = node.mesh().and_then(|m| drawn.get(&m.index())).map(Vec::as_slice).unwrap_or_default();
+    // An entity with a mesh's primitives; `draw` the component that draws one.
+    let mut add = |mut entity: toml::Table, name: &str, primitives: &[(String, Option<usize>)], component: &str, draw: &dyn Fn(&str, Option<usize>) -> toml::Value, unique: &mut dyn FnMut(String) -> String| {
         if let [(part, material)] = primitives {
-            entity.insert("MeshDraw".into(), mesh_draw(part, *material));
+            entity.insert(component.into(), draw(part, *material));
         }
         entities.push(toml::Value::Table(entity));
         if primitives.len() > 1 {
             for (i, (part, material)) in primitives.iter().enumerate() {
                 let mut child = toml::Table::new();
                 child.insert("name".into(), unique(format!("{name}.{i}")).into());
-                child.insert("parent".into(), name.clone().into());
-                child.insert("MeshDraw".into(), mesh_draw(part, *material));
+                child.insert("parent".into(), name.into());
+                child.insert(component.into(), draw(part, *material));
                 entities.push(toml::Value::Table(child));
             }
         }
-        let children: Vec<_> = node.children().map(|c| (c, Some(name.clone()))).collect();
+    };
+    // Each node, its parent's entity, and whether it hangs from a joint.
+    let mut stack: Vec<(gltf::Node<'_>, Option<String>, bool)> = scene.nodes().map(|n| (n, None, false)).collect();
+    stack.reverse();
+    while let Some((node, parent, held)) = stack.pop() {
+        let base = || node.name().map_or_else(|| format!("node {}", node.index()), str::to_owned);
+        let primitives = node.mesh().and_then(|m| drawn.get(&m.index())).map(Vec::as_slice).unwrap_or_default();
+        if let Some(skin) = node.skin() {
+            let name = unique(base());
+            let entity = toml::Table::from_iter([("name".to_owned(), name.clone().into())]);
+            let draw = |part: &str, material| skinned_draw(part, material, skin.index());
+            add(entity, &name, primitives, "SkinnedDraw", &draw, &mut unique);
+        }
+        let held = held || skins.moves(node.index());
+        // An entity of its own, unless it's only a joint or a skinned mesh's.
+        let mut parent = parent;
+        if (!held && node.skin().is_none()) || holds_static(&node) {
+            let name = unique(base());
+            let (translation, rotation, scale) = node.transform().decomposed();
+            let mut entity = toml::Table::new();
+            entity.insert("name".into(), name.clone().into());
+            if let Some(parent) = &parent {
+                entity.insert("parent".into(), parent.clone().into());
+            }
+            let mut transform = toml::Table::new();
+            transform.insert("translation".into(), floats(&translation));
+            transform.insert("rotation".into(), floats(&Quat::from_array(rotation).normalize().to_array()));
+            transform.insert("scale".into(), floats(&scale));
+            entity.insert("Transform".into(), transform.into());
+            let primitives = if node.skin().is_some() { &[] } else { primitives };
+            add(entity, &name, primitives, "MeshDraw", &mesh_draw, &mut unique);
+            parent = Some(name);
+        }
+        let children: Vec<_> = node.children().map(|c| (c, parent.clone(), held)).collect();
         stack.extend(children.into_iter().rev());
     }
     table.insert("entity".into(), toml::Value::Array(entities));
@@ -402,9 +505,15 @@ fn mesh_draw(part: &str, material: Option<usize>) -> toml::Value {
     let mut draw = toml::Table::new();
     draw.insert("mesh".into(), format!("#{part}").into());
     if let Some(material) = material {
-        draw.insert("material".into(), format!("#material.{material}").into());
+        draw.insert("material".into(), format!("#{}", material_part(Some(material), false)).into());
     }
     draw.into()
+}
+
+/// A `SkinnedDraw` of this file's part, moved by skin `skin`.
+fn skinned_draw(part: &str, material: Option<usize>, skin: usize) -> toml::Value {
+    let values = [("mesh", part.to_owned()), ("skeleton", format!("skin.{skin}")), ("material", material_part(material, true))];
+    toml::Table::from_iter(values.map(|(key, part)| (key.to_owned(), format!("#{part}").into()))).into()
 }
 
 #[cfg(test)]
@@ -452,6 +561,93 @@ mod tests {
         // The material: the engine's, its factors set.
         let material = shared.iter().find(|(p, _)| p.starts_with(MATERIALS)).map(|(_, b)| String::from_utf8(b.clone()).unwrap()).unwrap();
         assert!(material.contains("shader = \"@shaders/"), "{material}");
+    }
+
+    /// A triangle held by two joints, in centimetres under an armature that
+    /// makes them metres; one clip, `Bend`, a quarter turn of the second
+    /// joint; a hat without a skin on that joint.
+    fn puppet() -> Vec<u8> {
+        use base64::Engine;
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut views = Vec::new();
+        let mut put = |part: Vec<u8>| {
+            views.push(format!(r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#, bytes.len(), part.len()));
+            bytes.extend(part);
+        };
+        let floats = |f: &[f32]| f.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+        put(floats(&[0.0, 0.0, 0.0, 10.0, 100.0, 0.0, 0.0, 200.0, 0.0]));
+        put(vec![0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0]); // which joints, of the skin's
+        put(floats(&[1.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0])); // the last doesn't add up to 1
+        // Inverse binds: from centimetres to each joint.
+        let up = glam::Mat4::from_translation(Vec3::new(0.0, -100.0, 0.0));
+        put(floats(&[glam::Mat4::IDENTITY.to_cols_array(), up.to_cols_array()].concat()));
+        put(floats(&[0.0, 1.0]));
+        put(floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710677, 0.70710677]));
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[3]}}],
+              "nodes":[{{"name":"top","translation":[0,100,0],"children":[4]}},{{"name":"bottom","children":[0]}},{{"name":"body","mesh":0,"skin":0}},
+                {{"name":"armature","scale":[0.01,0.01,0.01],"children":[1,2]}},{{"name":"hat","mesh":1}}],
+              "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}},"material":0}}]}},{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],
+              "materials":[{{}}],
+              "skins":[{{"joints":[1,0],"inverseBindMatrices":3}}],
+              "animations":[{{"name":"Bend","channels":[{{"sampler":0,"target":{{"node":0,"path":"rotation"}}}}],"samplers":[{{"input":4,"output":5}}]}}],
+              "accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[10,200,0]}},
+                {{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"}},{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}},
+                {{"bufferView":3,"componentType":5126,"count":2,"type":"MAT4"}},{{"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}},
+                {{"bufferView":5,"componentType":5126,"count":2,"type":"VEC4"}}],
+              "bufferViews":[{}],
+              "buffers":[{{"byteLength":{},"uri":"data:application/octet-stream;base64,{data}"}}]}}"#,
+            views.join(","),
+            bytes.len()
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_skin_becomes_a_skeleton_its_clips_and_a_skinned_mesh() {
+        let cx = CompileContext::detached();
+        let compiled = GltfImporter::compile_in(&puppet(), &GltfParams::default(), &cx).expect("compiles");
+        let shared = cx.shared();
+        let part = |name: Option<&str>| {
+            let path = super::super::redirect(&compiled, name).unwrap().expect("a part");
+            shared.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()).unwrap()
+        };
+        let load = LoadContext::new(crate::Registry::new());
+        let (skeleton, data) = super::super::SkeletonImporter::load(&part(Some("skin.0")), &load).unwrap();
+        // The armature too: it's above the joints.
+        assert_eq!(skeleton.names, ["armature", "bottom", "top"]);
+        assert_eq!(skeleton.parents, [None, Some(0), Some(1)]);
+
+        // In metres, as it stands.
+        let MeshGeometry::Skinned(mesh) = super::super::mesh::read_mesh(&part(Some("mesh.0.0"))).unwrap() else { panic!("skinned") };
+        let corners: Vec<Vec3> = mesh.vertices.iter().map(|v| v.position.into()).collect();
+        assert!(corners[2].abs_diff_eq(Vec3::new(0.0, 2.0, 0.0), 1e-5), "{corners:?}");
+        assert_eq!((&mesh.vertices[1].joints[..2], mesh.vertices[1].weights), (&[1, 2][..], [0.5, 0.5, 0.0, 0.0]));
+        assert_eq!((mesh.vertices[2].joints[0], mesh.vertices[2].weights), (2, [1.0, 0.0, 0.0, 0.0]));
+
+        // Posed by its clip: the top corner goes round its joint, a metre up.
+        let (clip, ()) = super::super::ClipImporter::load(&part(Some("anim.Bend")), &load).unwrap();
+        assert_eq!(clip.length, 1.0);
+        let corner = |time: f32| {
+            let (mut pose, mut places) = (Vec::new(), Vec::new());
+            clip.pose(time, &skeleton, &clip.bind(&skeleton), &mut pose);
+            skeleton.model_space(&pose, &mut places);
+            (places[2] * data.inverse_bind[2]).transform_point3(corners[2])
+        };
+        assert!(corner(0.0).abs_diff_eq(Vec3::new(0.0, 2.0, 0.0), 1e-4), "{}", corner(0.0));
+        assert!(corner(1.0).abs_diff_eq(Vec3::new(-1.0, 1.0, 0.0), 1e-4), "{}", corner(1.0));
+
+        // The scene: the body at the top; the joints only for the hat on them.
+        let scene: toml::Table = String::from_utf8(part(None)).unwrap().parse().unwrap();
+        let entities = scene["entity"].as_array().unwrap();
+        let named = |name: &str| entities.iter().find(|e| e["name"].as_str() == Some(name)).unwrap();
+        assert!(named("body").get("parent").is_none() && named("body").get("Transform").is_none());
+        let draw = &named("body")["SkinnedDraw"];
+        assert_eq!([&draw["mesh"], &draw["skeleton"], &draw["material"]].map(|v| v.as_str().unwrap()), ["#mesh.0.0", "#skin.0", "#material.0.skinned"]);
+        assert!(!part(Some("material.0.skinned")).is_empty());
+        assert_eq!(named("hat")["parent"].as_str(), Some("top"));
+        assert!(named("hat").get("MeshDraw").is_some());
     }
 
     #[test]

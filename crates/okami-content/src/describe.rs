@@ -18,7 +18,11 @@ impl ImporterProperties for MeshImporter {}
 impl ImporterProperties for BrushesImporter {}
 impl ImporterProperties for ParticlesImporter {}
 impl ImporterProperties for SkeletonImporter {}
+impl ImporterProperties for okami_asset::import::ClipImporter {}
+impl ImporterProperties for okami_asset::import::AnimationImporter {}
 impl ImporterProperties for okami_asset::import::HeightmapImporter {}
+impl ImporterProperties for okami_asset::import::WeightsImporter {}
+impl ImporterProperties for okami_asset::import::DensityImporter {}
 impl ImporterProperties for okami_ecs::PrefabImporter {}
 
 impl ImporterProperties for okami_asset::import::GltfImporter {
@@ -29,6 +33,7 @@ impl ImporterProperties for okami_asset::import::GltfImporter {
                 "Its images scaled down, keeping their shape, so neither side is longer than this (0: as they are). Uncompressed, a 2048² texture is 22 MB.",
             )
             .doc("mips", "Make each texture's smaller copies, for when it's drawn small (a third more memory).")
+            .doc("levels", "Make simpler versions of its meshes, drawn far away, where the difference can't be seen.")
             .editor("max_texture_size", PropertyEditor::Int { min: Some(0), max: Some(8192) })
     }
 }
@@ -105,7 +110,7 @@ mod tests {
     fn builtin_schema() {
         let schema = Importers::builtin().schema();
         let kinds: Vec<_> = schema.kinds.iter().map(|k| k.kind.as_str()).collect();
-        assert_eq!(kinds, ["texture", "heightmap", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "scene", "gltf"]);
+        assert_eq!(kinds, ["texture", "heightmap", "weights", "density", "font", "sound", "shader", "material", "generator", "mesh", "brushes", "particles", "skeleton", "clip", "animation", "scene", "gltf"]);
         for kind in &schema.kinds {
             for p in &kind.properties {
                 assert!(!p.doc.is_empty(), "{}.{} has no doc", kind.kind, p.name);

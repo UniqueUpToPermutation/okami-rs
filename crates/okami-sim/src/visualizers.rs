@@ -5,13 +5,13 @@ use glam::{Mat4, UVec2, Vec2, Vec3, Vec4};
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, ParentQuery, Query, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
-use okami_geometry::CollisionWorld;
-use okami_visual::{DebugDraw, SceneDraw, terrain::Terrain};
+use okami_geometry::{CollisionWorld, Heights};
+use okami_visual::{DebugDraw, SceneDraw, TextureCollection, terrain::Terrain};
 
 use crate::{COLLISION_WORLD, Collider, Collider2D, ColliderShape, Collision, NavIndex, effective_collider, flattened};
 
 /// Every collider, 3D or 2D, and where its entity is.
-type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>)>;
+type Colliders = Query<(Option<Collider>, Option<Collider2D>, Option<WorldTransform>, Option<Terrain>, Option<TextureCollection>)>;
 
 /// Draws the visualizers that are on ([`Visualizers`]): the entities'
 /// navigation graphs ([`draw_nav_graph`]), colliders
@@ -53,12 +53,12 @@ impl Block for DrawVisualizers {
         }
         if self.shown.has(visualizers::COLLIDERS) {
             let mut draw = io.write(self.draw);
-            for (entity, (collider, flat, placed, terrain)) in io.read(self.colliders).view().iter() {
+            for (entity, (collider, flat, placed, terrain, textures)) in io.read(self.colliders).view().iter() {
                 let Some((collider, is_flat)) = effective_collider(collider, flat) else { continue };
                 let placed = placed.map_or(Mat4::IDENTITY, |w| w.matrix());
                 // A 2D collider where the collision world has it: on z = 0.
                 let scene = draw.scene(parents.scene_of(entity));
-                draw_collider(scene, &collider, terrain, if is_flat { flattened(placed) } else { placed });
+                draw_collider(scene, &collider, terrain.zip(textures.and_then(TextureCollection::heights)), if is_flat { flattened(placed) } else { placed });
             }
         }
         if self.shown.has(visualizers::COLLISION_TREES) {
@@ -86,8 +86,8 @@ pub fn draw_nav_graph(draw: &mut SceneDraw, graph: &NavIndex, placed: Mat4) {
 /// A collider's shape, its entity at `placed`: a box's edges; a sphere's
 /// three great circles; a capsule's rings and sides (circles at its ends,
 /// lines between, half circles over its caps); a mesh's triangles' edges; the
-/// ground of `terrain`, its entity's, as lines over it ([`GROUND_LINES`]).
-pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, terrain: Option<&Terrain>, placed: Mat4) {
+/// `ground`, its entity's and its heights, as lines over it ([`GROUND_LINES`]).
+pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, ground: Option<(&Terrain, &Heights)>, placed: Mat4) {
     let color = Vec4::new(0.3, 1.0, 0.4, 0.9);
     let at = placed * collider.local();
     match &collider.shape {
@@ -121,8 +121,8 @@ pub fn draw_collider(draw: &mut SceneDraw, collider: &Collider, terrain: Option<
             }
         }
         ColliderShape::Terrain => {
-            if let Some(terrain) = terrain {
-                draw_ground(draw, terrain, at, color);
+            if let Some((terrain, heights)) = ground {
+                draw_ground(draw, terrain, heights, at, color);
             }
         }
     }
@@ -135,13 +135,12 @@ const GROUND_POINTS: u32 = 512;
 
 /// A terrain's collider: lines along its cells' edges, hidden by what's
 /// before them (all the hills' at once say nothing).
-fn draw_ground(draw: &mut SceneDraw, terrain: &Terrain, at: Mat4, color: Vec4) {
-    let Some(map) = terrain.heightmap.get() else { return };
-    let cells = map.cells();
+fn draw_ground(draw: &mut SceneDraw, terrain: &Terrain, map: &Heights, at: Mat4, color: Vec4) {
+    let cells = map.size() - 1;
     let point = |cell: UVec2| {
         let flat = (cell.as_vec2() / cells.as_vec2() - Vec2::splat(0.5)) * terrain.size;
         // A little over it, to be seen.
-        let height = map.height(cell.as_vec2()) * terrain.height + 0.02;
+        let height = map.between(cell.as_vec2()) * terrain.height + 0.02;
         at.transform_point3(Vec3::new(flat.x, height, flat.y))
     };
     // Every so many, and the last.

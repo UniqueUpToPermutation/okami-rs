@@ -188,7 +188,7 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     let shadows = &ready["settings"][0];
     assert_eq!((shadows["file"].as_str(), shadows["path"][0].as_str()), (Some("config/render.toml"), Some("shadows")), "{ready:#}");
     let names: Vec<_> = shadows["properties"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
-    assert_eq!(names, ["distance", "cascades", "map_size"]);
+    assert_eq!(names, ["distance", "cascades", "map_size", "blend"]);
     assert_eq!(shadows["properties"][2]["options"], serde_json::json!([512, 1024, 1536, 2048]));
     shown.say(serde_json::json!({"type": "request_snapshot"}));
     shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 120}));
@@ -219,11 +219,13 @@ fn the_helper_runs_as_workstreams_speaking_through_its_pipes() {
     shown.say(render("[shadows]\ncascades = 2\nmap_size = 512\n"));
     shown.say(serde_json::json!({"type": "config", "file": "config/profiles/render/low.toml", "text": "[shadows]\ncascades = 1\n"}));
     shown.say(serde_json::json!({"type": "config", "file": "config/profiles/audio/cave.toml", "text": ""}));
-    shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3"})); // (not the editor's)
+    shown.say(serde_json::json!({"type": "config", "file": "config/audio.toml", "text": "device = 3\n[buses.music]\nicon = \"music\"\n"})); // (the device isn't the editor's)
     shown.say(serde_json::json!({"type": "resize", "width": 128, "height": 96}));
     let offered = |l: &serde_json::Value, component: &str, name: &str| is(l, "choices") && l["choices"][component]["name"][0] == name;
     output.wait_for(shown, "the new profile to choose", |l| offered(l, "RenderProfile", "low"));
     output.wait_for(shown, "an audio profile", |l| offered(l, "AudioProfile", "cave"));
+    let bus = output.wait_for(shown, "a sound's buses", |l| is(l, "choices") && l["choices"]["Sound"]["bus"] == serde_json::json!(["master", "music"]));
+    assert_eq!(bus["choice_icons"]["Sound"]["bus"], serde_json::json!({ "music": "music" }));
     output.wait_for(shown, "a frame after the config", |l| is(l, "frame") && l["width"] == 128);
     let errors: Vec<_> = output.lines().into_iter().filter(|l| is(l, "error")).collect();
     assert!(errors.is_empty(), "{errors:#?}");
@@ -449,6 +451,71 @@ fn the_first_person_character_plays_in_the_scene_editor() {
     assert!(errors.is_empty(), "{errors:#?}");
     shown.say(serde_json::json!({"type": "quit"}));
     assert!(helper.join().expect("the helper doesn't panic"), "the helper failed");
+}
+
+/// Strokes undone and saved at once, as quickly as VS Code can ask, the
+/// renderer on a thread of its own: each waits for the stroke before it.
+#[test]
+fn a_stroke_is_undone_and_saved_as_it_is_let_go() {
+    let _alone = crate::alone();
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let project = tmp.join("projects/sculpt_helper");
+    _ = std::fs::remove_dir_all(&project);
+    crate::copy(&okami_examples::project_dir("terrain"), &project);
+    let (file, picture) = (project.join("content/scenes/small.scene.toml"), project.join("content/terrain/hills.heightmap.png"));
+    std::fs::write(&file, crate::sculpt::SCENE).unwrap();
+    let original = std::fs::read(&picture).unwrap();
+
+    let (input, commands) = std::io::pipe().expect("a pipe");
+    let output = Output::default();
+    let written = output.clone();
+    let helper = thread::spawn(move || {
+        let mut registry = okami_engine::Registry::new();
+        okami_content::register(&mut registry);
+        okami_visual::register(&mut registry);
+        okami_sim::register_with_game(&mut registry, |_| Ok(()));
+        let out = tmp.join("content").join("sculpt_helper");
+        let input = Box::new(BufReader::new(input));
+        okami_editor::run_helper(&project, registry, "scenes/small.scene.toml", Some(&out), Some(input), Box::new(written)) == ExitCode::SUCCESS
+    });
+    let shown = &mut Shown { commands, frames: 0 };
+    let say = |shown: &mut Shown, line: &str| shown.say(serde_json::from_str(line).unwrap());
+    output.wait_for(shown, "ready", |l| is(l, "ready"));
+    shown.say(serde_json::json!({"type": "resize", "width": 160, "height": 120}));
+    shown.say(serde_json::json!({"type": "load_file", "file": file.to_str(), "path": "scenes/small.scene.toml"}));
+    say(shown, r#"{"type": "select", "entity": 0}"#);
+    say(shown, r#"{"type": "brush", "on": true}"#);
+    say(shown, r#"{"type": "sculpt", "kind": "raise", "radius": 0.5, "strength": 1, "softness": 0.5}"#);
+    output.wait_for(shown, "a terrain to sculpt", |l| is(l, "paint_sets") && l["base"] == "terrain");
+    let frames = || output.lines().iter().filter(|l| is(l, "frame")).count();
+    output.wait_for(shown, "its heights loaded", |_| frames() > 40);
+    assert!(!output.lines().iter().any(|l| is(l, "error") || is(l, "refused")));
+
+    let stroke = |shown: &mut Shown| {
+        say(shown, r#"{"type": "pointer", "kind": "down", "x": 80, "y": 60}"#);
+        for x in 81..100 {
+            shown.say(serde_json::json!({"type": "pointer", "kind": "move", "x": x, "y": 60}));
+        }
+        say(shown, r#"{"type": "pointer", "kind": "up", "x": 100, "y": 60}"#);
+    };
+    let count = |kind: &str| output.lines().iter().filter(|l| is(l, kind)).count();
+    stroke(shown);
+    output.wait_for(shown, "the stroke an edit", |l| is(l, "scene_changed") && !l["step"].is_null());
+    for done in 1..=3 {
+        stroke(shown);
+        thread::sleep(Duration::from_millis(20)); // (a hand's least: the press is known of)
+        say(shown, r#"{"type": "undo"}"#);
+        say(shown, r#"{"type": "save"}"#);
+        output.wait_for(shown, "saved", |_| count("saved") == done);
+        assert_eq!(count("scene_changed"), 1 + 2 * done, "the stroke, then its undo, then the save");
+    }
+    assert!(std::fs::read(&picture).unwrap() != original, "the first stroke");
+    say(shown, r#"{"type": "undo"}"#);
+    say(shown, r#"{"type": "save"}"#);
+    output.wait_for(shown, "saved", |_| count("saved") == 4);
+    assert!(std::fs::read(&picture).unwrap() == original, "byte for byte");
+    say(shown, r#"{"type": "quit"}"#);
+    assert!(helper.join().expect("the helper ended"));
 }
 
 /// Stands for the audio, so the test makes no noise: keeps what the editor lets hear.

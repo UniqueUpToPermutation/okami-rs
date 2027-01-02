@@ -33,7 +33,8 @@ pub enum Variant {
     /// `fs_main`: the picture.
     Main,
     /// `fs_coverage`: depth only, the fragments the material leaves out
-    /// left out (its `discard`, and a blended one's opacity below 0.5).
+    /// left out (its `discard`, and a blended one's opacity below 0.5); what's
+    /// fading there while more than half of it is. Ambient occlusion's depth.
     Coverage,
     /// `fs_id`: coverage, writing the drawing entity's index + 1 into an
     /// [`ID_FORMAT`] target.
@@ -103,6 +104,55 @@ fn okami_ambient() -> vec3<f32> {
     return okami_lights.ambient;
 }
 
+// How much of the light round it reaches what's drawn there
+// (docs/design/ssao.md): (how open, 0 to 1; how far in front of the camera).
+// One texel: this view has none.
+@group(0) @binding(7) var okami_occlusion_map: texture_2d<f32>;
+
+// A lit surface's colour, darker in corners and creases: the material compiler
+// writes it round what a fragment at `pixel` (`@builtin(position)`) returns.
+fn okami_occluded(color: vec4<f32>, pixel: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(color.rgb * okami_occlusion(pixel), color.a);
+}
+
+// How much of it reaches the fragment at `pixel`. What was measured counts only
+// where it's of something as far away: not behind glass, nor beside an edge.
+fn okami_occlusion(pixel: vec4<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(okami_occlusion_map));
+    if size.x <= 1 {
+        return 1.0;
+    }
+    let uv = pixel.xy / globals.resolution;
+    let world = globals.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, pixel.z, 1.0);
+    let distance = -(globals.view * vec4<f32>(world.xyz / world.w, 1.0)).z;
+    let at = uv * vec2<f32>(size) - 0.5;
+    let first = floor(at + 0.001);
+    let part = clamp(at - first, vec2<f32>(0.0), vec2<f32>(1.0));
+    // Nearly always: the pixel itself, measured at the picture's own size.
+    let itself = textureLoad(okami_occlusion_map, clamp(vec2<i32>(round(at)), vec2<i32>(0), size - 1), 0).xy;
+    if f32(size.x) >= globals.resolution.x && abs(itself.y - distance) < 0.02 * distance {
+        return itself.x;
+    }
+    var open = 0.0;
+    var weights = 0.0;
+    // The four round it; those it isn't between, hardly, for where the
+    // nearest is of something else.
+    for (var i = -1; i <= 1; i += 1) {
+        for (var j = -1; j <= 1; j += 1) {
+            let side = vec2<f32>(f32(i), f32(j));
+            let near = max(vec2<f32>(1.0) - abs(side - part), vec2<f32>(0.0));
+            let texel = clamp(vec2<i32>(first) + vec2<i32>(i, j), vec2<i32>(0), size - 1);
+            let there = textureLoad(okami_occlusion_map, texel, 0).xy;
+            let same = saturate(2.0 - abs(there.y - distance) / (0.02 * distance));
+            let weight = (near.x * near.y + 0.001) * same;
+            open += there.x * weight;
+            weights += weight;
+        }
+    }
+    // (As much less as less is known: no seam where it ends.)
+    return mix(1.0, open / max(weights, 1e-6), saturate(weights * 1000.0));
+}
+
 // The environment BRDF table: how much a GGX surface reflects of light from
 // every direction alike, F0 * x + y, by n.v (across) and roughness (down);
 // baked by `cargo xtask env-brdf` (okami_asset::env_brdf).
@@ -121,6 +171,7 @@ struct OkamiShadow {
     view_proj: array<mat4x4<f32>, 4>,  // world space -> each map's clip space
     splits: vec4<f32>,                 // each slice's far end, in front of the camera
     bias: vec4<f32>,                   // each map's depth subtracted before comparing
+    blend_from: vec4<f32>,             // where each slice starts turning into the next one
     texel: f32,                        // one texel, in a map's 0..1
     count: u32,                        // cascades in use
 };
@@ -128,22 +179,10 @@ struct OkamiShadow {
 @group(0) @binding(3) var okami_shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var okami_shadow_sampler: sampler_comparison;
 
-// How much of the casting light reaches `position` (world space): 1 lit,
-// 0 in shadow, between at shadows' edges (3x3 samples, each filtered), from
-// the map of the slice it's in. Beyond the last slice: lit (fading out over
-// its last tenth).
-fn okami_shadow(position: vec3<f32>) -> f32 {
-    let count = min(okami_shadow_info.count, 4u);
-    let distance = -(globals.view * vec4<f32>(position, 1.0)).z;
-    var cascade = 0u;
-    for (var i = 0u; i < count; i += 1u) {
-        if distance > okami_shadow_info.splits[i] {
-            cascade = i + 1u;
-        }
-    }
-    if cascade >= count {
-        return 1.0;
-    }
+// How much of the casting light reaches `position` (world space) by one
+// cascade's map: 1 lit, 0 in shadow, between at shadows' edges (3x3
+// samples, each filtered). Lit outside the map.
+fn okami_shadow_in(cascade: u32, position: vec3<f32>) -> f32 {
     let clip = okami_shadow_info.view_proj[cascade] * vec4<f32>(position, 1.0);
     let ndc = clip.xyz / clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -158,14 +197,41 @@ fn okami_shadow(position: vec3<f32>) -> f32 {
             lit += textureSampleCompareLevel(okami_shadow_map, okami_shadow_sampler, at, i32(cascade), depth);
         }
     }
+    return lit / 9.0;
+}
+
+// How much of the casting light reaches `position` (world space), from the
+// map of the slice it's in; near the slice's far end blended with the next
+// slice's, so no line shows where a coarser map takes over (only there are
+// two maps read). Beyond the last slice: lit (fading out over its last tenth).
+fn okami_shadow(position: vec3<f32>) -> f32 {
+    let count = min(okami_shadow_info.count, 4u);
+    let distance = -(globals.view * vec4<f32>(position, 1.0)).z;
+    var cascade = 0u;
+    for (var i = 0u; i < count; i += 1u) {
+        if distance > okami_shadow_info.splits[i] {
+            cascade = i + 1u;
+        }
+    }
+    if cascade >= count {
+        return 1.0;
+    }
+    var lit = okami_shadow_in(cascade, position);
+    let blend_from = okami_shadow_info.blend_from[cascade];
+    if cascade + 1u < count && distance > blend_from {
+        let next = smoothstep(blend_from, okami_shadow_info.splits[cascade], distance);
+        lit = mix(lit, okami_shadow_in(cascade + 1u, position), next);
+    }
     let far = okami_shadow_info.splits[count - 1u];
     let fade = smoothstep(far * 0.9, far, distance);
-    return mix(lit / 9.0, 1.0, fade);
+    return mix(lit, 1.0, fade);
 }
 "#;
 
 /// The material WGSL contract, included in every shader (`@group(1)`).
 pub(crate) const MATERIAL_WGSL: &str = include_str!("material.wgsl");
+/// Drawing in part ([`Fade`](crate::Fade)): in every kind's that's made of instances.
+pub(crate) const FADE_WGSL: &str = include_str!("fade.wgsl");
 
 /// `GLOBALS_WGSL` + each of `parts` + the user's source.
 pub(crate) fn compose(parts: &[&str], user_source: &str) -> String {
@@ -283,7 +349,7 @@ pub fn compose_shader(kind: ShaderKind, source: &str) -> String {
                 _ => (text::PRELUDE, text::DEFAULT_VERTEX),
             };
             let parts: &[&str] =
-                if mentions(source, "vs_main") { &[MATERIAL_WGSL, prelude] } else { &[MATERIAL_WGSL, prelude, vertex] };
+                if mentions(source, "vs_main") { &[MATERIAL_WGSL, FADE_WGSL, prelude] } else { &[MATERIAL_WGSL, FADE_WGSL, prelude, vertex] };
             compose_with_structs(parts, source, &["Material", "Instance"])
         }
     }
@@ -323,6 +389,10 @@ pub(crate) fn build_shader(
         discards: mentions(source, "discard"),
         variants: mentions(source, "fs_coverage") && mentions(source, "fs_id"),
         reads_time: reads_time(source),
+        fades: mentions(source, "okami_fade"),
+        fading: false,
+        tints: mentions(source, "okami_tint"),
+        tinted: false,
     };
     pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main, 1)?;
     Ok(backend)
@@ -446,9 +516,22 @@ pub(crate) fn pipeline(
         ),
     };
     let wire = variant == Variant::Wire;
-    let constants = cutoff.map(|blend| [("okami_cutoff", if blend == BlendMode::Opaque { 0.0 } else { BLENDED_CUTOFF })]);
+    let mut constants = Vec::new();
+    if let Some(blend) = cutoff {
+        constants.push(("okami_cutoff", if blend == BlendMode::Opaque { 0.0 } else { BLENDED_CUTOFF }));
+    }
+    // (A wireframe's module is its own: all of its edges.)
+    if shader.fading && !wire {
+        constants.push(("okami_fading", 1.0));
+        if variant == Variant::Coverage {
+            constants.push(("okami_fade_at_once", 1.0));
+        }
+    }
+    if shader.tinted && !wire {
+        constants.push(("okami_tinted", 1.0));
+    }
     let fragment_options = wgpu::PipelineCompilationOptions {
-        constants: constants.as_ref().map_or(&[], |c| &c[..]),
+        constants: &constants,
         ..Default::default()
     };
     capture_errors(device, label, || {

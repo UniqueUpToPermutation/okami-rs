@@ -22,6 +22,7 @@ test("previews are told of every unsaved generator and function file of their co
     at("materials", "rock.material.toml"),
     at("particles", "embers_update.wgsl"),
     at("functions", "rings.function.toml"),
+    at("functions", "stripes.rs"),
     at("scenes", "main.scene.toml"),
     at("notes.md"),
     at("..", "elsewhere", "rock.texture.toml"),
@@ -30,6 +31,7 @@ test("previews are told of every unsaved generator and function file of their co
     "materials/rock.material.toml": "rock.material.toml",
     "particles/embers_update.wgsl": "embers_update.wgsl",
     "functions/rings.function.toml": "rings.function.toml",
+    "functions/stripes.rs": "stripes.rs",
     "scenes/main.scene.toml": "main.scene.toml",
   });
 });

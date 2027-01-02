@@ -36,6 +36,9 @@ impl Vertex {
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// Its levels of detail after itself, finest first ([`MeshGeometry::with_levels`](super::MeshGeometry::with_levels)). None:
+    /// it\'s drawn as it is from any distance.
+    pub coarser: Vec<super::Coarser>,
 }
 
 impl MeshData {
@@ -101,6 +104,45 @@ impl MeshData {
                 let b = a + stride;
                 m.indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
             }
+        }
+        m.compute_tangents();
+        m
+    }
+
+    /// Moved up by `by`.
+    pub fn raised(mut self, by: f32) -> Self {
+        self.vertices.iter_mut().for_each(|v| v.position[1] += by);
+        self
+    }
+
+    /// A tuft of grass standing on the origin: `blades` up to `height` long and `width`
+    /// across, narrowing, bending outwards, their tips at most `spread` from the
+    /// middle. Two-sided (each blade is one layer of triangles), its
+    /// normals up, as the ground it's on is lit. `uv.y` is 1 at the root, 0 at the tip.
+    pub fn tuft(height: f32, width: f32, spread: f32, blades: u32, seed: u32) -> Self {
+        let mut m = Self::default();
+        let random = |blade: u32, which: u32| {
+            // (Wang's hash: enough to look scattered.)
+            let mut h = seed.wrapping_mul(31).wrapping_add(blade.wrapping_mul(4) + which);
+            h = (h ^ 61) ^ (h >> 16);
+            h = h.wrapping_mul(9);
+            h = (h ^ (h >> 4)).wrapping_mul(0x27d4_eb2d);
+            (h ^ (h >> 15)) as f32 / u32::MAX as f32
+        };
+        for blade in 0..blades {
+            // Round the middle, each in its own part of the circle.
+            let angle = (blade as f32 + random(blade, 0)) / blades as f32 * TAU;
+            let out = Vec3::new(angle.cos(), 0.0, angle.sin());
+            let side = Vec3::new(-out.z, 0.0, out.x) * width * 0.5;
+            let (tall, far) = (height * (0.55 + 0.45 * random(blade, 1)), spread * (0.3 + 0.7 * random(blade, 2)));
+            let root = out * far * 0.35 * random(blade, 3);
+            let base = m.vertices.len() as u32;
+            for (up, wide) in [(0.0, 1.0), (0.55, 0.75), (1.0, 0.0f32)] {
+                let at = root + (out * far - root) * (up * up) + Vec3::Y * tall * up;
+                let sides: &[f32] = if wide > 0.0 { &[-1.0, 1.0] } else { &[0.0] };
+                m.vertices.extend(sides.iter().map(|s| Vertex::new(at + side * wide * *s, Vec3::Y, Vec2::new(0.5 + 0.5 * s * wide, 1.0 - up))));
+            }
+            m.indices.extend([0, 1, 2, 2, 1, 3, 2, 3, 4].map(|i| base + i));
         }
         m.compute_tangents();
         m
@@ -195,5 +237,17 @@ mod tests {
     #[test]
     fn quad_faces_plus_z() {
         assert_outward_winding(&MeshData::quad(1.0));
+    }
+
+    #[test]
+    fn a_tuft_stands_on_the_ground_within_its_size() {
+        let tuft = MeshData::tuft(0.5, 0.04, 0.3, 9, 7);
+        assert_eq!((tuft.vertices.len(), tuft.indices.len()), (45, 81));
+        for v in &tuft.vertices {
+            let [x, y, z] = v.position;
+            assert!((0.0..=0.5).contains(&y) && x.hypot(z) < 0.33 && v.normal == [0.0, 1.0, 0.0], "{v:?}");
+        }
+        assert!(tuft.vertices.iter().any(|v| v.position[1] > 0.3));
+        assert_ne!(MeshData::tuft(0.5, 0.04, 0.3, 9, 8).vertices, tuft.vertices);
     }
 }

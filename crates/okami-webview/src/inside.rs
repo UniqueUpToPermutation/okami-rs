@@ -115,7 +115,7 @@ pub fn inside(text: &str, exists: impl Fn(&str) -> bool) -> Result<Inside, Strin
         })
     };
     found.animations = names("animation");
-    for own in ["track", "sound"] {
+    for own in ["track", "sound", "clip"] {
         for table in doc.get(own).and_then(|a| a.as_array_of_tables()).into_iter().flatten() {
             let name = table.get("animation").and_then(|a| a.as_str()).unwrap_or(okami_animation::MAIN);
             if !found.animations.iter().any(|a| a == name) {
@@ -145,9 +145,12 @@ pub fn kind_of_op(op: &str) -> &'static str {
     match op {
         "material" => "material",
         "particles" => "particles",
-        "cube" | "quad" | "sphere" | "tube" => "mesh",
+        "cube" | "quad" | "sphere" | "tube" | "tuft" | "pipe" | "ribbon" => "mesh",
         "brush_set" | "tileset" => "brushes",
-        "entity" | "prefab" | "combine" | "attach" | "place" | "repeat" | "scatter" => "scene",
+        "entity" | "prefab" | "scene" | "combine" | "attach" | "place" | "repeat" | "scatter" | "on_points" | "on_lines"
+        | "with_billboard" => "scene",
+        // (Not saved themselves: the build says so.)
+        "lines" | "numbered" | "curve" | "resample" => "scene",
         _ => "texture",
     }
 }

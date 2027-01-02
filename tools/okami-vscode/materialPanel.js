@@ -390,12 +390,12 @@ function attach(context, panel, document, dir, rel, file, log) {
   let timer;
   const changed = (/** @type {vscode.Uri} */ uri) => {
     const name = uri.fsPath.toLowerCase();
-    if (projects.pathKey(uri.fsPath) !== key && !name.endsWith(".function.toml") && !name.endsWith(".wgsl") && !materialPreview.holdsGenerators(name)) return;
+    if (projects.pathKey(uri.fsPath) !== key && !name.endsWith(".function.toml") && !name.endsWith(".wgsl") && !name.endsWith(".rs") && !materialPreview.holdsGenerators(name)) return;
     clearTimeout(timer);
     timer = setTimeout(run, SETTLE_MS);
   };
   const watcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,material.toml,mesh.toml,texture.toml,brushes.toml,particles.toml,function.toml,wgsl}"),
+    new vscode.RelativePattern(vscode.Uri.file(root), "**/*.{gen.toml,material.toml,mesh.toml,texture.toml,brushes.toml,particles.toml,function.toml,wgsl,rs}"),
   );
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);
@@ -562,6 +562,20 @@ function attach(context, panel, document, dir, rel, file, log) {
         if (!(await vscode.workspace.applyEdit(edit))) {
           expected.splice(expected.indexOf(message.after), 1);
           log.appendLine(`inspector: ${message.path || file}: couldn't change the file`);
+        }
+        return;
+      }
+      case "open_source": {
+        // okami's own code, in the okami this project uses.
+        const okami = path.join(dir, path.dirname(projects.cargoManifest(dir)));
+        const target = content.resolveInside(okami, message.file);
+        if (!target || !Number.isInteger(message.line)) return;
+        const at = new vscode.Position(Math.max(0, message.line - 1), 0);
+        try {
+          await vscode.window.showTextDocument(vscode.Uri.file(target), { selection: new vscode.Range(at, at), viewColumn: vscode.ViewColumn.Beside });
+        } catch (err) {
+          log.appendLine(`inspector: couldn't open ${target}: ${err}`);
+          vscode.window.showWarningMessage(`okami: couldn't open ${message.file} in ${okami}.`);
         }
         return;
       }

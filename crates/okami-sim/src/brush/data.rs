@@ -169,6 +169,11 @@ impl<D: Data> Keeping<D> {
         Self { reach, others, kept: HashMap::new(), snapshot: Arc::default() }
     }
 
+    /// Whether it has heard of `source`'s data.
+    pub fn knows(&self, source: Entity) -> bool {
+        self.kept.contains_key(&source)
+    }
+
     /// `source`'s data is `now`; its brushes last heard of it as `heard`.
     /// `adopted`: what they made is there already.
     pub fn hear(&mut self, source: Entity, now: &D::View, heard: Option<&D::View>, adopted: bool, out: &mut DataChanges<D>) {
@@ -307,6 +312,32 @@ pub(crate) fn channel_values(channels: &Channels, item: u32) -> Option<Channels>
     Some(row)
 }
 
+/// What each [`BrushOverride`] is of, as its keeper last saw (one gone can't be asked).
+#[derive(Debug, Default)]
+pub(crate) struct Overridden(HashMap<Entity, (Entity, MadeKey)>);
+
+impl Overridden {
+    /// What the overrides that came or went this step are of, each once.
+    pub fn changed(&mut self, changed: &Changed<BrushOverride>, overrides: &OverrideQuery) -> Vec<(Entity, MadeKey)> {
+        let mut of = Vec::new();
+        of.extend(changed.removed().iter().filter_map(|e| self.0.remove(e)));
+        let overrides = overrides.view();
+        for &entity in changed.set() {
+            let Some((o, parent, made)) = overrides.get(entity) else { continue };
+            let now = (parent.get(), o.key.clone());
+            let was = self.0.insert(entity, now.clone());
+            if made.is_some_and(|m| m.grid == now.0 && m.key == now.1 && m.name == o.name) {
+                continue; // it's what the brush made: Play's, a world gone back to
+            }
+            of.extend(was.filter(|was| *was != now));
+            of.push(now);
+        }
+        let mut seen = HashSet::new();
+        of.retain(|key| seen.insert(key.clone()));
+        of
+    }
+}
+
 /// The entities something on data `D` made is under: those adopted, if
 /// their keeper hasn't seen them.
 pub fn adopted<D: Data>(made: &Query<EvenDisabled<(BrushMade,)>>) -> HashSet<Entity> {
@@ -315,7 +346,7 @@ pub fn adopted<D: Data>(made: &Query<EvenDisabled<(BrushMade,)>>) -> HashSet<Ent
 
 // (What a disabled grid makes is seen too.)
 type GridQuery<D> = Query<EvenDisabled<(Grid<D>, Option<BrushSets>)>>;
-type OverrideQuery = Query<EvenDisabled<(BrushOverride, Parent, Option<BrushMade>)>>;
+pub(crate) type OverrideQuery = Query<EvenDisabled<(BrushOverride, Parent, Option<BrushMade>)>>;
 
 /// Keeps every grid with its [`BrushSets`], and says what changed in either and which brushes that
 /// triggers: see the [module docs](super). Data it hasn't seen whose made
@@ -350,9 +381,8 @@ pub struct DataKeeper<D: Dim> {
     pub write_heard: Out<Store<Heard<D>>>,
     #[state]
     keeping: Keeping<D>,
-    /// What each override is of (one gone can't be asked).
     #[state]
-    overridden: HashMap<Entity, (Entity, MadeKey)>,
+    overridden: Overridden,
 }
 
 impl<D: Dim> DataKeeper<D> {
@@ -369,7 +399,7 @@ impl<D: Dim> DataKeeper<D> {
             changes: Out::default(),
             write_heard: Out::default(),
             keeping: Keeping::new(reach, 0),
-            overridden: HashMap::new(),
+            overridden: Overridden::default(),
         }
     }
 
@@ -377,28 +407,6 @@ impl<D: Dim> DataKeeper<D> {
     pub fn with_others(mut self, others: u32) -> Self {
         self.keeping.others = others;
         self
-    }
-
-    /// What the overrides that came or went this step are of, each once.
-    fn overrides_of(&mut self, io: &Io) -> Vec<(Entity, MadeKey)> {
-        let changed = io.read(self.overrides_changed);
-        let mut of = Vec::new();
-        of.extend(changed.removed().iter().filter_map(|e| self.overridden.remove(e)));
-        let overrides = io.read(self.overrides);
-        let overrides = overrides.view();
-        for &entity in changed.set() {
-            let Some((o, parent, made)) = overrides.get(entity) else { continue };
-            let now = (parent.get(), o.key.clone());
-            let was = self.overridden.insert(entity, now.clone());
-            if made.is_some_and(|m| m.grid == now.0 && m.key == now.1 && m.name == o.name) {
-                continue; // it's what the brush made: Play's, a world gone back to
-            }
-            of.extend(was.filter(|was| *was != now));
-            of.push(now);
-        }
-        let mut seen = HashSet::new();
-        of.retain(|key| seen.insert(key.clone()));
-        of
     }
 }
 
@@ -429,7 +437,7 @@ impl<D: Dim> Block for DataKeeper<D> {
                 store.set(source, Heard(now));
             }
         }
-        for (source, key) in self.overrides_of(io) {
+        for (source, key) in self.overridden.changed(&io.read(self.overrides_changed), &io.read(self.overrides)) {
             self.keeping.overridden(source, &key, &mut out);
         }
         self.keeping.finish(&mut out, any);

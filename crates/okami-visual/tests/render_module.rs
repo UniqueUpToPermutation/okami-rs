@@ -133,7 +133,7 @@ fn the_render_workstream_applies_every_delta_in_order_and_hands_them_back() {
     // Only the uploader's asset inboxes wait for a provider (content, in a
     // real engine: no assets here), and what VS Code says.
     let unresolved = engine.unresolved_tags();
-    assert!(unresolved.iter().all(|u| u.path.starts_with("render/prepare frame/gpu uploader/") || u.path.contains("/show bounds/")), "{unresolved:?}");
+    assert!(unresolved.iter().all(|u| u.path.starts_with("render/prepare frame/gpu uploader/") || u.tag == "okami::visualizers"), "{unresolved:?}");
 
     // The passes read the scene through query pins, fed by database load.
     let parallel = engine.parallel::<RenderParallel>(render).unwrap();

@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CompileContext, ContentError, Importer, LoadContext, check_path, shader};
 use crate::{
-    BlendMode, Material, MaterialData, ParamValue, TextureFilter,
+    BlendMode, GroundLayer, Material, MaterialData, ParamValue, TextureFilter,
     graph::{self, CompiledMaterial, Constant, FunctionSource, FunctionText, GraphError, Library, MaterialGraph},
 };
 
@@ -59,7 +59,7 @@ pub(crate) struct MaterialFile {
     shader: String,
     /// By slot; `""`: none.
     #[serde(default)]
-    textures: Vec<String>,
+    pub(super) textures: Vec<String>,
     #[serde(default)]
     pub(crate) blend: BlendMode,
     #[serde(default)]
@@ -68,7 +68,7 @@ pub(crate) struct MaterialFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<TextureFilter>,
     #[serde(default)]
-    defaults: BTreeMap<String, toml::Value>,
+    pub(super) defaults: BTreeMap<String, toml::Value>,
     /// A graph material's: each parameter's slot (`tint` → `s1`,
     /// `albedo` → `texture0`, `sway` → `i0`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -79,14 +79,30 @@ pub(crate) struct MaterialFile {
     /// A graph material's: the slots of its parameters that aren't smooth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     at_once: Vec<String>,
+    /// A terrain's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    layers: Vec<LayerFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerFile {
+    name: String,
+    color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    normal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface: Option<String>,
+    scale: f32,
 }
 
 impl MaterialFile {
-    fn read(bytes: &[u8]) -> Result<Self, ContentError> {
+    pub(super) fn read(bytes: &[u8]) -> Result<Self, ContentError> {
         let text = std::str::from_utf8(bytes).map_err(|err| ContentError::Invalid(format!("not UTF-8: {err}")))?;
         let file: Self = toml::from_str(text).map_err(|err| ContentError::Invalid(err.message().to_owned()))?;
         check_path(&file.shader)?;
-        for texture in file.textures.iter().filter(|t| !t.is_empty()) {
+        let layered = file.layers.iter().flat_map(|l| [Some(&l.color), l.normal.as_ref(), l.surface.as_ref()]).flatten();
+        for texture in file.textures.iter().filter(|t| !t.is_empty()).chain(layered) {
             check_path(texture)?;
         }
         for (name, value) in file.defaults.iter().chain(&file.instance) {
@@ -142,6 +158,11 @@ fn compile_with(
         parameters: BTreeMap::new(),
         instance: BTreeMap::new(),
         at_once: Vec::new(),
+        layers: material
+            .layers
+            .iter()
+            .map(|l| LayerFile { name: l.name.clone(), color: l.color.clone(), normal: l.normal.clone(), surface: l.surface.clone(), scale: l.scale })
+            .collect(),
     };
     // Textures by slot; one without a default is "" (white), and trailing
     // ones are left out.
@@ -203,13 +224,13 @@ pub(crate) struct ContextFunctions<'a>(pub(crate) &'a CompileContext);
 impl FunctionSource for ContextFunctions<'_> {
     fn read(&self, path: &str) -> Result<FunctionText, String> {
         // Outside a build there's no folder to look in: reading says so.
-        let (file, wgsl) = match self.0.content() {
+        let (file, kind) = match self.0.content() {
             Some(content) => graph::function_files(path, |file| content.join(file).is_file())?,
-            None => (format!("{path}{}", graph::EXTENSION), false),
+            None => (format!("{path}{}", graph::EXTENSION), graph::FunctionKind::Graph),
         };
         let bytes = self.0.read(&file).map_err(|err| err.to_string())?;
         let text = String::from_utf8(bytes).map_err(|err| format!("`{path}`: not UTF-8: {err}"))?;
-        Ok(if wgsl { FunctionText::Wgsl(text) } else { FunctionText::Graph(text) })
+        Ok(FunctionText { kind, text })
     }
 }
 
@@ -244,7 +265,7 @@ impl Importer for MaterialImporter {
     const EXTENSIONS: &'static [&'static str] = &[];
     const OUTPUT: &'static str = "material";
     const VERSION: u32 = 1;
-    const READS: &'static [&'static str] = &["function.toml", "wgsl"];
+    const READS: &'static [&'static str] = &["function.toml", "wgsl", "rs"];
 
     fn compile(_source: &[u8], _params: &MaterialParams) -> Result<Vec<u8>, ContentError> {
         Err(ContentError::Invalid(
@@ -270,6 +291,16 @@ impl Importer for MaterialImporter {
         }
         for field in &file.at_once {
             material = material.with_at_once(field);
+        }
+        for layer in &file.layers {
+            let other = |path: &Option<String>| path.as_ref().map(|path| cx.load(path)).transpose();
+            material.layers.push(GroundLayer {
+                name: layer.name.clone(),
+                color: cx.load(&layer.color)?,
+                normal: other(&layer.normal)?,
+                surface: other(&layer.surface)?,
+                scale: layer.scale,
+            });
         }
         let data = material.data();
         Ok((material, data))

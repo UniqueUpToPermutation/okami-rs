@@ -1,0 +1,18 @@
+# A wood of trees and cabins, flat cards far away that the content build drew
+# (docs/design/lod.md §7).
+# cargo run -p okami-examples -- wood
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "wood"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.62, 0.72, 0.84]
+scene = "scenes/main.scene.toml"

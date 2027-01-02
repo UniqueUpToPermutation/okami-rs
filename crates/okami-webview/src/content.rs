@@ -43,8 +43,7 @@
 //! **Scenes only** ([`ContentBrowser::scenes`], the app `"scenes"`: VS
 //! Code's Scenes view): the same browser showing every scene of the
 //! content folder (`.scene.toml`; prefabs, `.prefab.toml`, left out),
-//! whatever folder it's in, as one list of tiles named by their stems (no
-//! kind line): no folders, no importing, no going inside (a double-click
+//! whatever folder it's in, as one list of tiles named by their stems: no folders, no importing, no going inside (a double-click
 //! opens the scene); renaming and deleting as anywhere.
 //!
 //! **Thumbnails** (okami-preview's `okami-thumbnails`, drawn after each
@@ -53,11 +52,11 @@
 //! `@thumbnails/<file>` (the extension reads those from the output
 //! folder); a library's, its first output's.
 //!
-//! **Inside a scene or library** ([`crate::inside`]): the arrow in the
-//! corner of its tile (or *Go Inside* in its menu) goes in; double-clicking
+//! **Inside a scene or library** ([`crate::inside`]): the open folder
+//! in the corner of its tile, while the pointer's on it (or *Go Inside* in its menu) goes in; double-clicking
 //! it opens it in VS Code, as any file. Inside: its generators' outputs,
 //! then a scene's animations, state machines and behaviours, then the
-//! other assets it names, as tiles; the breadcrumb (or Up) comes back out.
+//! other assets it names, as tiles (what it has none of isn't shown); the breadcrumb (or Up) comes back out.
 //! Double-clicking an output opens the inspector on it; an animation,
 //! machine or behaviour, the scene and the tab that edits it, on it
 //! (`open_part`); a named file is opened (a scene or library has the arrow
@@ -83,7 +82,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     assets,
-    history::{self, FileRequest, HistoryRequest},
+    history::{FileRequest, HistoryRequest},
+    settings_ui::icon_button,
     inspect::{InspectChange, InspectModel, Notice, PreviewRef, Row, Section},
     inside::{PartKind, part_path},
     preview::{Preview, Previews, has_preview},
@@ -1191,9 +1191,10 @@ impl State {
     }
 }
 
-fn assets(ui: &mut Ui, s: &mut State) {
-    // One line: the folder's path on the left; build, state,
-    // tile size, filter, import and new folder on the right.
+/// The line on top: the folder's path at the left, the filter in the middle,
+/// and at the right what's going on, +, the tiles' size and Build.
+fn toolbar(ui: &mut Ui, s: &mut State) {
+    let line = ui.available_rect_before_wrap().x_range();
     ui.horizontal(|ui| {
         let inside = s.inside.clone();
         if s.scenes_only && inside.is_none() {
@@ -1203,50 +1204,77 @@ fn assets(ui: &mut Ui, s: &mut State) {
         }
         if let Some(file) = &inside {
             ui.weak("›");
-            ui.label(RichText::new(file_name(file)).strong()).on_hover_text(format!("Inside {file}: its generators' outputs and what it names"));
+            ui.label(RichText::new(display_name(file_name(file))).strong())
+                .on_hover_text(format!("Inside {file}: its generators' outputs and what it names"));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let build = ui.button(icons::PACKAGE.to_string());
-            if history::named(build, "Build", "compile what changed (okami-content-builder)").clicked() {
+            let (blue, on_blue) = okami_ui::accent(ui.visuals());
+            let build = ui.add(egui::Button::new(RichText::new("Build").color(on_blue)).fill(blue));
+            if build.on_hover_text("Compile what changed (okami-content-builder)").clicked() {
                 s.flush(s.now, true);
                 s.post(&ContentRequest::Build);
             }
-            ui.separator();
+            let size = icon_button(ui, icons::by_name("settings").unwrap_or(icons::FILE_MEDIA), None).on_hover_text("How big the files are shown");
+            egui::Popup::menu(&size).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label("Size");
+                    ui.add(egui::Slider::new(&mut s.tile, 64.0..=192.0).show_value(false));
+                    ui.add_space(8.0);
+                });
+            });
+            if !s.scenes_only {
+                ui.add_enabled_ui(s.loaded, |ui| add_menu(ui, s));
+            }
             // State, small: an error (click to dismiss), work going on.
-            if let Some(err) = s.error.clone() {
-                let warn = RichText::new(icons::WARNING.to_string()).color(ui.visuals().error_fg_color);
-                if ui.add(egui::Button::new(warn).frame(false)).on_hover_text(format!("Error: {err}\n(click to dismiss)")).clicked() {
-                    s.error = None;
-                }
+            if let Some(err) = s.error.clone()
+                && icon_button(ui, icons::WARNING, Some(ui.visuals().error_fg_color))
+                    .on_hover_text(format!("Error: {err}\n(click to dismiss)"))
+                    .clicked()
+            {
+                s.error = None;
             }
             if let Some(status) = &s.status {
                 ui.spinner().on_hover_text(format!("Working: {status}"));
             } else if !s.pending.is_empty() {
                 ui.spinner().on_hover_text("Saving settings…");
             }
-            ui.add(egui::Slider::new(&mut s.tile, 64.0..=192.0).show_value(false))
-                .on_hover_text("Tile size: how big the previews are");
-            ui.add(egui::TextEdit::singleline(&mut s.filter).hint_text("Filter").desired_width(100.0));
-            // VS Code opens files dropped on a webview unless Shift is held,
-            // so importing has a button (and the Projects view takes drops).
-            ui.add_enabled_ui(s.loaded && !s.scenes_only, |ui| {
-                let import = ui.menu_button(icons::IMPORT.to_string(), |ui| {
-                    for (label, folders) in [("Files…", false), ("Folders…", true)] {
-                        if ui.button(label).clicked() {
-                            s.post(&ContentRequest::ImportDialog { target: s.folder.clone(), folders });
-                        }
-                    }
-                })
-                .response;
-                history::named(import, "Import", format!("copy files or folders in here.\n{DROP_HINT}"));
-            });
-            let new = ui.add_enabled(s.loaded && !s.scenes_only, egui::Button::new(format!("{}", icons::NEW_FOLDER)));
-            if history::named(new, "New Folder", "make a folder here").clicked() {
-                let here = s.folder.clone();
-                s.start_new_folder(&here);
-            }
+            // In the middle of the line, if what's at its sides leaves it there.
+            let free = ui.available_rect_before_wrap().x_range().shrink(4.0);
+            let width = free.span().clamp(40.0, FILTER);
+            let left = (line.center() - width / 2.0).min(free.max - width).max(free.min);
+            let place = Rect::from_min_size(egui::pos2(left, ui.max_rect().top()), vec2(width, ui.max_rect().height()));
+            let search = RichText::new(icons::by_name("search").unwrap_or(icons::GO_TO_FILE)).weak();
+            ui.put(place, egui::TextEdit::singleline(&mut s.filter).prefix(search).hint_text("Filter").desired_width(width));
         });
     });
+}
+
+/// How wide the filter is, where there's room.
+const FILTER: f32 = 220.0;
+
+/// The +: a new folder, or files from elsewhere.
+fn add_menu(ui: &mut Ui, s: &mut State) {
+    let add = icon_button(ui, icons::ADD, None).on_hover_text("A new folder, or import files");
+    egui::Popup::menu(&add).show(|ui| {
+        if ui.button(format!("{} New Folder", icons::NEW_FOLDER)).clicked() {
+            let here = s.folder.clone();
+            s.start_new_folder(&here);
+        }
+        ui.separator();
+        // VS Code opens files dropped on a webview unless Shift is held,
+        // so importing has a button (and the Projects view takes drops).
+        for (label, folders) in [("Import Files…", false), ("Import Folders…", true)] {
+            let label = format!("{} {label}", icons::IMPORT);
+            if ui.button(label).on_hover_text(format!("Copy them in here.\n{DROP_HINT}")).clicked() {
+                s.post(&ContentRequest::ImportDialog { target: s.folder.clone(), folders });
+            }
+        }
+    });
+}
+
+fn assets(ui: &mut Ui, s: &mut State) {
+    toolbar(ui, s);
     if s.new_folder.as_ref().is_some_and(|(parent, _, _)| *parent == s.folder) {
         new_folder_row(ui, s);
     }
@@ -1276,7 +1304,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
             s.post(&ContentRequest::Picked);
         }
         background.context_menu(|ui| {
-            if !s.scenes_only && ui.button(format!("{}", icons::NEW_FOLDER)).clicked() {
+            if !s.scenes_only && ui.button(format!("{} New Folder", icons::NEW_FOLDER)).clicked() {
                 let here = s.folder.clone();
                 s.start_new_folder(&here);
             }
@@ -1296,32 +1324,38 @@ fn assets(ui: &mut Ui, s: &mut State) {
                 ui.weak("Nothing matches the filter.");
             }
         }
+        if !dirs.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for dir in &dirs {
+                    let response = assets::folder_row(ui, dir, s.drag_hover);
+                    s.drop_zones.push((response.rect, dir.clone()));
+                    if response.clicked() {
+                        s.open_folder(dir);
+                        s.post(&ContentRequest::Picked);
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button("Open").clicked() {
+                            s.open_folder(dir);
+                        }
+                        item_menu(ui, s, dir);
+                        ui.separator();
+                        if ui.button("Properties…").on_hover_text("its import settings, for everything in it").clicked() {
+                            s.folder_properties(dir);
+                            s.post(&ContentRequest::Picked);
+                            s.post(&ContentRequest::ShowProperties);
+                        }
+                    });
+                }
+            });
+            ui.add_space(6.0);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for dir in &dirs {
-                let response = tile(ui, s, dir, true);
-                s.drop_zones.push((response.rect, dir.clone()));
-                if response.clicked() {
-                    s.open_folder(dir);
-                    s.post(&ContentRequest::Picked);
-                }
-                response.context_menu(|ui| {
-                    if ui.button("Open").clicked() {
-                        s.open_folder(dir);
-                    }
-                    item_menu(ui, s, dir);
-                    ui.separator();
-                    if ui.button("Properties…").on_hover_text("its import settings, for everything in it").clicked() {
-                        s.folder_properties(dir);
-                        s.post(&ContentRequest::Picked);
-                        s.post(&ContentRequest::ShowProperties);
-                    }
-                });
-            }
             for file in &files {
-                let response = tile(ui, s, file, false);
+                let response = tile(ui, s, file);
                 // The Scenes view lists scenes to open: no going inside.
-                if !s.scenes_only && inside_button(ui, s, &response, file) {
+                if !s.scenes_only && inside_button(ui, &response, file) {
                     s.go_inside(file);
                     s.post(&ContentRequest::Picked);
                 } else if response.double_clicked() {
@@ -1368,7 +1402,7 @@ fn assets(ui: &mut Ui, s: &mut State) {
     });
     // A drop here (not on a folder tile): outline the pane.
     if s.drag_hover.is_some_and(|p| pane.contains(p) && drop_target(&s.drop_zones, p).is_none()) {
-        let accent = ui.visuals().selection.stroke.color;
+        let accent = okami_ui::accent(ui.visuals()).0;
         ui.painter().rect_stroke(pane.shrink(2.0), 6.0, egui::Stroke::new(2.0, accent), egui::StrokeKind::Inside);
     }
     // Last: folder tiles win over the pane.
@@ -1393,10 +1427,12 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
         }
     };
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.strong(format!("{} Generators · {}", icons::by_name("type-hierarchy-sub").unwrap_or(icons::SYMBOL_CLASS), found.outputs.len()))
-            .on_hover_text("What its generators make: double-click one to inspect it");
-        if found.outputs.is_empty() {
-            ui.weak("No generators: it makes no assets of its own.");
+        let parts = if is_scene(file) { PartKind::ALL.to_vec() } else { Vec::new() };
+        if found.outputs.is_empty() && found.references.is_empty() && parts.iter().all(|kind| found.parts(*kind).is_empty()) {
+            ui.weak("Nothing in it makes or names an asset yet.");
+        }
+        if !found.outputs.is_empty() {
+            heading(ui, "Generators", "What its generators make: double-click one to inspect it");
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -1415,16 +1451,11 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
                 });
             }
         });
-        if is_scene(file) {
-            for kind in PartKind::ALL {
-                parts_section(ui, s, file, kind, found.parts(kind));
-            }
+        for kind in parts {
+            parts_section(ui, s, file, kind, found.parts(kind));
         }
-        ui.add_space(12.0);
-        ui.strong(format!("{} Uses · {}", icons::LINK_EXTERNAL, found.references.len()))
-            .on_hover_text("Other assets it names: files of the content folder, other files' outputs");
-        if found.references.is_empty() {
-            ui.weak("It names no other assets.");
+        if !found.references.is_empty() {
+            heading(ui, "Uses", "Other assets it names: files of the content folder, other files' outputs");
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -1450,7 +1481,7 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
                     Some(_) => s.post(&ContentRequest::InspectMaterial { path: reference.clone() }),
                     None => s.post(&ContentRequest::Open { path: target.to_owned() }),
                 };
-                if part.is_none() && inside_button(ui, s, &response, target) {
+                if part.is_none() && inside_button(ui, &response, target) {
                     s.go_inside(target);
                 } else if response.double_clicked() {
                     open(s);
@@ -1471,23 +1502,26 @@ fn inside_view(ui: &mut Ui, s: &mut State, file: &str) {
     });
 }
 
+/// A section's heading inside a scene or library.
+fn heading(ui: &mut Ui, title: &str, about: &str) {
+    ui.add_space(8.0);
+    ui.strong(title).on_hover_text(about);
+    ui.add_space(2.0);
+}
+
 /// A scene's animations, state machines or behaviours (`names`, of
-/// `kind`), as tiles: double-click (or *Open in …*) opens the scene and the
+/// `kind`; none: nothing), as rows: double-click (or *Open in …*) opens the scene and the
 /// tab that edits it, on it.
 fn parts_section(ui: &mut Ui, s: &mut State, file: &str, kind: PartKind, names: &[String]) {
-    let (glyph, _) = assets::part_glyph(kind);
+    if names.is_empty() {
+        return;
+    }
     let title = match kind {
         PartKind::Animation => "Animations",
         PartKind::Machine => "State Machines",
         PartKind::Behaviour => "Behaviours",
     };
-    ui.add_space(12.0);
-    ui.strong(format!("{glyph} {title} · {}", names.len()))
-        .on_hover_text(format!("Its {}s: double-click one to open it in the {} tab", kind.word(), kind.tab()));
-    if names.is_empty() {
-        ui.weak(format!("None yet: the {} tab makes them.", kind.tab()));
-        return;
-    }
+    heading(ui, title, &format!("Its {}s: double-click one to open it in the {} tab", kind.word(), kind.tab()));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         // As wide as a tile (at least enough for a name), only a row high: they have no picture.
@@ -1520,23 +1554,23 @@ fn okami_split(path: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// A tile inside a scene or library: an output (`file#gen.out`, named by
-/// its part) or a file, with its thumbnail (or its own preview), a drag
-/// source like any file (an asset field takes an output's path too).
 /// The open folder in the corner of a scene's or library's tile (`is_generator`):
 /// whether it was clicked, to go inside (double-clicking the tile opens the
 /// file instead).
-fn inside_button(ui: &mut Ui, s: &State, tile: &egui::Response, file: &str) -> bool {
+fn inside_button(ui: &mut Ui, tile: &egui::Response, file: &str) -> bool {
     if !is_generator(file) {
         return false;
     }
     // An open folder: there are things in it, as in a folder.
-    assets::corner_button(ui, tile.rect, s.tile, file, icons::FOLDER_OPENED, "Look inside: what it holds and the assets it uses").clicked()
+    assets::corner_button(ui, tile.rect, file, icons::FOLDER_OPENED, "Look inside: what it holds and the assets it uses").clicked()
 }
 
+/// A tile inside a scene or library: an output (`file#gen.out`, named by
+/// its part) or a file, with its thumbnail (or its own preview), a drag
+/// source like any file (an asset field takes an output's path too).
 fn inside_tile(ui: &mut Ui, s: &mut State, path: &str, kind: String) -> egui::Response {
     let (_, part) = okami_split(path);
-    // By its name alone, as everywhere here: the kind is under it, the
+    // By its name alone, as everywhere here: the kind is the icon beside it, the
     // whole path its tooltip.
     let label = part.map_or_else(|| display_name(file_name(path)), |part| output_name(part, &kind)).to_owned();
     let look = assets::TileLook {
@@ -1639,39 +1673,27 @@ fn new_folder_row(ui: &mut Ui, s: &mut State) {
     }
 }
 
-/// One tile ([`assets::tile`]): its preview asked for, selected, a
-/// folder a drag would drop into highlighted, the dot for its own settings.
-/// File tiles are recorded as drag sources (a drag out to the Properties
+/// One file ([`assets::tile`]): its preview asked for, selected, the dot for
+/// its own settings. Recorded as a drag source (a drag out to the Properties
 /// view sets an asset field).
-fn tile(ui: &mut Ui, s: &mut State, path: &str, is_dir: bool) -> egui::Response {
+fn tile(ui: &mut Ui, s: &mut State, path: &str) -> egui::Response {
     let kind = match generated_kind(path) {
-        _ if is_dir => "folder".to_owned(),
         Some(kind) => kind.to_owned(),
         None => s.kind_of(path).map_or_else(String::new, |k| k.kind.clone()),
     };
-    // A file by its name without extensions (the kind line tells kinds
-    // apart); the Scenes view: every tile is a scene, so no kind line.
-    let stem = (!is_dir).then(|| display_name(file_name(path)).to_owned());
     let look = assets::TileLook {
         side: s.tile,
-        is_dir,
-        kind: if s.scenes_only && !is_dir { String::new() } else { kind.clone() },
-        selected: !is_dir && s.selected.as_deref() == Some(path),
-        drag_hover: s.drag_hover,
-        has_settings: !is_dir && s.exists(&format!("{path}.toml")),
-        label: stem,
+        kind: kind.clone(),
+        selected: s.selected.as_deref() == Some(path),
+        has_settings: s.exists(&format!("{path}.toml")),
+        // Without extensions: the icon beside it tells kinds apart.
+        label: Some(display_name(file_name(path)).to_owned()),
     };
-    let preview = match is_dir {
-        true => None,
-        false if has_preview(path) => s.preview(path).cloned(),
-        false => s.thumbnail(path),
-    };
+    let preview = if has_preview(path) { s.preview(path).cloned() } else { s.thumbnail(path) };
     let response = assets::tile(ui, path, &look, preview.as_ref());
-    if !is_dir {
-        // (A file of several isn't an asset to set a field to.)
-        let kind = if is_library(path) && s.makes_several(path) { "generator".to_owned() } else { kind };
-        s.drag_sources.push((response.rect, path.to_owned(), kind));
-    }
+    // (A file of several isn't an asset to set a field to.)
+    let kind = if is_library(path) && s.makes_several(path) { "generator".to_owned() } else { kind };
+    s.drag_sources.push((response.rect, path.to_owned(), kind));
     response
 }
 
@@ -2439,9 +2461,8 @@ mod tests {
         let tile = b.state.drag_sources.iter().find(|(_, p, _)| p == "main.scene.toml").map(|(r, _, _)| *r).unwrap();
         b.take_outgoing();
 
-        // The arrow: bottom-right of the preview square.
-        let side = b.state.tile;
-        let arrow = tile.min + vec2(6.0 + side - 12.0 - 15.0, 6.0 + side - 12.0 - 15.0);
+        // The open folder: bottom-right of the picture.
+        let arrow = tile.right_bottom() - vec2(17.0, 45.0);
         for events in click(arrow) {
             frame(&mut b, events);
         }

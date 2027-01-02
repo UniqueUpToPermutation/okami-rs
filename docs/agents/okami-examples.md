@@ -18,7 +18,11 @@ the repository: `cargo xtask models` downloads it into the git-ignored
 test says it skipped and passes). `csg` (csg.md: a
 room of combined pieces, face brushes), `cutscene` (walking into a
 trigger shows the game through a camera flown by an animation as a gate opens:
-`on_collision`, `set_camera`; `tests/all/cutscene.rs` plays it), and `fence` (data-and-brushes.md: a fence of
+`on_collision`, `set_camera`; `tests/all/cutscene.rs` plays it), `garden` (scene-generators.md §2.2: a path, a fence and trees a generator makes
+from points and lines drawn in the scene), `wood` (design/lod.md §7: 900 trees and some cabins, far away the flat cards the content build
+draws of them; `tests/all/billboards.rs` compares cards with meshes, and turns on *Mesh levels*), `mannequin` (design/third-person.md §1: a CC0 character from a glTF file, five times, each posed by a clip, `ClipPlayer`;
+`tests/all/mannequin.rs` watches its feet; credits in `LICENSE-mannequin.md`), `locomotion` (§2 there: one of them on an animation tree, `person.animation.toml`, taken round a
+course by the game, `src/locomotion.rs`), `third_person` (§3 there: the same one played, in the first person course with a gateway; `tests/all/third_person.rs` plays it by keys and the mouse), `doorway` (§4 there: a cutscene, its player walked by keys, pressing a button by a `[[clip]]`, then played; `tests/all/doorway.rs`), and `fence` (data-and-brushes.md: a fence of
 points and edges, posts and rails made by point and edge brushes, `src/fence.rs`; a
 CSG gate with a beam along each edge its cutting leaves). Each is a project folder (content: a scene file, materials,
 meshes, skeletons, textures, fonts, material functions) plus a module of
@@ -27,7 +31,8 @@ meshes, skeletons, textures, fonts, material functions) plus a module of
 **Every material is a graph** (materials.md step 7): no WGSL. Where
 materials of a project share a graph it is a project function
 (`lights`: `functions/ridged`, `sprites`: `functions/sprite`, `text`:
-`functions/glow_text`); the materials share one shader per function, since
+`functions/glow_text`; `static_mesh`'s cobblestones are painted by one in
+Rust, `functions/cobble.rs`); the materials share one shader per function, since
 an input a material leaves to its default is a slot (materials.md M18). Each graph computes what its hand-written shader
 did, so the golden images didn't change. They replaced okami-visual's six scene examples
 (2026-12-03), which now has only one example per pass block.

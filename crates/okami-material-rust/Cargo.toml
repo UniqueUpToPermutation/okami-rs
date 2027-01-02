@@ -1,0 +1,16 @@
+[package]
+name = "okami-material-rust"
+description = "Material functions written in Rust, read and written as WGSL: for #[material_functions] (the engine's) and okami-asset (a project's own `.rs` files)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# Not in okami-material-derive: a procedural macro's crate can export its
+# macros only, and a project's files are read while content is built, by
+# ordinary code.
+[dependencies]
+# Which line of a file something is on (`span-locations`): outside a macro
+# there's no compiler to ask.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+quote.workspace = true
+syn.workspace = true
