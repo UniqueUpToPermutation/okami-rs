@@ -136,7 +136,7 @@ impl Motion {
 /// A tree on a skeleton: what's worked out once of the two.
 struct Bound {
     clips: Vec<ClipBinding>,
-    /// Where in each clip the stride is at 0 (the left foot furthest ahead), 0 to 1.
+    /// Where in each clip, as it's played, the stride is at 0 (the left foot furthest ahead), 0 to 1.
     starts: Vec<f32>,
     /// For each node, if it's a layer: whether it's laid on each joint.
     masks: Vec<Vec<bool>>,
@@ -161,7 +161,10 @@ impl Bound {
         };
         let feet = asset.tree.stride.as_ref().and_then(|s| Some((joint(&s.feet[0])?, joint(&s.feet[1])?)));
         let starts = asset.tree.clips.iter().zip(&clips).zip(&bindings).map(|((used, clip), binding)| match (used.moves, feet) {
-            (Some(moves), Some(feet)) => stride_start(clip, binding, skeleton, feet, moves),
+            (Some(moves), Some(feet)) => {
+                let start = stride_start(clip, binding, skeleton, feet, moves);
+                if used.speed < 0.0 { 1.0 - start } else { start }
+            }
             _ => 0.0,
         });
         let starts = starts.collect();
@@ -182,7 +185,7 @@ impl Bound {
         let chains = chains.collect();
         let legs = asset.tree.feet.as_ref().and_then(|names| {
             let parts = asset.tree.clips.iter().zip(&clips).zip(&bindings);
-            feet::Legs::new(names, skeleton, joint, parts.map(|((used, clip), binding)| (*clip, binding, used.moves)))
+            feet::Legs::new(names, skeleton, joint, parts.map(|((used, clip), binding)| (*clip, binding, used.moves, used.speed)))
         });
         Some(Self { clips: bindings, starts, masks, chains, legs, used: true })
     }
@@ -254,7 +257,10 @@ impl Posing<'_> {
                     return Down::default();
                 };
                 let when = match used.moves {
-                    Some(_) => (self.place.stride + self.bound.starts[*at]).fract() * clip.length,
+                    Some(_) => {
+                        let part = (self.place.stride + self.bound.starts[*at]).fract();
+                        (if used.speed < 0.0 { 1.0 - part } else { part }) * clip.length
+                    }
                     None => clip.wrap(time * f64::from(used.speed), used.looping),
                 };
                 clip.pose(when, self.skeleton, &self.bound.clips[*at], out);
@@ -473,6 +479,7 @@ impl Block for PlayTrees {
             let mut posing = Posing { asset, bound, skeleton, place: &new.place, spare: &mut self.spare, places: &mut self.places };
             let down = posing.pose(asset.tree.root, new.place.time, &mut joints);
             if let Some(legs) = &bound.legs {
+                legs.stride(skeleton, &mut joints, &mut self.places, down);
                 let holds = asset.tree.holds_feet(&new.place);
                 let footing = Under { scene: collision.in_scene(scene_of(entity, |e| world.get::<Parent>(e).map(|p| p.get()))), filter: body_of(world, entity), place_of };
                 let held = feet::stand(legs, skeleton, &mut joints, &mut self.places, stands, was, (down, holds), step.dt, &footing);

@@ -509,8 +509,8 @@ impl Builder<'_> {
             if self.tree.stride.is_none() {
                 return Err(format!("{whose}: clip `{clip}` walks (`moves`): the tree needs a [stride]"));
             }
-            if !looping || speed <= 0.0 {
-                return Err(format!("{whose}: clip `{clip}` walks (`moves`): it goes round, and forwards"));
+            if !looping || speed == 0.0 {
+                return Err(format!("{whose}: clip `{clip}` walks (`moves`): it goes round, at some speed"));
             }
         }
         self.tree.clips.push(ClipUse { path, speed, looping, moves });
@@ -745,7 +745,7 @@ impl Tree {
         self.clips_shown(self.root, 1.0, state, &mut |clip, share| {
             let used = &self.clips[clip];
             if let Some(moves) = used.moves {
-                let long = length(clip) / used.speed;
+                let long = length(clip) / used.speed.abs();
                 covers += moves * long * share;
                 takes += long * share;
                 total += share;
@@ -1048,7 +1048,7 @@ transitions = [
             ("when = { grounded = false }, ", "", "what does it wait for"),
             ("clips = \"person.glb\"", "", "where is clip"),
             ("[stride]\nby = \"velocity\"", "[stride]\nby = \"grounded\"", "true or false"),
-            ("clip = \"Walk\"", "clip = \"Walk\", speed = 0", "forwards"),
+            ("clip = \"Walk\"", "clip = \"Walk\", speed = 0", "some speed"),
         ] {
             let said = wrong(from, to);
             assert!(said.contains(says), "{to}: {said}");
