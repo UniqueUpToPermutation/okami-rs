@@ -246,7 +246,7 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
         Some(value) => Some(value.clone().try_into::<TimelineSettings>().map_err(|e| format!("[timeline]: {}", e.message()))?),
     };
     let sounds = sounds::read(&table)?;
-    let tracks = Tracks { timeline, animations, tracks: Vec::new(), sounds: Vec::new() };
+    let tracks = Tracks { timeline, animations, tracks: Vec::new(), ..Tracks::default() };
     tracks.check()?;
     // As `Tracks::clips`, but over every row (a broken track's animation
     // still listed), the lengths from the rows that read.

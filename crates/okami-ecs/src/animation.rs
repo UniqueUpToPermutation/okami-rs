@@ -8,10 +8,10 @@
 use std::{any::TypeId, sync::Arc};
 
 use bumpalo::{Bump, collections::Vec as BumpVec};
-use okami_animation::{Clip, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, SoundCue, SoundCurves, Track, Value, blend_rotations, blend_values};
+use okami_animation::{Clip, ClipCue, Interpolation, Key, Layer, Machine, MachinePlayer, Running, Sample, SoundCue, SoundCurves, Track, Value, blend_rotations, blend_values};
 use okami_block::{Block, InterfaceKind, Mark, Marked, Merge, MergeMode, Phase, PortType, Ports, Registrar, Unlinked};
 
-use okami_asset::{Resource, SoundClip, Transform};
+use okami_asset::{PoseClip, Resource, SoundClip, Transform};
 
 use crate::{Component, DynamicValue, Entity, registry::MakeFn};
 
@@ -86,12 +86,23 @@ impl TimedSound {
     }
 }
 
+/// A recorded movement one of a scene's animations lays on a character: loaded with the scene.
+#[derive(Debug, Clone)]
+pub struct TimedClip {
+    pub cue: ClipCue,
+    pub clip: Resource<PoseClip>,
+    /// Index into the [`Animator::targets`].
+    pub target: usize,
+}
+
 /// What every instance of a scene shares.
 #[derive(Clone)]
 pub(crate) struct AnimatorData {
     pub tracks: Vec<Track>,
     pub sounds: Vec<TimedSound>,
-    /// The animations, each with its tracks (indices into `tracks`) and sounds (into `sounds`).
+    pub poses: Vec<Arc<TimedClip>>,
+    /// The animations, each with its tracks (indices into `tracks`), sounds (into `sounds`) and
+    /// characters' clips (into `poses`).
     pub clips: Vec<Clip>,
     /// Each track's animation (an index into `clips`).
     pub clip_of: Vec<usize>,
@@ -251,6 +262,7 @@ impl Animator {
         let data = AnimatorData {
             tracks: vec![track],
             sounds: Vec::new(),
+            poses: Vec::new(),
             clips,
             clip_of: vec![0],
             machines: Vec::new(),
@@ -414,6 +426,104 @@ impl Animator {
         }
     }
 
+    /// What's [shown](Self::layers) of the animations that are going on: those playing that aren't
+    /// over, and the machines'. Only these say where a [body the solver moves](Self::keyed) is, show
+    /// [clips](Self::laid) and set [fields that are shared](Self::fields): after them, whatever had
+    /// those before has them again.
+    pub fn acting(&self) -> Vec<Layer> {
+        let mut layers = Vec::new();
+        self.each_layer(|layer| {
+            let (clip, playback) = (&self.data.clips[layer.clip], &self.playback[layer.clip]);
+            let over = !clip.animation.looping && !(0.0..clip.length).contains(&playback.time);
+            if self.data.owned[layer.clip] || (playback.playing && !over) {
+                layers.push(layer);
+            }
+        });
+        layers
+    }
+
+    /// `animation` alone at `time` seconds (`None`: every one), as the editor's playhead shows it.
+    pub fn layers_at(&self, time: f32, animation: Option<&str>) -> Vec<Layer> {
+        (0..self.data.clips.len())
+            .filter(|&c| animation.is_none_or(|name| self.data.clips[c].animation.name == name))
+            .map(|clip| Layer { clip, time, weight: 1.0 })
+            .collect()
+    }
+
+    /// The characters' clips, in the file's order.
+    pub fn poses(&self) -> &[Arc<TimedClip>] {
+        &self.data.poses
+    }
+
+    /// The characters' clips that show in `layers`: whose, which, where in it (seconds, past its end
+    /// too) and how much.
+    pub fn laid<'a>(&'a self, layers: &'a [Layer]) -> impl Iterator<Item = (Entity, &'a Arc<TimedClip>, f32, f32)> + 'a {
+        layers.iter().flat_map(move |layer| {
+            let clip = &self.data.clips[layer.clip];
+            let time = if clip.animation.looping && clip.length > 0.0 { layer.time.rem_euclid(clip.length) } else { layer.time };
+            clip.poses.iter().filter_map(move |&i| {
+                let pose = &self.data.poses[i];
+                let weight = pose.cue.weight_at(time) * layer.weight;
+                (weight > 0.0).then_some((*self.targets.get(pose.target)?, pose, pose.cue.into_clip(time), weight))
+            })
+        })
+    }
+
+    /// Each field of a component registered as `component` that a track of `layers` sets: whose, its name
+    /// and its value (of two that set one, the last).
+    pub fn fields<'a>(&'a self, component: &'a str, layers: &'a [Layer]) -> impl Iterator<Item = (Entity, &'a str, Value)> + 'a {
+        self.data.groups.iter().filter(move |g| g.component == component).flat_map(move |group| {
+            group.fields.iter().filter_map(move |field| {
+                let mut value = None;
+                self.each_sample(field.track, layers, |_, sample| value = sample.value().or(value));
+                Some((*self.targets.get(group.target)?, field.name.as_str(), value?))
+            })
+        })
+    }
+
+    /// The entities whose `Transform` a track of `layers` moves.
+    pub fn moved<'a>(&'a self, layers: &'a [Layer]) -> impl Iterator<Item = Entity> + 'a {
+        let acts = |track: usize| layers.iter().any(|l| l.clip == self.data.clip_of[track] && l.weight > 0.0);
+        let groups = self.data.groups.iter().filter(move |g| matches!(g.base, Base::Transform(_)) && g.fields.iter().any(|f| acts(f.track)));
+        groups.filter_map(|g| self.targets.get(g.target).copied())
+    }
+
+    /// Where the tracks of `layers` have `entity`, which stood at `from` when they began: until its first
+    /// key it goes from there to it, and what they don't key stays as it was. `None`: none moves it.
+    pub fn keyed(&self, entity: Entity, layers: &[Layer], from: &Transform) -> Option<Transform> {
+        let group = self.data.groups.iter().find(|g| matches!(g.base, Base::Transform(_)) && self.targets.get(g.target) == Some(&entity))?;
+        let (mut first, mut time) = (f32::INFINITY, None);
+        for field in &group.fields {
+            let clip = self.data.clip_of[field.track];
+            if let Some(layer) = layers.iter().find(|l| l.clip == clip && l.weight > 0.0) {
+                first = first.min(self.data.tracks[field.track].keys.first().map_or(f32::INFINITY, |k| k.time));
+                time = Some(layer.time);
+            }
+        }
+        let time = time?;
+        let made = self.pose(group, *from, layers, None, &Bump::new());
+        if time >= first {
+            return Some(made);
+        }
+        let t = (time / first).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        Some(Transform {
+            translation: from.translation.lerp(made.translation, t),
+            rotation: from.rotation.slerp(made.rotation, t),
+            scale: from.scale.lerp(made.scale, t),
+        })
+    }
+
+    /// `entity`'s `Transform` as `layers` make it, if a track of the scene moves it: as the file has it
+    /// with none.
+    pub fn transform(&self, entity: Entity, layers: &[Layer]) -> Option<Transform> {
+        let group = self.data.groups.iter().find(|g| matches!(g.base, Base::Transform(_)) && self.targets.get(g.target) == Some(&entity))?;
+        match self.value_of(group, entity, layers, None, &Bump::new()) {
+            Animated::Transform(transform) => Some(transform),
+            Animated::Other(_) => None,
+        }
+    }
+
     pub fn tracks(&self) -> &[Track] {
         &self.data.tracks
     }
@@ -495,16 +605,18 @@ impl Animator {
     /// rotation fading out while it turns doesn't jump
     /// ([`blend_rotations`]). Worked out in `scratch` ([`Io::scratch`](okami_block::Io::scratch)):
     /// this is what the sim does for every animator that moves, every step.
+    /// Components `leave` says (whose, its registered name) are left out.
     pub fn values_near<'a>(
         &'a self,
         scratch: &'a Bump,
         shown: impl Fn(Entity) -> Option<glam::Quat> + 'a,
+        leave: impl Fn(Entity, &str) -> bool + 'a,
     ) -> impl Iterator<Item = (Entity, Animated)> + 'a {
         let mut layers = BumpVec::new_in(scratch);
         self.each_layer(|layer| layers.push(layer));
         self.data.groups.iter().filter_map(move |group| {
             let entity = *self.targets.get(group.target)?;
-            Some((entity, self.value_of(group, entity, &layers, shown(entity), scratch)))
+            (!leave(entity, &group.component)).then(|| (entity, self.value_of(group, entity, &layers, shown(entity), scratch)))
         })
     }
 
@@ -527,11 +639,7 @@ impl Animator {
         time: f32,
         animation: Option<&'a str>,
     ) -> impl Iterator<Item = (Entity, Box<dyn DynamicValue>)> + 'a {
-        let layers = (0..self.data.clips.len())
-            .filter(|&c| animation.is_none_or(|name| self.data.clips[c].animation.name == name))
-            .map(|clip| Layer { clip, time, weight: 1.0 })
-            .collect();
-        self.values_of(layers)
+        self.values_of(self.layers_at(time, animation))
     }
 
     /// Each animated component as `layers` make it: each field the

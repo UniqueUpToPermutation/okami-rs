@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use okami_animation::edit::{AnimationEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
+use okami_animation::edit::{AnimationEdit, ClipEdit, KeyEdit, MachineEdit, SoundEdit, TrackEdit};
 use serde::{Deserialize, Serialize};
 
 use crate::preview::PreviewCommand;
@@ -85,6 +85,8 @@ pub enum EditChange {
     Animation { edit: AnimationEdit },
     /// A sound in an animation (`[[sound]]`).
     Sound { edit: SoundEdit },
+    /// A clip a character plays in an animation (`[[clip]]`).
+    Clip { edit: ClipEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
     Machine { edit: MachineEdit },

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use okami_animation::tree::{Measured, Node, TreeState as Place};
 
-use crate::{COLLISION_WORLD, Collider, Collision, SIM_STEP, SceneCollision, SimStep, feet::{self, Down}};
+use crate::{COLLISION_WORLD, Collider, Collision, LAID, LaidOut, SIM_STEP, SceneCollision, SimStep, feet::{self, Down}, laid::Overlay};
 
 /// Poses the character it's on by an animation tree: every skinned mesh of
 /// this entity and under it.
@@ -84,6 +84,8 @@ pub struct TreeState {
     seen: Option<Seen>,
     /// Where its feet are held, if the tree has `[feet]`.
     feet: Option<feet::Feet>,
+    /// An animation's clips were over its pose.
+    covered: bool,
 }
 
 impl Component for TreeState {}
@@ -391,6 +393,9 @@ type Player = (TreePlayer, Option<TreeValues>, Option<TreeState>, Option<WorldTr
 ///
 /// How a character moves is what its `WorldTransform` does:
 /// a track, the game or the collision solver may move it, the tree needn't know which.
+/// What animations lay on it ([`LAID`]) goes over the tree's pose, before its feet are held:
+/// not held while a clip has the legs. The tree goes on under it.
+///
 /// It runs once everything is where it ends the step ([`PLACED`]), so that feet
 /// are held where they'll be seen.
 #[derive(Ports, Default)]
@@ -404,6 +409,8 @@ pub struct PlayTrees {
     pub meshes: In<Query<(SkinnedDraw,)>>,
     #[input(requests = PLACED)]
     pub placed: In<Placed>,
+    #[input(requests = LAID)]
+    pub laid: In<LaidOut>,
     /// What feet stand on.
     #[input(requests = COLLISION_WORLD)]
     pub collision: In<Collision>,
@@ -420,6 +427,8 @@ pub struct PlayTrees {
     places: Vec<glam::Mat4>,
     #[state]
     values: Vec<Value>,
+    #[state]
+    overlay: Overlay,
     /// What moves in this step.
     #[state]
     moved: HashMap<Entity, Mat4>,
@@ -445,6 +454,7 @@ impl Block for PlayTrees {
         let moved = &self.moved;
         let place_of = |entity: Entity| moved.get(&entity).copied().or_else(|| Some(world.get::<WorldTransform>(entity)?.matrix()));
         let collision = io.read(self.collision);
+        let laid = io.read(self.laid);
         let (mut states, mut poses) = (io.write(self.states), io.write(self.poses));
         self.bound.values_mut().for_each(|b| b.used = false);
         for (entity, skeleton_file) in worn {
@@ -475,27 +485,53 @@ impl Block for PlayTrees {
             let (_, facing, at) = stands.to_scale_rotation_translation();
             let now = Seen { at, facing, dt: step.dt, jump: world.marked_by::<Jump>(entity).and_then(|e| world.get::<Jump>(e)).copied() };
             let motion = state.and_then(|s| s.seen).map(|seen| seen.motion(&now)).unwrap_or_default();
-            self.values.clear();
-            self.values.extend(asset.tree.parameters.iter().map(|p| {
-                let set = set.and_then(|s| s.0.get(&p.name)).filter(|v| v.same_shape(&p.value));
-                set.copied().or(p.from.map(|from| motion.measured(from))).unwrap_or(p.value)
-            }));
+            // An animation's values win over the game's, and those over what's measured.
+            let values_of = |values: &mut Vec<Value>, motion: Motion, keyed: &mut dyn FnMut(&str) -> Option<Value>| {
+                values.clear();
+                values.extend(asset.tree.parameters.iter().map(|p| {
+                    let set = keyed(&p.name).or_else(|| set?.0.get(&p.name).copied()).filter(|v| v.same_shape(&p.value));
+                    set.or(p.from.map(|from| motion.measured(from))).unwrap_or(p.value)
+                }));
+            };
+            let keyed = |name: &str| laid.over::<TreePlayer>(world, entity).flat_map(|l| &l.values).find(|(n, _)| n == name).map(|(_, v)| *v);
+            values_of(&mut self.values, motion, &mut { keyed });
             // (Before the scene's time goes on, as in the editor, it's as it starts with what's set now.)
+            let length = |clip: usize| asset.clips[clip].get().map_or(0.0, |c: &PoseClip| c.length);
+            let rehearsed = laid.rehearsed.get(&entity).filter(|_| step.time <= 0.0);
             let place = match state.filter(|_| step.time > 0.0) {
                 Some(state) => {
                     let mut place = state.place.clone();
-                    let length = |clip: usize| asset.clips[clip].get().map_or(0.0, |c: &PoseClip| c.length);
                     asset.tree.advance(&mut place, step.dt, &self.values, length);
                     place
                 }
-                None => asset.tree.start(&self.values),
+                None => match rehearsed {
+                    None => asset.tree.start(&self.values),
+                    // As it would be, had it gone on from the start to here.
+                    Some(rehearsed) => {
+                        let mut place: Option<Place> = None;
+                        let mut last: Option<Seen> = None;
+                        for m in &rehearsed.moments {
+                            let now = Seen { at: m.at, facing: m.facing, dt: rehearsed.dt, jump: None };
+                            let motion = last.map(|last| last.motion(&now)).unwrap_or_default();
+                            values_of(&mut self.values, motion, &mut |name| m.values.iter().find(|(n, _)| n == name).map(|(_, v)| *v));
+                            match &mut place {
+                                None => place = Some(asset.tree.start(&self.values)),
+                                Some(place) => asset.tree.advance(place, rehearsed.dt, &self.values, length),
+                            }
+                            last = Some(now);
+                        }
+                        place.unwrap_or_else(|| asset.tree.start(&self.values))
+                    }
+                },
             };
             let jumped = state.and_then(|s| s.seen).is_some_and(|s| s.jump != now.jump);
             let was = state.filter(|_| !jumped).and_then(|s| s.feet);
-            let mut new = TreeState { tree: key, place, seen: Some(now), feet: was };
+            let mut over = laid.over::<TreePlayer>(world, entity).flat_map(|l| &l.clips).peekable();
+            let covered = over.peek().is_some();
+            let mut new = TreeState { tree: key, place, seen: Some(now), feet: was, covered };
             // (Feet that are held stay while the body moves, even if nothing else of the pose does.)
             let holds = bound.legs.as_ref().filter(|_| step.dt > 0.0 && (was != Some(feet::Feet::default()) || asset.tree.holds_feet(&new.place)));
-            if holds.is_none() && state.is_some_and(|s| s.place == new.place) {
+            if holds.is_none() && !covered && state.is_some_and(|s| s.place == new.place && !s.covered) {
                 if state != Some(&new) {
                     states.set(entity, new);
                 }
@@ -506,13 +542,22 @@ impl Block for PlayTrees {
             let down = posing.pose(asset.tree.root, new.place.time, &mut joints);
             if let Some(legs) = &bound.legs {
                 legs.stride(skeleton, &mut joints, &mut self.places, down);
-                let holds = asset.tree.holds_feet(&new.place);
+                let taken = self.overlay.lay(over, skeleton_file, &mut joints, Some(legs.feet()[0]));
+                let holds = asset.tree.holds_feet(&new.place) && taken < 0.5;
                 let footing = Under { scene: collision.in_scene(scene_of(entity, |e| world.get::<Parent>(e).map(|p| p.get()))), filter: body_of(world, entity), place_of };
                 let held = feet::stand(legs, skeleton, &mut joints, &mut self.places, stands, was, (down, holds), step.dt, &footing);
                 new.feet = Some(held);
+            } else {
+                self.overlay.lay(over, skeleton_file, &mut joints, None);
             }
-            poses.set(entity, Pose::new(joints));
-            states.set(entity, new);
+            // (In the editor, where no time goes by, all this runs again and again.)
+            let made = Pose::new(joints);
+            if step.dt > 0.0 || world.get::<Pose>(entity) != Some(&made) {
+                poses.set(entity, made);
+            }
+            if state != Some(&new) {
+                states.set(entity, new);
+            }
         }
         self.bound.retain(|_, b| b.used);
     }

@@ -3,8 +3,8 @@
 
 use okami_animation::{
     Interpolation, Key, Part, Value as KeyValue,
-    SoundCue,
-    edit::{AnimationEdit as A, KeyEdit, MachineEdit as M, SoundEdit as S, TrackEdit, TrackEditKind as T},
+    ClipCue, SoundCue,
+    edit::{AnimationEdit as A, ClipEdit as C, KeyEdit, MachineEdit as M, SoundEdit as S, TrackEdit, TrackEditKind as T},
 };
 use okami_editor::scene::{Change, SceneId, SceneModel, file};
 use toml::{Table, Value};
@@ -321,4 +321,33 @@ fn sounds_are_added_changed_and_deleted() {
     // One only sounds name is an animation too.
     let only = read("[[sound]]\nanimation = \"ring\"\ntime = 0\nclip = \"b.wav\"\n");
     assert!(done(&only, Change::Animation(A::Set { name: "ring".into(), length: None, looping: Some(true), autoplay: None })).is_ok());
+}
+
+#[test]
+fn clips_are_edited_and_follow_their_animation_and_character() {
+    let scene = read(ANIMATED);
+    let path = "person.glb#anim.Wave".to_owned();
+    let cue = ClipCue { fade_in: 0.35, lane: 1, ..ClipCue::new("bounce", "cube", &path, 1.1, 2.0) };
+    let one = done(&scene, Change::Clip(C::Add { cue: cue.clone() })).unwrap();
+    assert_eq!(
+        one.parts["clip"][0],
+        table("animation = 'bounce'\nentity = 'cube'\nclip = 'person.glb#anim.Wave'\ntime = 1.1\nlength = 2\nfade_in = 0.35\nlane = 1")
+    );
+    let two = done(&one, Change::Clip(C::Add { cue: ClipCue::new("main", "lamp", "b.glb#anim.Nod", 0.0, 1.0) })).unwrap();
+    let longer = ClipCue { length: 3.0, ..cue.clone() };
+    let set = done(&two, Change::Clip(C::Set { index: 0, clip: path.clone(), cue: longer })).unwrap();
+    assert_eq!(set.parts["clip"][0]["length"], Value::from(3));
+    assert!(done(&two, Change::Clip(C::Delete { index: 1, clip: path.clone() })).is_err(), "another is there");
+    assert!(done(&two, Change::Clip(C::Add { cue: ClipCue { length: 0.0, ..cue } })).is_err());
+    assert!(!done(&one, Change::Clip(C::Delete { index: 0, clip: path })).unwrap().parts.contains_key("clip"));
+
+    let renamed = done(&two, Change::Animation(A::Rename { name: "bounce".into(), to: "hop".into() })).unwrap();
+    assert_eq!(all(&renamed, "clip", "animation"), ["hop", ""]);
+    let deleted = done(&two, Change::Animation(A::Delete { name: "bounce".into() })).unwrap();
+    assert_eq!(all(&deleted, "clip", "entity"), ["lamp"]);
+    let cube = two.named("cube").unwrap();
+    let renamed = done(&two, Change::Rename { entity: cube, name: Some("box".into()) }).unwrap();
+    assert_eq!(all(&renamed, "clip", "entity"), ["box", "lamp"]);
+    let gone = done(&two, Change::Despawn(cube)).unwrap();
+    assert_eq!(all(&gone, "clip", "entity"), ["lamp"]);
 }

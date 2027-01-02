@@ -439,7 +439,7 @@ impl GeneratorFile {
 
     /// The top-level keys of a scene's own (its entities, animations and
     /// state machines), not its generators': skipped here.
-    pub const SCENE_KEYS: [&str; 9] = ["entity", "animation", "track", "sound", "timeline", "machine", "state", "transition", "behaviours"];
+    pub const SCENE_KEYS: [&str; 10] = ["entity", "animation", "track", "sound", "clip", "timeline", "machine", "state", "transition", "behaviours"];
 
     /// What of a scene's (or library's) text is its generators: the file
     /// without its own tables ([`Self::SCENE_KEYS`]), but for the entities if

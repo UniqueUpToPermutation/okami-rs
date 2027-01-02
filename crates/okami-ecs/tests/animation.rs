@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use okami_asset::{ContentPort, Registry, Resource, SoundClip, Transform, glam::{Quat, Vec3}, import::{Importer, LoadContext}};
+use okami_asset::{ContentPort, Registry, Resource, SoundClip, Transform, glam::{Quat, Vec3}, import::{Importer, LoadContext}, PoseClip};
 use okami_block::{Block, Io, Nothing, Out, Ports, Workstream};
 use okami_ecs::{
     Animator, Component, ComponentRegistry, DynamicDelta, DynamicStore, Ecs, Entity, Instantiate, Name, Parent, PrefabInstance,
@@ -660,4 +660,42 @@ fn sounds_are_loaded_and_started_as_they_are_gotten_to() {
     assert!(err("time = -1\nclip = \"a.wav\"").contains("time"));
     assert!(err("time = 0\nclip = \"a.wav\"\npan = 2").contains("pan"));
     assert!(err("time = 0\nclip = \"a.wav\"\nvolume = 2").contains("volume"));
+}
+
+/// A scene's clips and keys while its animation goes on: what they lay on a character, and where they
+/// have it; nothing once it's over.
+#[test]
+fn clips_are_laid_while_their_animation_goes_on() {
+    register();
+    let scene = "[[entity]]\nname = \"a\"\n[entity.Transform]\n\
+                 [[animation]]\nname = \"wave\"\nlength = 4\nautoplay = false\n\
+                 [[clip]]\nanimation = \"wave\"\nentity = \"a\"\nclip = \"p.glb#anim.Wave\"\ntime = 1\nlength = 2\nstart = 0.5\nfade_in = 1\n\
+                 [[track]]\nanimation = \"wave\"\nentity = \"a\"\nfield = \"Transform\"\n\
+                 keys = [{ time = 1, translation = [2, 0, 0], interpolation = \"linear\" }, { time = 3, translation = [4, 0, 0] }]\n\
+                 [[track]]\nanimation = \"wave\"\nentity = \"a\"\nfield = \"Glow.level\"\nkeys = [{ time = 0, value = 0.25 }]\n";
+    let cx = LoadContext::new(Registry::new());
+    cx.set_port(ContentPort::<PoseClip>::made_in_code(|_| {}));
+    let (_, data) = PrefabImporter::load(&compile(scene).unwrap(), &cx).unwrap();
+    let a = data.entities().next().unwrap();
+    let (_, mut animator) = animator_of(&data);
+    let from = Transform::from_translation(Vec3::new(0.0, 0.0, 8.0));
+    let now = |animator: &Animator| {
+        let layers = animator.acting();
+        let laid: Vec<_> = animator.laid(&layers).map(|(e, clip, at, weight)| (e == a, clip.clip.path().to_owned(), at, weight)).collect();
+        let told: Vec<_> = animator.fields("Glow", &layers).map(|(_, name, value)| (name.to_owned(), value.as_slice()[0])).collect();
+        (laid, told, animator.keyed(a, &layers, &from).map(|t| t.translation))
+    };
+    assert_eq!(now(&animator), (vec![], vec![], None), "not playing");
+    animator.control("wave", TrackAction::Play);
+    let level = vec![("level".to_owned(), 0.25)];
+    animator.advance(0.5);
+    // On its way from where it stood to the first key.
+    assert_eq!(now(&animator), (vec![], level.clone(), Some(Vec3::new(1.0, 0.0, 4.0))));
+    animator.advance(1.0);
+    assert_eq!(now(&animator), (vec![(true, "p.glb#anim.Wave".into(), 1.0, 0.5)], level, Some(Vec3::new(2.5, 0.0, 0.0))));
+    animator.advance(3.0);
+    assert_eq!(now(&animator), (vec![], vec![], None), "over");
+
+    let err = compile("[[entity]]\nname = \"a\"\n[[clip]]\nentity = \"b\"\nclip = \"p.glb#anim.Wave\"\ntime = 0\nlength = 1\n").unwrap_err();
+    assert!(err.contains("`b`"), "{err}");
 }

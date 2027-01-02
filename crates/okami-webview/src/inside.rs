@@ -115,7 +115,7 @@ pub fn inside(text: &str, exists: impl Fn(&str) -> bool) -> Result<Inside, Strin
         })
     };
     found.animations = names("animation");
-    for own in ["track", "sound"] {
+    for own in ["track", "sound", "clip"] {
         for table in doc.get(own).and_then(|a| a.as_array_of_tables()).into_iter().flatten() {
             let name = table.get("animation").and_then(|a| a.as_str()).unwrap_or(okami_animation::MAIN);
             if !found.animations.iter().any(|a| a == name) {

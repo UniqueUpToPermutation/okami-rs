@@ -85,6 +85,7 @@ pub mod play;
 mod remote;
 mod scene2d;
 mod follow;
+mod laid;
 mod share;
 mod rust_behaviours;
 mod signals;
@@ -110,7 +111,8 @@ pub mod voxel {
     pub type Palette = crate::brush::BrushSet;
 }
 
-pub use animate::Animate;
+pub use animate::{Animate, Keyed};
+pub use laid::{LAID, Laid, LaidClip, LaidOut, Moment, Rehearsal, TREE_VALUES};
 pub use behaviour_blocks::{BehaviourBlocks, BlockArgs, BlockContext, BlockWrites, NewTimeline};
 pub use collisions::{COLLISIONS, Collisions, FindCollisions, Touching};
 pub use behaviours::{MAX_WAVES, RunBehaviours, Started, TimelineEnd};
@@ -471,7 +473,7 @@ pub fn register_components() {
 /// What plays a clip, or an animation tree, on a character.
 fn register_clips(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
     registry.add::<TreePlayer>("TreePlayer")?;
-    registry.add_with_defaults::<TreeValues>("TreeValues")?;
+    registry.add_with_defaults::<TreeValues>(TREE_VALUES)?;
     registry.add::<ClipPlayer>("ClipPlayer")?;
     if let Ok(defaults) = clips::DEFAULTS.parse::<toml::Table>() {
         registry.set_defaults("ClipPlayer", defaults)?;

@@ -65,6 +65,10 @@
 //! nobody until the host says so. (Another *player's* near one's own is stepped here
 //! too: [`near`](crate::near).)
 //!
+//! **An animation's tracks** of a body's `Transform` have it while the animation goes on
+//! ([`LAID`]): it goes where they say, through anything, as a body of infinite mass does, and
+//! whoever stands on it rides along. What the game tells it meanwhile counts for nothing.
+//!
 //! It never writes the collision world: that changes between steps, as
 //! everywhere.
 
@@ -83,7 +87,7 @@ use okami_geometry::{
 use okami_visual::Transform;
 use serde::{Deserialize, Serialize};
 
-use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, SIM_STEP, SimStep, effective_collider, flattened};
+use crate::{COLLISION_WORLD, Collider, Collider2D, Collision, LAID, LaidOut, SIM_STEP, SimStep, effective_collider, flattened};
 
 /// A body the game moves by a desired velocity, constrained by the
 /// collision world and by other bodies, by mass (see the module docs).
@@ -340,6 +344,9 @@ const MAX_PUSHES: usize = 4;
 /// Rounds of the contact solve: each shares every overlap by mass, from the
 /// places the round before left (a chain settles over several).
 const SOLVE_ROUNDS: usize = 8;
+/// Further than this in a second, metres, an animation puts a body somewhere else rather than
+/// moving it there (a cut: it isn't drawn on its way).
+const CUT: f32 = 50.0;
 /// An edge holds the body up only if it touches no further than about 75°
 /// from straight under it (the contact normal's up part at least this):
 /// a rounded foot on a ledge's rim stands; one past it, grazing the rim
@@ -972,6 +979,9 @@ pub struct MoveKinematicBodies {
     /// Every block's commands this step ([`BodyCommandLinks`]).
     #[input(merge = Drain)]
     pub commands: In<BodyCommands>,
+    /// Where animations have bodies.
+    #[input(requests = LAID)]
+    pub laid: In<LaidOut>,
     #[input]
     pub bodies: In<BodyQuery>,
     #[input]
@@ -1035,6 +1045,8 @@ impl Block for MoveKinematicBodies {
             }
         }
 
+        let laid = io.read(self.laid);
+
         // The bodies this step, and the world's copies of them and their children.
         let view = bodies.view();
         let mut inputs = Vec::new();
@@ -1081,9 +1093,18 @@ impl Block for MoveKinematicBodies {
                 Some(m) if dt > 0.0 && !followed => m.moved / dt,
                 _ => Vec3::ZERO,
             };
-            let body_now = match followed {
-                true => KinematicBody { velocity: Vec3::ZERO, mass: f32::INFINITY, ..*body },
-                false => KinematicBody { velocity, ..*body },
+            let place = laid.place(entity).filter(|_| !followed);
+            let body_now = match place {
+                _ if followed => KinematicBody { velocity: Vec3::ZERO, mass: f32::INFINITY, ..*body },
+                Some(place) => {
+                    let above = parent.and_then(|p| parents.get(p.get())).map_or(Mat4::IDENTITY, |(w,)| w.matrix());
+                    let by = above.transform_vector3(place.translation - transform.translation);
+                    if by.length() > CUT * dt {
+                        io.write(self.jumps).set(entity, Jump(index));
+                    }
+                    KinematicBody { velocity: if dt > 0.0 { by / dt } else { Vec3::ZERO }, mass: f32::INFINITY, ..*body }
+                }
+                None => KinematicBody { velocity, ..*body },
             };
             inputs.push(BodyInput {
                 id: entity.to_bits(),
@@ -1096,7 +1117,7 @@ impl Block for MoveKinematicBodies {
                 on: last.and_then(|m| m.ground).map(Entity::to_bits),
                 planar,
             });
-            entities.push((entity, transform, parent, *body));
+            entities.push((entity, transform, parent, *body, place));
         }
 
         // Each scene's bodies on their own, against their own scene
@@ -1126,12 +1147,19 @@ impl Block for MoveKinematicBodies {
                 moved[i] = motion;
             }
         }
-        for ((entity, transform, parent, body), motion) in entities.into_iter().zip(moved) {
+        for ((entity, transform, parent, body, place), mut motion) in entities.into_iter().zip(moved) {
+            if let Some(place) = place {
+                // (As the tracks say, not added up; and a character stands there.)
+                motion.grounded = body.inverse_mass() > 0.0;
+                if place != transform {
+                    transforms.set(entity, *place);
+                }
+            }
             // The record: what it goes at now, what blocked it taken out.
             if motion.velocity != body.velocity && motion.velocity.is_finite() {
                 velocities.set(entity, KinematicBody { velocity: motion.velocity, ..body });
             }
-            if motion.moved != Vec3::ZERO {
+            if motion.moved != Vec3::ZERO && place.is_none() {
                 // The move is in the world; the Transform is in the parent's space.
                 let parent_world = parent
                     .and_then(|p| parents.get(p.get()))

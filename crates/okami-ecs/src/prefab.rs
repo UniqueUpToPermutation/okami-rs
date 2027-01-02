@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use okami_asset::{
-    SoundClip,
+    PoseClip, SoundClip,
     Asset, LoadRequest, Loaded, Release, Resource,
     import::{ContentError, Importer, LoadContext},
 };
@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AssetStore, Component, ComponentRegistry, DynamicDelta, Entity, Name, Parent,
     MakeFn,
-    animation::{Animator, AnimatorData, Group, TimedSound},
+    animation::{Animator, AnimatorData, Group, TimedClip, TimedSound},
     behaviour::SetComponent,
     behaviour::{Behaviour, RunStart, SceneBehaviours},
 };
 use okami_behaviour::Graph;
-use okami_animation::{Animation, Machines, SoundCue, Track, Tracks};
+use okami_animation::{Animation, ClipCue, Machines, SoundCue, Track, Tracks};
 
 /// A scene as everyone sees it: its entities, in file order, with their
 /// names and parents (by index). Its data, the entities' components, is a
@@ -94,6 +94,13 @@ impl Asset for Prefab {
 /// animation = "turn"
 /// time = 2
 /// clip = "sounds/clunk.ogg"
+///
+/// [[clip]]                        # laid over a character's pose for a while (okami_animation::ClipCue)
+/// animation = "turn"
+/// entity = "person"
+/// clip = "models/person.glb#anim.Wave"
+/// time = 1
+/// length = 1.5
 ///
 /// [generators.cube.outputs.mesh]  # the scene's generators (okami_asset::graph): `#cube.mesh`
 /// value = { op = "cube", size = 0.4 }
@@ -173,14 +180,16 @@ struct FileAnimations {
     animations: Vec<Animation>,
     tracks: Vec<FileTrack>,
     sounds: Vec<SoundCue>,
+    /// Each with its entity (an index into the file's).
+    poses: Vec<(ClipCue, usize)>,
     machines: Machines,
 }
 
 impl FileAnimations {
-    /// The animations as they play: with those only tracks or sounds name.
+    /// The animations as they play: with those only tracks, sounds or clips name.
     fn clips(&self) -> Vec<okami_animation::Clip> {
         let tracks = self.tracks.iter().map(|t| t.track.clone()).collect();
-        Tracks { timeline: None, animations: self.animations.clone(), tracks, sounds: self.sounds.clone() }.clips()
+        Tracks { timeline: None, animations: self.animations.clone(), tracks, sounds: self.sounds.clone(), poses: self.poses.iter().map(|(cue, _)| cue.clone()).collect() }.clips()
     }
 }
 
@@ -411,7 +420,19 @@ fn read_animations(table: &toml::Table, entities: &[FileEntity]) -> Result<FileA
         sound.check().map_err(|err| invalid(format!("sound {} ({}): {err}", i + 1, sound.label())))?;
         sounds.push(sound);
     }
-    let animations = FileAnimations { animations: settings.animations, tracks, sounds, machines };
+    let mut poses = Vec::new();
+    for (i, value) in list("clip")?.iter().enumerate() {
+        let cue: ClipCue =
+            value.clone().try_into().map_err(|err: toml::de::Error| invalid(format!("clip {}: {}", i + 1, err.message())))?;
+        let here = format!("clip {} ({})", i + 1, cue.label());
+        cue.check().map_err(|err| invalid(format!("{here}: {err}")))?;
+        let entity = entities
+            .iter()
+            .position(|e| e.name.as_deref() == Some(cue.entity.as_str()))
+            .ok_or_else(|| invalid(format!("{here}: no entity is named `{}`", cue.entity)))?;
+        poses.push((cue, entity));
+    }
+    let animations = FileAnimations { animations: settings.animations, tracks, sounds, poses, machines };
     animations.machines.check(&animations.clips()).map_err(invalid)?;
     Ok(animations)
 }
@@ -587,12 +608,12 @@ fn set_components(
 type Tracked = (usize, String, MakeFn, Vec<(usize, Option<String>)>);
 
 /// The scene's animations as an [`Animator`] for its entities `ids`
-/// (`None`: it has no tracks, sounds nor state machines); each animated component read here, once, and
-/// its tracks checked against it, and its sounds asked for. With `skip_unknown`, tracks of components nobody
-/// registered are left out, and the sounds (nobody hears them there).
+/// (`None`: it has no tracks, sounds, clips nor state machines); each animated component read here, once, and
+/// its tracks checked against it, and its sounds and clips asked for. With `skip_unknown`, tracks of components nobody
+/// registered are left out, and the sounds and clips (nobody hears or sees them there).
 fn animator(
     file: &[FileEntity],
-    FileAnimations { animations, tracks, sounds, machines }: FileAnimations,
+    FileAnimations { animations, tracks, sounds, poses, machines }: FileAnimations,
     ids: &[Entity],
     registry: &ComponentRegistry,
     skip_unknown: bool,
@@ -616,15 +637,22 @@ fn animator(
         kept.push(track);
     }
     // A machine animating nothing still runs: behaviours fire and ask it.
-    if kept.is_empty() && sounds.is_empty() && machines.machines.is_empty() {
+    if kept.is_empty() && sounds.is_empty() && poses.is_empty() && machines.machines.is_empty() {
         return Ok(None);
     }
-    let file_tracks = Tracks { timeline: None, animations, tracks: kept, sounds };
+    let file_tracks = Tracks { timeline: None, animations, tracks: kept, sounds, poses: poses.iter().map(|(cue, _)| cue.clone()).collect() };
     let mut clips = file_tracks.clips();
-    let mut sounds = Vec::new();
+    let (mut sounds, mut timed) = (Vec::new(), Vec::new());
     if skip_unknown {
-        clips.iter_mut().for_each(|clip| clip.sounds.clear());
+        clips.iter_mut().for_each(|clip| {
+            clip.sounds.clear();
+            clip.poses.clear();
+        });
     } else {
+        for (cue, target) in poses {
+            let clip = cx.load::<PoseClip>(&cue.clip).map_err(|err| invalid(format!("clip `{}`: {err}", cue.label())))?;
+            timed.push(Arc::new(TimedClip { cue, clip, target }));
+        }
         for cue in file_tracks.sounds {
             let clip = cx.load::<SoundClip>(&cue.clip).map_err(|err| invalid(format!("sound `{}`: {err}", cue.label())))?;
             sounds.push(TimedSound::new(cue, clip));
@@ -654,7 +682,7 @@ fn animator(
             .map_err(|err| invalid(format!("the tracks of `{}`'s {component}: {err}", entity.name.as_deref().unwrap_or("?"))))
     };
     let groups = groups.into_iter().map(read).collect::<Result<_, _>>()?;
-    let data = AnimatorData { tracks: file_tracks.tracks, sounds, clips, clip_of, groups, machines, owned, of_file: true };
+    let data = AnimatorData { tracks: file_tracks.tracks, sounds, poses: timed, clips, clip_of, groups, machines, owned, of_file: true };
     Ok(Some(Animator::new(data, ids.to_vec())))
 }
 

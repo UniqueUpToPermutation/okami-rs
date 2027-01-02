@@ -13,7 +13,7 @@ use okami_visual::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{SIM_STEP, SimStep};
+use crate::{LAID, LaidOut, SIM_STEP, SimStep, laid::Overlay};
 
 /// Plays one clip on the character it's on: every skinned mesh of this
 /// entity and under it is posed as the clip says, by the scene's time.
@@ -98,7 +98,7 @@ pub(crate) fn worn<'a, P: Component>(
 /// Poses the characters that play a clip: writes the [`Pose`] beside each
 /// [`ClipPlayer`], where its clip is at the scene's time.
 ///
-/// Nothing but the time decides the pose, so a step gone back to has the
+/// What animations lay on it ([`LAID`]) goes over that. Nothing but the time decides the pose, so a step gone back to has the
 /// pose it had. The skeleton is that of the skinned meshes under the
 /// player (a glTF file's all have the same joints). Writes only what
 /// moved.
@@ -108,6 +108,8 @@ pub struct PlayClips {
     pub step: In<SimStep>,
     #[input]
     pub players: In<Query<(ClipPlayer, Option<Pose>)>>,
+    #[input(requests = LAID)]
+    pub laid: In<LaidOut>,
     /// The skinned meshes, each the nearest player's above it.
     #[input]
     pub meshes: In<Query<(SkinnedDraw,)>>,
@@ -115,6 +117,8 @@ pub struct PlayClips {
     pub poses: Out<Store<Pose>>,
     #[state]
     posed: HashMap<Entity, Posed>,
+    #[state]
+    overlay: Overlay,
 }
 
 #[okami_block::block]
@@ -129,6 +133,7 @@ impl Block for PlayClips {
         let (players, meshes) = (players.view(), meshes.view());
         let Some(world) = meshes.world() else { return };
         let time = io.read(self.step).time;
+        let laid = io.read(self.laid);
         let worn = worn::<ClipPlayer>(world, &meshes, io.scratch());
 
         let mut poses = io.write(self.poses);
@@ -152,13 +157,20 @@ impl Block for PlayClips {
             if (posed.clip, posed.skeleton) != (clip_key, skeleton_key) {
                 (posed.clip, posed.skeleton, posed.binding, posed.time) = (clip_key, skeleton_key, clip.bind(skeleton), f32::NAN);
             }
-            if posed.time == at && pose.is_some() {
+            let mut over = laid.over::<ClipPlayer>(world, entity).flat_map(|l| &l.clips).peekable();
+            let covered = over.peek().is_some();
+            if posed.time == at && pose.is_some() && !covered {
                 continue;
             }
-            posed.time = at;
+            // (After a clip over it, it's posed again.)
+            posed.time = if covered { f32::NAN } else { at };
             let mut joints = Vec::with_capacity(skeleton.joint_count());
             clip.pose(at, skeleton, &posed.binding, &mut joints);
-            poses.set(entity, Pose::new(joints));
+            self.overlay.lay(over, skeleton_file, &mut joints, None);
+            let made = Pose::new(joints);
+            if pose != Some(&made) {
+                poses.set(entity, made);
+            }
         }
         self.posed.retain(|_, p| p.seen);
     }

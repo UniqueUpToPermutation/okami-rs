@@ -2,9 +2,8 @@
 //! `[timeline]`), as the Timeline, Properties and the gizmo ask.
 
 use okami_animation::{
-    SoundCue,
-    Interpolation, MAIN, Part, TRANSFORM, Track, Value as KeyValue, degrees,
-    edit::{AnimationEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
+    ClipCue, Interpolation, MAIN, Part, SoundCue, TRANSFORM, Track, Value as KeyValue, degrees,
+    edit::{AnimationEdit, ClipEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
     near_degrees,
 };
 use toml::{Table, Value};
@@ -340,7 +339,7 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
         list.iter().position(|a| text_of(a, "name") == Some(name))
     };
     let in_it = |parts: &Table, part: &str, name: &str| parts.get(part).and_then(Value::as_array).is_some_and(|t| t.iter().any(|t| animation_of(t) == name));
-    let there = |parts: &Table, name: &str| declared(parts, name).is_some() || in_it(parts, "track", name) || in_it(parts, "sound", name);
+    let there = |parts: &Table, name: &str| declared(parts, name).is_some() || in_it(parts, "track", name) || in_it(parts, "sound", name) || in_it(parts, "clip", name);
     let new = |name: &str| Value::Table(Table::from_iter([("name".to_owned(), Value::from(name))]));
     let taken = |name: &str| Err(format!("there's an animation `{name}` already"));
     if !matches!(edit, AnimationEdit::Add { .. }) && !there(parts, name) {
@@ -360,7 +359,7 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
             }
             let at = declared(parts, name);
             let list = list_mut(parts, "animation")?;
-            // One only tracks or sounds name is declared, to be set.
+            // One only tracks, sounds or clips name is declared, to be set.
             let at = at.unwrap_or_else(|| {
                 list.push(new(name));
                 list.len() - 1
@@ -384,7 +383,7 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
             if let Some(at) = declared(parts, name) {
                 list_mut(parts, "animation")?[at]["name"] = Value::from(to.as_str());
             }
-            for part in ["track", "sound"] {
+            for part in ["track", "sound", "clip"] {
                 for own in list_mut(parts, part)?.iter_mut().filter(|t| animation_of(t) == name) {
                     if let Some(own) = own.as_table_mut() {
                         set_or_remove(own, "animation", (to != MAIN).then(|| Value::from(to.as_str())));
@@ -397,6 +396,7 @@ pub fn animation(parts: &mut Table, edit: &AnimationEdit) -> Result<(), String> 
             list_mut(parts, "animation")?.retain(|a| text_of(a, "name") != Some(name));
             list_mut(parts, "track")?.retain(|t| animation_of(t) != name);
             list_mut(parts, "sound")?.retain(|t| animation_of(t) != name);
+            list_mut(parts, "clip")?.retain(|t| animation_of(t) != name);
             machines::rename_animation(parts, name, None);
         }
     }
@@ -427,6 +427,35 @@ pub fn sound(parts: &mut Table, edit: &SoundEdit) -> Result<(), String> {
 /// `cue` as a file has it: what it leaves at its default isn't written,
 /// its numbers as short as they're meant.
 fn sound_table(cue: &SoundCue) -> Result<Value, String> {
+    good_name(&cue.animation)?;
+    cue.check()?;
+    let mut value = Value::try_from(cue).map_err(|err| err.to_string())?;
+    shorten(&mut value);
+    Ok(value)
+}
+
+pub fn clip(parts: &mut Table, edit: &ClipEdit) -> Result<(), String> {
+    let clips = list_mut(parts, "clip")?;
+    let there = |clips: &[Value], index: usize, clip: &str| {
+        let same = clips.get(index).is_some_and(|c| text_of(c, "clip") == Some(clip));
+        if same { Ok(()) } else { Err("the clips changed meanwhile".to_owned()) }
+    };
+    match edit {
+        ClipEdit::Add { cue } => clips.push(clip_table(cue)?),
+        ClipEdit::Set { index, clip, cue } => {
+            there(clips, *index, clip)?;
+            clips[*index] = clip_table(cue)?;
+        }
+        ClipEdit::Delete { index, clip } => {
+            there(clips, *index, clip)?;
+            clips.remove(*index);
+        }
+    }
+    Ok(())
+}
+
+/// Likewise, a clip.
+fn clip_table(cue: &ClipCue) -> Result<Value, String> {
     good_name(&cue.animation)?;
     cue.check()?;
     let mut value = Value::try_from(cue).map_err(|err| err.to_string())?;

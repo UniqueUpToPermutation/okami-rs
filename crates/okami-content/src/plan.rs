@@ -170,7 +170,7 @@ pub(crate) fn plan(content: &Path, out: &Path, importers: &Importers) -> Result<
             warnings.push(format!("{rel}: named a {kind}'s, yet `{}` is a {made}: a file making several kinds is a `.gen.toml`", other.name));
         }
         if text.is_some_and(|t| {
-            t.parse::<toml::Table>().is_ok_and(|t| ["entity", "track", "sound", "animation"].iter().any(|key| t.contains_key(*key)))
+            t.parse::<toml::Table>().is_ok_and(|t| ["entity", "track", "sound", "clip", "animation"].iter().any(|key| t.contains_key(*key)))
         }) {
             warnings.push(format!(
                 "{rel}: its [[entity]], [[track]] and [[sound]] tables aren't used: it holds generators; entities and their tracks go in a `.scene.toml` (which may hold generators too)"

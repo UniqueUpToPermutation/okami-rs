@@ -26,7 +26,7 @@ use okami_engine::input::WINDOW_EVENTS;
 use okami_geometry::{Convex, QueryContext, QueryFilter};
 use okami_sim::{
     BODY_MOTIONS, BehaviourEnum, BehaviourValue, BodyCommands, BodyMotions, COLLISION_WORLD, Collider, Collision, KinematicBody, KinematicMotion,
-    PLAYER_INPUT, PlayerSignals, SIGNALS, SIM_STEP, SceneCollision, SignalMail, SimStep, TreeValues,
+    LAID, LaidOut, PLAYER_INPUT, PlayerSignals, SIGNALS, SIM_STEP, SceneCollision, SignalMail, SimStep, TreeValues,
 };
 use okami_visual::{
     Transform,
@@ -309,6 +309,19 @@ fn strafe_speed(settings: &ThirdPerson, way: Vec2) -> f32 {
     (x * x + y * y).sqrt().recip()
 }
 
+/// `facing`, turned towards `to` for a step: nearly there, slower, so that it
+/// doesn't stop short.
+fn turned(settings: &ThirdPerson, facing: f32, to: f32, dt: f32) -> f32 {
+    let (left, most) = (wrapped(to - facing), settings.turn_speed.to_radians().abs() * dt);
+    (facing + (left * (1.0 - (-14.0 * dt).exp())).clamp(-most, most)).rem_euclid(TAU)
+}
+
+/// It goes where an animation's keys put it: it faces the way they turn it.
+fn led(settings: &ThirdPerson, state: &mut ThirdPersonState, dt: f32) {
+    state.facing = turned(settings, state.facing, 0.0, dt);
+    (state.stepping, state.wants_jump) = (None, 0.0);
+}
+
 /// Turns it by its `state` and says the velocity it wants over the ground, both
 /// from the way its entity was placed.
 fn steer(settings: &ThirdPerson, state: &mut ThirdPersonState, grounded: bool, dt: f32) -> Vec2 {
@@ -317,11 +330,7 @@ fn steer(settings: &ThirdPerson, state: &mut ThirdPersonState, grounded: bool, d
     let way = wish.normalize_or_zero();
     let to = Vec2::from_angle(-state.yaw).rotate(way);
     let moves = way != Vec2::ZERO;
-    // Nearly there, it turns slower, so that it doesn't stop short.
-    let turn = |facing: f32, to: f32| {
-        let (left, most) = (wrapped(to - facing), settings.turn_speed.to_radians().abs() * dt);
-        (facing + (left * (1.0 - (-14.0 * dt).exp())).clamp(-most, most)).rem_euclid(TAU)
-    };
+    let turn = |facing: f32, to: f32| turned(settings, facing, to, dt);
     if moves || !state.strafing || !grounded {
         state.stepping = None;
     }
@@ -382,6 +391,9 @@ pub struct ThirdPersonWalk {
     #[input]
     pub characters: In<Characters>,
     /// Velocity changes, to the solver (this step's move).
+    /// Those an animation moves now.
+    #[input(requests = LAID)]
+    pub laid: In<LaidOut>,
     #[output]
     pub commands: Out<BodyCommands>,
     #[output]
@@ -394,7 +406,7 @@ pub struct ThirdPersonWalk {
 impl Block for ThirdPersonWalk {
     fn process(&mut self, io: &Io) {
         let dt = io.read(self.step).dt;
-        let (input, characters) = (io.read(self.input), io.read(self.characters));
+        let (input, characters, laid) = (io.read(self.input), io.read(self.characters), io.read(self.laid));
         let (mut commands, mut states, mut faced) = (io.write(self.commands), io.write(self.states), io.write(self.faced));
         faced.0.clear();
         let still = KinematicMotion::default();
@@ -402,6 +414,15 @@ impl Block for ThirdPersonWalk {
             let mut state = before.copied().unwrap_or_default();
             for (signal, value) in input.heard_by::<ThirdPersonSignal>(entity) {
                 hear(settings, &mut state, signal, value);
+            }
+            if laid.place(entity).is_some() {
+                led(settings, &mut state, dt);
+                if before != Some(&state) {
+                    states.set(entity, state);
+                }
+                // (Not aiming, whatever's held.)
+                faced.0.insert(entity, ThirdPersonState { strafing: false, ..state });
+                continue;
             }
             let last = last.unwrap_or(&still);
             let wish = steer(settings, &mut state, last.grounded, dt);
@@ -607,6 +628,15 @@ mod tests {
         state.yaw = -170f32.to_radians();
         (0..60).for_each(|_| _ = steer(&settings, &mut state, true, DT));
         assert!((degrees(&state) + 170.0).abs() < 1e-2, "{}", degrees(&state));
+    }
+
+    #[test]
+    fn led_by_an_animation_it_faces_the_way_its_keys_turn_it() {
+        let settings = ThirdPerson::default();
+        let mut state = ThirdPersonState { facing: 2.0, wants_jump: 0.1, wish: LEFT, ..Default::default() };
+        (0..60).for_each(|_| led(&settings, &mut state, DT));
+        assert!(degrees(&state).abs() < 0.1, "{}", degrees(&state));
+        assert_eq!((state.wants_jump, state.wish), (0.0, LEFT), "what's held is still held after");
     }
 
     #[test]

@@ -114,6 +114,11 @@ fn csg() {
 }
 
 #[test]
+fn doorway() {
+    assert_golden("doorway", okami_examples::doorway::game);
+}
+
+#[test]
 fn fence() {
     assert_golden("fence", okami_examples::fence::game);
 }

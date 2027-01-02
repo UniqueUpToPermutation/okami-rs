@@ -5,14 +5,23 @@ use std::collections::HashMap;
 
 use okami_audio::scene::OneOff;
 use okami_block::{Block, In, Io, Out, Ports, Tag};
-use okami_ecs::{Animated, Animator, Despawn, DynamicStore, Entity, Parent, Query, Store, TrackControl};
+use okami_ecs::{Animated, Animator, Component, Despawn, DynamicStore, Entity, Parent, Query, Store, TrackControl};
 use okami_visual::Transform;
 
-use crate::{SIM_STEP, SimStep, behaviours::TimelineEnd};
+use crate::{KinematicBody, LAID, LaidOut, SIM_STEP, SimStep, TREE_VALUES, behaviours::TimelineEnd};
 
 /// An animator, the instance it plays, and where it ends if a behaviour
 /// made it.
 type Playing = (Animator, Option<Parent>, Option<TimelineEnd>);
+
+/// A body the solver moves otherwise ([`KinematicBody`]) while an animation's tracks have its
+/// `Transform`: where it stood when they began. Put on and taken off by [`Animate`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Keyed {
+    pub from: Transform,
+}
+
+impl Component for Keyed {}
 
 /// The sounds the step's animations started, for [`PublishSounds`](crate::PublishSounds).
 pub(crate) const STARTED_SOUNDS: Tag<std::vec::Vec<OneOff>> = Tag::named("okami_sim::started_sounds");
@@ -34,6 +43,11 @@ const AGAIN: f64 = 0.2;
 /// [`RunBehaviours`](crate::RunBehaviours)). An animated component belongs to its
 /// tracks: a game block writing the same one is overwritten.
 ///
+/// **Characters** ([`LAID`]): the clips of the animations going on, for the blocks that
+/// pose them; their trees' values ([`TREE_VALUES`]), never written beside what the game sets; and
+/// where a [`KinematicBody`] is, which the solver then puts there. Once the animation is over, all
+/// three are the game's again.
+///
 /// A sound an animation gets to (`[[sound]]`) is started and let go
 /// ([`OneOff`]); in a step stepped again, it was heard already. Writes only
 /// while something moves (a track playing, a command, a new animator).
@@ -51,6 +65,8 @@ pub struct Animate {
     /// stays near it ([`Animator::values_near`]).
     #[input(name = "transforms")]
     pub shown: In<Query<(Transform,)>>,
+    #[input]
+    pub keyed: In<Query<(Keyed,)>>,
     /// The animators, their tracks moved on. Named like the input it
     /// updates (a field can't be: Rust names must differ).
     #[output(name = "animators")]
@@ -63,6 +79,10 @@ pub struct Animate {
     /// The timelines called off ([`TrackControl::cancel`]).
     #[output]
     pub despawn: Out<Despawn>,
+    #[output(name = "keyed")]
+    pub set_keyed: Out<Store<Keyed>>,
+    #[output(provides = LAID)]
+    pub laid: Out<LaidOut>,
     #[output(provides = STARTED_SOUNDS)]
     pub started: Out<std::vec::Vec<OneOff>>,
     /// On a client: when each sound of what follows the host was last started.
@@ -84,7 +104,12 @@ impl Block for Animate {
             (io.write(self.set_animators), io.write(self.transforms), io.write(self.components));
         let mut started = io.write(self.started);
         started.clear();
+        let mut laid = io.write(self.laid);
+        laid.clear();
+        let keyed = io.read(self.keyed);
+        let keyed = keyed.view();
         let world = view.world();
+        let solved = |e: Entity| world.is_some_and(|world| world.get::<KinematicBody>(e).is_some());
         let again = world.is_some_and(|world| world.is_again());
         for (entity, (animator, parent, end)) in view.iter() {
             if end.is_some_and(|end| control.cancelled().contains(&end.target)) {
@@ -139,16 +164,34 @@ impl Block for Animate {
             // are rounded).
             if let Some(end) = end.filter(|_| animator.finished()) {
                 transforms.set(end.target, end.pose);
+                if solved(end.target) {
+                    laid.each.entry(end.target).or_default().place = Some(end.pose);
+                }
                 set_animators.set(entity, animator);
                 continue;
             }
-            for (target, value) in animator.values_near(io.scratch(), |e| shown.get(e).map(|(t,)| t.rotation)) {
+            let acting = animator.acting();
+            laid.lay(&animator, &acting);
+            for body in animator.moved(&acting).filter(|&e| solved(e)) {
+                let from = keyed.get(body).map(|(k,)| k.from).or_else(|| shown.get(body).map(|(t,)| *t));
+                let Some(from) = from else { continue };
+                let Some(place) = animator.keyed(body, &acting, &from) else { continue };
+                laid.each.entry(body).or_default().place = Some(place);
+                if keyed.get(body).is_none() {
+                    io.write(self.set_keyed).set(body, Keyed { from });
+                }
+            }
+            let leave = |e: Entity, component: &str| component == TREE_VALUES || (component == "Transform" && solved(e));
+            for (target, value) in animator.values_near(io.scratch(), |e| shown.get(e).map(|(t,)| t.rotation), leave) {
                 match value {
                     Animated::Transform(transform) => transforms.set(target, transform),
                     Animated::Other(value) => components.set(target, value),
                 }
             }
             set_animators.set(entity, animator);
+        }
+        for (entity, _) in keyed.iter().filter(|(e, _)| laid.place(*e).is_none()) {
+            io.write(self.set_keyed).remove(entity);
         }
     }
 }
