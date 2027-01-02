@@ -189,7 +189,8 @@ mod tests {
     /// none: however it's worked out, and through a lens without perspective too.
     #[test]
     fn a_corner_is_as_dark_as_it_should_be() {
-        let looks: [(&str, fn(&[f32]) -> Vec<f32>); 6] = [
+        type Openness = fn(&[f32]) -> Vec<f32>;
+        let looks: [(&str, Openness); 6] = [
             ("medium", openness::<MEDIUM>),
             ("low", openness::<LOW>),
             ("high", openness::<HIGH>),
@@ -245,9 +246,6 @@ mod tests {
                     setup.sim.set(group, Transform::from_translation(FRONT));
                     setup.sim.get_mut::<Transform>(thing).translation = Vec3::ZERO;
                     setup.sim.set(thing, Parent::new(group));
-                    // (Mesa's software renderer crashes on `ambient`'s sampling once a pixel is discarded.)
-                    let matte = setup.graph_material("matte", "matte", |m| m);
-                    setup.sim.get_mut::<MeshDraw>(thing).material = matte;
                 }
                 _ => {
                     let glass = setup.graph_material("glass", "glass", |m| m.with_param("rim", 0.0f32));

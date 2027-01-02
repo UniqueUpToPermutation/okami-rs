@@ -84,6 +84,7 @@ pointer acceleration in it. The mouse's own movement is in the same event's
 
 ## Mesa's software renderer (lavapipe)
 
-- It crashes (a segfault, no message) in a fragment shader that samples a texture after a `discard` at a place worked out from what it's handed on: a mesh
-  fading (`VisibleRange`) with `cook_torrance`, which samples the environment BRDF table. Seen with Ubuntu's Mesa, 2027-01-02, and before ambient occlusion
-  too. Tests of what fades use a material that doesn't sample (`matte`, `lights`).
+- It crashes (a segfault, no message) in a fragment shader that reads a texture, or only its size, after a `discard` that left out all eight pixels it works
+  on at once (Mesa 25.2.8, 2027-01-02: it takes the texture from the first pixel left, and there's none). A mesh fading (`VisibleRange`) with
+  `cook_torrance`, which samples the environment BRDF table, did. So a generated `fs_main` works out its colour first (`okami_color`) and leaves pixels out
+  last (okami-asset `graph/wgsl.rs`). Only materials' own functions in WGSL with a `discard` of their own could still meet it, and those aren't allowed.
