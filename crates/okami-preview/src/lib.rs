@@ -533,6 +533,11 @@ impl Preview {
         self.assets.release_dropped();
     }
 
+    /// A mesh output alone before `clear`, for a picture of it cut out ([`thumbnails`]). `false`: it shows something else.
+    pub(crate) fn stand_alone(&mut self, clear: Vec4) -> bool {
+        self.stage.stand_alone(&mut self.sim.world_mut(), self.scene, clear)
+    }
+
     /// Everything it put in the scene taken away, into `delta`: the
     /// renderer keeps what deltas made, so a preview that's done with
     /// (thumbnails draw one after another) says so before it's dropped.
@@ -699,7 +704,8 @@ fn drawn(source: &Source, assets: &Assets, props: &Props, cards: &mut Cards) -> 
                 Some(Ok(Made::Value(_) | Made::Prefab(_) | Made::Lines(_))) | None => plan.build()?,
             };
             let skinned = matches!(geometry, MeshGeometry::Skinned(_));
-            let model = Model::new(assets, "model", geometry);
+            let color = GeneratorFile::parse(&text).ok().and_then(|file| file.generator(generator)?.preview_color(name));
+            let model = Model::new(assets, "model", geometry, color);
             let (material, kind) =
                 if skinned { (props.clay_skinned.clone(), ShaderKind::Skinned) } else { (props.clay.clone(), ShaderKind::Mesh) };
             Ok(done(material, kind.into(), Some(model)))

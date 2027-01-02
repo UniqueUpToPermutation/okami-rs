@@ -32,6 +32,9 @@ pub enum SculptTool {
     Smooth,
     /// Up and down by up to `amount`, in bumps smaller than the dab.
     Noise,
+    /// Worn by rain running off: `amount` is how much of the ground water can carry (1 to 6, say),
+    /// `level` how much height is as far as from one sample to the next (slopes matter to water).
+    Erode,
 }
 
 /// One touch of a brush. Heights are as samples have them: 0 to 65535.
@@ -93,7 +96,18 @@ struct Job {
     softness: f32,
     amount: f32,
     level: f32,
+    /// Of an erosion's rounds, this one; and what makes its rain another's.
+    round: u32,
+    seed: u32,
 }
+
+/// How long the rain of a dab of [`SculptTool::Erode`] runs: each round a sample further.
+const ROUNDS: u32 = 16;
+/// The widest it can be, in samples: what it needs to know of each has to fit in a buffer
+/// (128 MiB, on any GPU).
+const MOST_ERODED: f32 = 1000.0;
+/// `FIELDS` in `sculpt.wgsl`, in bytes.
+const FLOW: u64 = 7 * 4;
 
 /// The compute shaders, made the first time something is sculpted.
 pub(super) struct SculptPipelines {
@@ -103,6 +117,11 @@ pub(super) struct SculptPipelines {
     slope: wgpu::ComputePipeline,
     shrink_slopes: wgpu::ComputePipeline,
     round_off: wgpu::ComputePipeline,
+    rain: wgpu::ComputePipeline,
+    run_off: wgpu::ComputePipeline,
+    carry: wgpu::ComputePipeline,
+    settle: wgpu::ComputePipeline,
+    drop_rest: wgpu::ComputePipeline,
 }
 
 impl SculptPipelines {
@@ -121,7 +140,7 @@ impl SculptPipelines {
         let storage = |binding| entry(binding, wgpu::BufferBindingType::Storage { read_only: false }, false);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sculpt"),
-            entries: &[entry(0, wgpu::BufferBindingType::Uniform, true), storage(1), storage(2), storage(3), storage(4)],
+            entries: &[entry(0, wgpu::BufferBindingType::Uniform, true), storage(1), storage(2), storage(3), storage(4), storage(5)],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sculpt"),
@@ -144,6 +163,11 @@ impl SculptPipelines {
             slope: pipeline("slope"),
             shrink_slopes: pipeline("shrink_slopes"),
             round_off: pipeline("round_off"),
+            rain: pipeline("rain"),
+            run_off: pipeline("run_off"),
+            carry: pipeline("carry"),
+            settle: pipeline("settle"),
+            drop_rest: pipeline("drop_rest"),
             layout,
         }
     }
@@ -189,6 +213,8 @@ pub(super) struct Sculptor {
     before: wgpu::Buffer,
     slopes: wgpu::Buffer,
     rounded: wgpu::Buffer,
+    /// The water of an erosion's dab, as big as the widest so far.
+    flow: wgpu::Buffer,
     height_places: Vec<Place>,
     slope_places: Vec<Place>,
     rounded_places: Vec<Place>,
@@ -231,6 +257,7 @@ impl Sculptor {
             before: buffer("heights before", u64::from(heights.size().element_product()) * 4, to),
             slopes: buffer("sculpted slopes", slope_count * 4, from),
             rounded: buffer("heights to copy", rounded_count * 2, from),
+            flow: flow(device, 1),
             height_places,
             slope_places,
             rounded_places,
@@ -291,9 +318,12 @@ impl Sculptor {
         let samples = self.of.size();
         let place = self.height_places[0];
         let (mut work, mut changed) = (Work::default(), None::<(UVec2, UVec2)>);
-        for dab in stroke.dabs.get(self.done..).unwrap_or_default() {
-            let radius = dab.radius.max(Vec2::splat(0.5));
-            let (low, high) = ((dab.middle - radius).ceil(), (dab.middle + radius).floor() + 1.0);
+        for (i, dab) in stroke.dabs.iter().enumerate().skip(self.done) {
+            let erodes = stroke.tool == SculptTool::Erode;
+            let radius = dab.radius.max(Vec2::splat(0.5)).min(Vec2::splat(if erodes { MOST_ERODED } else { f32::INFINITY }));
+            // (Water runs off a little further.)
+            let reach = if erodes { radius + 2.0 } else { radius };
+            let (low, high) = ((dab.middle - reach).ceil(), (dab.middle + reach).floor() + 1.0);
             // (What isn't a number is no dab.)
             if !(low.is_finite() && high.is_finite()) || high.cmple(Vec2::ZERO).any() || low.cmpge(samples.as_vec2()).any() {
                 continue;
@@ -303,7 +333,32 @@ impl Sculptor {
                 continue;
             }
             // The wider the tip, the more of what's around a point it's smoothed with.
-            let times = if stroke.tool == SculptTool::Smooth { (radius.max_element() / 6.0).ceil().clamp(1.0, 8.0) as u32 } else { 1 };
+            let times = if stroke.tool == SculptTool::Smooth { (radius.max_element() / 6.0).ceil().clamp(1.0, 16.0) as u32 } else { 1 };
+            if erodes {
+                let bytes = u64::from((to - from).element_product()) * FLOW;
+                if self.flow.size() < bytes {
+                    self.flow = flow(&ctx.gpu().device, bytes);
+                }
+                let job = Job {
+                    middle: dab.middle.to_array(),
+                    radius: radius.to_array(),
+                    softness: dab.softness.clamp(0.0, 1.0),
+                    amount: dab.amount,
+                    level: dab.level.max(1e-3),
+                    seed: (stroke.id as u32).wrapping_mul(7919).wrapping_add(i as u32),
+                    ..job(from, to, place, place)
+                };
+                work.run(&pipelines.rain, job);
+                for round in 1..=ROUNDS {
+                    let job = Job { round, ..job };
+                    work.run(&pipelines.run_off, job);
+                    work.run(&pipelines.carry, job);
+                    work.run(&pipelines.settle, job);
+                }
+                work.run(&pipelines.drop_rest, job);
+                changed = Some(changed.map_or((from, to), |(a, b)| (a.min(from), b.max(to))));
+                continue;
+            }
             for _ in 0..times {
                 if stroke.tool == SculptTool::Smooth {
                     let rows = (from.y.saturating_sub(1), (to.y + 1).min(samples.y));
@@ -412,6 +467,11 @@ impl Sculptor {
     }
 }
 
+fn flow(device: &wgpu::Device, bytes: u64) -> wgpu::Buffer {
+    let size = bytes.max(FLOW);
+    device.create_buffer(&wgpu::BufferDescriptor { label: Some("water"), size, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false })
+}
+
 /// `rect`'s texels: the last sample fills what's past it.
 fn filled(rect: &LevelRect) -> (UVec2, UVec2) {
     (rect.from, UVec2::select(rect.to.cmpeq(rect.size), rect.texture, rect.to))
@@ -493,6 +553,7 @@ impl<'p> Work<'p> {
                 entry(2, &on.before),
                 entry(3, &on.slopes),
                 entry(4, &on.rounded),
+                entry(5, &on.flow),
             ],
         });
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sculpt") });

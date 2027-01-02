@@ -25,6 +25,31 @@ pub fn small(image: &Image) -> Result<RgbaImage, String> {
     Ok(image::DynamicImage::ImageRgba8(rgba).resize(SIZE, SIZE, FilterType::Triangle).to_rgba8())
 }
 
+/// What's drawn before black (`dark`) and before white (`light`) cut out: the more of the background
+/// shows through somewhere, the more the two differ there. (Worked out in light, as it was drawn.)
+pub fn cut_out(dark: &Image, light: &Image) -> Image {
+    let linear = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let screen = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        ((if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+    };
+    let mut pixels = dark.pixels.clone();
+    for (out, light) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(light.pixels.as_chunks::<4>().0) {
+        let through = (0..3).map(|i| linear(light[i]) - linear(out[i])).sum::<f32>() / 3.0;
+        let there = (1.0 - through).clamp(0.0, 1.0);
+        *out = if there < 1.0 / 255.0 {
+            [0; 4]
+        } else {
+            let color = [0, 1, 2].map(|i| screen(linear(out[i]) / there));
+            [color[0], color[1], color[2], (there * 255.0).round() as u8]
+        };
+    }
+    Image { pixels, ..dark.clone() }
+}
+
 /// Whether `frames` aren't all the same picture.
 pub fn moves(frames: &[RgbaImage]) -> bool {
     frames.windows(2).any(|pair| pair[0] != pair[1])

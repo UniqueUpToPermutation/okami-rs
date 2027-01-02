@@ -657,7 +657,14 @@ impl Block for Frame {
                     .filter(|&(e, _)| in_scene(e) && !is_hidden(e))
                     .map(|(_, (light, world))| (light, world.map_or(glam::Mat4::IDENTITY, |w| w.matrix()))),
             );
-            if let Some((_, (ambient,))) = ambients.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)) {
+            let ambient = ambients.iter().find(|&(e, _)| in_scene(e) && !is_hidden(e)).map(|(_, (ambient,))| *ambient);
+            // (One with lights that are hidden has lights: it's meant to be dark.)
+            let unlit = !lights.iter().any(|(e, _)| in_scene(e)) && !ambients.iter().any(|(e, _)| in_scene(e));
+            if unlit && globals.iter().any(|(e, (g, _))| in_scene(e) && g.preview_lights) {
+                packed = LightsUniform::pack(crate::light::preview_lights().iter().map(|(light, world)| (light, *world))).0;
+                packed.ambient = crate::Ambient::default().radiance().to_array();
+            }
+            if let Some(ambient) = ambient {
                 packed.ambient = ambient.radiance().to_array();
             }
             queue.write_buffer(&gpu.lights, 0, bytemuck::bytes_of(&packed));

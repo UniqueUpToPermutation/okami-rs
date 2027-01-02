@@ -514,6 +514,7 @@ fn a_scene_from_text_is_drawn_and_its_entities_moved_turned_and_scaled_with_the_
     mesh_tools_cut_and_extrude(&mut session);
     meshes_of_no_object_are_edited(&mut session);
     default_material(&mut session);
+    lit_while_it_has_no_lights(&mut session);
     icons_show(&mut session);
     sprites_show_a_texture(&mut session);
     components_are_put_on_their_entities(&mut session);
@@ -1912,7 +1913,7 @@ fn default_material(session: &mut Session) {
     let (mut purple, mut orange) = (0, 0);
     for y in (HEIGHT / 4..HEIGHT * 3 / 4).step_by(2) {
         for x in (WIDTH / 4..WIDTH * 3 / 4).step_by(2) {
-            let [r, g, b] = pixel(&image, Vec2::new(x as f32, y as f32));
+            let [r, g, b] = pixel(&image, Vec2::new(x as f32, y as f32)).map(i32::from);
             if b > g + 20 && r > g + 10 {
                 purple += 1;
             }
@@ -1922,6 +1923,29 @@ fn default_material(session: &mut Session) {
         }
     }
     assert!(purple > 20 && orange > 20, "a purple and orange checker: {purple} purple, {orange} orange");
+}
+
+/// A scene without lights (a prefab, usually) is lit while it's looked at; with one of its own it's as dark as that makes it,
+/// and played it's as the game has it.
+fn lit_while_it_has_no_lights(session: &mut Session) {
+    let plain = SCENE.replace("material = \"#cube.material\"\n", "").replace("color = [1, 0, 0, 1]\n", "");
+    let brightness = |session: &mut Session| {
+        session.select(None);
+        session.home();
+        let image = render_until_drawn(session);
+        pixel(&image, Vec2::new(WIDTH as f32, HEIGHT as f32) / 2.0).iter().map(|c| u32::from(*c)).sum::<u32>()
+    };
+    assert_eq!(session.scene(&plain), Ok(2));
+    let lit = brightness(session);
+    assert_eq!(session.all::<okami_visual::Light>().len(), 0, "no light is added to it");
+    assert!(session.play());
+    session.render().unwrap();
+    let played = pixel(&session.render().unwrap(), Vec2::new(WIDTH as f32, HEIGHT as f32) / 2.0).iter().map(|c| u32::from(*c)).sum::<u32>();
+    session.stop_play();
+    let off = format!("{plain}\n[[entity]]\nname = \"off\"\n[entity.Transform]\n[entity.Light]\nintensity = 0\n");
+    assert_eq!(session.scene(&off), Ok(3));
+    let dark = brightness(session);
+    assert!(lit > dark * 2 && lit > played * 2, "{lit} lit, {played} played, {dark} with a light that's off");
 }
 
 /// An edit of components (`components`) is put on the entities there are:

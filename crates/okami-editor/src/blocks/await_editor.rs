@@ -199,6 +199,8 @@ pub struct TabPace {
     /// Its view flies somewhere (a key held says nothing more until it's
     /// let go): drawn on.
     flying: bool,
+    /// A terrain's brush is pulled there, or held still, which says nothing either.
+    sculpting: bool,
     /// Whether its entity is in the world yet.
     spawn: Spawn,
 }
@@ -218,7 +220,7 @@ enum Spawn {
 
 impl TabPace {
     fn new(now: Instant) -> Self {
-        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, animated: false, flying: false, spawn: Spawn::No }
+        Self { next_frame: now, busy_until: now + SETTLE, in_flight: 0, visible: true, animated: false, flying: false, sculpting: false, spawn: Spawn::No }
     }
 
     /// Whether its next frame may be asked for at `now`.
@@ -307,8 +309,13 @@ impl AwaitEditor {
 }
 
 /// Whether `command` is about the scene as it is once a stroke is in it.
-fn waits_for_a_stroke(command: &SceneCommand) -> bool {
-    matches!(
+///
+/// While one is still `pulled`, a save or a backup is of the scene without it: VS Code asks
+/// for them by itself, a second after the edit before (the stroke, an edit too, is in the
+/// next). They don't end it under the hand.
+fn waits_for_a_stroke(command: &SceneCommand, pulled: bool) -> bool {
+    !(pulled && matches!(command, SceneCommand::Save { .. } | SceneCommand::Backup { .. }))
+        && matches!(
         command,
         SceneCommand::Edit { .. }
             | SceneCommand::Paste { .. }
@@ -382,14 +389,20 @@ impl Block for AwaitEditor {
             }
             let mut incoming: Vec<TabCommand> = std::mem::take(&mut self.waiting);
             incoming.append(&mut self.next);
-            let sculpting: HashSet<String> = if self.play.away() {
-                HashSet::new()
+            // Strokes on a terrain: whether each is still being pulled.
+            let sculpting: HashMap<String, bool> = if self.play.away() {
+                HashMap::new()
             } else {
                 let world = self.ecs.world();
                 let tabs = world.storage::<super::EditorTab>();
                 let tabs = tabs.iter().flat_map(|tabs| tabs.iter());
-                tabs.filter(|(tab, _)| world.get::<super::SculptState>(*tab).is_some_and(|s| s.is_busy())).map(|(_, tab)| tab.id.clone()).collect()
+                let strokes = tabs.filter_map(|(tab, super::EditorTab { id })| Some((id, world.get::<super::SculptState>(tab)?)));
+                strokes.filter(|(_, s)| s.is_busy()).map(|(id, s)| (id.clone(), s.is_pulled())).collect()
             };
+            // (One held still goes on, with nothing said.)
+            for (tab, pace) in &mut self.tabs {
+                pace.sculpting = sculpting.contains_key(tab);
+            }
             incoming.extend(io.receive(self.commands));
             // The tabs whose view moved to another pane: the rest is for the next step.
             let mut crossed: HashSet<String> = HashSet::new();
@@ -402,7 +415,7 @@ impl Block for AwaitEditor {
                     self.next.push(TabCommand { tab, command });
                     continue;
                 }
-                if sculpting.contains(&tab) && waits_for_a_stroke(&command) {
+                if let Some(&pulled) = sculpting.get(&tab) && waits_for_a_stroke(&command, pulled) {
                     let (kind, button) = (PointerKind::Leave, PointerButton::default());
                     let pointer = Pointer { kind, x: 0.0, y: 0.0, button, shift: false, ctrl: false, space: false, alt: false, delta: 0.0 };
                     received.push(TabCommand { tab: tab.clone(), command: SceneCommand::Pointer(pointer) });
@@ -674,7 +687,7 @@ impl Block for AwaitEditor {
                     self.asked.clear();
                     for (tab, pace) in self.tabs.iter_mut().filter(|(_, pace)| pace.due(now)) {
                         let played = self.play.playing() && self.playing.as_ref() == Some(tab);
-                        let fast = now < pace.busy_until || pace.animated || pace.flying || played;
+                        let fast = now < pace.busy_until || pace.animated || pace.flying || pace.sculpting || played;
                         let period = if fast { Duration::from_secs_f64(1.0 / FPS) } else { IDLE };
                         // A frame behind: from now, not a burst.
                         pace.next_frame = (pace.next_frame + period).max(now);

@@ -106,6 +106,9 @@ pub struct Generator {
     pub comments: Vec<Comment>,
     /// `[[layers]]`: what its terrain materials' ground can be painted with.
     pub layers: Vec<LayerTextures>,
+    /// `[preview]`: the colour (linear) a mesh output's pictures are drawn in, by its name. A
+    /// mesh has none of its own: what draws it does, and a picture of it alone is clay without.
+    pub preview: Vec<(String, [f32; 3])>,
 }
 
 impl Generator {
@@ -122,6 +125,11 @@ impl Generator {
             return Some(Part::here(&self.name, bare));
         }
         Part::parse(name).ok().filter(|p| p.file.is_none())
+    }
+
+    /// The colour the pictures of its output `name` are drawn in, if it says.
+    pub fn preview_color(&self, name: &str) -> Option<[f32; 3]> {
+        self.preview.iter().find(|(output, _)| output == name).map(|(_, rgb)| *rgb)
     }
 
     /// The ids of the nodes `output` reads, through others: its graph's
@@ -535,6 +543,7 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
         layout: Vec::new(),
         comments: Vec::new(),
         layers: Vec::new(),
+        preview: Vec::new(),
     };
     let mut outputs = None;
     let written = table.get("nodes").and_then(|n| n.as_table()).cloned().unwrap_or_default();
@@ -579,11 +588,21 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
                 }
             }
             "layers" => read_layers(value, &mut generator.layers, errors),
+            "preview" => {
+                for (output, color) in table_of("preview", errors).into_iter().flatten() {
+                    let list = color.as_array().map(Vec::as_slice).unwrap_or_default();
+                    let parts: Vec<f32> = list.iter().filter_map(|v| v.as_float().or(v.as_integer().map(|i| i as f64))).map(|f| f as f32).collect();
+                    match <[f32; 3]>::try_from(parts) {
+                        Ok(rgb) if rgb.iter().all(|c| c.is_finite() && *c >= 0.0) => generator.preview.push((output.clone(), rgb)),
+                        _ => errors.push(GraphError::file(format!("`[preview]`: `{output}` is a colour, like [0.2, 0.5, 0.1]"))),
+                    }
+                }
+            }
             "domain" | "output" | "textures" => errors.push(GraphError::file(format!(
                 "`{key}` is a graph file's: a generator's outputs are in `[outputs]`, each a value by its name"
             ))),
             other => errors.push(GraphError::file(format!(
-                "unknown key `{other}` (a generator has size, srgb, mips, [parameters], [nodes], [outputs], [[layers]], [layout], [comments])"
+                "unknown key `{other}` (a generator has size, srgb, mips, [parameters], [nodes], [outputs], [[layers]], [preview], [layout], [comments])"
             ))),
         }
     }
@@ -592,6 +611,12 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
     for (out, value) in outputs {
         if let Some(output) = read_output(out, value, &written, outputs, &mut generator.graph.nodes, errors) {
             generator.outputs.push(output);
+        }
+    }
+    for (name, _) in &generator.preview {
+        let mesh = generator.output(name).is_some_and(|o| o.kind.name() == "mesh");
+        if !mesh && errors.is_empty() {
+            errors.push(GraphError::file(format!("`[preview]`: `{name}` isn't one of its mesh outputs")));
         }
     }
     for (id, node) in written.iter().filter(|(_, node)| whole(node).is_some()) {

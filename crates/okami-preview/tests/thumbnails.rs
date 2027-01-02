@@ -42,6 +42,9 @@ fn every_asset_gets_a_thumbnail_once() {
         let picture = image::open(out.join(FOLDER).join(&item.file)).unwrap();
         assert_eq!((picture.width(), picture.height()), (SIZE, SIZE), "{}", item.file);
     }
+    // A mesh is cut out: nothing in the corner, all of it in the middle.
+    let mesh = image::open(out.join(FOLDER).join(&index.items["scenes/main.scene.toml#sphere.mesh"].file)).unwrap().to_rgba8();
+    assert_eq!((mesh.get_pixel(1, 1)[3], mesh.get_pixel(SIZE / 2, SIZE / 2)[3]), (0, 255));
     // The scene is drawn (its blob, in the middle), not just its background.
     let scene = image::open(out.join(FOLDER).join(&index.items["scenes/main.scene.toml"].file)).unwrap().to_rgba8();
     assert!(drawn_in_middle(&scene), "the blob is drawn");
@@ -50,6 +53,28 @@ fn every_asset_gets_a_thumbnail_once() {
     assert!(again.drawn.is_empty(), "nothing changed: {:?}", again.drawn);
     assert_eq!((again.kept, again.removed), (index.items.len(), 0));
     let _ = std::fs::remove_dir_all(&out);
+}
+
+/// A small mesh fills its picture, in the colour its generator gives it; the same mesh in another is another picture.
+#[test]
+fn a_mesh_is_drawn_in_its_own_color() {
+    let content = scratch("colors");
+    let out = scratch("colors_out");
+    std::fs::create_dir_all(&content).unwrap();
+    let text = "[generators.plants.outputs]\nred = { op = \"sphere\", radius = 0.02 }\nplain = { op = \"sphere\", radius = 0.02 }\n[generators.plants.preview]\nred = [0.8, 0.02, 0.02]\n";
+    std::fs::write(content.join("plants.gen.toml"), text).unwrap();
+    build(&content, &out, &Importers::builtin(), &BuildOptions::default()).unwrap();
+    let report = run(&content, &out).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let index = read_index(&out);
+    let picture = |part: &str| image::open(out.join(FOLDER).join(&index.items[&format!("plants.gen.toml#plants.{part}")].file)).unwrap().to_rgba8();
+    let (red, plain) = (picture("red"), picture("plain"));
+    let middle = |p: &image::RgbaImage| p.get_pixel(SIZE / 2, SIZE / 2).0;
+    let ([r, g, b, a], [pr, pg, ..]) = (middle(&red), middle(&plain));
+    assert!(a == 255 && r > 100 && g < 80 && b < 80, "{:?}", middle(&red));
+    assert!(pr.abs_diff(pg) < 30, "{:?}", middle(&plain));
+    let covered = red.pixels().filter(|p| p[3] > 128).count();
+    assert!(covered > (SIZE * SIZE / 2) as usize, "{covered} pixels: it fills the picture");
 }
 
 /// Whether the picture's middle differs from its corner: something is
