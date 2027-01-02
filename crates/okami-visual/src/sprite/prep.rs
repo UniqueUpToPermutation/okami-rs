@@ -47,7 +47,7 @@ impl SpriteRaw {
             uv_rect: d.uv_rect,
             size_anchor: [d.size.x, d.size.y, d.anchor.x, d.anchor.y],
             spin: d.spin,
-            billboard: d.billboard.index() | d.views.count() << 8,
+            billboard: d.billboard.index() | d.views.count() << 8 | u32::from(d.top) << 16,
             param_slot: 0, // assigned in upload
             entity,
         }

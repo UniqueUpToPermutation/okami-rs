@@ -201,6 +201,17 @@ impl LightsUniform {
     }
 }
 
+/// What a scene without lights is seen by, where its
+/// [`RenderSceneGlobals::preview_lights`](crate::RenderSceneGlobals::preview_lights) says so: a warm key from above and to the left, a cool
+/// fill from the right, and the default [`Ambient`].
+pub(crate) fn preview_lights() -> [(Light, Mat4); 2] {
+    let turned = |yaw, pitch| Mat4::from_quat(glam::Quat::from_euler(glam::EulerRot::YXZ, yaw, pitch, 0.0));
+    [
+        (Light::directional(Vec3::new(1.0, 0.95, 0.88), 2.5), turned(-0.6, -0.9)),
+        (Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.8), turned(2.2, -0.35)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use glam::Quat;

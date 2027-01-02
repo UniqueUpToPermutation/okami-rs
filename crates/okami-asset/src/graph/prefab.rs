@@ -47,6 +47,8 @@ const CARD: &str = "\0card";
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct BillboardAsked {
     pub views: Views,
+    /// And from above.
+    pub top: bool,
     /// From how far away it's seen, in metres.
     pub from: f32,
     /// Texels along a view's longer side.
@@ -85,8 +87,9 @@ pub(super) fn check_setting(op: &str, name: &str, value: &Toml) -> Result<(), St
         },
         ("with_billboard", "views") => match value.as_str().and_then(Views::named) {
             Some(_) => Ok(()),
-            None => Err("the sides it shows: `\"front\"`, `\"sides\"` or `\"sides_and_top\"`".into()),
+            None => Err("how many sides it shows: `\"front\"`, `\"four\"` or `\"eight\"`".into()),
         },
+        ("with_billboard", "top") => value.as_bool().map(drop).ok_or_else(|| "`top` is `true` (a view from above too) or `false`".into()),
         ("brush_set", "material") => match value.as_str() {
             Some(m) if super::is_identifier(m) || super::GeneratorFile::is_library(m) => Ok(()),
             Some(m) => super::Part::parse(m).map(drop),
@@ -168,8 +171,9 @@ impl Entities {
                 if !(16.0..=1024.0).contains(&size) || size.fract() != 0.0 {
                     return Err(format!("size: a whole number of texels, 16 to 1024, not {size}"));
                 }
-                let views = settings.get("views").and_then(Toml::as_str).and_then(Views::named).unwrap_or(Views::Sides);
-                entities("prefab")?.with_card(BillboardAsked { views, from, size: size as u32 })
+                let views = settings.get("views").and_then(Toml::as_str).and_then(Views::named).unwrap_or(Views::Four);
+                let top = settings.get("top").and_then(Toml::as_bool).unwrap_or(false);
+                entities("prefab")?.with_card(BillboardAsked { views, top, from, size: size as u32 })
             }
             "on_lines" => entities("prefab")?.copies(lines("lines")?.edge_places(scalar(number("length")?))?),
             other => return Err(format!("`{other}` makes no prefab")),
@@ -204,7 +208,7 @@ impl Entities {
         let range = |key: &str| Table::from_iter([(key.to_owned(), float(asked.from))]);
         let model = entity(format!("{name} model"), "VisibleRange", range("to")).with_children(self);
         let mut card = entity(format!("{name} card"), "VisibleRange", range("from"));
-        let wanted = [("views", Toml::String(asked.views.name().into())), ("from", float(asked.from)), ("size", Toml::Integer(asked.size.into()))];
+        let wanted = [("views", Toml::String(asked.views.name().into())), ("top", Toml::Boolean(asked.top)), ("from", float(asked.from)), ("size", Toml::Integer(asked.size.into()))];
         card.0[0].insert(CARD.into(), Toml::Table(wanted.map(|(key, value)| (key.to_owned(), value)).into_iter().collect()));
         entity(format!("{name} or card"), "Transform", Table::new()).with_children(model.and(card))
     }
@@ -224,6 +228,7 @@ impl Entities {
             let wanted = self.0[at].get(CARD)?;
             let asked = BillboardAsked {
                 views: Views::named(wanted.get("views")?.as_str()?)?,
+                top: wanted.get("top")?.as_bool()?,
                 from: wanted.get("from")?.as_float()? as f32,
                 size: wanted.get("size")?.as_integer()? as u32,
             };

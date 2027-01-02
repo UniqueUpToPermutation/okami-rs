@@ -25,6 +25,64 @@ pub fn small(image: &Image) -> Result<RgbaImage, String> {
     Ok(image::DynamicImage::ImageRgba8(rgba).resize(SIZE, SIZE, FilterType::Triangle).to_rgba8())
 }
 
+/// What's drawn before black (`dark`) and before white (`light`) cut out: the more of the background
+/// shows through somewhere, the more the two differ there. (Worked out in light, as it was drawn.)
+pub fn cut_out(dark: &Image, light: &Image) -> Image {
+    let linear = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let screen = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        ((if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+    };
+    let mut pixels = dark.pixels.clone();
+    for (out, light) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(light.pixels.as_chunks::<4>().0) {
+        let through = (0..3).map(|i| linear(light[i]) - linear(out[i])).sum::<f32>() / 3.0;
+        let there = (1.0 - through).clamp(0.0, 1.0);
+        *out = if there < 1.0 / 255.0 {
+            [0; 4]
+        } else {
+            let color = [0, 1, 2].map(|i| screen(linear(out[i]) / there));
+            [color[0], color[1], color[2], (there * 255.0).round() as u8]
+        };
+    }
+    Image { pixels, ..dark.clone() }
+}
+
+/// A picture cut out ([`cut_out`]), made [`SIZE`]: what there is of it fills it.
+pub fn small_cut(image: &Image) -> Result<RgbaImage, String> {
+    let (width, height) = (image.width, image.height);
+    let mut rgba = RgbaImage::from_raw(width, height, image.pixels.clone()).ok_or("the image's size and its pixels don't agree")?;
+    // What there is: from its first column and row to past its last.
+    let there = |p: &image::Rgba<u8>| p[3] > 8;
+    let (mut from, mut to) = ((width, height), (0, 0));
+    for (x, y, _) in rgba.enumerate_pixels().filter(|(.., p)| there(p)) {
+        from = (from.0.min(x), from.1.min(y));
+        to = (to.0.max(x + 1), to.1.max(y + 1));
+    }
+    if from.0 >= to.0 {
+        return small(image);
+    }
+    // Colours weighed by how much there is, or nothing's black would darken the edges.
+    for p in rgba.pixels_mut() {
+        let a = u16::from(p[3]);
+        (0..3).for_each(|i| p[i] = (u16::from(p[i]) * a / 255) as u8);
+    }
+    // A square round it, and a little air.
+    let side = ((to.0 - from.0).max(to.1 - from.1) as f32 * 1.06).ceil() as u32;
+    let mut square = RgbaImage::new(side, side);
+    let (left, top) = ((side - (to.0 - from.0)) / 2, (side - (to.1 - from.1)) / 2);
+    let piece = image::imageops::crop_imm(&rgba, from.0, from.1, to.0 - from.0, to.1 - from.1).to_image();
+    image::imageops::replace(&mut square, &piece, i64::from(left), i64::from(top));
+    let mut out = image::imageops::resize(&square, SIZE, SIZE, FilterType::Triangle);
+    for p in out.pixels_mut() {
+        let a = u16::from(p[3]).max(1);
+        (0..3).for_each(|i| p[i] = (u16::from(p[i]) * 255 / a).min(255) as u8);
+    }
+    Ok(out)
+}
+
 /// Whether `frames` aren't all the same picture.
 pub fn moves(frames: &[RgbaImage]) -> bool {
     frames.windows(2).any(|pair| pair[0] != pair[1])

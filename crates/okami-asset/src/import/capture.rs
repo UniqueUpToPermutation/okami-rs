@@ -23,21 +23,29 @@ use crate::{
 /// Samples across a texel, and down it.
 const SAMPLES: u32 = 2;
 
-/// The sides a billboard shows.
+/// From how many sides, round it, a billboard shows a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Views {
     /// The front, however it's looked at.
     Front,
     /// Front, right, back and left.
-    Sides,
-    /// Those, and from above.
-    SidesAndTop,
+    Four,
+    /// Those, and from each corner between two.
+    Eight,
 }
+
+/// A view's right, up and towards the eye, in the object's space.
+type Axes = [Vec3; 3];
+
+/// From above, its back at the top of the picture.
+const TOP: Axes = [Vec3::X, Vec3::NEG_Z, Vec3::Y];
+
+/// The widest picture every GPU takes.
+const WIDEST: u32 = 8192;
 
 impl Views {
     /// As a file writes them (and [`SpriteDraw`](crate)'s `views`).
-    pub const NAMES: [(&'static str, Views); 3] =
-        [("front", Views::Front), ("sides", Views::Sides), ("sides_and_top", Views::SidesAndTop)];
+    pub const NAMES: [(&'static str, Views); 3] = [("front", Views::Front), ("four", Views::Four), ("eight", Views::Eight)];
 
     pub fn named(name: &str) -> Option<Self> {
         Self::NAMES.iter().find(|(n, _)| *n == name).map(|(_, v)| *v)
@@ -47,21 +55,19 @@ impl Views {
         Self::NAMES.iter().find(|(_, v)| *v == self).map_or("", |(n, _)| n)
     }
 
-    /// Each view's right, up and towards the eye, in the object's space: the
+    /// Each view's axes, from the front round by its right, then `top`'s: the
     /// order the card's shader counts them in (okami-visual `sprite/prelude.wgsl`).
-    fn axes(self) -> &'static [[Vec3; 3]] {
-        const ALL: [[Vec3; 3]; 5] = [
-            [Vec3::X, Vec3::Y, Vec3::Z],
-            [Vec3::NEG_Z, Vec3::Y, Vec3::X],
-            [Vec3::NEG_X, Vec3::Y, Vec3::NEG_Z],
-            [Vec3::Z, Vec3::Y, Vec3::NEG_X],
-            [Vec3::X, Vec3::NEG_Z, Vec3::Y],
-        ];
-        match self {
-            Self::Front => &ALL[..1],
-            Self::Sides => &ALL[..4],
-            Self::SidesAndTop => &ALL,
-        }
+    fn axes(self, top: bool) -> Vec<Axes> {
+        // (Written out, so what's seen edge on is exactly that.)
+        const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        const ROUND: [(f32, f32); 8] = [(0.0, 1.0), (D, D), (1.0, 0.0), (D, -D), (0.0, -1.0), (-D, -D), (-1.0, 0.0), (-D, D)];
+        let apart = match self {
+            Self::Front => 8,
+            Self::Four => 2,
+            Self::Eight => 1,
+        };
+        let round = ROUND.iter().step_by(apart).map(|&(x, z)| [Vec3::new(z, 0.0, -x), Vec3::Y, Vec3::new(x, 0.0, z)]);
+        round.chain(top.then_some(TOP)).collect()
     }
 }
 
@@ -312,8 +318,8 @@ struct Sum {
     alpha: f32,
 }
 
-/// `shapes` from each of `views`, the longer side of one `size` texels.
-pub fn capture(shapes: &[Shape], views: Views, size: u32) -> Result<Capture, String> {
+/// `shapes` from each of `views`, and from above if `top`, the longer side of one `size` texels.
+pub fn capture(shapes: &[Shape], views: Views, top: bool, size: u32) -> Result<Capture, String> {
     for shape in shapes {
         shape.surface.check()?;
     }
@@ -326,9 +332,10 @@ pub fn capture(shapes: &[Shape], views: Views, size: u32) -> Result<Capture, Str
         return Err("a mesh with a vertex nowhere".into());
     }
     // One size for every view, about the axis they turn round.
-    let deep = views != Views::Front;
+    let axes = views.axes(top);
     let (reach, low, high) = used().fold((0.0f32, f32::MAX, f32::MIN), |(reach, low, high), p| {
-        (reach.max(p.x.abs()).max(if deep { p.z.abs() } else { 0.0 }), low.min(p.y), high.max(p.y))
+        let across = axes.iter().map(|[right, ..]| p.dot(*right).abs()).fold(reach, f32::max);
+        (across.max(if top { p.z.abs() } else { 0.0 }), low.min(p.y), high.max(p.y))
     });
     let (wide, tall) = ((2.0 * reach).max(1e-3), (high - low).max(1e-3));
     // A margin: a smaller mip blends a texel with those round it, the next view's too.
@@ -340,7 +347,9 @@ pub fn capture(shapes: &[Shape], views: Views, size: u32) -> Result<Capture, Str
     let metres = Vec2::new(w as f32, h as f32) * texel;
     let bottom = (low + high - metres.y) * 0.5;
 
-    let axes = views.axes();
+    if w * axes.len() as u32 > WIDEST {
+        return Err(format!("{} views of {size} texels are too wide a picture: a `size` of up to {}", axes.len(), WIDEST / axes.len() as u32 / 4 * 4 - 4));
+    }
     let mut sums = vec![Sum::default(); (w * h) as usize * axes.len()];
     let across = w as usize * axes.len();
     for (at, &[right, up, eye]) in axes.iter().enumerate() {

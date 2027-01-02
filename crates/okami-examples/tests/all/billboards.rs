@@ -57,12 +57,42 @@ fn a_card_looks_like_what_it_is_of() {
     }
     // Each is most like the cabin turned as it is: it shows the right side.
     let (_, cards, models) = &pairs[0];
-    let cabin = |picture: &RgbaImage, i: u32| image::imageops::crop_imm(picture, 140 + 90 * i, 0, 90, SIZE.1).to_image();
+    each_shows_its_side(cards, models);
+}
+
+/// The four cabins of a picture of cards each more like the same one of `models` than the others.
+fn each_shows_its_side(cards: &RgbaImage, models: &RgbaImage) {
     for i in 0..4 {
         let apart = [0, 1, 2, 3].map(|other| difference(&cabin(cards, i), &cabin(models, other)));
         println!("cabin {i}: {apart:.1?}");
         assert!((0..4).all(|other| other == i as usize || apart[i as usize] < apart[other]), "cabin {i}: {apart:.1?}");
     }
+}
+
+fn cabin(picture: &RgbaImage, i: u32) -> RgbaImage {
+    image::imageops::crop_imm(picture, 140 + 90 * i, 0, 90, SIZE.1).to_image()
+}
+
+/// Cabins with a corner towards the camera: four views have only their sides, eight that too.
+#[test]
+fn eight_views_are_right_where_four_are_between() {
+    let _alone = crate::alone();
+    let turned = |text: String| {
+        let turn = |text: String, by: u32| text.replace(&format!("rotation_degrees = [0, {by}, 0]"), &format!("rotation_degrees = [0, {}, 0]", by + 45));
+        [0, 90, 180, 270].into_iter().fold(text, turn)
+    };
+    let model = drawn("corner model", |t| turned(t).replace("prefab = \"#cabin.card\"", "prefab = \"#cabin.model\""));
+    let four = drawn("corner four", turned);
+    let eight = drawn("corner eight", |t| turned(t).replace("views = \"four\"", "views = \"eight\""));
+    if let Some(dir) = std::env::var_os("OKAMI_PICTURES") {
+        for (name, picture) in [("model", &model), ("four", &four), ("eight", &eight)] {
+            picture.save(Path::new(&dir).join(format!("corner {name}.png"))).unwrap();
+        }
+    }
+    let (far, near) = (difference(&four, &model), difference(&eight, &model));
+    println!("four: {far:.1} apart, eight: {near:.1}");
+    assert!(near < APART && near * 2.0 < far, "four: {far:.1} apart, eight: {near:.1}");
+    each_shows_its_side(&eight, &model);
 }
 
 /// VS Code's *Mesh levels*, in the scene editor: near by the trees in their meshes'

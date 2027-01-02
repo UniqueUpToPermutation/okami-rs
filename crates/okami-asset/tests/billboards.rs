@@ -20,7 +20,7 @@ right = { op = "entity", name = "right", components = { Transform = { translatio
 top   = { op = "entity", name = "top", components = { Transform = { translation = [0, 2, 0], scale = [1.2, 1, 1.2] }, MeshDraw = { mesh = "#parts.cube", material = "#paint.material", color = [0, 0, 1, 1] } } }
 all   = { op = "combine", a = { op = "combine", a = "front", b = "right" }, b = "top" }
 [generators.signs.outputs]
-row = { op = "scatter", prefab = { op = "with_billboard", prefab = "all", from = 40.0, size = 64, views = "sides_and_top" }, count = 3, area = [9, 0, 9] }
+row = { op = "scatter", prefab = { op = "with_billboard", prefab = "all", from = 40.0, size = 64, views = "four", top = true }, count = 3, area = [9, 0, 9] }
 "##;
 
 /// The scene `#signs.row` became, and its card's pictures (colour, normals).
@@ -55,7 +55,8 @@ fn a_card_shows_a_prefab_from_its_sides() {
     let range = |name: &str| entities.iter().find(|e| e["name"].as_str() == Some(name)).unwrap()["VisibleRange"].clone();
     assert_eq!(range("front model").to_string().trim(), "{ to = 40.0 }");
     assert_eq!(range("front card").to_string().trim(), "{ from = 40.0 }");
-    assert_eq!(cards[0]["views"].as_str(), Some("sides_and_top"));
+    assert_eq!(cards[0]["views"].as_str(), Some("four"));
+    assert_eq!(cards[0]["top"].as_bool(), Some(true));
 
     // Low in each view, and the top one's middle: colour and which way it faces.
     let seen = |view: f32, x: f32, y: f32| {
@@ -80,7 +81,9 @@ fn what_cannot_be_a_card_is_said() {
         let said = format!("{:?}", build(&SIGNS.replace(from, to), &CompileContext::detached()).err());
         assert!(said.contains(why), "{to}: {said}");
     };
-    refused("views = \"sides_and_top\"", "views = \"left\"", "the sides it shows");
+    refused("views = \"four\"", "views = \"left\"", "how many sides it shows");
+    refused("top = true", "top = 1", "`top` is `true`");
+    refused("size = 64, views = \"four\"", "size = 1024, views = \"eight\"", "too wide");
     refused("from = 40.0", "from = 0.0", "more than 0");
     refused("size = 64", "size = 5000", "16 to 1024");
     refused("prefab = \"all\"", "prefab = { op = \"entity\", name = \"none\" }", "no meshes");

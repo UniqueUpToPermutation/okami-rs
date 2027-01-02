@@ -771,7 +771,7 @@ window.addEventListener("keydown", (e) => {
 // smooths or roughens it. The tip: the toolbar's, [ and ] its size.
 
 const sculptTools = /** @type {HTMLElement} */ (document.getElementById("sculpt-tools"));
-const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "paint", "plant", "place"];
+const SCULPT_KINDS = ["raise", "flatten", "smooth", "noise", "erode", "paint", "plant", "place"];
 /** What the terrain can be painted with (`paint-allowed`'s `layers`). @type {string[]} */
 let groundLayers = [];
 /** What grows on it (its `plants`). @type {string[]} */

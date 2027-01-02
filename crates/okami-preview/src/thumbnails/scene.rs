@@ -14,7 +14,7 @@ use std::{
 
 use okami_ecs::{Entity, Parent, PrefabInstance, Prefab, PrefabBackend, PrefabImporter, World, WorldTransform, propagate_transforms};
 use okami_visual::{
-    Ambient, Camera, EditorIcon, Light, ParticleEmitter, PlacedCamera, RenderDelta, RenderSceneGlobals, Transform,
+    Camera, EditorIcon, ParticleEmitter, PlacedCamera, RenderDelta, RenderSceneGlobals,
     okami_asset::{
         ContentPort, Loaded, Registry,
         import::{
@@ -22,7 +22,7 @@ use okami_visual::{
             SkeletonImporter, TextureImporter,
         },
     },
-    glam::{EulerRot, Mat4, Quat, Vec3, Vec4},
+    glam::{Mat4, Vec3, Vec4},
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -114,23 +114,6 @@ impl SceneView {
         for top in tops {
             world.insert(top, Parent::new(root));
         }
-        // Without lights of its own (a glTF file's scene): a warm key and a
-        // cool fill, from the material preview's directions, and a faint
-        // ambient (the default `Ambient`), so nothing is black.
-        if world.storage::<Light>().is_none_or(|s| s.is_empty()) {
-            if world.storage::<Ambient>().is_none_or(|s| s.is_empty()) {
-                let ambient = world.spawn();
-                world.insert(ambient, Parent::new(root));
-                world.insert(ambient, Ambient::default());
-            }
-            let lights = [(-0.6, -0.9, Vec3::new(1.0, 0.95, 0.88), 2.5), (2.2, -0.35, Vec3::new(0.55, 0.65, 0.9), 0.8)];
-            for (yaw, pitch, color, intensity) in lights {
-                let light = world.spawn();
-                world.insert(light, Parent::new(root));
-                world.insert(light, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)));
-                world.insert(light, Light::directional(color, intensity));
-            }
-        }
         propagate_transforms(&mut world);
         fn none<T: okami_ecs::Component>(world: &World) -> bool {
             world.storage::<T>().is_none_or(|s| s.is_empty())
@@ -143,7 +126,7 @@ impl SceneView {
             icons.show(&mut world); // (the sprites keep their materials)
         }
         let globals = root;
-        world.insert(globals, RenderSceneGlobals { clear_color: clear, ..Default::default() });
+        world.insert(globals, RenderSceneGlobals { clear_color: clear, preview_lights: true, ..Default::default() });
         // (A layer's doesn't show the scene.)
         let of_layer = |e| world.get::<okami_visual::LayerCamera>(e).is_some();
         let cameras = world.storage::<Camera>().map_or(0, |s| s.iter().filter(|&(e, _)| !of_layer(e)).count());

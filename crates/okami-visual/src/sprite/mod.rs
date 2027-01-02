@@ -73,19 +73,18 @@ pub enum SpriteViews {
     #[default]
     Front,
     /// Front (seen from +Z), right (from +X), back and left.
-    Sides,
-    /// Those, then from above (its top -Z): lying flat, half way up, drawn
-    /// when it's looked down on by more than 45°.
-    SidesAndTop,
+    Four,
+    /// Those, with the one between after each: front, front right, right...
+    Eight,
 }
 
 impl SpriteViews {
-    /// Cells across the picture.
+    /// How many there are.
     fn count(self) -> u32 {
         match self {
             Self::Front => 1,
-            Self::Sides => 4,
-            Self::SidesAndTop => 5,
+            Self::Four => 4,
+            Self::Eight => 8,
         }
     }
 }
@@ -120,6 +119,10 @@ pub struct SpriteDraw {
     pub color: Vec4,
     pub billboard: Billboard,
     pub views: SpriteViews,
+    /// An upright one's picture has a last cell, seen from above (its back
+    /// at the top): lying flat, half way up, drawn when it's looked down on
+    /// by more than 45°.
+    pub top: bool,
 }
 
 /// [`SpriteDraw`] as a scene file has it: unset fields as `new` sets them.
@@ -137,6 +140,7 @@ struct SpriteFile {
     color: Option<Vec4>,
     billboard: Option<Billboard>,
     views: Option<SpriteViews>,
+    top: Option<bool>,
 }
 
 impl TryFrom<SpriteFile> for SpriteDraw {
@@ -166,6 +170,7 @@ impl TryFrom<SpriteFile> for SpriteDraw {
             color: file.color.unwrap_or(new.color),
             billboard: file.billboard.unwrap_or(new.billboard),
             views: file.views.unwrap_or(new.views),
+            top: file.top.unwrap_or(new.top),
             material: new.material,
         })
     }
@@ -187,6 +192,7 @@ impl From<SpriteDraw> for SpriteFile {
             color: Some(sprite.color),
             billboard: Some(sprite.billboard),
             views: Some(sprite.views),
+            top: Some(sprite.top),
         }
     }
 }
@@ -203,7 +209,7 @@ impl SpriteDraw {
     /// (a sphere through its farthest corner).
     pub fn world_bounds(&self, world: Mat4) -> Aabb {
         let upright = quad_bounds(self.size, self.anchor, self.spin, self.billboard, world);
-        if self.views != SpriteViews::SidesAndTop || self.billboard != Billboard::Upright {
+        if !self.top || self.billboard != Billboard::Upright {
             return upright;
         }
         // Flat, turned any way: a circle through its corners.
@@ -235,6 +241,7 @@ impl SpriteDraw {
             color: Vec4::ONE,
             billboard: Billboard::Fixed,
             views: SpriteViews::Front,
+            top: false,
         }
     }
     pub fn with_size(mut self, size: Vec2) -> Self {
@@ -259,6 +266,10 @@ impl SpriteDraw {
     }
     pub fn with_views(mut self, views: SpriteViews) -> Self {
         self.views = views;
+        self
+    }
+    pub fn with_top(mut self, top: bool) -> Self {
+        self.top = top;
         self
     }
     pub fn with_billboard(mut self, billboard: Billboard) -> Self {

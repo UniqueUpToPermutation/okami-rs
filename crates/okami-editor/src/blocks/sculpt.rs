@@ -13,7 +13,7 @@ use std::{
 use okami_block::{Block, In, Inbox, Io, Out, Ports};
 use okami_ecs::{Entity, Parent, PrefabIndex, Query, Store, WorldTransform};
 use okami_geometry::{BRUSH, Collider as _, HeightField, Heights, Placement, Points, QueryContext, Ray};
-use okami_protocol::scene::{ComponentText, GroundLayer, PlacedBrush, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip, TabCommand, TabEvent};
+use okami_protocol::scene::{ComponentText, GroundLayer, PlacedBrush, Pointer, PointerButton, PointerKind, SceneCommand, SceneEvent, SculptKind, SculptTip, TabCommand, TabEvent};
 use okami_sim::brush::{Ground as Surface, ID, PointBrushes, PrefabBrush, ROTATION, SCALE};
 use okami_visual::{
     CameraQuery, CollectionTexture, DebugDraw, DensityTexture, GroundCover, TextureCollection, WeightTexture,
@@ -35,8 +35,10 @@ const MOST_DABS: usize = 512;
 /// What's let go and hasn't come back from the renderer by then (its tab
 /// hidden, the GPU gone) is taken as far as it has.
 const GIVE_UP: Duration = Duration::from_secs(3);
+/// Held still, the tip goes on: a dab each so long.
+const HOLD: Duration = Duration::from_millis(50);
 /// Corners of the tip's circle.
-const CIRCLE: u32 = 64;
+const CIRCLE: u32 = 96;
 
 /// Terrains: their heights, where they are.
 pub(super) type Terrains = Query<(Terrain, TextureCollection, Option<WorldTransform>)>;
@@ -101,6 +103,11 @@ pub struct SculptState {
     drag: Option<Drag>,
     painting: Option<Painting>,
     placing: Option<Placing>,
+    /// Where the stroke being pulled has come to, in the terrain's own space, and when its last dab was.
+    /// (Not where the pointer's ray meets the ground now: as it rises, that comes nearer.)
+    held: Option<(Vec2, Instant)>,
+    /// A press while the last stroke was on its way back, and the pointer since: for when it's there.
+    queued: Vec<Pointer>,
     /// A stroke ended last step: `apply edits` takes it in this one, and VS
     /// Code is told before anything asked for after it is done.
     ended: bool,
@@ -115,7 +122,29 @@ impl SculptState {
     /// A stroke is being pulled, or on its way back from the renderer: what
     /// it makes isn't in the scene yet.
     pub fn is_busy(&self) -> bool {
-        self.drag.is_some() || self.painting.is_some() || self.placing.is_some() || self.ended
+        self.drag.is_some() || self.painting.is_some() || self.placing.is_some() || self.ended || !self.queued.is_empty()
+    }
+
+    /// One is being pulled: the button is down.
+    pub fn is_pulled(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The stroke being pulled, on to the places `to` says, given where its last dab on the way was and the tip's
+    /// radius. Whether there were any.
+    fn pull(&mut self, ground: &Ground, to: impl FnOnce(&mut Vec2, f32) -> Vec<Vec2>) -> bool {
+        let mut places = Vec::new();
+        if let Some(placing) = &mut self.placing {
+            places = to(&mut placing.last, placing.tip.radius);
+            placing.pull(ground, &places, false);
+        } else if let Some(painting) = &mut self.painting {
+            places = to(&mut painting.last, painting.tip.radius);
+            painting.pull(ground, &places);
+        } else if let Some(drag) = self.drag.as_mut().filter(|d| !d.stroke.done) {
+            places = to(&mut drag.last, drag.tip.radius);
+            drag.pull(ground, &places);
+        }
+        !places.is_empty()
     }
 }
 
@@ -141,7 +170,8 @@ struct Drag {
 #[derive(Debug, Clone)]
 enum Ink {
     Layer { texture: WeightTexture, number: u8 },
-    Plant { texture: DensityTexture, plane: usize, less: bool },
+    /// `others`: the planes of the kinds it takes the place of.
+    Plant { texture: DensityTexture, plane: usize, others: Vec<usize>, less: bool },
 }
 
 /// A stroke of paint. It's worked out here, and the renderer sent the sections it changes.
@@ -324,17 +354,32 @@ impl Ground {
         let SculptTip { kind, radius, strength, softness, .. } = drag.tip;
         let metre = 65535.0 / self.size.y.max(1e-3);
         let amount = match kind {
-            SculptKind::Raise => strength * radius * 0.04 * metre * if drag.lower { -1.0 } else { 1.0 },
-            SculptKind::Noise => strength * radius * 0.03 * metre,
-            SculptKind::Flatten => strength * 0.5,
+            SculptKind::Raise => strong(strength) * radius * 0.04 * metre * if drag.lower { -1.0 } else { 1.0 },
+            SculptKind::Noise => strong(strength) * radius * 0.03 * metre,
+            SculptKind::Flatten => most(strength),
             SculptKind::Smooth => strength,
+            SculptKind::Erode => strong(strength) * 1.5,
             SculptKind::Paint | SculptKind::Plant | SculptKind::Place => 0.0,
         };
-        Dab { middle: self.sample(at), radius: self.per_metre() * radius, softness, amount, level: drag.level / self.size.y.max(1e-3) * 65535.0 }
+        let level = match kind {
+            // (Cells that aren't square: about.)
+            SculptKind::Erode => metre / (self.per_metre().element_sum() * 0.5),
+            _ => drag.level * metre,
+        };
+        Dab { middle: self.sample(at), radius: self.per_metre() * radius, softness, amount, level }
     }
 
-    /// The tip, lying on it.
-    fn draw(&self, draw: &mut DebugDraw, root: Entity, at: Vec2, radius: f32, color: Vec4) {
+    /// The tip, lying on it: where it ends, and, fainter, where it begins to fade out.
+    fn draw(&self, draw: &mut DebugDraw, root: Entity, at: Vec2, tip: &SculptTip, color: Vec4) {
+        self.circle(draw, root, at, tip.radius, 2.0, color);
+        let whole = 1.0 - tip.softness;
+        // (Too near the other, or to the middle, it's only a blot.)
+        if (0.03..0.99).contains(&whole) {
+            self.circle(draw, root, at, tip.radius * whole, 1.5, color.truncate().extend(color.w * 0.6));
+        }
+    }
+
+    fn circle(&self, draw: &mut DebugDraw, root: Entity, at: Vec2, radius: f32, width: f32, color: Vec4) {
         let point = |i: u32| {
             let at = at + Vec2::from_angle(i as f32 / CIRCLE as f32 * std::f32::consts::TAU) * radius;
             let height = self.heights.between(self.sample(at)) * self.size.y;
@@ -342,9 +387,20 @@ impl Ground {
         };
         let layer = &mut draw.scene(root).on_top;
         for i in 0..CIRCLE {
-            layer.line_width(point(i), point(i + 1), 2.0, color);
+            layer.line_width(point(i), point(i + 1), width, color);
         }
     }
+}
+
+/// How much a tip of `strength` does: fine at the low end, and at the top four times what an even
+/// slider would.
+fn strong(strength: f32) -> f32 {
+    strength * (1.0 + 3.0 * strength * strength)
+}
+
+/// The same for what goes part of the way somewhere: all of it at the top, and no further.
+fn most(strength: f32) -> f32 {
+    strength * (0.5 + 0.5 * strength)
 }
 
 /// Places [`SPACING`] of the tip's `radius` apart from `last` on to `to`; `last` is then the last of them.
@@ -389,21 +445,25 @@ impl Ink {
 }
 
 impl Painting {
-    fn pull(&mut self, ground: &Ground, at: impl Iterator<Item = Vec2>) {
+    fn pull(&mut self, ground: &Ground, at: &[Vec2]) {
         let (radius, softness, strength) = (ground.per_metre() * self.tip.radius, self.tip.softness, self.tip.strength);
-        let tips = at.map(|at| Tip { middle: ground.sample(at), radius, softness });
+        let tips = at.iter().map(|&at| Tip { middle: ground.sample(at), radius, softness });
         match &mut self.ink {
             Ink::Layer { texture, number } => {
                 let Some(mut weights) = texture.weights().cloned() else { return };
                 for tip in tips {
-                    self.full |= !weights.paint(&tip, *number, strength * 0.5);
+                    self.full |= !weights.paint(&tip, *number, most(strength));
                 }
                 texture.set_changed(Some(weights));
             }
-            Ink::Plant { texture, plane, less } => {
+            Ink::Plant { texture, plane, others, less } => {
                 let Some(mut density) = texture.density().cloned() else { return };
+                let much = strength * (0.25 + 0.5 * strength) * if *less { -1.0 } else { 1.0 };
                 for tip in tips {
-                    density.paint(*plane, &tip, strength * if *less { -0.25 } else { 0.25 });
+                    density.paint(*plane, &tip, much);
+                    for &other in others.iter() {
+                        density.paint(other, &tip, -much);
+                    }
                 }
                 texture.set_changed(Some(density));
             }
@@ -433,10 +493,9 @@ impl Painting {
 }
 
 impl Drag {
-    /// On to `to` (in the terrain's own space): dabs on the way there.
-    fn pull(&mut self, ground: &Ground, to: Vec2) {
-        let places = along(&mut self.last, to, self.tip.radius);
-        let dabs: Vec<Dab> = places.map(|at| ground.dab(self, at)).collect();
+    /// A dab at each of `places` (in the terrain's own space).
+    fn pull(&mut self, ground: &Ground, places: &[Vec2]) {
+        let dabs: Vec<Dab> = places.iter().map(|&at| ground.dab(self, at)).collect();
         if !dabs.is_empty() {
             Arc::make_mut(&mut self.stroke.dabs).extend(dabs);
         }
@@ -450,7 +509,8 @@ impl Drag {
 
 /// Brush mode with a terrain selected: a left press and its drag pull the
 /// tip over the ground (raise, Ctrl/Cmd lower; flatten, to the height it
-/// began at; smooth; noise), a dab each [`SPACING`] of it. The dabs go to
+/// began at; smooth; noise; erode), a dab each [`SPACING`] of it, and while it's
+/// held still one each [`HOLD`]. The dabs go to
 /// the renderer on the terrain's [`TextureCollection`], with the scene's
 /// other changes; the GPU works them out, and the heights come back by
 /// mail ([`SCULPTED`]): put on the collection as they come, and once the
@@ -480,7 +540,7 @@ pub struct Sculpt {
     #[input(requests = COMMANDS)]
     pub commands: In<Vec<TabCommand>>,
     #[input(requests = POINTER_LEFT)]
-    pub pointer: In<PerTab<Vec<okami_protocol::scene::Pointer>>>,
+    pub pointer: In<PerTab<Vec<Pointer>>>,
     #[input(requests = SIZE)]
     pub size: In<HashMap<String, (u32, u32)>>,
     #[input(requests = PLAY_PHASE)]
@@ -592,9 +652,9 @@ impl Sculpt {
             if kinds.is_empty() {
                 return Err("Nothing grows on this terrain: give it a GroundCover, with what can".into());
             }
-            if !kinds.iter().any(|kind| kind.name == tip.plant) {
+            let Some(kind) = kinds.iter().find(|kind| kind.name == tip.plant) else {
                 return Err("Choose what to plant: what grows on the terrain is in the Brush Palette".into());
-            }
+            };
             let there = textures.textures.iter().find_map(|(name, t)| if let CollectionTexture::Density(t) = t { Some((name.clone(), t.clone())) } else { None });
             let (name, mut texture, listed) = match there {
                 Some((name, texture)) => (name, texture.clone(), Some(texture.kinds.len())),
@@ -605,10 +665,18 @@ impl Sculpt {
                 }
             };
             let plane = place(&mut texture.kinds, &tip.plant);
-            if plane >= MAX_PLANTS {
+            // Those it takes the place of, if there can be any of them: planted, or growing by themselves.
+            // (Less of it doesn't say which of them there's to be more of.)
+            let mut others = Vec::new();
+            for other in kinds.iter().filter(|other| !fade && !kind.group.is_empty() && other.group == kind.group && other.name != kind.name) {
+                if !other.grows_on.is_empty() || texture.kinds.contains(&other.name) {
+                    others.push(place(&mut texture.kinds, &other.name));
+                }
+            }
+            if texture.kinds.len() > MAX_PLANTS {
                 return Err(format!("This ground has been planted with {MAX_PLANTS} kinds: there's no room for another"));
             }
-            (name, Ink::Plant { texture, plane, less: fade }, listed)
+            (name, Ink::Plant { texture, plane, others, less: fade }, listed)
         } else {
             let material = ground.material.get().ok_or("The terrain's material hasn't loaded")?;
             let Some(first) = material.layers.first() else {
@@ -768,7 +836,12 @@ impl Sculpt {
         let viewport = Vec2::new(width as f32, height as f32);
         let view = super::tab_view(&io.read(self.cameras), tab);
         let pointers = io.read(self.pointer);
-        for pointer in pointers.get(&tab).into_iter().flatten() {
+        let queued = std::mem::take(&mut state.queued);
+        if stopped {
+            state.held = None;
+        }
+        let mut dabbed = false;
+        for pointer in queued.iter().filter(|_| !stopped).chain(pointers.get(&tab).into_iter().flatten()) {
             let at = Vec2::new(pointer.x, pointer.y);
             state.hover = match pointer.kind {
                 PointerKind::Leave => None,
@@ -776,16 +849,23 @@ impl Sculpt {
                 _ => Some((at, pointer.ctrl)),
             };
             let Some((entity, file, ground)) = &ground else { continue };
+            let presses = pointer.kind == PointerKind::Down && pointer.button == PointerButton::Left && !pointer.shift && !pointer.space && active.is_some();
+            // One still on its way back: this one begins once that's there.
+            if !state.queued.is_empty() || presses && state.is_busy() {
+                state.queued.push(*pointer);
+                continue;
+            }
             match pointer.kind {
-                // (One still on its way back: let it arrive.)
-                PointerKind::Down if pointer.button == PointerButton::Left && !pointer.shift && !pointer.space && active.is_some() && !state.is_busy() => {
+                PointerKind::Down if presses => {
                     let Some(hit) = ground.hit(&view, viewport, at) else { continue };
+                    let here = Vec2::new(hit.x, hit.z);
                     if state.tip.kind == SculptKind::Place {
                         match self.begin_placing(io, tab, edited.root, *entity, &state.tip, pointer.ctrl) {
                             Ok(mut placing) => {
-                                placing.last = Vec2::new(hit.x, hit.z);
-                                placing.pull(ground, &[placing.last], true);
+                                placing.last = here;
+                                placing.pull(ground, &[here], true);
                                 pulled = true;
+                                state.held = Some((here, Instant::now()));
                                 state.placing = Some(placing);
                             }
                             Err(message) => events.push(SceneEvent::Refused { message }),
@@ -795,8 +875,9 @@ impl Sculpt {
                     if matches!(state.tip.kind, SculptKind::Paint | SculptKind::Plant) {
                         match self.begin(io, tab, edited.root, *entity, &state.tip, pointer.ctrl) {
                             Ok(mut painting) => {
-                                painting.last = Vec2::new(hit.x, hit.z);
-                                painting.pull(ground, std::iter::once(painting.last));
+                                painting.last = here;
+                                painting.pull(ground, &[here]);
+                                state.held = Some((here, Instant::now()));
                                 state.painting = Some(painting);
                             }
                             Err(message) => events.push(SceneEvent::Refused { message }),
@@ -813,6 +894,7 @@ impl Sculpt {
                         SculptKind::Flatten => SculptTool::Flatten,
                         SculptKind::Smooth => SculptTool::Smooth,
                         SculptKind::Noise => SculptTool::Noise,
+                        SculptKind::Erode => SculptTool::Erode,
                     };
                     let mut drag = Drag {
                         terrain: *entity,
@@ -821,7 +903,7 @@ impl Sculpt {
                         now: ground.heights.clone(),
                         stroke: Stroke { id: STROKES.fetch_add(1, Ordering::Relaxed), tool, dabs: Arc::default(), done: false },
                         tip: state.tip.clone(),
-                        last: Vec2::new(hit.x, hit.z),
+                        last: here,
                         level: hit.y,
                         lower: pointer.ctrl,
                         let_go: None,
@@ -829,28 +911,21 @@ impl Sculpt {
                     let first = ground.dab(&drag, drag.last);
                     Arc::make_mut(&mut drag.stroke.dabs).push(first);
                     state.drag = Some(drag);
+                    state.held = Some((here, Instant::now()));
                 }
                 PointerKind::Move => {
-                    if let Some(placing) = state.placing.as_mut().filter(|_| !placed)
+                    if let Some((_, when)) = state.held
                         && let Some(hit) = ground.hit(&view, viewport, at)
                     {
-                        let places: Vec<Vec2> = along(&mut placing.last, Vec2::new(hit.x, hit.z), placing.tip.radius).collect();
-                        placing.pull(ground, &places, false);
-                        pulled |= !places.is_empty();
-                    }
-                    if let Some(painting) = state.painting.as_mut().filter(|_| !painted)
-                        && let Some(hit) = ground.hit(&view, viewport, at)
-                    {
-                        let places = along(&mut painting.last, Vec2::new(hit.x, hit.z), painting.tip.radius);
-                        painting.pull(ground, places);
-                    }
-                    if let Some(drag) = state.drag.as_mut().filter(|d| !d.stroke.done)
-                        && let Some(hit) = ground.hit(&view, viewport, at)
-                    {
-                        drag.pull(ground, Vec2::new(hit.x, hit.z));
+                        let here = Vec2::new(hit.x, hit.z);
+                        let any = state.pull(ground, |last, radius| along(last, here, radius).collect());
+                        dabbed |= any;
+                        pulled |= any;
+                        state.held = Some((here, when));
                     }
                 }
                 PointerKind::Up | PointerKind::Leave => {
+                    state.held = None;
                     painted |= state.painting.is_some();
                     placed |= state.placing.is_some();
                     if let Some(drag) = &mut state.drag {
@@ -858,6 +933,17 @@ impl Sculpt {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // Held still: on, where it is.
+        if let (Some((here, when)), Some((_, _, ground))) = (state.held, &ground) {
+            if !dabbed && when.elapsed() >= HOLD {
+                dabbed = state.pull(ground, |_, _| vec![here]);
+                pulled |= dabbed;
+            }
+            if dabbed {
+                state.held = Some((here, Instant::now()));
             }
         }
 
@@ -887,9 +973,9 @@ impl Sculpt {
             && let Some(hit) = ground.hit(&view, viewport, at)
         {
             let lower = state.drag.as_ref().map(|d| d.lower).or(state.placing.as_ref().map(|p| p.erase)).unwrap_or(ctrl);
-            let lower = lower && !matches!(state.tip.kind, SculptKind::Flatten | SculptKind::Smooth | SculptKind::Noise);
+            let lower = lower && !matches!(state.tip.kind, SculptKind::Flatten | SculptKind::Smooth | SculptKind::Noise | SculptKind::Erode);
             let color = if lower { Vec4::new(1.0, 0.35, 0.2, 1.0) } else { Vec4::new(0.3, 0.8, 1.0, 1.0) };
-            ground.draw(&mut io.write(self.draw), root, Vec2::new(hit.x, hit.z), state.tip.radius, color);
+            ground.draw(&mut io.write(self.draw), root, Vec2::new(hit.x, hit.z), &state.tip, color);
         }
         finished
     }

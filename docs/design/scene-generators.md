@@ -198,6 +198,9 @@ material = "prefabs/rock.gen.toml#rock.material"     # another file's output (G8
 - **Editing stays per table:** the graph editor writes a generator's
   `[layout]` and `[comments]` into its own table (`toml_edit`, as
   today), so the rest of the file keeps its formatting.
+- **`[generators.<name>.preview]`** says what colour a mesh output is drawn
+  in in the inspector and its thumbnail (`tuft = [0.24, 0.44, 0.08]`, linear), as its
+  material is whatever it's drawn with; without one, clay.
 
 ### 2.1 Outputs are values (G15)
 
@@ -234,7 +237,7 @@ noise = { value = "height", size = 128, srgb = false } # a number: a texture, wi
   prefab, glTF file or another output, placed as it is; `combine { a, b }`;
   `attach { prefab, to }`, as children of `to`'s first; `place { prefab, at,
   turn, scale }`; `repeat { prefab, count, step }`; `scatter { prefab, count,
-  area, seed }`; `with_billboard { prefab, from, views, size }` (a flat card of it from
+  area, seed }`; `with_billboard { prefab, from, views, top, size }` (a flat card of it from
   `from` metres on: lod.md §7). Counts and places are numbers, computed like a mesh's sizes.
 - **In an entity's components** a string starting `#` names an output:
   `#bulb` of this generator, `#other.mesh` of this file. That's how a brush

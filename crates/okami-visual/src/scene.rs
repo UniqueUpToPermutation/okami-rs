@@ -223,7 +223,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
     ("SkinnedDraw", "color = [1.0, 1.0, 1.0, 1.0]"),
     (
         "SpriteDraw",
-        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"\nviews = \"front\"",
+        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"\nviews = \"front\"\ntop = false",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
     ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),
@@ -349,11 +349,14 @@ pub struct RenderSceneGlobals {
     /// Linear RGBA, visible wherever nothing is drawn. Unused while a sky
     /// covers the screen.
     pub clear_color: Vec4,
+    /// Without a light of its own, it's drawn as if it had some: a prefab opened by itself (a tree, a
+    /// boulder), or its picture, would be black. An editor's to say; never a game's.
+    pub preview_lights: bool,
 }
 
 impl Default for RenderSceneGlobals {
     fn default() -> Self {
-        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0) }
+        Self { time: 0.0, time_from: TimeFrom::Scene, clear_color: Vec4::new(0.0, 0.0, 0.0, 1.0), preview_lights: false }
     }
 }
 

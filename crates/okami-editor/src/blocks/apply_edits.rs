@@ -359,7 +359,7 @@ impl ApplyEdits {
         // Looked at: its materials and particles play by the renderer's clock.
         // Played: by its own time, which the sim keeps.
         let time_from = if played { TimeFrom::Scene } else { TimeFrom::Renderer };
-        io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, time_from, clear_color: self.clear_color });
+        io.write(self.globals).set(root, RenderSceneGlobals { time: 0.0, time_from, clear_color: self.clear_color, preview_lights: !played });
         if state.hidden {
             io.write(self.disabled).set(root, Disabled {});
         }

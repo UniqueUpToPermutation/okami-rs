@@ -1286,10 +1286,11 @@ const paintAllowed = (editor) => ({
 });
 /** A terrain's sculpting tools: the `sculpt` command's `kind`, what the button says, its icon. */
 const SCULPT = /** @type {[string, string, string, string][]} */ ([
-  ["raise", "Raise", "Raise the ground where you drag (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
+  ["raise", "Raise", "Raise the ground where you drag or hold (Ctrl/Cmd: lower it)", "M1.5 12.5c3 0 3.5-5 6.5-5s3.5 5 6.5 5M8 5V1.5M6 3.5l2-2 2 2"],
   ["flatten", "Flatten", "Flatten the ground to the height where the drag begins", "M1.5 11.5h13M3 5.5c1.5-2 3-2 4.5 0s3.5 2 5.5 0M8 7.5v2.5"],
   ["smooth", "Smooth", "Smooth the ground", "M1.5 9.5c2.2-4 4.3-4 6.5 0s4.3 4 6.5 0"],
   ["noise", "Noise", "Make the ground uneven", "M1.5 10l2-4 2 5 2-7 2 8 2-5 1.5 3"],
+  ["erode", "Erode", "Let rain wear the ground: gullies where it's steep, and what they lose left at their feet", "M1.5 14c2.5 0 3-3.5 6-5.5S12 6.5 14.5 6.5M4 1.5v2.5M8 1v3M12 1.5v2M6.5 11l1.5 3M10.5 9l1.5 5"],
   ["paint", "Paint", "Paint the ground with the layer chosen in the Brush Palette (Ctrl/Cmd: the first layer again)", "M14.5 1.5L8 8M9.5 9.5l-3-3M6.5 6.5c-2 0-3 1.2-3 3 0 1.6-.7 2.8-2 3.5 2.6.8 6.3.6 7.6-1.7.6-1.1.5-2.4-.1-3.3"],
   ["plant", "Plant", "Plant what's chosen in the Brush Palette: more of it grows where you drag (Ctrl/Cmd: less)", "M1.5 14h13M8 14V3M8 9C7 6 5 5 2.5 5M8 11c1-3 3-4.5 5.5-4.5M8 6c0-2 .5-3.5 2-4.5"],
   ["place", "Place", "Place the prefab chosen in the Brush Palette where you drag: trees, boulders (Ctrl/Cmd: take them away)", "M1.5 14h13M8 14v-3.5M8 1.5L4.8 6h1.5L3.5 10.5h9L9.7 6h1.5z"],

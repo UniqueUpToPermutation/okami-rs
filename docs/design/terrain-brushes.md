@@ -108,11 +108,15 @@ editor                                render                                  ed
 - **A stroke travels on the `TextureCollection`** (`CollectionTexture::stroke`: a number, the tool, every `Dab` so far, whether it's over), in the scene's deltas,
   so it's in order with everything else and never dropped. While it's there the ground drawn is the stroke's. Taken off before it came back whole, it's given up.
 - **The CPU is a frame or two behind** during a stroke: the ray under the pointer and the patches' boxes use the heights that have come.
-- **Tools**: raise, lower (Ctrl), flatten (to the height where the stroke began), smooth, noise. A dab every fifth of the tip's radius, whatever the frame rate; held still, nothing more.
+- **Tools**: raise, lower (Ctrl), flatten (to the height where the stroke began), smooth, noise, erode. A dab every fifth of the tip's radius, whatever the frame rate; held still, one each 50 ms, so all but smoothing goes on (owner, 2027-01-02).
+- **Strength** is fine at the low end and strong at the top: at 1, four times what an even slider would give (`strong`), as the top "seems too little" (owner).
+- **Two circles** lie on the ground: where the tip ends, and, fainter, where it begins to fade out (the softness).
+- **Erosion** (`sculpt.wgsl`): each dab is 16 rounds of rain falling under the tip and running to all eight samples around. What moves fast down a slope takes ground along (by its water and steepness), and leaves it where it slows:
+  gullies, and fans at their feet. Ground steeper than 1.3 (rise over run) slides, or gullies would end in straight walls. Half of what the water still has at the end stays; the rest is washed away. In cell widths, so it looks alike at any resolution.
 - **Undo**: a finished stroke is an edit of the scene's (`Change::Picture`): `SceneModel::pictures` has the heights of each heightmap changed, and an undo step the ones
   before. Two share every section that's the same, so a step costs the sections it touched. The list isn't trimmed.
 - **What's asked while a stroke is on its way** (undo, save, an edit, Play) waits for it in `await editor`; one still pulled is let go.
-- **Save** writes the pictures with the scene (16-bit grey PNG). Heights that are the file's first ones again put its first bytes back. A backup keeps them beside it (`<backup>.heights`).
+- **Save** writes the pictures with the scene (16-bit grey PNG). Heights that are the file's first ones again put its first bytes back. A backup keeps them beside it (`<backup>.heights`). Neither ends a stroke: VS Code makes a backup about a second after each edit, and one used to stop the stroke being painted. A press while the last stroke is still coming back from the GPU waits for it.
 - **One open scene at a time** may change a heightmap: a stroke in another is refused, and says so. What one saved, the others show (`SAVED_PICTURES`: content still has the older).
 - A heightmap past a storage buffer's limit (about 5400 samples a side) can't be sculpted.
 
@@ -204,6 +208,7 @@ Otherwise than first drawn here:
 
 - **The kinds are the scene's, not the material's** (`layers.grass.grows`): the same ground can grow other things elsewhere, and a material needn't know of meshes.
 - **Any number of kinds a section** (32 a terrain), not four: a plane of the texture each, read only by its own kind's shader. Kinds don't compete as layers do, so there's no seam to mind.
+- **But those of one `group` do** (`group = "grass"` on each; owner, 2027-01-02: "tall grass ... should replace short grass and vice versa"): planting more of one plants as much less of the group's others, those that grow by themselves too. Ctrl/Cmd only thins the one.
 - **Painted on the CPU**, as layers are: little is written. Its file is `.density.ktx2`.
 
 ### Trees and boulders: painted points
