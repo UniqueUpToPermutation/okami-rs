@@ -49,6 +49,10 @@
 //! [entity.PointBrushes]
 //! palette.1 = { type = "prefab", prefab = "trees/oak.prefab.toml", spacing = 4.0 }
 //! ```
+//!
+//! **Many are made over several steps**, those nearest the camera first
+//! ([`Later`]): a wood of thousands of trees in one would stop the game
+//! while they're made.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -57,18 +61,18 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use glam::{EulerRot, Quat, Vec3, Vec3Swizzles};
+use glam::{EulerRot, Mat4, Quat, Vec3, Vec3Swizzles};
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
-use okami_ecs::{Changed, Component, Entity, Hidden, EvenDisabled, Prefab, PrefabInstance, Query, Store};
+use okami_ecs::{AssetView, Assets, Changed, Component, Entity, Hidden, EvenDisabled, Parent, Prefab, PrefabBackend, PrefabInstance, Query, Store, World};
 use okami_geometry::{ChannelValue, Channels, EdgeTopology, FaceTopology, Points};
-use okami_visual::{TextureCollection, Transform, okami_asset::Resource, terrain::Terrain};
+use okami_visual::{CameraQuery, TextureCollection, Transform, looked_through_entity, okami_asset::Resource, terrain::Terrain};
 use serde::{Deserialize, Serialize};
 
 use crate::csg::{COMPOSITES_MADE, CompositesMade, FaceChange, HIDE_BRUSH_MADE, is_composed};
 
 use super::{
     BRUSH, BrushMade, BrushOutputs, BrushOverride, BrushSet, Cause, Data, DataChanges, Ground, Heard, ItemChange, Keeping, Made, MadeEntity, MadeKey,
-    Moved, Output, Palette, adopted,
+    Moved, Output, Palette, Trigger, adopted,
     data::{OverrideQuery, Overridden, walk},
 };
 
@@ -218,6 +222,8 @@ pub trait Element: Copy + Default + Debug + PartialEq + Eq + Send + Sync + 'stat
     fn lasting(_points: &Points) -> Option<&[u32]> {
         None
     }
+    /// Where one that [`exists`](Self::exists) is.
+    fn place(data: &ElementData<Self>, item: u32) -> Vec3;
     /// Those beside each, in order.
     fn adjacent(data: &ElementData<Self>) -> Vec<Vec<u32>>;
     /// `item` (one that [`exists`](Self::exists)), with those of `near` beside it.
@@ -252,12 +258,56 @@ pub struct ElementData<E: Element> {
     prefabs: Arc<BTreeMap<u32, Resource<Prefab>>>,
     /// None: known by their places.
     ids: Option<Arc<Ids>>,
+    /// Those whose brushes are yet to hear of them (none: they all have).
+    later: Option<Later>,
     /// Worked out when first asked for.
     adjacent: Arc<OnceLock<Vec<Vec<u32>>>>,
     of: PhantomData<E>,
 }
 
 impl<E: Element> Component for ElementData<E> {}
+
+/// Items whose brushes hear of them in later steps, a few each: until then it's as if they had no
+/// brush. In the world with the rest ([`Heard`]), so a world gone back to goes on from where it was.
+#[derive(Debug, Clone)]
+struct Later {
+    /// The items, in the order they're heard of.
+    order: Arc<[u32]>,
+    /// By item: its place in `order` (`u32::MAX`: not in it).
+    places: Arc<[u32]>,
+    /// How many have been heard of.
+    heard: usize,
+}
+
+impl Later {
+    /// `order`, of `of` items there are, none heard of yet.
+    fn new(order: Vec<u32>, of: usize) -> Self {
+        let mut places = vec![u32::MAX; of];
+        order.iter().enumerate().for_each(|(place, &item)| places[item as usize] = place as u32);
+        Self { order: order.into(), places: places.into(), heard: 0 }
+    }
+
+    fn waits(&self, item: u32) -> bool {
+        self.places.get(item as usize).is_some_and(|&place| place != u32::MAX && place as usize >= self.heard)
+    }
+
+    /// Hear of more of them, until they make `left` entities or more (none are left: `false`).
+    fn hear_more(&mut self, left: &mut usize, makes: impl Fn(u32) -> usize) -> bool {
+        while *left > 0 && self.heard < self.order.len() {
+            *left = left.saturating_sub(makes(self.order[self.heard]));
+            self.heard += 1;
+        }
+        self.heard < self.order.len()
+    }
+}
+
+/// So many items or fewer are always made at once.
+const FEW: usize = 50;
+/// How many entities items new in a step make in it, and the rest in those after: so many, or a
+/// part of those there are if that's more (as each step something is made in costs by all there
+/// are, a big world is better filled in fewer).
+const MOST_A_STEP: usize = 2000;
+const PART_A_STEP: usize = 20;
 
 /// Items' lasting numbers, and which item has each.
 #[derive(Debug, PartialEq)]
@@ -287,7 +337,7 @@ impl<E: Element> ElementData<E> {
         }
         let prefabs = set.palette.iter().filter_map(|(number, brush)| Some((number, brush.prefab.clone()?))).collect();
         let ids = E::lasting(&points).map(|numbers| Arc::new(Ids::new(numbers)));
-        Self { points, edges, brushes: Arc::new(brushes), default: set.brush, ground: None, prefabs: Arc::new(prefabs), ids, adjacent: Arc::default(), of: PhantomData }
+        Self { points, edges, brushes: Arc::new(brushes), default: set.brush, ground: None, prefabs: Arc::new(prefabs), ids, later: None, adjacent: Arc::default(), of: PhantomData }
     }
 
     /// On `ground`: the points' y is over it.
@@ -310,13 +360,48 @@ impl<E: Element> ElementData<E> {
         index.filter(|&index| self.id(index) == id && (index as usize) < E::channels(self).items())
     }
 
-    /// The number of the one at `item`: its own, or the set's (0: no brush, or no such item).
+    /// The number of the one at `item`: its own, or the set's (0: no brush, one not heard of yet, or no such item).
     pub fn number(&self, item: u32) -> u32 {
-        if !E::exists(self, item) {
+        if !E::exists(self, item) || self.later.as_ref().is_some_and(|later| later.waits(item)) {
             return 0;
         }
         let own = E::channels(self).get::<u32>(BRUSH).and_then(|numbers| numbers.get(item as usize)).copied();
         own.filter(|&number| number != 0).unwrap_or(self.default)
+    }
+
+    /// How many entities a prefab at `item` is, nested ones too (1: of the game's types, whatever they make).
+    fn makes(&self, item: u32, scenes: &AssetView<PrefabBackend>) -> usize {
+        self.prefabs.get(&self.number(item)).and_then(|prefab| entities_of(prefab, scenes, 0)).unwrap_or(0).max(1)
+    }
+
+    /// Whether a prefab of its set's is still loading.
+    fn is_loading(&self, scenes: &AssetView<PrefabBackend>) -> bool {
+        self.prefabs.values().any(|prefab| !prefab.is_failed() && entities_of(prefab, scenes, 0).is_none())
+    }
+
+    /// Leave those of `new` its brushes needn't hear of in this step for later ones: nearest to
+    /// `eye` (in its entity's space) first, `left` entities for now.
+    fn put_off(&mut self, mut new: Vec<u32>, eye: Option<Vec3>, scenes: &AssetView<PrefabBackend>, left: &mut usize) {
+        let mut makes: HashMap<u32, usize> = HashMap::new();
+        for &item in &new {
+            makes.entry(self.number(item)).or_insert_with(|| self.makes(item, scenes));
+        }
+        if let Some(eye) = eye {
+            let mut far: Vec<(f32, u32)> = new.iter().map(|&item| (E::place(self, item).distance_squared(eye), item)).collect();
+            far.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            new = far.into_iter().map(|(_, item)| item).collect();
+        }
+        let mut later = Later::new(new, E::channels(self).items());
+        let waits = later.hear_more(left, |item| makes[&self.number(item)]); // (its own `later` isn't set yet: each has its number)
+        self.later = waits.then_some(later);
+    }
+
+    /// Its brushes hear of more of those put off.
+    fn go_on(&mut self, scenes: &AssetView<PrefabBackend>, left: &mut usize) {
+        let Some(mut later) = self.later.take() else { return };
+        if later.hear_more(left, |item| self.makes(item, scenes)) {
+            self.later = Some(later);
+        }
     }
 
     /// Those beside `item`: points joined to it by an edge, edges sharing an end with it.
@@ -354,6 +439,17 @@ impl<E: Element> ElementData<E> {
     }
 }
 
+/// How many entities `prefab` is, with those of the prefabs in it (`None`: one isn't there yet).
+fn entities_of(prefab: &Resource<Prefab>, scenes: &AssetView<PrefabBackend>, depth: u32) -> Option<usize> {
+    match scenes.get(prefab.key())? {
+        PrefabBackend::Loaded(data) if depth < okami_ecs::MAX_PREFAB_DEPTH => {
+            let nested = data.changes::<PrefabInstance>().into_iter().flat_map(|instances| instances.iter()).filter_map(|(_, instance)| instance);
+            nested.map(|instance| entities_of(&instance.prefab, scenes, depth + 1)).sum::<Option<usize>>().map(|nested| nested + data.len())
+        }
+        _ => Some(0),
+    }
+}
+
 /// The points or edges of entities' mesh data, as [`Data`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Elements<E: Element>(PhantomData<E>);
@@ -381,7 +477,15 @@ impl<E: Element> Data for Elements<E> {
         let same_mesh = before.points == now.points && before.edges == now.edges;
         let same_ground = before.ground == now.ground;
         if same_mesh && same_ground && before.default == now.default && before.brushes == now.brushes {
-            return Vec::new();
+            // Only those put off, if any: some more are heard of.
+            match (&before.later, &now.later) {
+                (None, None) => return Vec::new(),
+                (Some(was), is) if is.as_ref().is_none_or(|is| Arc::ptr_eq(&was.order, &is.order)) => {
+                    let more = &was.order[was.heard..is.as_ref().map_or(was.order.len(), |is| is.heard)];
+                    return more.iter().map(|&item| ItemChange { item: now.id(item), was: 0, now: now.number(item) }).collect();
+                }
+                _ => {}
+            }
         }
         let (old, new) = (E::channels(before), E::channels(now));
         let same = |was, is| {
@@ -537,6 +641,10 @@ impl Element for AtPoints {
         before.at(was) == now.at(is) && before.normal(was) == now.normal(is) && beside()
     }
 
+    fn place(data: &ElementData<Self>, item: u32) -> Vec3 {
+        data.at(item)
+    }
+
     fn lasting(points: &Points) -> Option<&[u32]> {
         points.channels.get::<u32>(ID)
     }
@@ -600,6 +708,10 @@ impl Element for OnEdges {
     fn same(before: &ElementData<Self>, was: u32, now: &ElementData<Self>, is: u32) -> bool {
         let ends = |data: &ElementData<Self>, item| data.ends(item).map(|ends| ends.map(|point| data.at(point)));
         ends(before, was) == ends(now, is)
+    }
+
+    fn place(data: &ElementData<Self>, item: u32) -> Vec3 {
+        data.ends(item).map_or(Vec3::ZERO, |[a, b]| data.at(a).midpoint(data.at(b)))
     }
 
     fn adjacent(data: &ElementData<Self>) -> Vec<Vec<u32>> {
@@ -717,13 +829,19 @@ pub struct ElementKeeper<E: Element> {
     pub made: In<Query<EvenDisabled<(BrushMade,)>>>,
     #[input]
     pub heard: In<HeardQuery<E>>,
+    /// What prefabs at them are made of.
+    #[input]
+    pub scenes: In<Assets<PrefabBackend>>,
+    /// The nearest to it are made first.
+    #[input]
+    pub cameras: In<CameraQuery>,
     #[output(provides = E::CHANGES)]
     pub changes: Out<DataChanges<Elements<E>>>,
     #[output(name = "heard", initial = Store::derived())]
     pub write_heard: Out<Store<Heard<Elements<E>>>>,
     #[state]
     keeping: Keeping<Elements<E>>,
-    /// On ground that hasn't loaded.
+    /// On ground that hasn't loaded, or many of prefabs that haven't.
     #[state]
     waiting: BTreeSet<Entity>,
     #[state]
@@ -746,6 +864,8 @@ impl<E: Element> ElementKeeper<E> {
             sets: In::default(),
             made: In::default(),
             heard: In::default(),
+            scenes: In::default(),
+            cameras: In::default(),
             changes: Out::default(),
             write_heard: Out::default(),
             keeping: Keeping::new(reaches, 0),
@@ -773,10 +893,25 @@ impl<E: Element> Block for ElementKeeper<E> {
             sources.extend(changed.copied().filter(|&entity| sets.view().get(entity).is_some()));
         }
         let mut out = DataChanges::default();
+        let (sets, heard) = (io.read(self.sets), io.read(self.heard));
+        let (sets, heard) = (sets.view(), heard.view());
+        let put_off: Vec<Entity> = heard.iter().filter(|(source, (Heard(data),))| data.later.is_some() && self.keeping.knows(*source) && !sources.contains(source)).map(|(source, _)| source).collect();
+        let scenes = io.read(self.scenes);
+        let scenes = scenes.view();
+        let mut left = MOST_A_STEP.max(heard.world().map_or(0, |world| world.len()) / PART_A_STEP);
+        for &source in &put_off {
+            let Some((Heard(before),)) = heard.get(source) else { continue };
+            let mut now = before.clone();
+            now.go_on(&scenes, &mut left);
+            self.keeping.hear(source, &now, Some(before), true, &mut out);
+            io.write(self.write_heard).set(source, Heard(now));
+        }
         if !sources.is_empty() {
-            let (sets, heard) = (io.read(self.sets), io.read(self.heard));
-            let (sets, heard) = (sets.view(), heard.view());
-            let adopted = adopted::<Elements<E>>(&io.read(self.made));
+            // (Asking goes through all that's made.)
+            let adopted = match sources.iter().all(|&source| self.keeping.knows(source)) {
+                true => HashSet::new(),
+                false => adopted::<Elements<E>>(&io.read(self.made)),
+            };
             for &source in &sources {
                 let adopted = adopted.contains(&source);
                 let of = sets.get(source);
@@ -795,20 +930,47 @@ impl<E: Element> Block for ElementKeeper<E> {
                     Some(None) if is_composed(faces) => None,
                     _ => Some(ElementData::new(set, points?.clone(), edges.cloned().unwrap_or_default()).on(ground.flatten())),
                 });
-                let Some(now) = data else {
+                let Some(mut now) = data else {
                     self.keeping.gone(source, adopted, &mut out);
                     continue;
                 };
-                self.keeping.hear(source, &now, heard.get(source).map(|(Heard(before),)| before), adopted, &mut out);
+                let many = E::channels(&now).items() > FEW;
+                if many && now.is_loading(&scenes) {
+                    self.waiting.insert(source);
+                    continue;
+                }
+                let before = heard.get(source).map(|(Heard(before),)| before).filter(|_| adopted || self.keeping.knows(source));
+                let mut heard = DataChanges::default();
+                self.keeping.hear(source, &now, before, adopted, &mut heard);
+                let created = |t: &Trigger<Elements<E>>| (t.cause == Cause::Created).then(|| now.index(t.item)).flatten();
+                let new: Vec<u32> = heard.triggers.iter().filter_map(created).collect();
+                if new.len() > FEW {
+                    // (Those changed from another brush aren't new: what that made goes now.)
+                    let new = new.into_iter().filter(|&item| before.is_none_or(|before| before.index(now.id(item)).is_none_or(|was| before.number(was) == 0))).collect();
+                    let eye = looked_through_entity(&io.read(self.cameras)).zip(sets.world()).map(|((camera, _), world)| {
+                        placed(world, source).inverse().transform_point3(placed(world, camera).w_axis.truncate())
+                    });
+                    now.put_off(new, eye, &scenes, &mut left);
+                    heard = DataChanges::default();
+                    self.keeping.hear(source, &now, before, adopted, &mut heard);
+                }
+                out.deltas.append(&mut heard.deltas);
+                out.triggers.append(&mut heard.triggers);
                 io.write(self.write_heard).set(source, Heard(now));
             }
         }
         for (source, key) in self.overridden.changed(&io.read(self.overrides_changed), &io.read(self.overrides)) {
             self.keeping.overridden(source, &key, &mut out);
         }
-        self.keeping.finish(&mut out, !sources.is_empty());
+        self.keeping.finish(&mut out, !(sources.is_empty() && put_off.is_empty()));
         *io.write(self.changes) = out;
     }
+}
+
+/// Where `entity` is, by its `Transform` and those above it: as its scene loads it has no `WorldTransform` yet.
+fn placed(world: &World, entity: Entity) -> Mat4 {
+    let above = std::iter::successors(Some(entity), |&e| world.get::<Parent>(e).map(|parent| parent.get()));
+    above.filter_map(|e| world.get::<Transform>(e)).fold(Mat4::IDENTITY, |below, transform| transform.to_matrix() * below)
 }
 
 /// Runs the set brushes on points or edges: the game's types.

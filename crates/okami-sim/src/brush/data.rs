@@ -169,6 +169,11 @@ impl<D: Data> Keeping<D> {
         Self { reach, others, kept: HashMap::new(), snapshot: Arc::default() }
     }
 
+    /// Whether it has heard of `source`'s data.
+    pub fn knows(&self, source: Entity) -> bool {
+        self.kept.contains_key(&source)
+    }
+
     /// `source`'s data is `now`; its brushes last heard of it as `heard`.
     /// `adopted`: what they made is there already.
     pub fn hear(&mut self, source: Entity, now: &D::View, heard: Option<&D::View>, adopted: bool, out: &mut DataChanges<D>) {

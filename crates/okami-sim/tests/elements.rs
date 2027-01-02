@@ -389,3 +389,66 @@ fn prefabs_at_points_on_a_terrain_follow_the_ground() {
     assert_eq!(world.get::<Name>(oak).unwrap().as_str(), "the old oak");
     assert!((world.get::<Transform>(rock).unwrap().rotation * Vec3::Y).distance(Vec3::Y) < 1e-4);
 }
+
+/// Many points are made over several steps, the nearest the camera first;
+/// what's edited, gone back to or taken away meanwhile comes out as if all
+/// had been made at once.
+#[test]
+fn many_are_made_over_several_steps_nearest_the_camera_first() {
+    const MANY: u32 = 5000;
+    let at = |i: u32| Vec3::X * i as f32;
+    let all = |ids: std::ops::Range<u32>| numbered(&ids.clone().map(at).collect::<Vec<_>>(), &ids.map(|i| i + 1).collect::<Vec<_>>());
+    let set = || points_set("palette.1 = { type = \"post\" }\npalette.2 = { type = \"post\", lift = 1.0 }");
+    let wood = |points: Points| {
+        let mut on = None;
+        let g = Game::new(|world| {
+            let eye = world.spawn();
+            world.insert(eye, Transform::from_translation(at(MANY)));
+            world.insert(eye, okami_visual::Camera::default());
+            let e = world.spawn();
+            world.insert(e, Transform::default());
+            // (A snapshot leaves what's local alone.)
+            world.insert(e, okami_ecs::Server { predicted: true });
+            world.insert(e, points);
+            world.insert(e, set());
+            on = Some(e);
+        });
+        (g, on.unwrap())
+    };
+    let (mut g, on) = wood(all(0..MANY));
+    let part = {
+        g.step();
+        g.made(on)
+    };
+    assert!(part.len() > 1000 && part.len() < MANY as usize, "{}", part.len());
+    // The nearest to the camera, at the far end.
+    let nearest = MANY - part.len() as u32;
+    assert!(part.keys().all(|key| key[1..].parse::<u32>().unwrap() > nearest), "{nearest}");
+
+    let (snapshot, came) = (g.ecs.world_mut().snapshot(), part.len());
+    // Meanwhile one that's there and one that isn't yet are raised, and the last of all goes.
+    let mut edited = all(0..MANY - 1);
+    let mut brushes = vec![1u32; MANY as usize - 1];
+    (brushes[0], brushes[MANY as usize - 2]) = (2, 2);
+    edited.channels.set(BRUSH, brushes);
+    g.ecs.world_mut().insert(on, edited.clone());
+    (0..10).for_each(|_| drop(g.step()));
+    let whole = g.made(on);
+    assert_eq!(whole.len(), MANY as usize - 1);
+    assert_eq!((whole["i1"].1.y, whole["i2"].1.y, whole["i4999"].1.y), (1.0, 0.0, 1.0));
+    assert!(part.iter().filter(|(key, _)| !["i4999", "i5000"].contains(&key.as_str())).all(|(key, made)| whole[key] == *made), "made once");
+    assert!(g.step().is_empty(), "nothing is left");
+
+    // Gone back to, it goes on from there.
+    g.ecs.world_mut().load_snapshot(&snapshot);
+    assert_eq!(g.made(on).len(), came);
+    (0..10).for_each(|_| drop(g.step()));
+    assert_eq!(g.made(on).len(), MANY as usize);
+
+    // Taken away half made: nothing comes after.
+    let (mut g, on) = wood(all(0..MANY));
+    g.step();
+    g.ecs.world_mut().remove::<PointBrushes>(on);
+    (0..3).for_each(|_| drop(g.step()));
+    assert!(g.made(on).is_empty());
+}
