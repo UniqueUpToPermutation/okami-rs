@@ -96,7 +96,7 @@ depend on this crate and find each other by its tags.
     `FUNCTIONS: &[RustFunction]`: the WGSL, the Rust as written (shown by
     the inspector), and `run`, which `eval.rs` calls (`WgslFunction::cpu`).
     `functions/math.rs` is WGSL's maths in Rust, by `eval.rs`'s formulas.
-    Changing what one computes: raise `GeneratorImporter::VERSION`.
+    Changing what one computes: raise `GeneratorImporter::VERSION`; what the compiler writes into shaders: `graph::SHADER_VERSION`, which glTF files go by too.
   - **A project's `functions/<name>.rs`** (materials.md §2.7): `FunctionGraph::parse_rust`
     (`wgsl_function.rs`): `okami_material_rust::file` writes the WGSL (and which
     line each of its lines is from, for naga's errors), `read` takes it as any

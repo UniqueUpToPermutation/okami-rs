@@ -118,7 +118,8 @@ impl Importer for GltfImporter {
     const CONFIG: &'static str = "gltf.toml";
     const EXTENSIONS: &'static [&'static str] = &["glb", "gltf"];
     const OUTPUT: &'static str = "model";
-    const VERSION: u32 = 4; // 2: levels of detail; 3: `okami_fade`, `okami_tint`; 4: skins and animations
+    /// 2: levels of detail; 3: `okami_fade`, `okami_tint`; 4: skins and animations. The shaders' own besides.
+    const VERSION: u32 = 4 * 1000 + crate::graph::SHADER_VERSION;
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
 

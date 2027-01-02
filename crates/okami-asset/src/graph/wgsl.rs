@@ -201,6 +201,10 @@ fn literal(c: &Constant) -> String {
     }
 }
 
+/// Bump when what [`generate`] writes changes: part of the version of every importer
+/// whose files have shaders in them (generator files, glTF), so all are built again.
+pub const SHADER_VERSION: u32 = 1;
+
 /// The shader for `compiled`.
 pub fn generate(compiled: &CompiledMaterial) -> String {
     if compiled.domain.is_texture() {
