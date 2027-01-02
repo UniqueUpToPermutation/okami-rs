@@ -400,6 +400,9 @@ pub fn file_glyph(path: &str) -> Option<(char, Color32)> {
     if kind_of(&name) == "sound" {
         return Some((icons::by_name("music")?, Color32::from_rgb(0x4E, 0xC9, 0xB0)));
     }
+    if name.ends_with(".animation.toml") {
+        return Some((icons::by_name("person")?, Color32::from_rgb(0x9B, 0xE0, 0x8F)));
+    }
     // A generator's, by what it makes, in its file icon's colour (the
     // extension's `media/icons`).
     if is_library(&name) {

@@ -304,7 +304,7 @@ impl Module for EditorModule {
         engine.connect_mail(editor.events, link.inbox)?;
         engine.connect_mail(editor.drawn, encoder.frames)?;
 
-        let previews = okami_preview::add_previews(&mut engine, render, viewport, cx.content_dir())?;
+        let previews = okami_preview::add_previews(&mut engine, render, viewport, cx.content_dir(), crate::compiled_content(cx.project())?)?;
         engine.connect_mail(link.previews, previews.commands)?;
         engine.connect_mail(encoder.unsent, previews.unsent)?;
         engine.connect_mail(previews.frames, encoder.frames)?;

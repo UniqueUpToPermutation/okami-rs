@@ -2030,6 +2030,23 @@ Design: [design/state-machines.md](../design/state-machines.md) §6.
 - **The edits are the helper's** (okami-editor `scene/machines.rs`): a state renamed is renamed in its transitions and `initial`;
   deleted, its transitions go; a machine renamed or deleted takes its tables along.
 
+## The Animation Tree editor (`okami-webview/src/tree.rs`, `tree_text.rs`, `tree_form.rs`, `treePanel.js`)
+
+Design: [design/third-person.md](../design/third-person.md) §6.
+
+- **A custom text editor** (`okami.animationTree`, the default of `*.animation.toml`), apart from the scene editor: a tree is a
+  file of its own. `webviewHtml(…, "animation_tree")` runs `AnimationTreeApp`. The document is VS Code's.
+- **The view alone makes edits**: a `TreeEdit` (okami-animation `tree_edit.rs`) is applied to the text by `tree_text::edited`
+  (toml_edit, comments kept) and sent as `edit { before, after }`. Properties' edits (`tree_edit`) go to the view too. The
+  extension puts them in one after another, over `before` only (else the view gets the text again).
+- **Undo is `textHistory.js`**, not VS Code's: that reaches only the active editor, and half the edits are made in Properties.
+  Ctrl+Z comes by a keybinding (`okami.undoTree`); the view mustn't also listen for it. Changes within 300 ms are one step.
+- **It plays in the view**: `Tree::advance` each frame, `Tree::weights` for what's green. `gltfInfo.js` reads the clips' lengths
+  and the joints from the glTF's JSON (`models`).
+- **The character** is a `LivePreview` in the helper ([okami-preview](okami-preview.md#an-animation-trees-character)), told where
+  the tree is each frame (`pose { state }`) and the file's unsaved text.
+- Looked at with `screenshot -- animation_tree <file> <out.png> models=<json>` (and `inside=`, `select=`, `"velocity:=[0,5.7]"`, `preview=<jpg>`).
+
 ## The Behaviours view (`okami-webview/src/behaviours.rs`, `behavioursPanel.js`)
 
 Design: [design/behaviours.md](../design/behaviours.md) §7 step 2.

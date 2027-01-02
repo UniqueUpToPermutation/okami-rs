@@ -61,7 +61,7 @@ impl Orbit {
     }
 
     /// The direction from what's looked at to the eye.
-    fn back(&self) -> Vec3 {
+    pub(crate) fn back(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         Vec3::new(sy * cp, sp, cy * cp)
@@ -115,6 +115,40 @@ impl Props {
             value: compile("value.material")?,
         })
     }
+}
+
+impl Props {
+    /// The floor, in `scene`.
+    pub fn floor(&self, world: &mut World, scene: Entity) {
+        let floor = world.spawn();
+        world.insert(floor, okami_ecs::Parent::new(scene));
+        world.insert(floor, Transform::IDENTITY);
+        world.insert(floor, MeshDraw::new(self.floor_mesh.clone(), self.floor.clone()));
+    }
+
+    pub fn floor_material(&self) -> &Resource<Material> {
+        &self.floor
+    }
+}
+
+/// The backdrop and the lights, `dim` of their full brightness, in `scene`; the lights made.
+pub(crate) fn studio(props: &Props, world: &mut World, scene: Entity, dim: f32) -> [Entity; 2] {
+    world.insert(scene, Sky::new(props.studio.clone()));
+    // A faint light from everywhere (the default `Ambient`): what a
+    // material does with it shows too (a smooth metal reflects it).
+    let ambient = Ambient::default();
+    world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
+    // A warm key light from above and to the left, a cool fill
+    // from the right: shading reads from every side.
+    let key = (-0.6, -0.9, Vec3::new(1.0, 0.95, 0.88), dim);
+    let fill = (2.2, -0.35, Vec3::new(0.55, 0.65, 0.9), 0.35 * dim);
+    [key, fill].map(|(yaw, pitch, color, intensity)| {
+        let light = world.spawn();
+        world.insert(light, okami_ecs::Parent::new(scene));
+        world.insert(light, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)));
+        world.insert(light, Light::directional(color, intensity));
+        light
+    })
 }
 
 /// The preview's own material `part` (`studio.material`, in its content
@@ -196,6 +230,19 @@ impl Stage {
     ) -> Result<Self, String> {
         let mut stage =
             Self { domain, entities: Vec::new(), drawn: Vec::new(), effect: None, sway: None, focus: Vec3::ZERO, distance: 3.0, floor: None, around: None };
+        // The backdrop and lights (a sky material is its own backdrop).
+        if domain != ShaderKind::Sky {
+            // An effect in a dim room: most glow, and light added to a
+            // bright backdrop hardly shows.
+            let dim = if effect.is_some() { 0.06 } else { 1.0 };
+            stage.entities.extend(studio(props, world, scene, dim));
+            if effect.is_some() {
+                world.remove::<Sky>(scene);
+                if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
+                    globals.clear_color = Vec4::new(0.012, 0.013, 0.016, 1.0);
+                }
+            }
+        }
         let mut spawn = |world: &mut World, transform: Transform| {
             let entity = world.spawn();
             world.insert(entity, okami_ecs::Parent::new(scene));
@@ -203,33 +250,6 @@ impl Stage {
             stage.entities.push(entity);
             entity
         };
-        // The backdrop and lights (a sky material is its own backdrop).
-        if domain != ShaderKind::Sky {
-            // An effect in a dim room: most glow, and light added to a
-            // bright backdrop hardly shows.
-            let dim = if effect.is_some() { 0.06 } else { 1.0 };
-            match effect {
-                None => {
-                    world.insert(scene, Sky::new(props.studio.clone()));
-                }
-                Some(_) => {
-                    world.remove::<Sky>(scene);
-                    if let Some(globals) = world.get_mut::<RenderSceneGlobals>(scene) {
-                        globals.clear_color = Vec4::new(0.012, 0.013, 0.016, 1.0);
-                    }
-                }
-            }
-            // A faint light from everywhere (the default `Ambient`): what a
-            // material does with it shows too (a smooth metal reflects it).
-            let ambient = Ambient::default();
-            world.insert(scene, Ambient { intensity: ambient.intensity * dim, ..ambient });
-            // A warm key light from above and to the left, a cool fill
-            // from the right: shading reads from every side.
-            let key = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -0.6, -0.9, 0.0)));
-            world.insert(key, Light::directional(Vec3::new(1.0, 0.95, 0.88), dim));
-            let fill = spawn(world, Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.2, -0.35, 0.0)));
-            world.insert(fill, Light::directional(Vec3::new(0.55, 0.65, 0.9), 0.35 * dim));
-        }
         let floor = |world: &mut World, spawn: &mut dyn FnMut(&mut World, Transform) -> Entity| {
             let floor = spawn(world, Transform::IDENTITY);
             world.insert(floor, MeshDraw::new(props.floor_mesh.clone(), props.floor.clone()));
@@ -428,7 +448,7 @@ impl Stage {
 pub(crate) const CARDS: f32 = 1.5;
 /// The camera's field of view on them, and on a sprite (radians, vertical).
 /// The same, on a mesh or a material.
-const MESH_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
+pub(crate) const MESH_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
 const CARDS_FOV: f32 = 40.0 * std::f32::consts::PI / 180.0;
 
 /// How far off the camera is for [`CARDS`] to fill the frame.

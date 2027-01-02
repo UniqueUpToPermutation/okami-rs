@@ -236,6 +236,14 @@ pub fn run_helper(
     run_module(project, registry, io, "the scene editor's helper")
 }
 
+/// Where `project`'s content is compiled to.
+pub(crate) fn compiled_content(project: &okami_engine::Project) -> Result<std::path::PathBuf, String> {
+    let content = project.engine().modules.iter().find(|m| m.kind == "content");
+    let settings = content.map_or_else(|| Ok(okami_content::ContentSettings::default()), |m| m.settings.parse::<okami_content::ContentSettings>());
+    let settings = settings.map_err(|err| format!("[modules.content]: {err}"))?;
+    Ok(project.root().join(settings.out))
+}
+
 /// [`THUMBNAILS_VAR`]'s mode ([`thumbnails`]): the thumbnails of every
 /// scene of the project's content folder drawn as the game draws them
 /// (its brushes, its in-editor blocks), into
@@ -251,19 +259,17 @@ pub fn run_thumbnails(start: &Path, registry: Registry) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let content = project.engine().modules.iter().find(|m| m.kind == "content");
-    let settings = content.map_or_else(|| Ok(okami_content::ContentSettings::default()), |m| m.settings.parse::<okami_content::ContentSettings>());
-    let settings = match settings {
-        Ok(settings) => settings,
+    let out = match compiled_content(&project) {
+        Ok(out) => out,
         Err(err) => {
-            eprintln!("error: the scene thumbnails weren't drawn: [modules.content]: {err}");
+            eprintln!("error: the scene thumbnails weren't drawn: {err}");
             return ExitCode::FAILURE;
         }
     };
     let report = Arc::new(Mutex::new(okami_preview::thumbnails::Report::default()));
     let run = thumbnails::ThumbnailRun {
         content: project.content_dir(),
-        out: project.root().join(&settings.out),
+        out,
         stamp: app_stamp(),
         report: report.clone(),
     };

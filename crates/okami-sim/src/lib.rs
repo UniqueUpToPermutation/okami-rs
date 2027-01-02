@@ -120,7 +120,7 @@ pub use blocks::{
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
 pub use clips::{ClipPlayer, PlayClips};
-pub use trees::{PlayTrees, TreePlayer, TreeState, TreeValues};
+pub use trees::{PlayTrees, TreePlayer, TreePoser, TreeState, TreeValues};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,

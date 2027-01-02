@@ -46,6 +46,7 @@ use crate::{
     AssetMail, Command, Event, Image, Preview,
     assets::nowhere,
     mail,
+    tree::{TreePreview, is_tree},
     viewport::{PREVIEW, RenderRoot, Viewport, render_ports},
     vscode_link::VsCodeMail,
     watch,
@@ -230,17 +231,62 @@ impl Block for AwaitPreviews {
     }
 }
 
+/// What draws a tab's preview: a generator's ([`Preview`]) or an animation
+/// tree's ([`TreePreview`]).
+pub(crate) trait Drawing: Send {
+    /// What its editor asked.
+    fn command(&mut self, command: Command);
+    /// Everything it put in the scene taken away, into `delta`.
+    fn clear(&mut self, delta: &mut RenderDelta);
+    /// What was built, for its editor.
+    fn loaded(&self) -> Event;
+    /// Whether [`bake_if_asked`](Self::bake_if_asked) has work worth saying.
+    fn asked(&self) -> bool;
+    fn bake_if_asked(&mut self) -> Option<Result<(), String>>;
+    fn files_changed(&self) -> bool;
+    fn reload_if_changed(&mut self) -> Option<Result<(), String>>;
+    /// What changed in it by `time` (seconds), into `delta`.
+    fn frame(&mut self, time: f64, delta: &mut RenderDelta);
+}
+
+impl Drawing for Preview {
+    fn command(&mut self, command: Command) {
+        self.command(command);
+    }
+    fn clear(&mut self, delta: &mut RenderDelta) {
+        self.clear(delta);
+    }
+    fn loaded(&self) -> Event {
+        self.loaded()
+    }
+    fn asked(&self) -> bool {
+        self.asked()
+    }
+    fn bake_if_asked(&mut self) -> Option<Result<(), String>> {
+        self.bake_if_asked()
+    }
+    fn files_changed(&self) -> bool {
+        self.files_changed()
+    }
+    fn reload_if_changed(&mut self) -> Option<Result<(), String>> {
+        self.reload_if_changed()
+    }
+    fn frame(&mut self, time: f64, delta: &mut RenderDelta) {
+        self.frame(time, delta);
+    }
+}
+
 /// An open inspector's preview.
 struct Tab {
     /// The generator file, `#<generator>.<output>` after it for that
-    /// output first.
+    /// output first; or an animation tree's.
     path: String,
     start: Instant,
     /// Its target, and the side its next frame is to have.
     texture: Arc<OffscreenTarget>,
     side: u32,
     /// `None`: not built yet, or it doesn't build.
-    preview: Option<Preview>,
+    preview: Option<Box<dyn Drawing>>,
     /// The files as they were when it last failed to.
     failed: Option<Vec<(PathBuf, Option<SystemTime>)>>,
     /// Commands that came before it was built, for once it is.
@@ -263,6 +309,8 @@ struct Tab {
 #[derive(Ports)]
 pub struct Previews {
     content: PathBuf,
+    /// Where it's compiled to.
+    out: PathBuf,
     viewport: Viewport,
     tabs: BTreeMap<String, Tab>,
     /// Where their assets go (its outboxes), once made.
@@ -310,11 +358,13 @@ struct Said<'a> {
 }
 
 impl Previews {
-    /// Previews of the generator files of the content folder `content`,
+    /// Previews of the generator files and animation trees of the content
+    /// folder `content` (compiled to `out`),
     /// their pictures made with `viewport`'s device.
-    pub fn new(content: impl Into<PathBuf>, viewport: Viewport) -> Self {
+    pub fn new(content: impl Into<PathBuf>, out: impl Into<PathBuf>, viewport: Viewport) -> Self {
         Self {
             content: content.into(),
+            out: out.into(),
             viewport,
             tabs: BTreeMap::new(),
             mail: None,
@@ -397,6 +447,10 @@ impl Previews {
                             open.unsaved = files;
                             return;
                         }
+                        // (Where a tree is: only where it is now.)
+                        if matches!(command, Command::Pose { .. }) {
+                            open.held.retain(|held| !matches!(held, Command::Pose { .. }));
+                        }
                         open.held.push(command);
                     }
                 }
@@ -420,7 +474,13 @@ impl Previews {
         // Its files before it loads them: a change while it loads is seen.
         let files = watch(&self.content, &tab.path);
         self.say(io, name, Event::Working);
-        match Preview::new_beside(mail, &self.content, &tab.path, target_name(name), tab.unsaved.clone()) {
+        let (target, unsaved) = (target_name(name), tab.unsaved.clone());
+        let built: Result<Box<dyn Drawing>, String> = if is_tree(&tab.path) {
+            TreePreview::new(mail, &self.content, &self.out, &tab.path, target, unsaved).map(|p| Box::new(p) as _)
+        } else {
+            Preview::new_beside(mail, &self.content, &tab.path, target, unsaved).map(|p| Box::new(p) as _)
+        };
+        match built {
             Ok(mut preview) => {
                 self.say(io, name, preview.loaded());
                 for command in tab.held.drain(..) {
@@ -438,7 +498,7 @@ impl Previews {
     }
 
     /// Build what changed again: asked for, or (`watch_due`) in its files.
-    fn rebuild(&self, io: &Io, name: &str, preview: &mut Preview, watch_due: bool) {
+    fn rebuild(&self, io: &Io, name: &str, preview: &mut dyn Drawing, watch_due: bool) {
         // A texture's values changed, another output or node is shown:
         // built again now (not at the next watch), so dragging a value
         // shows at once.
@@ -488,7 +548,7 @@ impl Block for Previews {
                 _ => {}
             }
             let Some(preview) = &mut tab.preview else { continue };
-            self.rebuild(io, name, preview, watch_due);
+            self.rebuild(io, name, preview.as_mut(), watch_due);
             if due.contains(name) {
                 // Now, not when it's told: no frame of it is being drawn or
                 // read back (one's asked for at a time).
@@ -529,12 +589,18 @@ pub struct PreviewHandles {
 }
 
 /// Add the preview workstream to `engine`, previewing the generator files
-/// of the content folder `content` with the renderer `render` (made by
+/// and animation trees of the content folder `content` (compiled to `out`) with the renderer `render` (made by
 /// [`add_render`](crate::viewport::add_render) with `viewport`): connected
 /// to it, not to the link and the encoder.
-pub fn add_previews(engine: &mut Engine, render: WorkstreamId, viewport: Viewport, content: impl Into<PathBuf>) -> Result<PreviewHandles, String> {
+pub fn add_previews(
+    engine: &mut Engine,
+    render: WorkstreamId,
+    viewport: Viewport,
+    content: impl Into<PathBuf>,
+    out: impl Into<PathBuf>,
+) -> Result<PreviewHandles, String> {
     let err = |err: okami_block::EngineError| err.to_string();
-    let root = Phased::new(AwaitPreviews::default(), Previews::new(content, viewport), Repeat::default())
+    let root = Phased::new(AwaitPreviews::default(), Previews::new(content, out, viewport), Repeat::default())
         .named(Phase::Begin, "await work")
         .named(Phase::Parallel, "previews");
     let id = engine.add("preview", Workstream::build(root).map_err(|err| err.to_string())?);

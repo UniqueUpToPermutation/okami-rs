@@ -26,7 +26,7 @@
 
 pub mod blocks;
 pub mod looping;
-mod scene;
+pub(crate) mod scene;
 
 use std::{
     collections::BTreeMap,

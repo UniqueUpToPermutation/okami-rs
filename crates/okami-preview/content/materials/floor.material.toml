@@ -1,10 +1,14 @@
 [generators.floor]
 # The floor: a grey checker of half-metre squares, lit by the preview's
-# lights.
+# lights. `went`: how far it slid under what stands on it, in metres (a
+# character walking on the spot, in an animation tree's preview).
+
+[generators.floor.parameters]
+went = { type = "vec2", default = [0.0, 0.0] }
 
 [generators.floor.nodes]
 # 0 or 1 by square: the squares' indices, added, odd or even.
-cells   = { op = "add", a = { op = "floor", x = { op = "mul", a = "world_position.x", b = 2.0 } }, b = { op = "floor", x = { op = "mul", a = "world_position.z", b = 2.0 } } }
+cells   = { op = "add", a = { op = "floor", x = { op = "mul", a = { op = "add", a = "world_position.x", b = "went.x" }, b = 2.0 } }, b = { op = "floor", x = { op = "mul", a = { op = "add", a = "world_position.z", b = "went.y" }, b = 2.0 } } }
 checker = { op = "step", edge = 0.5, x = { op = "fract", x = { op = "mul", a = "cells", b = 0.5 } } }
 shade   = { op = "mix", a = [0.20, 0.20, 0.21], b = [0.32, 0.32, 0.34], t = "checker" }
 lit     = { op = "engine:functions/lambert", base_color = "shade" }

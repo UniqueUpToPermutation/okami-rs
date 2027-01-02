@@ -13,8 +13,8 @@ const path = require("path");
  * The page of a webview running okami-webview (WebAssembly): `app` picks
  * which UI (`"graph"`: the compute graph; `"content"`: the content
  * browser; `"properties"`: the Properties view; `"material"`: the material
- * inspector; `"timeline"`: the Timeline; `"machines"`: the State Machines view; `"behaviours"`: the Behaviours view; see crates/okami-webview/src/lib.rs).
- * @param {vscode.Webview} webview @param {vscode.Uri} media @param {"graph" | "content" | "scenes" | "properties" | "material" | "timeline" | "machines" | "behaviours"} app
+ * inspector; `"timeline"`: the Timeline; `"machines"`: the State Machines view; `"behaviours"`: the Behaviours view; `"animation_tree"`: the Animation Tree editor; see crates/okami-webview/src/lib.rs).
+ * @param {vscode.Webview} webview @param {vscode.Uri} media @param {"graph" | "content" | "scenes" | "properties" | "material" | "timeline" | "machines" | "behaviours" | "animation_tree"} app
  */
 function webviewHtml(webview, media, app) {
   const built = fs.existsSync(path.join(media.fsPath, "webview", "okami_webview_bg.wasm"));

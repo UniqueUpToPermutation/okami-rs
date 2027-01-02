@@ -243,12 +243,26 @@ running 5 → 0%, turning 8–11 → 1%, sprinting 5 → 3%, diagonally 22 → 4
 sideways (slowed jogs) 50–57 → 11%. **Walking backwards still slides, 37%**: in a jog played slowly both feet are off the
 ground, low, for a third of a second. A clip of walking backwards is what it needs.
 
-## 6. Order
+## 6. The Animation Tree editor (step 5, built)
+
+`*.animation.toml` opens in an editor of its own in VS Code (*Reopen Editor With… → Text Editor* shows the file).
+
+- **The graph**: the tree's nodes, what's blended into what from left to right, on the canvas every okami graph uses. The tree
+  plays in the editor itself (the same code as in a game), so what plays is green, each part with a bar of how much of it.
+- **Trying it**: a slider for each parameter, at the left. In a blend, drag anywhere between its points. Nothing tried is written.
+- **The character** plays at the top right as the sliders say, the floor going by under it as fast as it thinks it goes, so
+  a clip that doesn't match its speed is seen to slide. Its feet aren't held there (§5): what's seen is the clips.
+- **Editing**: + or a right click adds a node, a wire makes one a part of another, a double-click on a node of states shows those
+  and their transitions. What's selected has its settings in Properties.
+- **The file stays yours**: an edit changes the lines it has to and keeps comments; where nodes are is `[layout]`, written once
+  one is moved. Unsaved until Ctrl+S, and the character shows what isn't saved yet.
+
+## 7. Order
 
 1. Animated models (built). 2. Animation trees (built). 3. The character, with an example
 to play, `third_person` (built). 4. Feet on the ground: inverse kinematics that holds
-planted feet and sets them on slopes and stairs (built). 5. An Animation Tree tab in
-VS Code. Each is shown to the owner, then merged.
+planted feet and sets them on slopes and stairs (built). 5. The Animation Tree
+editor in VS Code (built). Each is shown to the owner, then merged.
 
 Left out for now: motion matching, clips between different skeletons
 (retargeting), root motion, climbing, ragdolls.

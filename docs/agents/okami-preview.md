@@ -240,6 +240,18 @@ everything, which stdin can't do portably).
   workstream, no address: the extension routes these lines to a session
   of its own (okami-vscode.md, "Piped sessions").
 
+## An animation tree's character
+
+`open` of a `.animation.toml` makes a `TreePreview` (`src/tree.rs`) instead of a `Preview`; both are the tab's `Drawing`.
+
+- **The editor plays the tree** and sends where it is (`pose { state }`, `TreeState`); here it's made a pose by okami-sim's
+  `TreePoser` (what `PlayTrees` does, without feet held). A state that doesn't fit the tree (sent before the last edit) is
+  passed over, for how the tree starts.
+- **The character is from the compiled content** (the tree's `clips` file, or its first clip's), read with `okami_content::load`
+  itself, not through the registry: a scene that has it open holds the prefab already, and its data would come to nobody. Its
+  meshes, clips and materials are shared with that scene.
+- **The floor goes by** (`floor.material.toml`'s `went`) by the tree's own time, so it stands while the editor is paused.
+
 ## Editor icons (`src/icons.rs`, `src/icon.wgsl`)
 
 `EditorIcons::show(world)` gives every entity with an `EditorIcon` (and no

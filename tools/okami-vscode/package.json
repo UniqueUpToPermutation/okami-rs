@@ -130,6 +130,16 @@
         "category": "okami"
       },
       {
+        "command": "okami.undoTree",
+        "title": "Undo in the Animation Tree",
+        "category": "okami"
+      },
+      {
+        "command": "okami.redoTree",
+        "title": "Redo in the Animation Tree",
+        "category": "okami"
+      },
+      {
         "command": "okami.profileNew",
         "title": "Add New...",
         "category": "okami",
@@ -544,6 +554,14 @@
           "when": "activeCustomEditorId =~ /^okami\\.(scene)?[iI]nspector$/"
         },
         {
+          "command": "okami.undoTree",
+          "when": "activeCustomEditorId == okami.animationTree"
+        },
+        {
+          "command": "okami.redoTree",
+          "when": "activeCustomEditorId == okami.animationTree"
+        },
+        {
           "command": "okami.selectBlock",
           "when": "false"
         },
@@ -714,6 +732,23 @@
         "command": "okami.redoInspector",
         "key": "ctrl+y",
         "when": "activeCustomEditorId =~ /^okami\\.(scene)?[iI]nspector$/"
+      },
+      {
+        "command": "okami.undoTree",
+        "key": "ctrl+z",
+        "mac": "cmd+z",
+        "when": "activeCustomEditorId == okami.animationTree"
+      },
+      {
+        "command": "okami.redoTree",
+        "key": "ctrl+shift+z",
+        "mac": "cmd+shift+z",
+        "when": "activeCustomEditorId == okami.animationTree"
+      },
+      {
+        "command": "okami.redoTree",
+        "key": "ctrl+y",
+        "when": "activeCustomEditorId == okami.animationTree"
       }
     ],
     "languages": [
@@ -808,6 +843,21 @@
         }
       },
       {
+        "id": "okami-animation-tree",
+        "aliases": [
+          "okami Animation Tree",
+          "okami-animation-tree"
+        ],
+        "filenamePatterns": [
+          "*.animation.toml"
+        ],
+        "configuration": "./syntaxes/toml-language-configuration.json",
+        "icon": {
+          "light": "./media/icons/animation.svg",
+          "dark": "./media/icons/animation.svg"
+        }
+      },
+      {
         "id": "okami-function",
         "aliases": [
           "okami Material Function",
@@ -885,6 +935,11 @@
         "path": "./syntaxes/okami-material.tmLanguage.json"
       },
       {
+        "language": "okami-animation-tree",
+        "scopeName": "source.okami-material",
+        "path": "./syntaxes/okami-material.tmLanguage.json"
+      },
+      {
         "language": "okami-function",
         "scopeName": "source.okami-function",
         "path": "./syntaxes/okami-function.tmLanguage.json"
@@ -925,6 +980,16 @@
           },
           {
             "filenamePattern": "*.function.toml"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "okami.animationTree",
+        "displayName": "okami Animation Tree",
+        "selector": [
+          {
+            "filenamePattern": "*.animation.toml"
           }
         ],
         "priority": "default"

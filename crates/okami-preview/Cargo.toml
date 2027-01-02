@@ -27,6 +27,9 @@ png.workspace = true
 jpeg-encoder.workspace = true
 rayon.workspace = true
 okami-content.workspace = true
+# An animation tree's character, posed as the sim would.
+okami-sim.workspace = true
+okami-animation.workspace = true
 md-5.workspace = true
 toml.workspace = true
 

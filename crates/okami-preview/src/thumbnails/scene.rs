@@ -61,7 +61,7 @@ fn port<I: Importer>(cx: &LoadContext, out: &Path, mail: Option<Mail<Loaded<I::A
 }
 
 /// Nested scenes as their port loaded them.
-type Nested = Arc<Mutex<Vec<Loaded<Prefab>>>>;
+pub(crate) type Nested = Arc<Mutex<Vec<Loaded<Prefab>>>>;
 
 impl SceneView {
     /// The scene `path` of the compiled content `out`, its assets in
@@ -167,7 +167,7 @@ impl SceneView {
 /// glTF file's scene, another scene file) kept as they load (loads block:
 /// all are in by the time what names them is), to be spawned as the
 /// prefabs' children.
-fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, Nested) {
+pub(crate) fn loading(registry: &Registry, mail: &AssetMail, out: &Path) -> (LoadContext, Nested) {
     let load = LoadContext::new(registry.clone());
     load.set_port(port::<TextureImporter>(&load, out, Some(mail.textures.clone())));
     load.set_port(port::<FontImporter>(&load, out, Some(mail.fonts.clone())));

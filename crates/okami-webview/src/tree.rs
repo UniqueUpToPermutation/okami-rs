@@ -1,4 +1,4 @@
-//! The **Animation Tree** editor (docs/design/third-person.md §7): a custom
+//! The **Animation Tree** editor (docs/design/third-person.md §6): a custom
 //! editor for `*.animation.toml`. The tree's nodes are on the graph canvas the
 //! other graph views use, what's blended into what from left to right, and the
 //! tree runs here as it would on a character ([`Tree::advance`]), so each node
@@ -17,7 +17,7 @@
 //! extension ──tree { file, text } · text { text } · models { models }
 //!             · tree_edit { edit } · preview { event }──▶ Animation Tree
 //!           ◀──edit { before, after } · select { item } · show_properties
-//!              · preview_command { command } · preview_start · undo · redo──
+//!              · preview_command { command }· preview_start──
 //! ```
 
 use std::collections::{BTreeMap, HashMap};
@@ -44,7 +44,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     graph_bar::graph_bar_end,
-    history::{self, HistoryRequest},
     live_preview::{LivePreview, PreviewCommand, PreviewEvent},
     settings_ui::{self, icon_button},
     tree_text,
@@ -565,11 +564,6 @@ impl AnimationTreeApp {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         icons::install(ui.ctx());
-        match history::shortcuts(ui.ctx()) {
-            (true, _) => self.outgoing.push(json(&HistoryRequest::Undo)),
-            (_, true) => self.outgoing.push(json(&HistoryRequest::Redo)),
-            _ => {}
-        }
         if self.playing && self.tree.is_ok() {
             self.advance(ui.input(|i| i.stable_dt));
             ui.ctx().request_repaint();
@@ -1544,5 +1538,116 @@ impl CanvasViewer for Viewer<'_> {
             self.actions.push(Action::Edit(edit));
             ui.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const FILE: &str = include_str!("../../okami-examples/projects/third_person/content/person.animation.toml");
+
+    fn app() -> AnimationTreeApp {
+        let mut app = AnimationTreeApp::new();
+        app.receive(&json!({ "type": "tree", "file": "person.animation.toml", "text": FILE }).to_string());
+        assert_eq!(app.tree.as_ref().err(), None);
+        sent(&mut app);
+        app
+    }
+
+    fn sent(app: &mut AnimationTreeApp) -> Vec<serde_json::Value> {
+        app.take_outgoing().iter().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
+    fn of<'a>(sent: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json::Value> {
+        sent.iter().filter(|m| m["type"] == kind).collect()
+    }
+
+    fn frame(app: &mut AnimationTreeApp, ctx: &egui::Context) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn an_edit_from_properties_changes_the_text_and_keeps_whats_selected() {
+        let mut app = app();
+        app.select_named("ahead");
+        sent(&mut app);
+        let edit = TreeEdit::RenameNode { node: "ahead".into(), to: "forwards".into() };
+        app.receive(&json!({ "type": "tree_edit", "edit": edit }).to_string());
+        let sent = sent(&mut app);
+        let [edit] = of(&sent, "edit")[..] else { panic!("{sent:?}") };
+        assert_eq!(edit["before"], FILE);
+        assert!(edit["after"].as_str().unwrap().contains("[nodes.forwards]"));
+        let item = &of(&sent, "select").last().unwrap()["item"];
+        assert_eq!(item["selected"], json!({ "kind": "node", "node": "forwards" }));
+        // Undone in the extension: its text comes back, and what's gone isn't selected.
+        app.receive(&json!({ "type": "text", "text": FILE }).to_string());
+        assert_eq!((app.text.as_str(), &app.selected), (FILE, &TreeSelection::Tree));
+    }
+
+    #[test]
+    fn a_new_node_of_every_kind_plays() {
+        for kind in ["clip", "blend", "blend_2d", "states", "layer", "look"] {
+            let mut app = app();
+            let (name, edits) = new_node(app.file.as_ref().unwrap(), None, kind, pos2(10.0, 20.0));
+            app.edit(&edits);
+            app.edit(&[TreeEdit::SetRoot { node: name.clone() }]);
+            assert_eq!((app.tree.as_ref().err(), &app.refused), (None, &None), "{kind}");
+            assert_eq!(app.file.as_ref().unwrap().layout[&name], [10.0, 20.0]);
+        }
+    }
+
+    #[test]
+    fn a_wire_that_goes_round_isnt_made() {
+        let mut app = app();
+        let file = app.file.clone().unwrap();
+        let names: Vec<String> = file.nodes.keys().cloned().collect();
+        let pins: Vec<(Vec<Part>, usize)> = file.nodes.values().map(|t| (inputs(t).into_iter().map(|(part, _)| part).collect(), 1)).collect();
+        let node = |name: &str| names.iter().position(|n| n == name).unwrap();
+        let new = |name: &str| PinRef { node: node(name), pin: pins[node(name)].0.len() - 1, output: false };
+        app.wire(&names, &pins, PinRef { node: node("move"), pin: 0, output: true }, new("ahead"));
+        assert!(app.refused.is_some() && app.text == FILE, "`ahead` is a part of `move`");
+        app.refused = None;
+        app.wire(&names, &pins, PinRef { node: node("ahead"), pin: 0, output: true }, new("move"));
+        assert_eq!((app.tree.as_ref().err(), &app.refused), (None, &None));
+        assert_ne!(app.text, FILE);
+    }
+
+    #[test]
+    fn a_text_that_doesnt_read_says_why_and_shows_what_was_there() {
+        let mut app = app();
+        app.receive(&json!({ "type": "text", "text": "root = " }).to_string());
+        assert!(app.tree.is_err() && app.file.is_some());
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        app.receive(&json!({ "type": "text", "text": FILE }).to_string());
+        frame(&mut app, &ctx);
+        assert_eq!(app.tree.as_ref().err(), None);
+    }
+
+    #[test]
+    fn the_character_is_posed_as_the_tree_plays() {
+        let mut app = app();
+        app.receive(&json!({ "type": "preview", "event": { "type": "loaded", "domain": "mesh" } }).to_string());
+        let ctx = egui::Context::default();
+        for _ in 0..30 {
+            frame(&mut app, &ctx);
+        }
+        app.try_value("velocity", Value::vector(&[0.0, 5.7]).unwrap());
+        sent(&mut app);
+        for _ in 0..30 {
+            frame(&mut app, &ctx);
+        }
+        let sent = sent(&mut app);
+        let poses: Vec<_> = of(&sent, "preview_command").into_iter().filter(|m| m["command"]["type"] == "pose").collect();
+        let (first, last) = (&poses.first().unwrap()["command"]["state"], &poses.last().unwrap()["command"]["state"]);
+        assert!(last["time"].as_f64() > first["time"].as_f64());
+        let sent: TreeState = serde_json::from_value(last.clone()).unwrap();
+        assert!(app.tree.as_ref().unwrap().fits(&sent));
+        assert!(sent.values.iter().any(|v| matches!(v.as_slice(), [_, ahead] if *ahead > 1.0)), "it's getting there: {sent:?}");
     }
 }

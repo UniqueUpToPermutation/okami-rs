@@ -36,6 +36,7 @@ mod jpeg;
 pub mod vscode_link;
 mod stage;
 pub mod thumbnails;
+mod tree;
 pub mod viewport;
 
 use std::{
@@ -431,7 +432,7 @@ impl Preview {
             }
             // (Only if it's to a file this one reads.)
             Command::Unsaved { files } => self.again |= self.assets.unsaved().set(&self.source.content, files),
-            Command::Set { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
+            Command::Set { .. } | Command::Pose { .. } | Command::Open { .. } | Command::Close | Command::Frame | Command::Size { .. } | Command::Unknown => {}
         }
     }
 
@@ -599,7 +600,9 @@ impl Preview {
 pub fn watch(content: &Path, path: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
     let path = path.split_once('#').map_or(path, |(file, _)| file);
     let mut files = vec![content.join(path)];
-    graph_files(content, &mut files);
+    if !tree::is_tree(path) {
+        graph_files(content, &mut files);
+    }
     files.sort();
     files.dedup();
     files.into_iter().map(|file| (file.clone(), modified(&file))).collect()

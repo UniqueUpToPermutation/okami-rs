@@ -5804,3 +5804,14 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
 - **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
   stopped there, its foot never far enough over the rim in one step for it to hold.
+
+## 2027-01-02: The Animation Tree editor
+
+[third-person](../design/third-person.md) §6; these came up building it:
+
+- **An editor of the file, not a bottom-panel tab**, as the plan had it: state machines and behaviours are parts of a scene and follow the scene
+  editor; a tree is a file many characters share, so it opens as a generator does.
+- **The tree plays in the editor, the helper only poses**: the graph shows what plays without waiting for a process, and the
+  two can't come apart.
+- **Its own undo**: edits made in Properties are undone there or in the editor alike.
+- **Feet aren't held in the preview**: it's where clips' speeds are set, and holding would hide that they're off.

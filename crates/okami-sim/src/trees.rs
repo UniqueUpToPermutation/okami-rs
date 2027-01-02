@@ -325,6 +325,29 @@ impl Posing<'_> {
     }
 }
 
+/// A tree on a skeleton, for what poses a character without a sim (the editor's preview of a tree):
+/// the pose [`PlayTrees`] would give it, but for its feet, which nothing holds.
+pub struct TreePoser {
+    bound: Bound,
+    spare: Vec<Vec<Transform>>,
+    places: Vec<glam::Mat4>,
+}
+
+impl TreePoser {
+    /// `None`: a clip of it isn't loaded (yet).
+    pub fn new(asset: &AnimationTree, skeleton: &Skeleton) -> Option<Self> {
+        Some(Self { bound: Bound::new(asset, skeleton)?, spare: Vec::new(), places: Vec::new() })
+    }
+
+    /// The pose at `place` of `asset`'s tree: the same tree, clips and skeleton it was made with.
+    pub fn pose(&mut self, asset: &AnimationTree, skeleton: &Skeleton, place: &Place) -> Pose {
+        let mut joints = Vec::with_capacity(skeleton.joint_count());
+        let mut posing = Posing { asset, bound: &self.bound, skeleton, place, spare: &mut self.spare, places: &mut self.places };
+        posing.pose(asset.tree.root, place.time, &mut joints);
+        Pose::new(joints)
+    }
+}
+
 /// What a character's feet meet: what its body does, and not itself.
 fn body_of(world: &World, entity: Entity) -> QueryFilter {
     let mut up = std::iter::successors(Some(entity), |&e| world.get::<Parent>(e).map(|p| p.get()));
