@@ -8,7 +8,27 @@ use okami_character::{ThirdPerson, ThirdPersonBody, ThirdPersonCamera, ThirdPers
 use okami_core::{InputEvent, Key, Modifiers, MouseButton, PointerEvent, PointerEventKind, Timestamp};
 use okami_ecs::{Component, Entity, Hidden, WorldTransform};
 use okami_examples::headless::{Headless, Pace, STEP};
-use okami_visual::{Transform, View};
+use okami_sim::TreePlayer;
+use okami_visual::{Pose, Transform, View, skinned_mesh::SkinnedDraw};
+
+/// A scene's feet, as its skinned character has them: the balls of the left and the right.
+fn balls(played: &Played) -> [Vec3; 2] {
+    let world = played.headless.sim().world();
+    let (body, _) = world.storage::<TreePlayer>().unwrap().iter().next().unwrap();
+    let skeleton = world.storage::<SkinnedDraw>().unwrap().iter().next().unwrap().1.skeleton.get().unwrap();
+    let mut joints = Vec::new();
+    skeleton.model_space(world.get::<Pose>(body).unwrap().joints(), &mut joints);
+    let place = world.get::<WorldTransform>(body).unwrap().matrix();
+    ["ball_l", "ball_r"].map(|name| {
+        let joint = skeleton.names.iter().position(|n| n == name).unwrap();
+        place.transform_point3(joints[joint].w_axis.truncate())
+    })
+}
+
+/// How high the course's stairs (25 cm each, 40 deep, from z = 2 up towards −z) are there.
+fn stair(z: f32) -> f32 {
+    0.25 * ((2.0 - z) / 0.4).ceil().clamp(0.0, 6.0)
+}
 
 struct Played {
     headless: Headless,
@@ -160,4 +180,37 @@ fn its_camera_stays_out_of_walls_and_it_climbs_stairs() {
     played.headless.key(Key::KeyW, false);
     assert!((last.0 - 1.51).abs() < 0.02, "on the deck: {}", last.0);
     assert!(most.0 > 0.12 && most.1 < 0.7 * most.0, "a stair at once: {most:?}");
+}
+
+#[test]
+fn walking_up_the_stairs_its_feet_stand_on_them() {
+    let _alone = crate::alone();
+    let mut played = Played::start();
+    played.put(Vec3::new(-6.0, 0.02, 2.6));
+    played.held(Key::ShiftLeft, 1);
+    played.headless.key(Key::KeyW, true);
+    // How far under the stair's top a foot ever is.
+    let mut under: f32 = 0.0;
+    for _ in 0..600 {
+        played.rounds(1);
+        for ball in balls(&played) {
+            // (Not as it comes past the edge of one.)
+            let edge = ((2.0 - ball.z) / 0.4).fract();
+            if (0.25..0.75).contains(&edge) {
+                under = under.max(stair(ball.z) - ball.y);
+            }
+        }
+        if played.feet().z < 0.9 {
+            break;
+        }
+    }
+    assert!(played.feet().y > 0.7, "walking, it goes up: {}", played.feet());
+    assert!(under < 0.08, "a foot is {under} m in a stair");
+    // It stops there: each foot on the stair it's over.
+    played.headless.key(Key::KeyW, false);
+    played.rounds(90);
+    for ball in balls(&played) {
+        let over = ball.y - stair(ball.z);
+        assert!((0.0..0.05).contains(&over), "{over} m over its stair, at {ball}");
+    }
 }

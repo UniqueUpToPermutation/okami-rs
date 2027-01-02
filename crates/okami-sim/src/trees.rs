@@ -4,9 +4,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::{Component, FieldError, Jump, Query, Store, Value, WorldTransform};
+use okami_ecs::{Component, Entity, FieldError, Jump, PLACED, Parent, Placed, Query, Store, Value, World, WorldTransform, scene_of};
+use okami_geometry::{QueryContext, QueryFilter, Ray};
 use okami_visual::{
     Pose,
     okami_asset::{AnimationTree, AssetKey, ClipBinding, PoseClip, Resource, Skeleton, Transform},
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use okami_animation::tree::{Measured, Node, TreeState as Place};
 
-use crate::{SIM_STEP, SimStep};
+use crate::{COLLISION_WORLD, Collider, Collision, SIM_STEP, SceneCollision, SimStep, feet::{self, Down}};
 
 /// Poses the character it's on by an animation tree: every skinned mesh of
 /// this entity and under it.
@@ -81,6 +82,8 @@ pub struct TreeState {
     place: Place,
     /// The entity as it was last seen: how it moves is since then.
     seen: Option<Seen>,
+    /// Where its feet are held, if the tree has `[feet]`.
+    feet: Option<feet::Feet>,
 }
 
 impl Component for TreeState {}
@@ -139,6 +142,7 @@ struct Bound {
     masks: Vec<Vec<bool>>,
     /// For each node, if it looks somewhere: the joints it turns, the lowest first.
     chains: Vec<Vec<usize>>,
+    legs: Option<feet::Legs>,
     /// Used this step.
     used: bool,
 }
@@ -176,7 +180,11 @@ impl Bound {
             _ => Vec::new(),
         });
         let chains = chains.collect();
-        Some(Self { clips: bindings, starts, masks, chains, used: true })
+        let legs = asset.tree.feet.as_ref().and_then(|names| {
+            let parts = asset.tree.clips.iter().zip(&clips).zip(&bindings);
+            feet::Legs::new(names, skeleton, joint, parts.map(|((used, clip), binding)| (*clip, binding, used.moves)))
+        });
+        Some(Self { clips: bindings, starts, masks, chains, legs, used: true })
     }
 }
 
@@ -233,64 +241,78 @@ struct Posing<'a> {
 }
 
 impl Posing<'_> {
-    /// Node `node`'s pose into `out`; `time`: seconds since what it's in began.
-    fn pose(&mut self, node: usize, time: f64, out: &mut Vec<Transform>) {
+    /// Node `node`'s pose into `out`; `time`: seconds since what it's in began. Gives how much each
+    /// foot is down in it.
+    fn pose(&mut self, node: usize, time: f64, out: &mut Vec<Transform>) -> Down {
         let asset = self.asset; // (a copy of the reference: `self` stays free to change)
         let tree = &asset.tree;
         match &tree.nodes[node] {
             Node::Clip(at) => {
                 let used = &tree.clips[*at];
-                let Some(clip) = asset.clips[*at].get() else { return out.clone_from(&self.skeleton.rest_pose) };
+                let Some(clip) = asset.clips[*at].get() else { 
+                    out.clone_from(&self.skeleton.rest_pose);
+                    return Down::default();
+                };
                 let when = match used.moves {
                     Some(_) => (self.place.stride + self.bound.starts[*at]).fract() * clip.length,
                     None => clip.wrap(time * f64::from(used.speed), used.looping),
                 };
                 clip.pose(when, self.skeleton, &self.bound.clips[*at], out);
+                self.bound.legs.as_ref().map_or(Down::default(), |legs| legs.down(*at, when / clip.length.max(1e-6)))
             }
             Node::Line { .. } | Node::Plane { .. } => {
-                let mut so_far = 0.0;
+                let (mut so_far, mut down) = (0.0, Down::default());
                 for (part, share) in tree.shares(node, self.place) {
                     if share <= 0.0 {
                         continue;
                     }
                     so_far += share;
-                    self.over(part, time, out, so_far == share, |_| share / so_far);
+                    self.over(part, time, (out, &mut down), so_far == share, |_| share / so_far);
                 }
+                down
             }
             Node::States(machine) => {
                 let place = self.place;
                 let states = &tree.machines[*machine].states;
                 let shown = place.active.iter().filter(|a| a.machine == *machine);
+                let mut down = Down::default();
                 for (i, active) in shown.enumerate() {
-                    self.over(states[active.state].1, active.time, out, i == 0, |_| active.covers());
+                    self.over(states[active.state].1, active.time, (out, &mut down), i == 0, |_| active.covers());
                 }
+                down
             }
             Node::Layer { base, over, weight, .. } => {
-                self.pose(*base, time, out);
+                let mut down = self.pose(*base, time, out);
                 let weight = tree.amount(*weight, self.place);
                 let on = &self.bound.masks[node];
                 if weight > 0.0 {
-                    self.over(*over, time, out, false, |joint| if on.get(joint) == Some(&true) { weight } else { 0.0 });
+                    self.over(*over, time, (out, &mut down), false, |joint| if on.get(joint) == Some(&true) { weight } else { 0.0 });
                 }
+                down
             }
             Node::Look { base, by, weight, .. } => {
-                self.pose(*base, time, out);
+                let down = self.pose(*base, time, out);
                 let weight = tree.amount(*weight, self.place);
                 let to = self.place.values.get(*by).map_or(0.0, |v| v.as_slice()[0]);
                 if weight > 0.0 && to.is_finite() {
                     look(out, self.skeleton, &self.bound.chains[node], to, weight, self.places);
                 }
+                down
             }
         }
     }
 
     /// Node `node`'s pose laid over `out`, by `share` of each joint; the `first`, in its place.
-    fn over(&mut self, node: usize, time: f64, out: &mut Vec<Transform>, first: bool, share: impl Fn(usize) -> f32) {
+    fn over(&mut self, node: usize, time: f64, (out, down): (&mut Vec<Transform>, &mut Down), first: bool, share: impl Fn(usize) -> f32) {
         if first {
-            return self.pose(node, time, out);
+            *down = self.pose(node, time, out);
+            return;
         }
         let mut pose = self.spare.pop().unwrap_or_default();
-        self.pose(node, time, &mut pose);
+        let over = self.pose(node, time, &mut pose);
+        if let Some(legs) = &self.bound.legs {
+            down.blend(over, share(legs.feet()[0]));
+        }
         for (joint, (under, over)) in out.iter_mut().zip(&pose).enumerate() {
             let t = share(joint);
             if t > 0.0 {
@@ -303,14 +325,42 @@ impl Posing<'_> {
     }
 }
 
+/// What a character's feet meet: what its body does, and not itself.
+fn body_of(world: &World, entity: Entity) -> QueryFilter {
+    let mut up = std::iter::successors(Some(entity), |&e| world.get::<Parent>(e).map(|p| p.get()));
+    let body = up.find_map(|e| Some((e, world.get::<Collider>(e).filter(|c| !c.trigger)?)));
+    body.map_or(QueryFilter::default(), |(e, c)| QueryFilter { layers: c.layers.bits(), mask: c.hits().bits(), exclude: Some(e.to_bits()) })
+}
+
+/// The ground in a character's scene.
+struct Under<'a, P> {
+    scene: SceneCollision<'a>,
+    filter: QueryFilter,
+    place_of: P,
+}
+
+impl<P: Fn(Entity) -> Option<Mat4>> feet::Footing for Under<'_, P> {
+    fn under(&self, from: Vec3, reach: f32) -> Option<feet::Ground> {
+        let hit = self.scene.within().raycast(Ray::new(from, Vec3::NEG_Y), reach, &mut QueryContext::new(self.filter))?;
+        // (Starting inside something, there's no telling.)
+        (hit.t > 0.0).then(|| Some(feet::Ground { on: Entity::from_bits(hit.part.last()?), height: hit.point.y, normal: hit.normal }))?
+    }
+
+    fn place_of(&self, on: Entity) -> Option<Mat4> {
+        (self.place_of)(on)
+    }
+}
+
 /// A character with a tree, as [`PlayTrees`] reads it.
 type Player = (TreePlayer, Option<TreeValues>, Option<TreeState>, Option<WorldTransform>);
 
 /// Poses the characters that have a tree: moves each [`TreeState`] on by the
 /// step, and writes the [`Pose`] it says beside it.
 ///
-/// How a character moves is what its `WorldTransform` did in the step before:
+/// How a character moves is what its `WorldTransform` does:
 /// a track, the game or the collision solver may move it, the tree needn't know which.
+/// It runs once everything is where it ends the step ([`PLACED`]), so that feet
+/// are held where they'll be seen.
 #[derive(Ports, Default)]
 pub struct PlayTrees {
     #[input(requests = SIM_STEP)]
@@ -320,6 +370,11 @@ pub struct PlayTrees {
     /// The skinned meshes, each the nearest player's above it.
     #[input]
     pub meshes: In<Query<(SkinnedDraw,)>>,
+    #[input(requests = PLACED)]
+    pub placed: In<Placed>,
+    /// What feet stand on.
+    #[input(requests = COLLISION_WORLD)]
+    pub collision: In<Collision>,
     #[output]
     pub states: Out<Store<TreeState>>,
     #[output]
@@ -333,6 +388,9 @@ pub struct PlayTrees {
     places: Vec<glam::Mat4>,
     #[state]
     values: Vec<Value>,
+    /// What moves in this step.
+    #[state]
+    moved: HashMap<Entity, Mat4>,
 }
 
 #[okami_block::block]
@@ -348,10 +406,17 @@ impl Block for PlayTrees {
         let Some(world) = meshes.world() else { return };
         let step = *io.read(self.step);
         let worn = crate::clips::worn::<TreePlayer>(world, &meshes, io.scratch());
+        self.moved.clear();
+        if !worn.is_empty() {
+            self.moved.extend(io.read(self.placed).0.iter().copied());
+        }
+        let moved = &self.moved;
+        let place_of = |entity: Entity| moved.get(&entity).copied().or_else(|| Some(world.get::<WorldTransform>(entity)?.matrix()));
+        let collision = io.read(self.collision);
         let (mut states, mut poses) = (io.write(self.states), io.write(self.poses));
         self.bound.values_mut().for_each(|b| b.used = false);
         for (entity, skeleton_file) in worn {
-            let Some((player, set, state, transform)) = players.get(entity) else { continue };
+            let Some((player, set, state, _)) = players.get(entity) else { continue };
             // A step stepped again moves only what went back for it.
             if world.is_left_alone(entity) || (world.is_again() && world.is_followed(entity)) {
                 continue;
@@ -374,7 +439,8 @@ impl Block for PlayTrees {
             bound.used = true;
 
             let state = state.filter(|s| s.tree == key);
-            let (_, facing, at) = transform.map_or(glam::Mat4::IDENTITY, |t| t.matrix()).to_scale_rotation_translation();
+            let stands = place_of(entity).unwrap_or(Mat4::IDENTITY);
+            let (_, facing, at) = stands.to_scale_rotation_translation();
             let now = Seen { at, facing, dt: step.dt, jump: world.marked_by::<Jump>(entity).and_then(|e| world.get::<Jump>(e)).copied() };
             let motion = state.and_then(|s| s.seen).map(|seen| seen.motion(&now)).unwrap_or_default();
             self.values.clear();
@@ -392,15 +458,26 @@ impl Block for PlayTrees {
                 }
                 None => asset.tree.start(&self.values),
             };
-            let new = TreeState { tree: key, place, seen: Some(now) };
-            if state.is_some_and(|s| s.place == new.place) {
+            let jumped = state.and_then(|s| s.seen).is_some_and(|s| s.jump != now.jump);
+            let was = state.filter(|_| !jumped).and_then(|s| s.feet);
+            let mut new = TreeState { tree: key, place, seen: Some(now), feet: was };
+            // (Feet that are held stay while the body moves, even if nothing else of the pose does.)
+            let holds = bound.legs.as_ref().filter(|_| step.dt > 0.0 && (was != Some(feet::Feet::default()) || asset.tree.holds_feet(&new.place)));
+            if holds.is_none() && state.is_some_and(|s| s.place == new.place) {
                 if state != Some(&new) {
                     states.set(entity, new);
                 }
                 continue; // the same pose
             }
             let mut joints = Vec::with_capacity(skeleton.joint_count());
-            Posing { asset, bound, skeleton, place: &new.place, spare: &mut self.spare, places: &mut self.places }.pose(asset.tree.root, new.place.time, &mut joints);
+            let mut posing = Posing { asset, bound, skeleton, place: &new.place, spare: &mut self.spare, places: &mut self.places };
+            let down = posing.pose(asset.tree.root, new.place.time, &mut joints);
+            if let Some(legs) = &bound.legs {
+                let holds = asset.tree.holds_feet(&new.place);
+                let footing = Under { scene: collision.in_scene(scene_of(entity, |e| world.get::<Parent>(e).map(|p| p.get()))), filter: body_of(world, entity), place_of };
+                let held = feet::stand(legs, skeleton, &mut joints, &mut self.places, stands, was, (down, holds), step.dt, &footing);
+                new.feet = Some(held);
+            }
             poses.set(entity, Pose::new(joints));
             states.set(entity, new);
         }

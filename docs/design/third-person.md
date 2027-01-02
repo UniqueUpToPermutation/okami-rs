@@ -135,7 +135,7 @@ tab (step 5); the asset is okami-asset's `AnimationTree`, the block okami-sim's 
 Example: `locomotion`, the mannequin round a course of every direction and speed.
 Of the ground covered with a foot down, it slides over 10% or less walking, running ahead and sprinting,
 about 20% jogging backwards, 40 to 50% strafing: there the clip's own feet go at different speeds (1.9 and 3.3 m/s).
-Holding them is step 4. **Walking sideways and backwards** is the jogs played at 0.6 of their speed.
+Held (§5), 3 to 12%. **Walking sideways and backwards** is the jogs played at 0.6 of their speed.
 
 ## 3. The character (step 3, built)
 
@@ -192,7 +192,7 @@ so there's nothing to switch off and nothing jumps when the clip ends.
 
 ```text
 position → tree → tree's pose ─┐
-                               ├→ blended by weight → feet held (step 4) → Pose
+                               ├→ blended by weight → feet held (§5) → Pose
 timeline → clip → clip's pose ─┘
 ```
 
@@ -215,11 +215,39 @@ joints = "all"          # or a named part: "upper body"
 - A slot *inside* a tree for outside clips (so that a node after it, a turned
   head, adds to them) can come later.
 
-## 5. Order
+## 5. Feet on the ground (step 4, built)
+
+```toml
+[feet]                           # in the tree's file
+joints = ["foot_l", "foot_r"]    # the ankles; each leg is that joint and the two it hangs from
+toes = ["ball_l", "ball_r"]      # what they stand on last
+when = { grounded = true }       # not in the air
+```
+
+After the tree's pose, each leg is bent (`okami-sim`, `feet.rs`) so that a foot that's down stays where it was put
+down, turned as it was, while the body goes on over it, and stands on the ground that is there.
+
+- **When a foot is down is found from the clips**: low in its clip and, in one that walks, going back under the body. In a
+  blend each clip says so by its share; one that stands still hardly counts next to one that walks.
+- **A foot falls behind** when its clip's goes slower or faster than the ground. It's put down ahead by half of what it fell
+  behind the last time, so it's as far off at both ends of its stand. Further than 0.4 of the leg's length, it's dragged.
+- **A foot out of reach goes up on its toes**; the hips go down a little for it.
+- **Stopped in the middle of a stride**, one foot after the other steps to where it stands.
+- **The ground** is what a ray down through the collision world meets, by the body's layers. The sole lies on it, up to 50°; the
+  hips are as high over the feet as in the clip. Held on something that moves, a foot goes with it.
+- **Within the step**: `PlayTrees` runs after `PropagateTransforms`, which says where everything ends this step (`PLACED`);
+  a step behind, feet held would slide by a step's way.
+
+How much of the ground covered with a foot down it slides (`tests/all/locomotion.rs`), before and now: walking 10 → 0%,
+running 5 → 0%, turning 8–11 → 1%, sprinting 5 → 3%, diagonally 22 → 4%, backing up 21 → 0%, strafing 40–51 → 3–12%, walking
+sideways (slowed jogs) 50–57 → 11%. **Walking backwards still slides, 37%**: in a jog played slowly both feet are off the
+ground, low, for a third of a second. A clip of walking backwards is what it needs.
+
+## 6. Order
 
 1. Animated models (built). 2. Animation trees (built). 3. The character, with an example
 to play, `third_person` (built). 4. Feet on the ground: inverse kinematics that holds
-planted feet and sets them on slopes and stairs. 5. An Animation Tree tab in
+planted feet and sets them on slopes and stairs (built). 5. An Animation Tree tab in
 VS Code. Each is shown to the owner, then merged.
 
 Left out for now: motion matching, clips between different skeletons

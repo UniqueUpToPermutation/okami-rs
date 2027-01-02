@@ -68,6 +68,7 @@ mod behaviours;
 mod blocks;
 pub mod clicks;
 mod clips;
+mod feet;
 mod trees;
 pub mod collision;
 pub mod collisions;

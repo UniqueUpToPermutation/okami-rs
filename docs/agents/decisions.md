@@ -5792,3 +5792,15 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **A `look` node that says where the head ends up**, rather than one adding an angle: turning clips move the head themselves.
 - **Two kinds of character, two sets of components**, sharing how they speed up, jump and climb stairs (`motion.rs`): a component with
   both kinds' settings would show in Properties what does nothing. One call registers both: a few allocations a step more for a game with only one.
+
+## 2027-01-02: Feet held on the ground
+
+[third-person](../design/third-person.md) §5; these came up building it:
+
+- **Part of the tree's file and block**, not a component of its own: which clips have a foot down when is the tree's to know.
+- **`PlayTrees` after `PropagateTransforms`** (the tag `PLACED`), not a late block of its own: nothing it writes moves anything, and a
+  character's speed is then this step's too.
+- **A foot is held by its toes, its heel free**: clips roll over the ball of the foot, and a leg too short has somewhere to go.
+- **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
+- **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
+  stopped there, its foot never far enough over the rim in one step for it to hold.

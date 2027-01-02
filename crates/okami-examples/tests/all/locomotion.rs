@@ -69,8 +69,12 @@ fn whichever_way_it_goes_its_feet_hold_the_ground() {
         if leg.velocity == [0.0, 0.0] {
             assert!(slid < 0.05, "{}: {slid} m", leg.name);
         } else {
-            // (Going sideways or backwards, the clips' own feet slide: until they're held, design §5.)
-            let most = if leg.velocity[0] == 0.0 && leg.velocity[1] > 0.0 { 0.13 } else { 0.6 };
+            // (Walking backwards is jogging played slowly: the feet swing low, with neither down.)
+            let most = match leg.name {
+                "walking backwards" => 0.45,
+                _ if leg.velocity[0] == 0.0 => 0.08,
+                _ => 0.2,
+            };
             assert!(slid < went * most && steps >= 2, "{}: {slid} m of {went} m, {steps} steps", leg.name);
         }
     }

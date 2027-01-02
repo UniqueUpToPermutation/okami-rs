@@ -10,6 +10,11 @@
 //! by = "velocity"                   # how fast the character goes, in m/s: right, ahead
 //! feet = ["foot_l", "foot_r"]
 //!
+//! [feet]                            # stay where they're put down, on slopes and stairs too
+//! joints = ["foot_l", "foot_r"]
+//! toes = ["ball_l", "ball_r"]
+//! when = { grounded = true }
+//!
 //! [parameters]                      # what the game sets (`TreeValues`), and what it starts as
 //! velocity = { from = "velocity", smooth = 0.1 }   # measured, unless the game sets it
 //! grounded = true
@@ -73,6 +78,8 @@ pub struct TreeFile {
     pub root: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stride: Option<StrideTable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feet: Option<FeetTable>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parameters: BTreeMap<String, ParameterTable>,
     pub nodes: BTreeMap<String, NodeTable>,
@@ -85,6 +92,19 @@ pub struct StrideTable {
     pub by: String,
     /// The joints of the left foot and the right.
     pub feet: [String; 2],
+}
+
+/// Feet that hold the ground: each leg is its foot's joint and the two it hangs from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeetTable {
+    /// The left foot's (its ankle) and the right's.
+    pub joints: [String; 2],
+    /// What they stand on last: the balls of the feet, or the toes.
+    pub toes: [String; 2],
+    /// Only while all of these hold; not in the air.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, TestTable>,
 }
 
 /// A parameter: what it starts as, or a table saying more.
@@ -255,6 +275,15 @@ pub struct Tree {
     pub root: usize,
     pub machines: Vec<TreeMachine>,
     pub stride: Option<Stride>,
+    pub feet: Option<Feet>,
+}
+
+/// See [`FeetTable`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feet {
+    pub joints: [String; 2],
+    pub toes: [String; 2],
+    pub when: Vec<(usize, Test)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -337,6 +366,10 @@ impl Test {
             }
         }
     }
+}
+
+fn all_hold(when: &[(usize, Test)], values: &[Value]) -> bool {
+    when.iter().all(|(p, test)| values.get(*p).is_some_and(|v| test.holds(v)))
 }
 
 /// Where a character is in its tree: all that's kept from step to step.
@@ -423,11 +456,14 @@ impl TreeFile {
             parameters.push(Parameter { name: name.clone(), value, from, smooth });
         }
         let names: Vec<&str> = self.nodes.keys().map(String::as_str).collect();
-        let tree = Tree { parameters, clips: Vec::new(), nodes: Vec::new(), root: 0, machines: Vec::new(), stride: None };
+        let tree = Tree { parameters, clips: Vec::new(), nodes: Vec::new(), root: 0, machines: Vec::new(), stride: None, feet: None };
         let mut b = Builder { file: self, tree, names };
         if let Some(stride) = &self.stride {
             let by = b.parameter(&stride.by, &vec2(Vec2::ZERO), "stride")?;
             b.tree.stride = Some(Stride { by, feet: stride.feet.clone() });
+        }
+        if let Some(feet) = &self.feet {
+            b.tree.feet = Some(Feet { joints: feet.joints.clone(), toes: feet.toes.clone(), when: b.tests(&feet.when, "feet")? });
         }
         b.tree.root = b.node(&self.root, "root")?;
         // The named ones have their places; what they're made of comes after.
@@ -569,6 +605,20 @@ impl Builder<'_> {
         })
     }
 
+    fn tests(&self, when: &BTreeMap<String, TestTable>, whose: &str) -> Result<Vec<(usize, Test)>, String> {
+        let test = |(name, test): (&String, &TestTable)| {
+            Ok(match test {
+                TestTable::Is(on) => (self.parameter(name, &Value::bool(true), whose)?, Test::Is(*on)),
+                TestTable::Within(within) => {
+                    let found = self.tree.parameters.iter().position(|p| p.name == *name && p.value.as_bool().is_none());
+                    let found = found.ok_or_else(|| format!("{whose}: no number is named `{name}`"))?;
+                    (found, Test::Within { above: within.above.unwrap_or(f32::NEG_INFINITY), below: within.below.unwrap_or(f32::INFINITY) })
+                }
+            })
+        };
+        when.iter().map(test).collect()
+    }
+
     fn transition(&self, t: &TreeTransitionTable, from: Option<usize>, to: usize, leaves: Option<usize>, whose: &str) -> Result<TreeTransition, String> {
         if !(0.0..=60.0).contains(&t.duration) {
             return Err(format!("{whose}: `duration` is {}: seconds, 0 to 60", t.duration));
@@ -576,17 +626,7 @@ impl Builder<'_> {
         if t.when.is_empty() && !t.on_finish {
             return Err(format!("{whose}: what does it wait for? `when`, or `on_finish`"));
         }
-        let mut when = Vec::new();
-        for (name, test) in &t.when {
-            when.push(match test {
-                TestTable::Is(on) => (self.parameter(name, &Value::bool(true), whose)?, Test::Is(*on)),
-                TestTable::Within(within) => {
-                    let found = self.tree.parameters.iter().position(|p| p.name == *name && p.value.as_bool().is_none());
-                    let found = found.ok_or_else(|| format!("{whose}: no number is named `{name}`"))?;
-                    (found, Test::Within { above: within.above.unwrap_or(f32::NEG_INFINITY), below: within.below.unwrap_or(f32::INFINITY) })
-                }
-            });
-        }
+        let when = self.tests(&t.when, whose)?;
         // (A node's clip may not be made yet: by its table.)
         let finish = match leaves.filter(|_| t.on_finish) {
             Some(node) => match self.tree.nodes.get(node) {
@@ -634,6 +674,11 @@ impl Tree {
         (0..self.nodes.len()).try_for_each(|node| walk(self, node, &mut Vec::new(), names))
     }
 
+    /// Whether its feet hold the ground now.
+    pub fn holds_feet(&self, state: &TreeState) -> bool {
+        self.feet.as_ref().is_some_and(|feet| all_hold(&feet.when, &state.values))
+    }
+
     /// Just started, with the parameters as they are.
     pub fn start(&self, values: &[Value]) -> TreeState {
         let active = self.machines.iter().enumerate().map(|(machine, m)| Active { machine, state: m.initial, time: 0.0, duration: 0.0 });
@@ -671,7 +716,7 @@ impl Tree {
                     let long = length(clip) / self.clips[clip].speed;
                     now.time >= f64::from((long - t.duration).max(0.0))
                 });
-                ending && t.when.iter().all(|(p, test)| state.values.get(*p).is_some_and(|v| test.holds(v)))
+                ending && all_hold(&t.when, &state.values)
             };
             let own = transitions.iter().filter(|t| t.from == Some(now.state));
             let any = transitions.iter().filter(|t| t.from.is_none() && t.to != now.state);

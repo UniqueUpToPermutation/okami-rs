@@ -701,4 +701,6 @@ until both are loaded, nor while the pose stays the same. In the scene editor it
 `PlayTrees` (`trees.rs`, "play trees") poses by an animation tree instead (§2): `TreePlayer { tree }`, `TreeValues` (its
 parameters the game sets, by name), `TreeState` (made and kept by the block: where it is in the tree, and where its entity was,
 to measure how it moves). A tree is worked out on a skeleton once (`Bound`: joints by name, where each clip's stride starts, layers' joints).
+With `[feet]` in the tree, `feet.rs` (`stand`) then bends the legs (§5): a foot down stays where it was put, on the ground a ray finds; where
+each is held is kept in `TreeState`. The block runs after `propagate transforms` (`PLACED`), so it knows where things end this step.
 `examples`: `locomotion`; `tests/all/locomotion.rs` measures how far the feet slide (`cargo test --workspace --test all locomotion -- --nocapture`).

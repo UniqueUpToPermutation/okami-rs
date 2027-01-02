@@ -8,6 +8,11 @@ root = "body"
 by = "velocity"
 feet = ["foot_l", "foot_r"]
 
+[feet]                         # put down, they stay where they are, on slopes and stairs too
+joints = ["foot_l", "foot_r"]
+toes = ["ball_l", "ball_r"]
+when = { grounded = true }
+
 [parameters]
 velocity = { from = "velocity", smooth = 0.1 }   # m/s to its right, and ahead
 turning = { from = "turning", smooth = 0.15 }    # degrees a second to its right
