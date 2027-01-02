@@ -266,7 +266,7 @@ mod tests {
         points.push(PartTable { clip: Some("Jump_Loop".into()), at: okami_animation::Value::vector(&[9.0, 0.5]), ..Default::default() });
         let out = edit(&out, TreeEdit::SetNode { node: "move".into(), table: NodeTable::Blend2d { by, points } });
         assert!(out.contains("\n  { at = [9, 0.5], clip = \"Jump_Loop\" }"), "{out}");
-        assert!(out.contains("  # Walking sideways and backwards"), "the comment inside stays");
+        assert!(out.contains("  # No clips yet of walking sideways"), "the comment inside stays");
     }
 
     #[test]
