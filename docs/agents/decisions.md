@@ -5757,6 +5757,17 @@ strength, plants that replace each other, readable previews of small plants, and
 - **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
 - **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
 
+## 2027-01-02: Many painted trees are made over several steps
+
+**Owner** agreed, having asked how it is for multiplayer ([lod](../design/lod.md) §8).
+
+- **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
+- **By a count, not by the clock**, so the same steps make the same trees.
+- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them. **In a scene for several players, nearest any of them**, asked of the scene, not of who's playing:
+  a host loads its scene before the network tells it that it's one.
+- **Only a tick's first step makes any**, on a client that steps several: each was making as many, 8,000 entities in its first tick.
+- **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.
+
 ## 2027-01-02: Animated models, towards a third person character
 
 **Owner** wants a third person character with animation trees, and chose: it faces where it goes, and strafes while the right mouse button is
@@ -5805,6 +5816,13 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
 - **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
   stopped there, its foot never far enough over the rim in one step for it to hold.
+
+## 2027-01-02: The code behind a built-in node
+
+The owner asked to see the source of a node such as `tuft` ([materials](../design/materials.md) §2.8):
+
+- **The code comes with the inspection**, cut from the text okami was compiled with, rather than read from `.okami`: it can't differ from what ran.
+- **Opening the file goes to the project's own okami**, which may have been edited since: that's the one to edit.
 
 ## 2027-01-02: Running takes shorter, quicker steps
 

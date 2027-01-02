@@ -653,6 +653,23 @@ pub fn stripes(#[default(uv)] uv: Vec2, #[default(4.0)] count: f32) -> f32 {
   `GeneratorImporter::VERSION`, as for the engine's functions.
 - The example: `static_mesh`'s cobblestones (`functions/cobble.rs`).
 
+### 2.8 Reading the engine's own code (built, 2027-01-02)
+
+A node that is a Rust function of okami's (a mesh's `tuft`, `sphere`, `pipe`;
+a texture's `blur`, `height_normal`; lines' `curve`) opens as a function in
+code does, by the arrow on it, and shows that Rust. There, and for the
+engine's functions (`fbm`, `lambert`), the file button opens okami's source
+at the line.
+
+- **What's shown is what runs**: the text is in okami as it was compiled
+  (okami-asset `graph/source.rs`, a table of op, file and function), the
+  function cut out of its file. A test fails if one is moved or renamed.
+- **The file** is the project's own okami (`.okami`); no button where its
+  source isn't there.
+- **Not for the other built-in ops**: `mix` or `mul` is one instruction,
+  `scatter` a few lines among others'.
+- Its variables can't be seen: it's compiled Rust (§2.6).
+
 ## 3. Domains and outputs (Proposal)
 
 | Domain | Outputs (stage) |

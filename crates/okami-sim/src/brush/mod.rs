@@ -72,7 +72,7 @@ pub use ground::Ground;
 pub use made::{BrushMade, BrushOverride, BrushSpawner, Made, MadeEntity, MadeKey, Moved, BrushOutputs, BrushOutputLinks};
 pub use elements::{
     AtPoints, Edge, EdgeBrushes, EdgeNeighbour, Element, ElementBrush, ElementBrushes, ElementChange, ElementId, ID, ROTATION, SCALE, ElementTypes, Elements, MeshBrushBlocks,
-    OnEdges, Point, PointBrushes, PointNeighbour, PrefabBrush,
+    OnEdges, Point, PointBrushes, PointNeighbour, PrefabBrush, is_making,
 };
 pub use set::{Brush, BrushSet, BrushSets, MATERIAL_BRUSHES, Palette};
 

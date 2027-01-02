@@ -942,7 +942,7 @@ inspects too. **Functions** (owner, 2026-12-04): *Inspect Function* on a
 handler), or *Inspect* above a function's graph opened from a material
 (`open { path: "<fn>.function.toml" }`). A function in WGSL has no graph:
 stepping into its call shows its code (coloured, as the Shader tab's:
-okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` or `.rs` as text (`InspectedFunction::file`);
+okami-webview's `code_text.rs`, with VS Code's default colours), and the arrow opens the `.wgsl` or `.rs` as text (`InspectedFunction::file`), or, for the engine's functions and built-in ops written in Rust (`tuft`; materials.md §2.8), okami's source at its line (`InspectedFunction::source`, `open_source { file, line }`, in the okami `cargoManifest` names);
 a variable clicked there is previewed (`show { node:
 "lit/ggx:denom#1@0" }`, materials.md §2.6; the places come with the
 inspection, `InspectedFunction::variables`). `--inspect` on a function fills

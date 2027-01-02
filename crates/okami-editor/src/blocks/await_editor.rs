@@ -76,7 +76,7 @@ pub enum Pace {
 /// watches, and stops the frames.
 ///
 /// **Tabs.** Every command names its tab ([`TabCommand`]). Each tab is
-/// paced on its own ([`TabPace`]: busy after its changes and while its
+/// paced on its own ([`TabPace`]: busy after its changes, while brushes still make things, and while its
 /// picture changes by itself (particles, materials reading the time: what
 /// the renderer says with it) or its view flies, idle every [`IDLE`], at most [`IN_FLIGHT`] frames not yet shown, none while
 /// hidden); a render step is due when any tab's frame is, and draws the
@@ -402,6 +402,10 @@ impl Block for AwaitEditor {
             // (One held still goes on, with nothing said.)
             for (tab, pace) in &mut self.tabs {
                 pace.sculpting = sculpting.contains_key(tab);
+            }
+            // (Many trees are made a few a step: no frames, no steps.)
+            if !self.play.away() && okami_sim::brush::is_making(&self.ecs.world()) {
+                self.tabs.values_mut().for_each(|pace| pace.busy_until = now + SETTLE);
             }
             incoming.extend(io.receive(self.commands));
             // The tabs whose view moved to another pane: the rest is for the next step.

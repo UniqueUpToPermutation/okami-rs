@@ -55,7 +55,7 @@ OKAMI_PREVIEW_OUT=/some/dir cargo test --workspace --test preview   # and save e
   a texture's bake); a variable of a function in code is
   `call/<function>:<name>#<which>@<time>` (`graph::view_variable`: a call
   of a copy recording it, given to `load_graph` beside the graph; not in
-  textures); a mesh's nodes aren't shown; all done by
+  textures); a mesh's node is the mesh it makes, alone (`MeshPlan::build_node`); all done by
   `bake_if_asked`). Those that come before it's built are held until it
   is; another output shown is tried at once if the first doesn't build.
 - **events** (`Event`, each with its `tab`): `loaded { domain, output, outputs }` (at

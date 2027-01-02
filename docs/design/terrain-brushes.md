@@ -242,6 +242,7 @@ trees themselves:
 - **Points need ids that last** (a channel `id`). Today they're known by their index, and one taken out renumbers those after it, which would put
   overrides on other trees. Built: points without the channel are known by their place, as before (`ElementId`, `MadeKey::PointId`); `point = 7` in a `BrushOverride`. A number is never given again while a
   point or an override has it.
+- **Many are made over several steps**, nearest the camera first ([lod](lod.md) §8), so a big wood doesn't stop the game as it loads.
 - **Too steep** after sculpting: it stays. Taking away what somebody placed isn't the tool's to do; a command can, when asked.
 - **Leaning with the slope** or upright: a setting of the brush (boulders lean, trees don't).
 
