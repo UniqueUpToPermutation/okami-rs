@@ -38,8 +38,8 @@ impl<const OPEN: bool> Example for Occlusion<OPEN> {
         sim.globals().clear_color = Vec4::new(0.6, 0.66, 0.72, 1.0);
         sim.set_camera(Camera { fov_y: 0.75, ..Camera::default() }, Vec3::new(4.6, 3.6, 6.6), Vec3::new(-0.2, 0.75, 0.0));
         let sky = sim.spawn();
-        let ambient = Ambient::new(Vec3::new(0.93, 0.97, 1.0), 0.45);
-        sim.set(sky, if OPEN { ambient } else { ambient.with_occlusion(RADIUS) });
+        let ambient = Ambient { occlusion_strength: 1.0, ..Ambient::new(Vec3::new(0.93, 0.97, 1.0), 0.45) };
+        sim.set(sky, ambient.with_occlusion(if OPEN { 0.0 } else { RADIUS }));
         let sun = sim.spawn();
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.95, 0.85), 0.9).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(0.7) * Quat::from_rotation_x(-0.9)));
@@ -148,7 +148,8 @@ mod tests {
             corner(setup);
             let sky = setup.sim.spawn();
             let in_the_sun = LOOK == SUN;
-            setup.sim.set(sky, Ambient::new(Vec3::ONE, if in_the_sun { 0.0 } else { 0.9 }).with_occlusion(CORNER_RADIUS));
+            let ambient = Ambient::new(Vec3::ONE, if in_the_sun { 0.0 } else { 0.9 }).with_occlusion(CORNER_RADIUS);
+            setup.sim.set(sky, Ambient { occlusion_strength: 1.0, ..ambient });
             if in_the_sun {
                 setup.sim.set(sky, Light::directional(Vec3::ONE, 0.9));
                 setup.sim.set(sky, Transform::from_rotation(Quat::from_rotation_x(-TAU / 8.0)));

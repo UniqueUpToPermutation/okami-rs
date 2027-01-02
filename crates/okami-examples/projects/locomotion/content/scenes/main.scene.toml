@@ -55,6 +55,7 @@ shadows = true
 color = [0.72, 0.82, 1.0]
 intensity = 0.55
 occlusion_radius = 0.5
+occlusion_strength = 1.0
 
 [[entity]]
 name = "ground"

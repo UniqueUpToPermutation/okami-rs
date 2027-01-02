@@ -23,6 +23,7 @@ shadows = true
 [entity.Ambient]
 color = [0.6, 0.72, 1.0]
 intensity = 0.55
+occlusion_radius = 0.5      # less than a crown is deep: through its holes the far side would be black
 
 [[entity]]
 name = "ground"

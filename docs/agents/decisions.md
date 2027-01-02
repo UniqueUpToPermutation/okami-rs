@@ -5753,6 +5753,7 @@ strength, plants that replace each other, readable previews of small plants, and
 - **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.
 - **In the lit surfaces' shaders, not over the finished picture**: glass, weapon layers and MSAA come out right, and what glows isn't dimmed.
 - **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
+- **On in every scene with an `Ambient`** (owner, the same day), no longer only where a radius was written: setting the quality alone had shown nothing.
 - **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
 - **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
 
