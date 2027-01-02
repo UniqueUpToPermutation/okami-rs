@@ -327,6 +327,8 @@ pub(crate) fn build_shader(
         reads_time: reads_time(source),
         fades: mentions(source, "okami_fade"),
         fading: false,
+        tints: mentions(source, "okami_tint"),
+        tinted: false,
     };
     pipeline(ctx, &backend, BlendMode::Opaque, false, Variant::Main, 1)?;
     Ok(backend)
@@ -457,6 +459,9 @@ pub(crate) fn pipeline(
     // (A wireframe's module is its own: all of its edges.)
     if shader.fading && !wire {
         constants.push(("okami_fading", 1.0));
+    }
+    if shader.tinted && !wire {
+        constants.push(("okami_tinted", 1.0));
     }
     let fragment_options = wgpu::PipelineCompilationOptions {
         constants: &constants,

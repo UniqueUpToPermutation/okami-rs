@@ -5708,3 +5708,16 @@ Owner: "make it possible for generators to call single function rust files in th
 - **`fade` is a part of the distance**, not metres: one default fits a cup at 5 m and a wood at 600, and the two sides of a swap agree without thinking.
 - **In `entity`'s high byte**, not a new field of each kind's instances: five layouts and two compute shaders stay as they are. It costs IDs past 16.7 million entities.
 - **CI's golden images let a few hundred pixels by** (`OKAMI_CI`), so a wood's fading trees passed as they were before. `visible_range.fading` is close up for that.
+
+## 2027-01-02: Billboards made by the content build
+
+- **Owner** asked for them, from one view or several ([lod](../design/lod.md) §7), and chose that **a prefab asks**, not each mesh.
+- **Drawn on the CPU**, by the evaluator that bakes textures: the build has no GPU on a CI machine or in a container, and every machine gets the same file. Cost: functions in WGSL can't run, so shading models are
+  recognized by their inputs.
+- **Colour and normals, not a lit picture**: the scene's own lights shade a card, so it matches the mesh it swaps with at any time of day.
+- **`SpriteDraw.views`**, not a kind of its own: a card batches, fades, sorts and is picked as sprites are.
+
+## 2027-01-02: *Mesh levels* colours the meshes
+
+- **Owner:** "Is it possible to color the meshes?" Boxes round them, the first version, hid each other in a crowd. Each mesh is now drawn in its level's colour, in pipelines of their own, so what isn't being
+  looked at so costs nothing.

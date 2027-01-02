@@ -1,6 +1,6 @@
 # Levels of detail
 
-Status: **steps 1 to 3 built** (2027-01-01): every mesh's levels, choosing between them, and `VisibleRange`. The rest is a draft; §9 has what's open.
+Status: **steps 1 to 4 built** (2027-01-02): every mesh's levels, choosing between them, `VisibleRange`, and billboards made by the build. The rest is a draft; §10 has what's open.
 
 The owner: "I also want to start work on an LOD system. Help me design it?"
 
@@ -27,7 +27,7 @@ Terrain has levels of its own ([terrain](terrain.md) §2) and ground cover thins
 |---|---|---|---|
 | **A mesh's levels** | any mesh: the same shape with fewer triangles | the content build, by itself | 1, 2 |
 | **Visible ranges** | swapping *things*: a tree's leaves for a card, a house's furniture for nothing | the scene's author | 3 |
-| **Impostors** (not built) | a whole tree as one picture | a bake | 5 |
+| **Billboards** | a whole prefab as one picture, or one a side | the content build, for a prefab that asks (§7) | 4 |
 
 The first needs nothing of anyone and can't be seen, so it's first. It can't do everything: a tree's leaves are thousands of separate cards, and a
 simplifier has little to merge in those. That's what the other two are for.
@@ -107,7 +107,8 @@ Little moves. `Visibility` already says which frustums see an entity; a batch al
   want, with those frustums' bits: nearly always once. Then `draw_indexed(level.indices, …)`. The passes don't know.
 - **Draw calls** grow: what was one batch of 1,600 bishops is five, one for each level in sight. At most the number of levels a mesh, never one an entity.
 - **`smallest`** is `Visibility`'s, which sets the masks.
-- **Seeing it**: a visualizer *Mesh levels* in the Debugging tab, each entity's box tinted by its level. Not built yet: the number of triangles drawn, and a slider through a mesh's
+- **Seeing it**: a visualizer *Mesh levels* in the Debugging tab: each mesh in the colour of its level (the owner: "Is it possible to color the meshes?"), green as it is, then yellow, orange, red and violet,
+  shaded as it was; cyan a card standing in for something nearer (a sprite with a range of its own that starts somewhere). `okami_tint` in every shader that has `okami_fade`, on in pipelines of their own (`Look::Tinted`). Terrain, text and hand-written shaders stay as they are. Not built yet: the number of triangles drawn, and a slider through a mesh's
   levels in the inspector's preview.
 
 ## 6. Visible ranges
@@ -148,30 +149,52 @@ to = 600.0                        # nothing at all from there on; 0 (or left out
   nothing more. Those are made when a material first fades. The shadow fades by the same steps, and the shadow map's filter smooths it. A click is on the side there's more of.
 - **What can't fade** (terrain, ground cover, particles, a hand-written shader that doesn't call `okami_fade`) switches in the middle.
 
-## 7. Woods
+## 7. Billboards
+
+The owner (2027-01-01): "could we have automatic billboard generation in the content builder for meshes that request it? We should be allow to choose between a single view (e.g., front), or multiple
+views (e.g., front, sides, back, maybe top)." **A prefab asks**, not a mesh (the owner's choice): what's far away is usually several meshes, and a mesh doesn't know its material.
+
+```toml
+[generators.wood.nodes]                 # a generator of prefabs (scene-generators.md)
+tree = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/tree.prefab.toml" }, from = 30.0 }
+```
+
+- **What comes out** is a prefab of two halves with matching ranges: the one given up to `from` metres, a flat card from there on. It's placed as any other.
+- **`views`**: `front` (one picture, whichever way it's seen from: for a tree, round enough), `sides` (front, right, back and left; the default) or `sides_and_top` (and lying flat, for when it's looked down on by more than 45°).
+  The card always stands facing the camera; the picture is the side nearest to it, by how the thing is turned.
+- **`size`**: texels along a picture's longer side, 16 to 1024, 256 if left out.
+- **It's lit by the scene**, not as it was when drawn: the pictures are of its colour and of which way its surface faces, in the thing's own space.
+- **How**: on the CPU, in the build, so nothing needs a GPU (`import/capture.rs`: orthographic, 2 × 2 samples a texel, each material's graph evaluated there as textures' are; `import/billboard.rs`: what a prefab
+  shows, and the card's textures, material and `SpriteDraw { billboard = "upright", views }`). The smaller sizes of the picture keep how much of it is covered, or a tree would thin out far away.
+  Cards of the same prefab are drawn once: a wood of 900 trees has one.
+- **Of a material** it keeps the colour, normals and holes. A function in WGSL can't run there: a shading model (one with `base_color` and `normal` inputs) is understood, others are an error that names it.
+- **Not kept**: shine (a card is lit as `lambert` does), what moves (a picture is of the thing at rest), sprites, text and particles in the prefab, and what's blended by adding. A card casts no shadow (§6).
+- The example is `wood`; its test draws cabins turned each way as cards and as meshes, and wants them alike.
+
+## 8. Woods
 
 A painted tree is an entity ([terrain-brushes](terrain-brushes.md) §6). Levels make its triangles cheap, not the entity: its transform, box and instance still cost the CPU, every frame for
-the instance. So, after step 3, **measure**: a wood of 10,000 and 100,000 trees. If the CPU is what's slow then, far trees can go the way of ground cover: the terrain's
+the instance. So **measure**: a wood of 10,000 and 100,000 trees. If the CPU is what's slow then, far trees can go the way of ground cover: the terrain's
 `Points` uploaded as they are, a compute shader choosing and culling them, and an entity only for trees near by or changed by hand. The table of levels is plain data so that a shader can choose by it too.
 
 Ground cover itself can use its mesh's levels: two indirect draws a kind, near and far.
 
-## 8. Steps
+## 9. Steps
 
 1. **Levels in the build** (built): the simplifier, `.mesh` version 3, `Mesh::levels`. *Done when:* every level of the chess set passes `check`, its error grows from level to level, and building
    it takes at most a few seconds more.
 2. **Choosing** (built): §4 and §5, `[meshes]` in Renderer Settings, the visualizer, an example (`lod`: a field of one model). *Done when:* with levels and without, the example's picture is the same within
    a small limit, its shadows have no specks, and it draws under a tenth of the triangles. Other examples' golden images are looked at again.
 3. **`VisibleRange`** (built, and its fade; the example `visible_range`. okami-demos' trees don't use it yet). *Done when:* a tree changes at the same place for its picture and its shadow.
-4. **Woods, measured** (§7), and ground cover's levels.
-5. **Impostors**: a tree drawn from many sides into one texture, by the renderer itself (as thumbnails are), and a material that picks the nearest view.
+4. **Billboards** (built, §7).
+5. **Woods, measured** (§8), and ground cover's levels.
 
 **Measured** (the `lod` example, 900 knots of 24,576 triangles, 640 × 360): 323,330 of 20,496,386 triangles drawn for the camera, 1/63, and under a tenth in every cascade. 0.2% of
 the pixels have a colour that isn't within a pixel of there in the picture with every triangle.
 
 The `chess` example through its camera, 1600 × 900: 1.3% of the pixels differ by more than 8 of 255 from the picture with every triangle, 0.14% by more than 32.
 
-## 9. Open
+## 10. Open
 
 - **O1. Levels per mesh, or clusters?** Decided (owner, 2027-01-01): levels per mesh, made automatically (§2).
 - **O2. meshoptimizer, or our own simplifier?** meshoptimizer, in its Rust port (the owner asked for one, 2027-01-01). Our own is a good thing to learn from, as the BVH and GJK were, but what's hard

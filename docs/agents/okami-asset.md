@@ -179,8 +179,11 @@ depend on this crate and find each other by its tags.
     file gives zeros (only those in Rust run on the CPU); its values are tested on the GPU,
     okami-visual's `tests/shading.rs`.
   - `prefab.rs` (scene-generators.md §2.1): **the prefab ops** (`entity`,
-    `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`: `Entities`,
-    `[[entity]]` tables), run by `build.rs` a block per node (`plan_prefab`),
+    `prefab`, `combine`, `attach`, `place`, `repeat`, `scatter`,
+    `with_billboard`: `Entities`,
+    `[[entity]]` tables; `with_billboard`: a half shown near by and a card's request, which
+    `import/billboard.rs` answers once the prefab is made, drawing it on the CPU with
+    `import/capture.rs`, design/lod.md §7), run by `build.rs` a block per node (`plan_prefab`),
     saved as `@prefabs/<key>.scene`, which okami-ecs's `PrefabImporter`
     loads as a scene. What's written on a node beside its inputs is
     `Node::settings` (`Op::settings`: an entity's `components`, a

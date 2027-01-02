@@ -147,7 +147,8 @@ pub fn kind_of_op(op: &str) -> &'static str {
         "particles" => "particles",
         "cube" | "quad" | "sphere" | "tube" | "tuft" | "pipe" | "ribbon" => "mesh",
         "brush_set" | "tileset" => "brushes",
-        "entity" | "prefab" | "scene" | "combine" | "attach" | "place" | "repeat" | "scatter" | "on_points" | "on_lines" => "scene",
+        "entity" | "prefab" | "scene" | "combine" | "attach" | "place" | "repeat" | "scatter" | "on_points" | "on_lines"
+        | "with_billboard" => "scene",
         // (Not saved themselves: the build says so.)
         "lines" | "numbered" | "curve" | "resample" => "scene",
         _ => "texture",

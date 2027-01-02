@@ -28,7 +28,7 @@ struct SpriteIn {
     @location(5) uv_rect: vec4<f32>,      // texture rect: min.xy at the top-left, max.xy bottom-right
     @location(6) size_anchor: vec4<f32>,  // xy = size (world units), zw = anchor (0..1)
     @location(7) spin: f32,               // in-plane rotation, radians
-    @location(8) billboard: u32,          // 0 = fixed, 1 = camera, 2 = upright
+    @location(8) billboard: u32,          // 0 = fixed, 1 = camera, 2 = upright; from bit 8: how many views
     @location(9) param_slot: u32,         // index of this sprite's `Instance` block
     @location(10) entity: u32,            // the drawing entity's index + 1 (what the ID pass writes)
 };
@@ -63,6 +63,20 @@ fn camera_back() -> vec3<f32> {
     return vec3<f32>(globals.view[0].z, globals.view[1].z, globals.view[2].z);
 }
 
+// The view of a sprite with several (SpriteViews) to draw for a camera in
+// direction `to_camera` of it: 0 front, 1 right, 2 back, 3 left, 4 from above.
+fn sprite_view(views: u32, model: mat4x4<f32>, to_camera: vec3<f32>) -> u32 {
+    if views > 4u && to_camera.y > length(to_camera.xz) {
+        return 4u;
+    }
+    let front = dot(to_camera.xz, normalize(model[2].xz));
+    let right = dot(to_camera.xz, normalize(model[0].xz));
+    if abs(front) >= abs(right) {
+        return select(2u, 0u, front >= 0.0);
+    }
+    return select(3u, 1u, right >= 0.0);
+}
+
 // The world-space corner of this sprite's quad for `vertex` (0..5), with the
 // billboard mode applied.
 fn sprite_corner(vertex: u32, s: SpriteIn) -> SpriteCorner {
@@ -83,7 +97,9 @@ fn sprite_corner(vertex: u32, s: SpriteIn) -> SpriteCorner {
     out.corner = c;
     out.uv = vec2<f32>(mix(s.uv_rect.x, s.uv_rect.z, c.x), mix(s.uv_rect.w, s.uv_rect.y, c.y));
 
-    if s.billboard == 0u {
+    let billboard = s.billboard & 255u;
+    let views = s.billboard >> 8u;
+    if billboard == 0u {
         // Fixed: the transform's own XY plane.
         out.world_position = (model * vec4<f32>(offset, 0.0, 1.0)).xyz;
         out.normal = normalize(model[2].xyz);
@@ -95,7 +111,7 @@ fn sprite_corner(vertex: u32, s: SpriteIn) -> SpriteCorner {
     let scale = vec2<f32>(length(model[0].xyz), length(model[1].xyz));
     var right: vec3<f32>;
     var up: vec3<f32>;
-    if s.billboard == 1u {
+    if billboard == 1u {
         // Camera: parallel to the screen.
         right = camera_right();
         up = camera_up();
@@ -116,5 +132,18 @@ fn sprite_corner(vertex: u32, s: SpriteIn) -> SpriteCorner {
     }
     out.world_position = center + right * (offset.x * scale.x) + up * (offset.y * scale.y);
     out.normal = cross(right, up);
+    if billboard == 2u && views > 1u {
+        // The view seen best, out of those side by side. Lit by the object's own front.
+        let middle = vec3<f32>(0.0, (0.5 - s.size_anchor.w) * s.size_anchor.y * scale.y, 0.0);
+        let view = sprite_view(views, model, globals.camera_position.xyz - center - middle);
+        let cell = (s.uv_rect.z - s.uv_rect.x) / f32(views);
+        out.uv.x = s.uv_rect.x + cell * (f32(view) + c.x);
+        out.normal = normalize(vec3<f32>(model[2].x, 0.0, model[2].z));
+        if view == 4u {
+            // Lying flat, its top the way the object's back is; as deep as it's wide.
+            let flat = vec2<f32>(offset.x, (0.5 - c.y) * s.size_anchor.x);
+            out.world_position = center + middle + model[0].xyz * flat.x + model[2].xyz * flat.y;
+        }
+    }
     return out;
 }

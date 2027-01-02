@@ -59,6 +59,35 @@ pub struct ShaderBackend {
     pub(crate) fades: bool,
     /// Its pipelines draw in part what's [`Fade`](crate::Fade)d ([`Pipelines::fading`]).
     pub(crate) fading: bool,
+    /// It calls `okami_tint`: it can be drawn in a colour of its instance's.
+    pub(crate) tints: bool,
+    /// Its pipelines draw so ([`Look::Tinted`]).
+    pub(crate) tinted: bool,
+}
+
+/// How something is drawn, apart from its material: each by pipelines of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Look {
+    /// As its material says.
+    #[default]
+    Plain,
+    /// In part: its instance's [`Fade`](crate::Fade).
+    Fading,
+    /// In its instance's colour, shaded as it was (and in part, if it's fading): *Mesh levels*.
+    Tinted,
+}
+
+impl Look {
+    /// How an instance with `fade` is drawn, `tint`ed or not.
+    pub(crate) fn of(fade: crate::Fade, tint: bool) -> Self {
+        if tint {
+            Self::Tinted
+        } else if fade != crate::Fade::WHOLE {
+            Self::Fading
+        } else {
+            Self::Plain
+        }
+    }
 }
 
 impl ShaderBackend {
@@ -213,8 +242,8 @@ pub struct Pipelines {
     /// The picture's: main (but [`main`](Self::main), for one sample a
     /// pixel) and wire, by how many samples a pixel has (MSAA).
     picture: [BySamples<OnceLock<Option<wgpu::RenderPipeline>>>; 2],
-    /// The same for what's drawn in part, made when something first is.
-    fading: OnceLock<Option<Arc<Pipelines>>>,
+    /// The same for what's drawn in part, and for what's tinted, made when something first is.
+    looks: [OnceLock<Option<Arc<Pipelines>>>; 2],
 }
 
 impl Pipelines {
@@ -225,22 +254,8 @@ impl Pipelines {
         blend: BlendMode,
         double_sided: bool,
     ) -> Self {
-        let (variants, picture, fading) = Default::default();
-        Self { main, context, shader, blend, double_sided, variants, picture, fading }
-    }
-
-    /// Those leaving out the pixels an instance's [`Fade`](crate::Fade) says. Apart, since
-    /// a shader that can `discard` keeps the GPU from skipping what's hidden
-    /// before shading it. (These, if they can't be made.)
-    pub(crate) fn fading(self: &Arc<Self>) -> &Arc<Self> {
-        let fading = self.fading.get_or_init(|| {
-            let shader = ShaderBackend { fading: true, ..self.shader.clone() };
-            let main = crate::shader::pipeline(&self.context, &shader, self.blend, self.double_sided, Variant::Main, 1)
-                .inspect_err(|e| log::error!("render: {e}"))
-                .ok()?;
-            Some(Arc::new(Self::new(main, self.context.clone(), shader, self.blend, self.double_sided)))
-        });
-        fading.as_ref().unwrap_or(self)
+        let (variants, picture, looks) = Default::default();
+        Self { main, context, shader, blend, double_sided, variants, picture, looks }
     }
 
     /// Whether its shader can be drawn in part: the material compiler's can.
@@ -248,9 +263,28 @@ impl Pipelines {
         self.shader.fades
     }
 
-    /// Those drawing a batch: `fading`, or as they are.
-    pub(crate) fn of(self: &Arc<Self>, fading: bool) -> &Arc<Self> {
-        if fading { self.fading() } else { self }
+    /// Whether its shader can be drawn in a colour of its instance's: the same can.
+    pub(crate) fn tints(&self) -> bool {
+        self.shader.tints
+    }
+
+    /// Those drawing a batch that looks so. Apart for what's in part, since
+    /// a shader that can `discard` keeps the GPU from skipping what's hidden
+    /// before shading it. (These, if they can't be made.)
+    pub(crate) fn of(self: &Arc<Self>, look: Look) -> &Arc<Self> {
+        let slot = match look {
+            Look::Plain => return self,
+            Look::Fading => &self.looks[0],
+            Look::Tinted => &self.looks[1],
+        };
+        let other = slot.get_or_init(|| {
+            let shader = ShaderBackend { fading: self.shader.fades, tinted: look == Look::Tinted, ..self.shader.clone() };
+            let main = crate::shader::pipeline(&self.context, &shader, self.blend, self.double_sided, Variant::Main, 1)
+                .inspect_err(|e| log::error!("render: {e}"))
+                .ok()?;
+            Some(Arc::new(Self::new(main, self.context.clone(), shader, self.blend, self.double_sided)))
+        });
+        other.as_ref().unwrap_or(self)
     }
 
     /// Drawn by the transparent pass, not the colour pass. (The sky and

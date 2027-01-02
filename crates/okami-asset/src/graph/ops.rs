@@ -301,6 +301,14 @@ pub static OPS: &[Op] = &[
         &[],
         "prefab: a copy on each line, in its middle, its +x along it and stretched from `length` long (1) to the line's",
     ),
+    made(
+        "with_billboard",
+        &["prefab", "from", "size"],
+        Rule::Prefab(&[Type::Prefab, Type::F32, Type::F32]),
+        &[("size", 256.0)],
+        &["views"],
+        "prefab: as it is up to `from` metres away, and from there on a flat card of it, drawn when the content builds in its materials: from its `front`, its `sides` (all four; left out: these) or `sides_and_top`, each view `size` texels (256) along its longer side",
+    ),
     // points and lines drawn in a scene (graph/lines.rs)
     op("lines", &["scene"], Rule::Lines(&[Type::Prefab]), "lines: the points and lines drawn in a scene (its `Points` and `EdgeTopology`), where they are in it"),
     op("numbered", &["lines", "number"], Rule::Lines(&[Type::Lines, Type::F32]), "lines: only the points and lines with that brush number"),
@@ -394,8 +402,8 @@ pub const MESH_PRIMITIVES: [&str; 5] = ["cube", "quad", "sphere", "tube", "tuft"
 pub const MESHES_ALONG: [&str; 2] = ["pipe", "ribbon"];
 
 /// The ops making a prefab.
-pub const PREFAB_OPS: [&str; 10] =
-    ["entity", "prefab", "scene", "combine", "attach", "place", "repeat", "scatter", "on_points", "on_lines"];
+pub const PREFAB_OPS: [&str; 11] =
+    ["entity", "prefab", "scene", "combine", "attach", "place", "repeat", "scatter", "on_points", "on_lines", "with_billboard"];
 
 /// The built-in op named `name`.
 pub fn builtin(name: &str) -> Option<&'static Op> {

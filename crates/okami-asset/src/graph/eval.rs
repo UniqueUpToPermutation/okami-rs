@@ -101,6 +101,10 @@ pub struct PointLight {
     pub range: f32,
 }
 
+/// What a function written in WGSL gives for its inputs' values (a value per output): it
+/// doesn't run here. `None`: nothing known.
+pub type Calls<'a> = &'a dyn Fn(&super::FunctionGraph, &[Value]) -> Option<Vec<Value>>;
+
 /// Where a material is run: its stage inputs by name (`uv`, `world_normal`;
 /// a missing one is zero), the lights, and its textures (`texture` slot,
 /// uv → colour; `None`: white).
@@ -114,6 +118,8 @@ pub struct Point<'a> {
     /// (`None`, or past the end: its own). The texture baker gives a
     /// function's inputs this way, per texel.
     pub uniforms: Vec<Option<Value>>,
+    /// Stands in for the functions in WGSL (`None`: they give zero).
+    pub calls: Option<Calls<'a>>,
 }
 
 impl Point<'_> {
@@ -171,13 +177,13 @@ impl Run<'_, '_> {
                 }
                 InstrKind::Call { function, args } => {
                     let called = &self.compiled.functions[*function as usize];
-                    match called.wgsl.as_ref().and_then(|w| Some((w.returns_struct, w.cpu.as_ref()?))) {
-                        Some((fields, code)) => {
-                            let given = args.iter().zip(&called.inputs);
-                            let args: Vec<Value> = given.map(|(a, i)| widen_to(self.operand(a), i.ty)).collect();
-                            let outputs = code.run(&args);
+                    let given = args.iter().zip(&called.inputs);
+                    let args: Vec<Value> = given.map(|(a, i)| widen_to(self.operand(a), i.ty)).collect();
+                    let code = called.wgsl.as_ref().and_then(|w| w.cpu.as_ref());
+                    match code.map(|code| code.run(&args)).or_else(|| self.point.calls?(called, &args)) {
+                        Some(outputs) => {
                             let first = outputs.first().copied().unwrap_or(Value::f32(0.0));
-                            if fields {
+                            if called.wgsl.as_ref().is_some_and(|w| w.returns_struct) {
                                 self.structs.insert(instr.id, (*function, outputs));
                             }
                             first

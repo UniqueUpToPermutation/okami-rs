@@ -4,7 +4,9 @@
 //! anything else (okami-visual's examples) can call them directly
 //! ([`import`]).
 
+mod billboard;
 pub mod brushes;
+mod capture;
 mod compile_context;
 mod context;
 pub mod density;
@@ -32,6 +34,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::Asset;
 
 pub use brushes::{BrushLibrary, BrushesImporter, BrushesParams, ContentBrush, Neighbour, Piece, Quarter, Subtiles, TileVariant, is_content_set};
+pub use capture::Views;
 pub use compile_context::{CompileContext, CompileExtras};
 pub use context::LoadContext;
 pub use density::{DensityImporter, DensityParams, read_density, write_density};

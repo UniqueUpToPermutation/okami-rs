@@ -38,6 +38,7 @@ pub mod static_mesh;
 pub mod tentacles;
 pub mod terrain;
 pub mod text;
+pub mod wood;
 
 /// What a scene's module gives the sim: its game blocks (and the
 /// components its scene file uses).
@@ -73,6 +74,7 @@ pub const EXAMPLES: &[Example] = &[
     Example { name: "tentacles", about: "Skinned tentacles swaying under a dusk sky", game: tentacles::game },
     Example { name: "terrain", about: "Hills from a heightmap, drawn in patches finer near the camera", game: terrain::game },
     Example { name: "text", about: "MSDF text under a violet sky", game: text::game },
+    Example { name: "wood", about: "A wood of trees and cabins, far away the flat cards the content build drew of them", game: wood::game },
 ];
 
 /// The folder of the project named `name` (`projects/<name>`).

@@ -92,6 +92,21 @@ impl CompileContext {
         Ok(())
     }
 
+    /// Another for the same content folder, for a file this compile makes something of.
+    pub(crate) fn beside(&self) -> Self {
+        Self { content: self.content.clone(), unsaved: self.unsaved.clone(), reads: RefCell::default(), shared: RefCell::default() }
+    }
+
+    /// What `other` read is read by this one too (what it shared isn't shared).
+    pub(crate) fn read_with(&self, other: &CompileContext) {
+        self.reads.borrow_mut().extend(other.reads.borrow().iter().cloned());
+    }
+
+    /// The shared output at `path`, if it's one.
+    pub(crate) fn shared_at(&self, path: &str) -> Option<Vec<u8>> {
+        self.shared.borrow().iter().find(|(p, _)| p == path).map(|(_, bytes)| bytes.clone())
+    }
+
     /// What it read and would share.
     pub fn finish(self) -> CompileExtras {
         CompileExtras { reads: self.reads.into_inner(), shared: self.shared.into_inner() }

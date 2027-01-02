@@ -8,6 +8,22 @@ use okami_geometry::Aabb;
 
 use crate::{Fade, MAX_FRUSTUMS, MeshBackend, VisibleRange, frame::FrameInfo};
 
+/// What VS Code's *Mesh levels* visualizer draws each mesh in, by its level: an eighth of a turn of hue each, from green.
+pub(crate) const LEVEL_TINTS: [glam::Vec4; okami_asset::mesh::MAX_LEVELS] = [
+    glam::Vec4::new(0.2, 1.0, 0.3, 1.0),
+    glam::Vec4::new(0.7, 1.0, 0.15, 1.0),
+    glam::Vec4::new(1.0, 0.85, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.5, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.15, 0.1, 1.0),
+    glam::Vec4::new(1.0, 0.1, 0.5, 1.0),
+    glam::Vec4::new(0.75, 0.15, 1.0, 1.0),
+    glam::Vec4::new(0.4, 0.3, 1.0, 1.0),
+];
+
+/// And a card standing in for something nearer (a sprite with a [`VisibleRange`](crate::VisibleRange)
+/// of its own, starting somewhere): cyan.
+pub(crate) const CARD_TINT: glam::Vec4 = glam::Vec4::new(0.1, 0.85, 1.0, 1.0);
+
 /// How every mesh is drawn: `[meshes]` in the project's
 /// `config/render.toml`, or a profile's.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
