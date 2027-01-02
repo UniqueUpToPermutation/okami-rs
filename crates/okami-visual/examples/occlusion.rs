@@ -287,4 +287,35 @@ mod tests {
         let on_fading = light(&fading, &camera, FRONT + camera.transform().rotation * Vec3::Y * 0.25);
         assert!((on_fading / open - 1.0).abs() < 0.08, "{on_fading}, not {open}");
     }
+
+    /// A 2D scene: a sprite seen flat, an `Ambient` beside it, and a mesh if `MESH`.
+    struct Flat<const MESH: bool>;
+
+    impl<const MESH: bool> Example for Flat<MESH> {
+        const TITLE: &'static str = "flat";
+        const PASSES: Passes = Passes { meshes: true, sprites: true, ..Passes::NONE };
+
+        fn init(setup: &mut Setup<'_>) -> Self {
+            let image = setup.texture("white", 1, 1, vec![255; 4]);
+            let material = setup.graph_material("sprite", "sprite", move |m| m.with_texture_named("image", image.clone()));
+            if MESH {
+                slab(setup, Vec3::new(0.0, 0.0, -2.0), Vec3::ONE);
+            }
+            let sim = &mut setup.sim;
+            sim.set_camera(Camera { projection: Projection::Orthographic, height: 5.0, ..Camera::default() }, Vec3::Z * 5.0, Vec3::ZERO);
+            let sprite = sim.spawn();
+            sim.set(sprite, okami_visual::sprite::SpriteDraw::new(material));
+            sim.set(sprite, Ambient::default());
+            Self
+        }
+
+        fn simulate(&mut self, _time: f64, _sim: &mut Sim<'_>) {}
+    }
+
+    /// Sprites aren't darkened: a scene of them alone doesn't pay for working it out.
+    #[test]
+    fn a_scene_of_sprites_goes_without() {
+        assert!(!Headless::<Flat<false>>::new().occluded());
+        assert!(Headless::<Flat<true>>::new().occluded());
+    }
 }
