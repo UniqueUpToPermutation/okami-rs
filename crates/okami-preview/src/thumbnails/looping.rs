@@ -67,7 +67,7 @@ pub fn small_cut(image: &Image) -> Result<RgbaImage, String> {
     // Colours weighed by how much there is, or nothing's black would darken the edges.
     for p in rgba.pixels_mut() {
         let a = u16::from(p[3]);
-        [0, 1, 2].map(|i| p[i] = (u16::from(p[i]) * a / 255) as u8);
+        (0..3).for_each(|i| p[i] = (u16::from(p[i]) * a / 255) as u8);
     }
     // A square round it, and a little air.
     let side = ((to.0 - from.0).max(to.1 - from.1) as f32 * 1.06).ceil() as u32;
@@ -78,7 +78,7 @@ pub fn small_cut(image: &Image) -> Result<RgbaImage, String> {
     let mut out = image::imageops::resize(&square, SIZE, SIZE, FilterType::Triangle);
     for p in out.pixels_mut() {
         let a = u16::from(p[3]).max(1);
-        [0, 1, 2].map(|i| p[i] = (u16::from(p[i]) * 255 / a).min(255) as u8);
+        (0..3).for_each(|i| p[i] = (u16::from(p[i]) * 255 / a).min(255) as u8);
     }
     Ok(out)
 }
