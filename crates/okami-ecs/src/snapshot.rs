@@ -6,7 +6,7 @@ use std::{any::TypeId, collections::HashMap};
 use crate::{
     Entity, Tags, World,
     entity::{Entities, Lease},
-    storage::{AnyStorage, SparseSet},
+    storage::{AnyStorage, SparseSet, TypeMap},
     tags::TagSets,
 };
 
@@ -24,7 +24,7 @@ use crate::{
 pub struct Snapshot {
     frame: Option<u64>,
     entities: Entities,
-    storages: HashMap<TypeId, Box<dyn AnyStorage>>,
+    storages: TypeMap<Box<dyn AnyStorage>>,
     tagged: TagSets,
     /// By component type, the changes no [`Changed`](crate::Changed) had told of yet: the last step's
     /// writes, which the next step hears of.

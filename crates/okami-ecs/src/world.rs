@@ -15,7 +15,7 @@ use crate::{
     history::AnyHistory,
     hierarchy::{Unplaced, WorldTransform},
     prefab::{MAX_PREFAB_DEPTH, PrefabIndex, Unexpanded},
-    storage::AnyStorage,
+    storage::{AnyStorage, TypeMap, stamp},
     tags::{TagSets, Tags},
 };
 
@@ -31,9 +31,9 @@ use crate::{
 #[derive(Default)]
 pub struct World {
     pub(crate) entities: Entities,
-    pub(crate) storages: HashMap<TypeId, Box<dyn AnyStorage>>,
+    pub(crate) storages: TypeMap<Box<dyn AnyStorage>>,
     /// The asset section: per type, an `AssetSet<T>`.
-    assets: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    assets: TypeMap<Box<dyn Any + Send + Sync>>,
     /// Each tag's entities, kept from their `Tags`.
     pub(crate) tagged: TagSets,
     /// Staged changes that came to nothing (their entity was gone).
@@ -45,8 +45,10 @@ pub struct World {
     /// Scenes left out of what blocks are handed (by root): see
     /// [`exclude_scenes`](World::exclude_scenes).
     excluded: HashSet<Entity>,
+    /// Another for every other choice of them (0: none).
+    exclusion: u64,
     /// What chosen types were on past frames (`history.rs`).
-    pub(crate) histories: HashMap<TypeId, Box<dyn AnyHistory>>,
+    pub(crate) histories: TypeMap<Box<dyn AnyHistory>>,
     /// The frame changes are made on, if they're numbered.
     pub(crate) frame: Option<u64>,
     /// The newest frame there's been, however far it's gone back since.
@@ -461,8 +463,11 @@ impl World {
     /// their changes. A new scene (an entity spawned with no parent) isn't
     /// left out.
     pub fn exclude_scenes(&mut self, roots: impl IntoIterator<Item = Entity>) {
-        self.excluded.clear();
-        self.excluded.extend(roots);
+        let roots: HashSet<Entity> = roots.into_iter().collect();
+        if roots != self.excluded {
+            self.exclusion = if roots.is_empty() { 0 } else { stamp() };
+            self.excluded = roots;
+        }
     }
 
     /// The scenes left out ([`exclude_scenes`](Self::exclude_scenes)), by root.
@@ -474,6 +479,49 @@ impl World {
     /// default, and then it costs nothing; else it walks up to the root.
     pub fn is_excluded(&self, entity: Entity) -> bool {
         !self.excluded.is_empty() && self.excluded.contains(&self.scene_of(entity))
+    }
+
+    /// Says which entities there are: while it's the same, they are.
+    pub fn shape(&self) -> u64 {
+        self.entities.shape()
+    }
+
+    /// [`SparseSet::shape`] of the `T`s (0: there never were any).
+    pub fn shape_of<T: Component>(&self) -> u64 {
+        self.storage::<T>().map_or(0, SparseSet::shape)
+    }
+
+    /// [`SparseSet::written`] of the `T`s (0: there never were any).
+    pub fn written_of<T: Component>(&self) -> u64 {
+        self.storage::<T>().map_or(0, SparseSet::written)
+    }
+
+    /// Says what's under what, and which entities are [hidden](Self::is_hidden): while it's the same, they are.
+    pub fn hiding(&self) -> [u64; 6] {
+        let [disabled, editing, parents, spawned] = self.disabling();
+        [self.shape_of::<crate::Hidden>(), self.shape_of::<crate::PlayedBy>(), disabled, editing, parents, spawned]
+    }
+
+    /// Says which entities are [disabled](Self::is_disabled).
+    fn disabling(&self) -> [u64; 4] {
+        // (What's above what goes by `Parent`s' and `SpawnedBy`s' values.)
+        [self.shape_of::<crate::Disabled>(), self.shape_of::<crate::Editing>(), self.written_of::<Parent>(), self.written_of::<crate::SpawnedBy>()]
+    }
+
+    /// Whether any entity may be [disabled](Self::is_disabled).
+    pub(crate) fn disables(&self) -> bool {
+        self.storage::<crate::Disabled>().is_some_and(|s| !s.is_empty())
+    }
+
+    /// Says which entities are [left out](Self::is_left_out), or only which are of scenes
+    /// that are (`even_disabled`).
+    pub(crate) fn leaving_out(&self, even_disabled: bool) -> [u64; 5] {
+        let [disabled, editing, parents, spawned] = match !even_disabled && self.disables() {
+            true => self.disabling(),
+            false if self.exclusion != 0 => [0, 0, self.written_of::<Parent>(), 0],
+            false => [0; 4],
+        };
+        [self.exclusion, disabled, editing, parents, spawned]
     }
 
     /// Every scene: the entities without a parent, in index order.
@@ -826,7 +874,7 @@ impl World {
 
 /// The scene `entity` is in, read from the storages alone (where `self`
 /// is partly borrowed: [`World::take_changes`]).
-fn scene_of_in(storages: &HashMap<TypeId, Box<dyn AnyStorage>>, entity: Entity) -> Entity {
+fn scene_of_in(storages: &TypeMap<Box<dyn AnyStorage>>, entity: Entity) -> Entity {
     let parents = storages.get(&TypeId::of::<Parent>()).and_then(|s| s.as_any().downcast_ref::<SparseSet<Parent>>());
     crate::hierarchy::scene_of(entity, |e| parents.and_then(|p| p.get(e)).map(|p| p.get()))
 }

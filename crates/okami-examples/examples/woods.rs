@@ -10,7 +10,7 @@
 //! time, 1280 × 720. Each wood twice: with the example `wood`'s tree, which is
 //! meshes near by and a card far away, and with a tree of a single mesh, what
 //! the least an entity per tree can cost is seen by. The camera stands in the
-//! middle; `still`, then `turning`.
+//! middle; `still`, then `turning`, then with something new in the scene every frame, `spawning`.
 //!
 //! - **sim**, **render**: the CPU's time for the sim's step, and for the
 //!   renderer's up to handing its work to the GPU. One after the other in a
@@ -61,7 +61,8 @@ fn adapter() -> String {
 
 fn measure(count: u32, tree: &str, each: &str) -> Result<(), String> {
     let mut row = format!("| {count} | {each} |");
-    for turning in [false, true] {
+    for moving in ["still", "turning", "spawning"] {
+        let turning = moving == "turning";
         let dir = project(count, tree, turning);
         let mut engine = Headless::start(&dir, wood::game, SIZE, &dir.join("out"), 1)?;
         let started = Instant::now();
@@ -79,7 +80,7 @@ fn measure(count: u32, tree: &str, each: &str) -> Result<(), String> {
                 return Err(format!("{entities} entities after 5 minutes"));
             }
         }
-        if turning {
+        if moving != "still" {
             row = "| | | | |".into();
         } else {
             let _ = write!(row, " {before} | {:.1} s, {:.0} ms |", started.elapsed().as_secs_f32(), longest.as_secs_f32() * 1e3);
@@ -87,6 +88,11 @@ fn measure(count: u32, tree: &str, each: &str) -> Result<(), String> {
         let (mut sim, mut render, mut gpu) = (vec![], vec![], vec![]);
         let began = Instant::now();
         while sim.len() < FRAMES && began.elapsed() < AT_MOST {
+            if moving == "spawning" {
+                let mut world = engine.sim().world_mut();
+                let new = world.spawn();
+                world.insert(new, okami_visual::Transform::default());
+            }
             let mut at = Instant::now();
             engine.round_by(|label| {
                 match label {
@@ -100,8 +106,8 @@ fn measure(count: u32, tree: &str, each: &str) -> Result<(), String> {
             gpu.push(at.elapsed());
         }
         let [sim, render, gpu] = [sim, render, gpu].map(median);
-        println!("{row} {} | {sim:.1} | {render:.1} | {:.1} | {gpu:.1} |", if turning { "turning" } else { "still" }, sim + render);
-        if std::env::var_os("OKAMI_PICTURES").is_some() && !turning {
+        println!("{row} {} | {sim:.1} | {render:.1} | {:.1} | {gpu:.1} |", moving, sim + render);
+        if std::env::var_os("OKAMI_PICTURES").is_some() && moving == "still" {
             std::fs::write(dir.join("picture.rgba"), engine.pixels()?).map_err(|e| e.to_string())?;
         }
         assert!(engine.scene().world().storage::<RenderSceneGlobals>().is_some());

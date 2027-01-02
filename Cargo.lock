@@ -3174,6 +3174,7 @@ dependencies = [
  "okami-block",
  "okami-ecs-derive",
  "okami-geometry",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
  "toml",

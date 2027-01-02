@@ -196,12 +196,13 @@ impl Block for SkinnedPrep {
         let lenses = Lenses::new(frame);
         let poses = io.read(self.poses);
         let poses = poses.view();
-        let draws = draws.view();
-        for (entity, (draw, transform, values)) in draws.iter() {
+        let view = draws.view();
+        for &entity in draws.entities() {
             let seen = visible.any(entity) & wanted;
             if seen == 0 {
                 continue;
             }
+            let Some((draw, transform, values)) = view.get(entity) else { continue };
             let (mesh_key, material_key) = (draw.mesh.key(), draw.material.key());
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Skinned) else {
                 continue;
@@ -209,7 +210,7 @@ impl Block for SkinnedPrep {
             let Some(skeleton) = skeletons.get(draw.skeleton.key()) else { continue };
             let Some(mesh) = meshes.get(mesh_key).filter(|m| m.skinned) else { continue };
 
-            let posed = draws.world().and_then(|w| w.marked_by::<Pose>(entity));
+            let posed = view.world().and_then(|w| w.marked_by::<Pose>(entity));
             let joint_offset = *b.offsets.entry((posed, draw.skeleton.key())).or_insert_with(|| {
                 let offset = b.joint_matrices.len() as u32;
                 let pose = posed.and_then(|e| poses.get(e));

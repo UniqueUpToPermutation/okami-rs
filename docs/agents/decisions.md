@@ -5738,6 +5738,16 @@ strength, plants that replace each other, readable previews of small plants, and
 - **A plant's preview colour is its generator's** (`[preview]`), as the mesh has no material of its own there.
 - **Light for scenes without any is the renderer's, by a flag**, not entities the editor adds: nothing to hide from the tree, picks, dumps and saves.
 
+## 2027-01-02: Nothing is done again for what hasn't changed
+
+**Owner**, shown what big woods cost ([lod](../design/lod.md) §8): "Skip work for what hasn't changed", rather than far trees without entities.
+
+- **Queries keep their lists by stamps, not by lists of changes**: every `SparseSet` has a number that changes whenever its entities or their order do (`shape`), and a query is listed again when one of its
+  numbers is another. Adding to a list in place would have to keep the storages' order (steps stepped again depend on it), and a removal swaps the last one in. Listing again is rare, and side by side it's cheap enough.
+- **`PropagateTransforms` starts from what moved** (this step's writes, and `Changed<Transform>` and `Changed<Parent>`), not from the roots.
+- **`TypeId`s aren't hashed again** to find a storage: std's hash was most of reading a component.
+- **Entities without a box are still asked about each frame**: leaving out kinds known not to draw would silently lose a new kind's.
+
 ## 2027-01-02: Ambient occlusion
 
 - **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.

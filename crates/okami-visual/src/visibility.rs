@@ -24,7 +24,7 @@ use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use std::borrow::Cow;
 
-use okami_ecs::{Assets, Changed, Entity, WorldTransform};
+use okami_ecs::{Assets, Changed, Entity, SparseSet, World, WorldTransform};
 use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
 use rayon::prelude::*;
@@ -32,7 +32,9 @@ use rayon::prelude::*;
 use crate::{
     DebugDraw, Fade, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, Pose, PoseQuery, SkeletonBackend, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
     frame::{FRAME, FrameInfo},
-    levels::Lenses,
+    layers::{Layer, Layers},
+    levels::{Lenses, bits},
+    ranges::VisibleRange,
     skinned_mesh::SkinnedDraw,
     sprite::SpriteDraw,
     static_mesh::MeshDraw,
@@ -96,7 +98,7 @@ pub const SKINNED_MARGIN: f32 = 0.5;
 #[derive(Default)]
 pub struct SceneBounds {
     trees: HashMap<Option<Entity>, DynamicTree<Entity>>,
-    entries: HashMap<Entity, Entry>,
+    entries: SparseSet<Entry>,
     /// Drawn, but waiting for an asset its box needs (a mesh, a font):
     /// tried again every step.
     pending: Vec<Entity>,
@@ -185,7 +187,7 @@ impl SceneBounds {
 
     /// Whether `entity` has a box in the tree.
     pub fn contains(&self, entity: Entity) -> bool {
-        self.entries.contains_key(&entity)
+        self.entries.contains(entity)
     }
 
     /// How many entities have a box.
@@ -199,23 +201,23 @@ impl SceneBounds {
 
     /// Every entity with a box.
     pub fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.entries.keys().copied()
+        self.entries.entities().iter().copied()
     }
 
     /// Every entity's own box, with its scene's root (`None`: the entity is
     /// a root itself), in no order.
     pub fn boxes(&self) -> impl Iterator<Item = (Entity, Option<Entity>, Aabb)> + '_ {
-        self.entries.iter().map(|(&entity, entry)| (entity, entry.scene, entry.aabb))
+        self.entries.iter().map(|(entity, entry)| (entity, entry.scene, entry.aabb))
     }
 
     /// `entity`'s own box.
     pub fn aabb(&self, entity: Entity) -> Option<Aabb> {
-        self.entries.get(&entity).map(|entry| entry.aabb)
+        self.entries.get(entity).map(|entry| entry.aabb)
     }
 
     /// `entity`'s box in its tree (enlarged: see [`DynamicTree`]).
     pub fn fat_aabb(&self, entity: Entity) -> Option<Aabb> {
-        let entry = self.entries.get(&entity)?;
+        let entry = self.entries.get(entity)?;
         self.trees.get(&entry.scene)?.fat_aabb(entry.proxy)
     }
 
@@ -254,7 +256,7 @@ impl SceneBounds {
         self.dirty.append(&mut self.pending);
         if rescope {
             let tree_of = |e: Entity| Some(scene_of(e)).filter(|&root| root != e);
-            let moved = self.entries.iter().filter(|(e, entry)| entry.scene != tree_of(**e)).map(|(e, _)| *e);
+            let moved = self.entries.iter().filter(|(e, entry)| entry.scene != tree_of(*e)).map(|(e, _)| e);
             self.dirty.extend(moved);
         }
 
@@ -271,7 +273,7 @@ impl SceneBounds {
         if !self.changed_assets.is_empty() {
             let changed = &self.changed_assets;
             let users = self.entries.iter().filter(|(_, e)| e.sources.iter().flatten().any(|s| changed.contains(s)));
-            self.dirty.extend(users.map(|(&entity, _)| entity));
+            self.dirty.extend(users.map(|(entity, _)| entity));
         }
 
         self.dirty.sort_unstable();
@@ -292,10 +294,10 @@ impl SceneBounds {
             }
             // Its scene's tree; a root itself, the top's.
             let scene = Some(scene_of(entity)).filter(|&root| root != entity);
-            if self.entries.get(&entity).is_some_and(|entry| entry.scene != scene) {
+            if self.entries.get(entity).is_some_and(|entry| entry.scene != scene) {
                 self.forget(entity); // into its new scene's tree
             }
-            match self.entries.get_mut(&entity) {
+            match self.entries.get_mut(entity) {
                 Some(entry) => {
                     entry.sources = draw.sources;
                     entry.aabb = draw.aabb;
@@ -312,7 +314,7 @@ impl SceneBounds {
     }
 
     fn forget(&mut self, entity: Entity) {
-        if let Some(entry) = self.entries.remove(&entity)
+        if let Some(entry) = self.entries.remove(entity)
             && let Some(tree) = self.trees.get_mut(&entry.scene)
         {
             tree.remove(entry.proxy);
@@ -543,8 +545,10 @@ fn both<T>(changed: &Changed<T>) -> impl Iterator<Item = Entity> + '_ {
 /// mesh not loaded) isn't culled.
 #[derive(Clone, Debug, Default)]
 pub struct Visible {
-    /// By entity index: a bit per frustum.
-    masks: Vec<u64>,
+    /// By entity index: a bit per frustum that sees it, and per frustum that draws any of it.
+    masks: Vec<(u64, u64)>,
+    /// Those seen: only their masks aren't 0.
+    seen: Vec<Entity>,
     frustums: usize,
     /// What's drawn in part ([`VisibleRange`](crate::VisibleRange)), by entity: how much, in which frustums.
     fading: HashMap<Entity, Vec<(Fade, u64)>>,
@@ -559,15 +563,18 @@ impl Visible {
     /// The frustums that see `entity`, a bit each (bit `f` for frustum `f`).
     /// What's fading counts while there's more than half of it.
     pub fn mask(&self, entity: Entity) -> u64 {
-        self.masks.get(entity.index() as usize).copied().unwrap_or(0)
+        self.masks.get(entity.index() as usize).map_or(0, |m| m.0)
     }
 
     /// Leave out what's too small on the screen to be worth drawing
     /// ([`MeshSettings::smallest`](crate::MeshSettings)).
     fn leave_out_small(&mut self, bounds: &SceneBounds, lenses: &Lenses) {
-        for (entity, _, aabb) in bounds.boxes() {
-            if let Some(mask) = self.masks.get_mut(entity.index() as usize).filter(|mask| **mask != 0) {
-                *mask = lenses.big_enough(&aabb, *mask);
+        let mut judges = Judges::default();
+        for &entity in &self.seen {
+            if let Some(aabb) = bounds.aabb(entity) {
+                let (mask, any) = &mut self.masks[entity.index() as usize];
+                *mask = judges.of(*mask, lenses).iter().filter(|(camera, _)| lenses.big_enough(&aabb, *camera)).fold(0, |mask, (_, its)| mask | its);
+                *any = *mask;
             }
         }
     }
@@ -584,32 +591,38 @@ impl Visible {
 
     /// The frustums drawing any of `entity`, however little.
     pub fn any(&self, entity: Entity) -> u64 {
-        self.fading.get(&entity).into_iter().flatten().fold(self.mask(entity), |mask, (_, frustums)| mask | frustums)
+        self.masks.get(entity.index() as usize).map_or(0, |m| m.1)
     }
 
     /// Leave out what's nearer or further than it's to be seen from
     /// ([`VisibleRange`](crate::VisibleRange)), and note what's coming or going. The last to
     /// leave anything out.
-    fn leave_out_of_range(&mut self, world: &okami_ecs::World, lenses: &Lenses) {
-        if world.storage::<crate::VisibleRange>().is_none_or(|ranges| ranges.is_empty()) {
+    fn leave_out_of_range(&mut self, world: &World, lenses: &Lenses, all: &Everything, scratch: &mut RangeScratch) {
+        if all.ranges.is_empty() {
             return;
         }
-        for entity in world.entities() {
-            if let Some(mask) = self.masks.get_mut(entity.index() as usize).filter(|mask| **mask != 0) {
-                let mut parts: Vec<(Fade, u64)> = Vec::new();
-                lenses.in_range(world, entity, *mask, |f, fade| {
-                    if !fade.is_some_and(Fade::mostly) {
-                        *mask &= !(1 << f);
-                    }
-                    let Some(fade) = fade.filter(|&fade| fade != Fade::WHOLE) else { return };
-                    match parts.iter_mut().find(|(same, _)| *same == fade) {
-                        Some((_, frustums)) => *frustums |= 1 << f,
-                        None => parts.push((fade, 1 << f)),
-                    }
-                });
-                if !parts.is_empty() {
-                    self.fading.insert(entity, parts);
+        scratch.restart(all.ranges.len());
+        let mut judges = Judges::default();
+        for &entity in &self.seen {
+            let Some(drawable) = all.get(entity).filter(|d| d.range != NONE) else { continue };
+            let (mask, any) = &mut self.masks[entity.index() as usize];
+            let mut parts: Vec<(Fade, u64)> = Vec::new();
+            for &(camera, frustums) in judges.of(*mask, lenses) {
+                let fade = scratch.fade(drawable.range, camera, world, lenses, all);
+                if fade.is_none() {
+                    *any &= !frustums;
                 }
+                if !fade.is_some_and(Fade::mostly) {
+                    *mask &= !frustums;
+                }
+                let Some(fade) = fade.filter(|&fade| fade != Fade::WHOLE) else { continue };
+                match parts.iter_mut().find(|(same, _)| *same == fade) {
+                    Some((_, both)) => *both |= frustums,
+                    None => parts.push((fade, frustums)),
+                }
+            }
+            if !parts.is_empty() {
+                self.fading.insert(entity, parts);
             }
         }
     }
@@ -619,22 +632,16 @@ impl Visible {
         f < MAX_FRUSTUMS && self.mask(entity) & (1 << f) != 0
     }
 
-    /// Recompute for `frustums`: `entities` every entity with its scene's
-    /// root and its layer;
-    /// `cull`: walk each frustum's scene's tree in `bounds` (each frustum's
-    /// hits in `scratch`, kept between frames), else every frustum sees
-    /// all of its scene.
-    pub fn compute(
-        &mut self,
-        bounds: &SceneBounds,
-        frustums: &[SeenBy],
-        cull: bool,
-        entities: impl IntoIterator<Item = (Entity, Entity, usize)>,
-        scratch: &mut VisibilityScratch,
-    ) {
+    /// Recompute for `frustums`, of `all`: with `cull`, by walking each
+    /// frustum's scene's tree in `bounds` (each frustum's hits in
+    /// `scratch`, kept between frames), and only what's hit is looked at;
+    /// else every frustum sees all of its scene.
+    pub fn compute(&mut self, bounds: &SceneBounds, frustums: &[SeenBy], cull: bool, all: &Everything, scratch: &mut VisibilityScratch) {
         let frustums = &frustums[..frustums.len().min(MAX_FRUSTUMS)];
         self.frustums = frustums.len();
-        self.masks.fill(0);
+        for entity in self.seen.drain(..) {
+            self.masks[entity.index() as usize] = (0, 0);
+        }
         self.fading.clear();
         // Which frustums each scene's entities are seen by at all.
         let mut everywhere = 0u64;
@@ -649,8 +656,17 @@ impl Visible {
                 None => everywhere |= 1 << f,
             }
         }
+        scratch.by_scene.clear();
+        scratch.by_scene.extend(all.scenes.iter().map(|root| everywhere | scratch.scenes.get(root).copied().unwrap_or(0)));
+        let scenes = &scratch.by_scene;
+        let mut see = |drawable: &Drawable, hit: u64| {
+            let mask = scenes[drawable.scene as usize] & layers.get(drawable.layer).copied().unwrap_or(0) & hit;
+            if mask != 0 {
+                *slot(&mut self.masks, drawable.entity) = (mask, mask);
+                self.seen.push(drawable.entity);
+            }
+        };
         if cull {
-            scratch.hits.fill(0);
             scratch.per_frustum.resize_with(frustums.len(), Default::default);
             // Layers through one camera share its walk: the first's.
             scratch.walked.clear();
@@ -676,21 +692,192 @@ impl Visible {
             for (f, (_, hits)) in scratch.per_frustum[..frustums.len()].iter().enumerate() {
                 let sharing = scratch.walked.iter().enumerate().filter(|&(_, &w)| w == f).fold(0u64, |mask, (g, _)| mask | 1 << g);
                 for &entity in hits {
-                    *slot(&mut scratch.hits, entity) |= sharing;
+                    let hit = slot(&mut scratch.hits, entity);
+                    if *hit == 0 {
+                        scratch.hit.push(entity);
+                    }
+                    *hit |= sharing;
+                }
+            }
+            for entity in scratch.hit.drain(..) {
+                let hit = std::mem::take(&mut scratch.hits[entity.index() as usize]);
+                if let Some(drawable) = all.get(entity) {
+                    see(drawable, hit);
+                }
+            }
+            all.boxless.iter().for_each(|&at| see(&all.entities[at as usize], u64::MAX));
+        } else {
+            all.entities.iter().for_each(|drawable| see(drawable, u64::MAX));
+        }
+    }
+}
+
+/// No place in a list.
+const NONE: u32 = u32::MAX;
+
+/// Every entity that may be drawn, as [`Visible::compute`] asks of them: kept from
+/// frame to frame, as making it goes through all of them.
+#[derive(Default)]
+pub struct Everything {
+    entities: Vec<Drawable>,
+    /// By entity index: its place in `entities`, or [`NONE`].
+    places: Vec<u32>,
+    /// The places of those without a box, which aren't culled.
+    boxless: Vec<u32>,
+    /// Their scenes, by root.
+    scenes: Vec<Entity>,
+    /// What has a [`VisibleRange`], and the place here of the nearest above it that does.
+    ranges: Vec<(Entity, u32)>,
+    /// What it was made from.
+    of: Option<([u64; 10], Layers)>,
+    /// For making it.
+    there: Vec<Entity>,
+    found: Vec<Option<(Entity, Entity, usize)>>,
+    /// By entity index: its place in `ranges`, if it has one.
+    range_places: Vec<u32>,
+}
+
+struct Drawable {
+    entity: Entity,
+    /// Its scene, by its place in [`Everything::scenes`].
+    scene: u32,
+    layer: usize,
+    /// The place in [`Everything::ranges`] of its own or the nearest above it, or [`NONE`].
+    range: u32,
+}
+
+impl Everything {
+    /// `entities`, each with its scene's root and its layer; those with a box are in `bounds`.
+    pub fn new(bounds: &SceneBounds, entities: impl IntoIterator<Item = (Entity, Entity, usize)>) -> Self {
+        let mut all = Self::default();
+        all.list(bounds, entities);
+        all
+    }
+
+    fn list(&mut self, bounds: &SceneBounds, entities: impl IntoIterator<Item = (Entity, Entity, usize)>) {
+        self.entities.clear();
+        self.places.clear();
+        self.boxless.clear();
+        self.scenes.clear();
+        self.ranges.clear();
+        let mut scenes: HashMap<Entity, u32> = HashMap::new();
+        for (entity, root, layer) in entities {
+            // (Nearly always the one before's.)
+            let scene = match self.entities.last() {
+                Some(last) if self.scenes[last.scene as usize] == root => last.scene,
+                _ => *scenes.entry(root).or_insert_with(|| {
+                    self.scenes.push(root);
+                    self.scenes.len() as u32 - 1
+                }),
+            };
+            let place = self.entities.len() as u32;
+            *place_of(&mut self.places, entity) = place;
+            if !bounds.contains(entity) {
+                self.boxless.push(place);
+            }
+            self.entities.push(Drawable { entity, scene, layer, range: NONE });
+        }
+    }
+
+    /// Bring it up to date with `world`, if anything it goes by changed: what there is, what's
+    /// under what, hidden or in which layer, and what has a box or a range.
+    fn refresh(&mut self, world: &World, bounds: &SceneBounds, layers: &Layers) {
+        let [a, b, c, d, e, f] = world.hiding();
+        let shapes = [a, b, c, d, e, f, world.shape(), world.written_of::<Layer>(), world.shape_of::<VisibleRange>(), bounds.entries.shape()];
+        if self.of.as_ref().is_some_and(|(of, its)| *of == shapes && its == layers) {
+            return;
+        }
+        self.of = Some((shapes, layers.clone()));
+        // (Each asks of everything above it: side by side.)
+        self.found.clear();
+        self.there.clear();
+        self.there.extend(world.entities());
+        let drawn = |&entity: &Entity| (!world.is_hidden(entity)).then(|| (entity, world.scene_of(entity), layers.of(world, entity)));
+        self.there.par_iter().with_min_len(1000).map(drawn).collect_into_vec(&mut self.found);
+        let found = std::mem::take(&mut self.found);
+        self.list(bounds, found.iter().copied().flatten());
+        self.found = found;
+        let Some(ranged) = world.storage::<VisibleRange>().filter(|ranged| !ranged.is_empty()) else { return };
+        for (place, &entity) in ranged.entities().iter().enumerate() {
+            *place_of(&mut self.range_places, entity) = place as u32;
+        }
+        let places = &self.range_places;
+        let nth = |entity, n| world.all_marked_by::<VisibleRange>(entity).nth(n).map_or(NONE, |e| places[e.index() as usize]);
+        self.ranges.extend(ranged.entities().iter().map(|&e| (e, nth(e, 1))));
+        self.entities.par_iter_mut().with_min_len(1000).for_each(|drawable| drawable.range = nth(drawable.entity, 0));
+    }
+
+    fn get(&self, entity: Entity) -> Option<&Drawable> {
+        let &place = self.places.get(entity.index() as usize)?;
+        self.entities.get(place as usize).filter(|d| d.entity == entity)
+    }
+}
+
+/// By which cameras what the frustums see is judged ([`Lenses::camera`]): the same few
+/// for nearly everything, one after another.
+#[derive(Default)]
+struct Judges {
+    /// For what these frustums see: each camera, and those of them it decides for.
+    seen: u64,
+    cameras: Vec<(usize, u64)>,
+}
+
+impl Judges {
+    fn of(&mut self, seen: u64, lenses: &Lenses) -> &[(usize, u64)] {
+        if self.seen != seen {
+            self.seen = seen;
+            self.cameras.clear();
+            for f in bits(seen) {
+                let camera = lenses.camera(f, seen);
+                match self.cameras.iter_mut().find(|(c, _)| *c == camera) {
+                    Some((_, its)) => *its |= 1 << f,
+                    None => self.cameras.push((camera, 1 << f)),
                 }
             }
         }
-        for (entity, root, layer) in entities {
-            let mut mask = everywhere | scratch.scenes.get(&root).copied().unwrap_or(0);
-            mask &= layers.get(layer).copied().unwrap_or(0);
-            if cull && bounds.contains(entity) {
-                mask &= scratch.hits.get(entity.index() as usize).copied().unwrap_or(0);
-            }
-            if mask != 0 {
-                *slot(&mut self.masks, entity) = mask;
-            }
-        }
+        &self.cameras
     }
+}
+
+/// How much is seen of what has each of [`Everything::ranges`], worked out once a frame
+/// for each and not for everything under it.
+#[derive(Default)]
+struct RangeScratch {
+    /// By range: for which camera (by frustum) it was last worked out, and how much. (Nearly always
+    /// the only one that asks: a view's cascades go by its camera.)
+    last: Vec<(u32, Option<Fade>)>,
+}
+
+impl RangeScratch {
+    fn restart(&mut self, ranges: usize) {
+        self.last.clear();
+        self.last.resize(ranges, (NONE, None));
+    }
+
+    fn fade(&mut self, range: u32, camera: usize, world: &World, lenses: &Lenses, all: &Everything) -> Option<Fade> {
+        let (last, fade) = self.last[range as usize];
+        if last == camera as u32 {
+            return fade;
+        }
+        let (ranged, above) = all.ranges[range as usize];
+        let own = lenses.seen_of(world, ranged, camera);
+        let fade = match (own, above) {
+            (Some(own), NONE) => Some(own),
+            (Some(own), above) => self.fade(above, camera, world, lenses, all).map(|above| own.least(above)),
+            (None, _) => None,
+        };
+        self.last[range as usize] = (camera as u32, fade);
+        fade
+    }
+}
+
+/// `entity`'s place, `places` (by entity index) grown to hold it.
+fn place_of(places: &mut Vec<u32>, entity: Entity) -> &mut u32 {
+    let i = entity.index() as usize;
+    if places.len() <= i {
+        places.resize(i + 1, NONE);
+    }
+    &mut places[i]
 }
 
 /// A frustum, and what it could see ([`Visible::compute`]).
@@ -705,10 +892,10 @@ pub struct SeenBy {
 
 /// `entity`'s mask, the masks grown to hold it. (A function, not a
 /// closure: a closure can't say its result borrows from its argument.)
-fn slot(masks: &mut Vec<u64>, entity: Entity) -> &mut u64 {
+fn slot<T: Clone + Default>(masks: &mut Vec<T>, entity: Entity) -> &mut T {
     let i = entity.index() as usize;
     if masks.len() <= i {
-        masks.resize(i + 1, 0);
+        masks.resize(i + 1, T::default());
     }
     &mut masks[i]
 }
@@ -719,10 +906,14 @@ pub struct VisibilityScratch {
     per_frustum: Vec<(QueryStack, Vec<Entity>)>,
     /// By frustum: whose walk is its.
     walked: Vec<usize>,
-    /// By entity index: the frustums whose walk hit it.
+    /// By entity index: the frustums whose walk hit it (0 again once it's been seen to).
     hits: Vec<u64>,
+    /// What was hit.
+    hit: Vec<Entity>,
     /// By scene root: the frustums of the views showing it.
     scenes: HashMap<Entity, u64>,
+    /// The same by place in [`Everything`]'s, with those showing every scene.
+    by_scene: Vec<u64>,
 }
 
 /// Works out what each frustum of the frame sees ([`FrameInfo::frustums`]:
@@ -745,7 +936,11 @@ pub struct Visibility {
     #[output(provides = VISIBLE)]
     pub visible: Out<Visible>,
     #[state]
+    all: Everything,
+    #[state]
     scratch: VisibilityScratch,
+    #[state]
+    ranges: RangeScratch,
 }
 
 #[okami_block::block]
@@ -764,27 +959,20 @@ impl Block for Visibility {
             .collect();
         let parents = io.read(self.parents);
         let parents = parents.view();
-        let entities = parents
-            .world()
-            .into_iter()
-            .flat_map(|world| drawn_entities(world).map(|(entity, root)| (entity, root, frame.layers.of(world, entity))));
         let bounds = io.read(self.bounds);
-        visible.compute(&bounds, &frustums, frame.visibility.cull, entities, &mut self.scratch);
+        match parents.world() {
+            Some(world) => self.all.refresh(world, &bounds, &frame.layers),
+            None => self.all = Everything::default(),
+        }
+        visible.compute(&bounds, &frustums, frame.visibility.cull, &self.all, &mut self.scratch);
+        let lenses = Lenses::new(frame);
         if frame.visibility.cull && frame.views.iter().any(|v| v.meshes.smallest > 0.0) {
-            visible.leave_out_small(&bounds, &Lenses::new(frame));
+            visible.leave_out_small(&bounds, &lenses);
         }
         if let Some(world) = parents.world() {
-            visible.leave_out_of_range(world, &Lenses::new(frame));
+            visible.leave_out_of_range(world, &lenses, &self.all, &mut self.ranges);
         }
     }
-}
-
-/// Every entity of `world` that may be drawn, with its scene: all but the
-/// hidden ([`okami_ecs::Hidden`], theirs or an ancestor's), which no
-/// frustum sees, so no pass (colour, shadows, the ID pass: no picking
-/// what you can't see) draws them.
-fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Entity)> + '_ {
-    world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
 /// Draws what's culled by, while VS Code's Debugging tab has it on: *Culling
@@ -1060,7 +1248,12 @@ mod tests {
         world.insert(lamp, okami_ecs::Parent::new(root));
         world.insert(light, okami_ecs::Parent::new(lamp));
         world.insert(other, okami_ecs::Parent::new(root));
-        let drawn = |world: &World| drawn_entities(world).collect::<Vec<_>>();
+        // (All but the hidden, which no frustum sees, so no pass draws or picks them.)
+        let mut all = Everything::default();
+        let mut drawn = |world: &World| {
+            all.refresh(world, &SceneBounds::default(), &Layers::default());
+            all.entities.iter().map(|d| (d.entity, all.scenes[d.scene as usize])).collect::<Vec<_>>()
+        };
         assert_eq!(drawn(&world).len(), 4);
         world.insert(lamp, okami_ecs::Hidden {});
         assert_eq!(drawn(&world), [(root, root), (other, root)], "the lamp and its light left out");
@@ -1090,11 +1283,11 @@ mod tests {
         let frustums = [0b01, 0b10, 0b01].map(|layers| SeenBy { layers, ..by(camera(), None) });
         let (mut visible, mut scratch) = (Visible::default(), VisibilityScratch::default());
         for cull in [true, false] {
-            visible.compute(&bounds, &frustums, cull, [(wall, wall, 0), (weapon, weapon, 1), (behind, behind, 1)], &mut scratch);
+            visible.compute(&bounds, &frustums, cull, &Everything::new(&bounds, [(wall, wall, 0), (weapon, weapon, 1), (behind, behind, 1)]), &mut scratch);
             assert_eq!((visible.mask(wall), visible.mask(weapon)), (0b101, 0b010), "cull: {cull}");
             assert_eq!(visible.mask(behind), if cull { 0 } else { 0b010 });
         }
-        visible.compute(&bounds, &frustums, true, [(wall, wall, 99)], &mut scratch);
+        visible.compute(&bounds, &frustums, true, &Everything::new(&bounds, [(wall, wall, 99)]), &mut scratch);
         assert_eq!(visible.mask(wall), 0, "a layer there isn't");
     }
 
@@ -1120,6 +1313,7 @@ mod tests {
         // Every entity at the top: each its own scene, the frustums
         // showing them all.
         let all = [seen, beside, behind, untracked].map(|e| (e, e, 0));
+        let all = &Everything::new(&bounds, all);
         visible.compute(&bounds, &[by(camera(), None), by(side, None)], true, all, &mut scratch);
         assert_eq!(visible.frustums(), 2);
         assert_eq!(visible.mask(seen), 0b01);
@@ -1154,7 +1348,7 @@ mod tests {
         let entities = [a, b].map(|e| (e, scene_of(e), 0));
         let (mut visible, mut scratch) = (Visible::default(), VisibilityScratch::default());
         for cull in [true, false] {
-            visible.compute(&bounds, &[by(camera(), Some(here)), by(camera(), Some(there))], cull, entities, &mut scratch);
+            visible.compute(&bounds, &[by(camera(), Some(here)), by(camera(), Some(there))], cull, &Everything::new(&bounds, entities), &mut scratch);
             assert_eq!((visible.mask(a), visible.mask(b)), (0b01, 0b10), "cull: {cull}");
         }
         // `b` moves to `here`'s scene: into its tree.

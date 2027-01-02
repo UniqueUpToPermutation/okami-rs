@@ -175,25 +175,30 @@ tree = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/tree.p
 ## 8. Woods
 
 A painted tree is an entity ([terrain-brushes](terrain-brushes.md) §6). Levels make its triangles cheap, not the entity: its transform, box and instance still cost the CPU, every frame for
-the instance. So **measure**: a wood of 10,000 and 100,000 trees. If the CPU is what's slow then, far trees can go the way of ground cover: the terrain's
+the instance. So **measure**: a wood of 10,000 and 100,000 trees. If the CPU is still what's slow, far trees can go the way of ground cover: the terrain's
 `Points` uploaded as they are, a compute shader choosing and culling them, and an entity only for trees near by or changed by hand. The table of levels is plain data so that a shader can choose by it too.
 
 **Measured** (2027-01-02, `cargo run --release -p okami-examples --example woods`; 4 cores in the cloud and no GPU, so what drawing costs isn't known, and is left out of the numbers:
-the tone mapping and HDR passes, where software drawing waits). The CPU's milliseconds a frame, the camera still; turning it changes them by a few percent:
+the tone mapping and HDR passes, where software drawing waits). The CPU's milliseconds a frame, sim and renderer together. *Before*: when everything was gone through each step. *New things*: with an
+entity spawned in every frame.
 
-| Trees | A tree is | Entities | Sim | Renderer | Together |
-|---|---|---|---|---|---|
-| 1,000 | 1 mesh | 1,005 | 1.4 | 5 | 7 |
-| 1,000 | 5 meshes and a card | 9,005 | 10 | 11 | 21 |
-| 10,000 | 1 mesh | 10,005 | 11 | 8 | 19 |
-| 10,000 | 5 meshes and a card | 90,005 | 102 | 71 | 173 |
-| 100,000 | 1 mesh | 100,005 | 111 | 59 | 170 |
-| 100,000 | 5 meshes and a card | 900,005 | 1,060 | 703 | 1,763 |
+| Trees | A tree is | Entities | Before | Still | Turning | New things |
+|---|---|---|---|---|---|---|
+| 1,000 | 1 mesh | 1,005 | 7 | 3 | 4 | 4 |
+| 1,000 | 5 meshes and a card | 9,005 | 21 | 6 | 6 | 6 |
+| 10,000 | 1 mesh | 10,005 | 19 | 4 | 4 | 5 |
+| 10,000 | 5 meshes and a card | 90,005 | 173 | 10 | 10 | 19 |
+| 100,000 | 1 mesh | 100,005 | 170 | 18 | 21 | 23 |
+| 100,000 | 5 meshes and a card | 900,005 | 1,763 | 83 | 86 | 154 |
 
-- **It goes by entities, not trees**: a painted tree of five meshes with a card is nine of them (its own, "or card", "model", "card", and the meshes).
-- **Most of it is done again though nothing moved**: each step database load lists every query's matches from the start, asking of each entity whether a parent is `Disabled` (three quarters of the sim's time), then
-  `PropagateTransforms`; in the renderer `Visibility` asks each entity for its parents' ranges and goes through all of them, seen or not.
-- **Loading stops everything** while the trees are made: one step of 9 s for 100,000 trees of nine entities, 0.7 s for 10,000.
+- **It went by entities, not trees**: a painted tree of five meshes with a card is nine of them (its own, "or card", "model", "card", and the meshes). Most of it was done again though nothing moved.
+- So (owner, 2027-01-02) **work is skipped for what hasn't changed**, in every scene, and trees stay entities:
+  - a query keeps its list until what it asks about is added to or taken from an entity (`SparseSet::shape`), then is listed again, queries side by side;
+  - `PropagateTransforms` goes through what moved and what's under it;
+  - `Visibility` keeps a list of what may be drawn (`Everything`), looks only at what a frustum's walk hits, and works out a range once a frame, not for each thing under it.
+- **What's left** is mostly `Visibility`: entities with no box (a tree's three that only hold others) aren't culled, so they're gone through every frame; then the renderer's prep blocks, asking of each mesh
+  whether it's seen. A new entity has the lists made again.
+- **Loading still stops everything** while the trees are made: one step of 7 s for 100,000 trees of nine entities, 0.5 s for 10,000.
 
 Ground cover itself can use its mesh's levels: two indirect draws a kind, near and far.
 

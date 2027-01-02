@@ -125,12 +125,14 @@ impl Block for SpritePrep {
         let offsets = offsets.view();
         let ranges = io.read(self.ranges);
         let ranges = ranges.view();
-        for (entity, (draw, transform, values)) in draws.view().iter() {
+        let view = draws.view();
+        for &entity in draws.entities() {
             // Sprites are drawn by the cameras' passes only.
             let seen = visible.any(entity) & frame.camera_frustums();
             if seen == 0 {
                 continue;
             }
+            let Some((draw, transform, values)) = view.get(entity) else { continue };
             let material_key = draw.material.key();
             let Some(material) = materials.get(material_key).filter(|m| m.kind == ShaderKind::Sprite) else {
                 continue;
