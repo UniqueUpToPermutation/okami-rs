@@ -103,25 +103,28 @@ impl Light {
 /// `intensity`. An intensity of 1 lights a white diffuse surface as
 /// brightly as a directional light of intensity 1 meeting it head-on.
 ///
-/// With an `occlusion_radius`, corners, creases and what's under things are
-/// darker (docs/design/ssao.md): what's that near, in world units, is in the
-/// light's way. All of a lit surface's light, the lights' too.
+/// Corners, creases and what's under things are darker (docs/design/ssao.md):
+/// what's within `occlusion_radius`, in world units, is in the light's way.
+/// All of a lit surface's light, the lights' too. On unless a scene turns it
+/// off (a radius of 0), or the project does (`[occlusion] quality = "off"`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
     pub color: Vec3,
     pub intensity: f32,
     /// How near things keep the light from each other, in world units: about
-    /// as far as a dark corner should reach. 0: they don't.
+    /// as far as a dark corner should reach (1.5 unless it's set). 0: they don't.
     pub occlusion_radius: f32,
-    /// How dark that makes them: 1 as it would be, 2 darker still, 0 not at all.
+    /// How dark that makes them: 1 as it would be, 2 darker still, 0 not at all
+    /// (1.5 unless it's set).
     pub occlusion_strength: f32,
 }
 
 impl Default for Ambient {
-    /// A faint white: enough that what no light reaches isn't black.
+    /// A faint white: enough that what no light reaches isn't black. Its
+    /// occlusion fits a room or a street, in metres.
     fn default() -> Self {
-        Self { color: Vec3::ONE, intensity: 0.2, occlusion_radius: 0.0, occlusion_strength: 1.0 }
+        Self { color: Vec3::ONE, intensity: 0.2, occlusion_radius: 1.5, occlusion_strength: 1.5 }
     }
 }
 
@@ -130,7 +133,7 @@ impl Ambient {
         Self { color, intensity, ..Self::default() }
     }
 
-    /// Kept from corners by what's within `radius`.
+    /// Kept from corners by what's within `radius`; 0: not at all.
     pub fn with_occlusion(self, radius: f32) -> Self {
         Self { occlusion_radius: radius, ..self }
     }

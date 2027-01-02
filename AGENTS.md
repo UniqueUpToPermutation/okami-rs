@@ -194,7 +194,7 @@ cargo doc -p okami-visual --no-deps --open           # browse the public API
 - [design/profiles.md](docs/design/profiles.md): **profiles** (built, 2027-01-01): a module's settings in `config/<kind>.toml`, and
   overrides of them in `config/profiles/<kind>/<name>.toml`, chosen by the project at start or (render, audio) by a scene; any module's in the
   Projects view (`Registry::configure`); the player's own choice still open
-- [design/ssao.md](docs/design/ssao.md): **ambient occlusion** (built, 2027-01-02): lit surfaces darker in corners and under things, by a scene's `Ambient { occlusion_radius }`;
+- [design/ssao.md](docs/design/ssao.md): **ambient occlusion** (built, 2027-01-02): lit surfaces darker in corners and under things, in every scene with an `Ambient` (its `occlusion_radius`, 0 for none);
   GTAO from a depth pass of its own, read in the lit shaders; `[occlusion] quality`
 - [design/antialiasing.md](docs/design/antialiasing.md): **antialiasing** (built, 2027-01-01): `[antialiasing] mode`, FXAA (the `Fxaa` block,
   after tone mapping) or MSAA (2, 4 or 8 samples a pixel, falling back to what the GPU has, in the passes before `post`, resolved before effects); TAA not built

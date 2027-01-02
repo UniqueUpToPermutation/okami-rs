@@ -194,7 +194,7 @@ fn config_info() -> ConfigInfo {
         .doc("samples", "With msaa: how many samples a pixel. More is smoother, and takes more memory (12 bytes a pixel each). Every GPU has 4; where one hasn't got 2 or 8 (the browser never has), 4 is used.")
         .editor("samples", PropertyEditor::Choice { options: crate::MSAA_SAMPLES.map(|samples| PropertyValue::Int(samples.into())).into() });
     let occlusion = infer_properties(&OcclusionSettings::default())
-        .doc("quality", "How finely it's worked out how dark corners and creases are, in scenes that ask for it (an Ambient's occlusion_radius). low: at half the size, for slow machines; off: not at all.")
+        .doc("quality", "How finely it's worked out how dark corners and creases are made. In every scene with an Ambient, whose occlusion_radius and occlusion_strength say how far and how dark; a radius of 0: not in that scene. low: at half the size, for slow machines; off: not at all.")
         .editor("quality", PropertyEditor::Choice { options: OcclusionQuality::ALL.map(|quality| PropertyValue::Text(quality.name().into())).into() });
     let corrections = infer_properties(&Easing::default())
         .doc("half_life", "Playing together: what the host puts right is drawn there bit by bit. Seconds until half of it is made up for; 0: at once.")
