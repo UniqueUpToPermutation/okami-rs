@@ -1942,7 +1942,8 @@ fn lit_while_it_has_no_lights(session: &mut Session) {
     session.render().unwrap();
     let played = pixel(&session.render().unwrap(), Vec2::new(WIDTH as f32, HEIGHT as f32) / 2.0).iter().map(|c| u32::from(*c)).sum::<u32>();
     session.stop_play();
-    let off = format!("{plain}\n[[entity]]\nname = \"off\"\n[entity.Transform]\n[entity.Light]\nintensity = 0\n");
+    // Above the cube: its icon isn't in the middle, where the brightness is read.
+    let off = format!("{plain}\n[[entity]]\nname = \"off\"\n[entity.Transform]\ntranslation = [0, 3, 0]\n[entity.Light]\nintensity = 0\n");
     assert_eq!(session.scene(&off), Ok(3));
     let dark = brightness(session);
     assert!(lit > dark * 2 && lit > played * 2, "{lit} lit, {played} played, {dark} with a light that's off");
