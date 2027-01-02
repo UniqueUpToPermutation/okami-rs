@@ -371,6 +371,27 @@ mod tests {
         each.fold((0, 0), |(most, count), d| (most.max(d), count + usize::from(d > 2)))
     }
 
+    /// `h`'s picture is, to the last bit, the one of the heights in [`FILE`]: that one. If
+    /// not, says by how much, and whether each, drawn again, is what it was: the ground
+    /// differs, or a GPU doesn't draw the same twice.
+    fn assert_as_its_file<const FROM: u32>(h: &mut Headless<Sculpted<FROM>>, what: &str) -> image::RgbaImage {
+        let new = || Headless::<Sculpted<FROM>>::new().image();
+        let (now, there) = (h.image(), new());
+        if now != there {
+            h.next_frame(|_| {});
+            let (again, there_again) = (h.image(), new());
+            panic!(
+                "{what}, from {FROM}: (most, pixels over 2) {:?}, {} pixels at all; drawn again {:?}, its own again {}, the file's again {}",
+                difference(&now, &there),
+                now.pixels().zip(there.pixels()).filter(|(a, b)| a != b).count(),
+                difference(&again, &there_again),
+                if again == now { "the same" } else { "another" },
+                if there_again == there { "the same" } else { "another" },
+            );
+        }
+        there
+    }
+
     fn assert_sculpted<const FROM: u32>() {
         FILE.set(None);
         let h = &mut Headless::<Sculpted<FROM>>::new();
@@ -385,8 +406,7 @@ mod tests {
         // As it's drawn while it goes, from what the shaders made, and as it
         // is from a file of those heights: the same but for rounding.
         FILE.set(Some(raised.clone()));
-        let there = Headless::<Sculpted<FROM>>::new().image();
-        assert!(h.image() == there, "raised, from {FROM}");
+        let there = assert_as_its_file(h, "raised");
         let (most, many) = difference(&while_raising, &there);
         assert!(most <= 24 && many < 400, "{most}, {many} pixels, from {FROM}");
 
@@ -404,7 +424,7 @@ mod tests {
         assert!(differ(|now, was| now < was) > 300 && differ(|now, was| now > was) > 50, "{} lower, {} higher", differ(|a, b| a < b), differ(|a, b| a > b));
         assert!(bare.iter().zip(smooth.iter()).all(|(now, was)| now.abs_diff(was) < 200 * 16), "no needles");
         FILE.set(Some(bare));
-        assert!(h.image() == Headless::<Sculpted<FROM>>::new().image(), "after them all, from {FROM}");
+        assert_as_its_file(h, "after them all");
 
         // Undone: as at the start. One given up leaves nothing of it.
         h.next_frame(|e| e.changed = None);
