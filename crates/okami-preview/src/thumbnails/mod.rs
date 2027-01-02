@@ -66,7 +66,7 @@ pub const INDEX: &str = "index.json";
 /// Pixels on a side of a thumbnail.
 pub const SIZE: u32 = 128;
 /// Pixels on a side drawn (made small after: smoother edges).
-pub const DRAWN: u32 = 256;
+pub const DRAWN: u32 = 384;
 /// Bump when thumbnails would look different: every one is drawn again.
 pub const VERSION: u32 = 7;
 

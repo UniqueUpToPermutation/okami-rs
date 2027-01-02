@@ -38,7 +38,7 @@ const GIVE_UP: Duration = Duration::from_secs(3);
 /// Held still, the tip goes on: a dab each so long.
 const HOLD: Duration = Duration::from_millis(50);
 /// Corners of the tip's circle.
-const CIRCLE: u32 = 64;
+const CIRCLE: u32 = 96;
 
 /// Terrains: their heights, where they are.
 pub(super) type Terrains = Query<(Terrain, TextureCollection, Option<WorldTransform>)>;

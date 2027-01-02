@@ -178,7 +178,7 @@ impl Drawing {
                 return None;
             }
             Some(Cut::Light(dark)) => {
-                return Some(looping::small(&looping::cut_out(&dark, image)).and_then(|small| looping::png(&[small])));
+                return Some(looping::small_cut(&looping::cut_out(&dark, image)).and_then(|small| looping::png(&[small])));
             }
             None => {}
         }
