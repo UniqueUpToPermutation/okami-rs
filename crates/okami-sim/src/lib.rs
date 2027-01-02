@@ -440,7 +440,7 @@ pub fn register_components() {
         ("BrushOverride", "replace"),
         ("ClipPlayer", "play-circle"),
         ("TreePlayer", "git-merge"),
-        ("TreeValues", "settings"),
+        ("TreeValues", "symbol-parameter"),
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
