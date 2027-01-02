@@ -114,7 +114,8 @@ transitions = [
   a place, so the blend's speed is exactly the one asked for; beyond them all, the nearest.
 - **Parameters** are numbers, pairs or true and false. `from` measures one from how the
   character's entity moves: `velocity`, `speed`, `turning` (degrees a second). So whatever
-  moves it, a track or the collision solver, the tree needn't be told. `TreeValues` wins over what's
+  moves it, a track or the collision solver, the tree needn't be told. What carries it (the
+  kinematic body it stands on: a lift, a ferry) doesn't count: riding, it stands. `TreeValues` wins over what's
   measured. `smooth`: the seconds it takes to follow.
 - **Steps matched:** one *stride* for the whole tree, 0 to 1 over two steps. Where in each
   walking clip that starts is found from its feet (the left one furthest ahead, the way it goes), so

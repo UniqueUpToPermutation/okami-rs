@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use glam::{Mat4, Vec3};
 use okami_character::{ThirdPerson, ThirdPersonBody, ThirdPersonCamera, ThirdPersonState};
 use okami_core::{InputEvent, Key, Modifiers, MouseButton, PointerEvent, PointerEventKind, Timestamp};
-use okami_ecs::{Component, Entity, Hidden, WorldTransform};
+use okami_ecs::{Component, Entity, Hidden, Parent, WorldTransform, scene_of};
 use okami_examples::headless::{Headless, Pace, STEP};
-use okami_sim::TreePlayer;
+use okami_sim::{Collider, ColliderShape, KinematicBody, TreePlayer, TreeState};
 use okami_visual::{Pose, Transform, View, skinned_mesh::SkinnedDraw};
 
 /// A scene's feet, as its skinned character has them: the balls of the left and the right.
@@ -213,4 +213,44 @@ fn walking_up_the_stairs_its_feet_stand_on_them() {
         let over = ball.y - stair(ball.z);
         assert!((0.0..0.05).contains(&over), "{over} m over its stair, at {ball}");
     }
+}
+
+/// On something that carries it, it goes as fast as it walks there: standing, not at all.
+#[test]
+fn riding_a_platform_it_stands_still() {
+    let _alone = crate::alone();
+    let mut played = Played::start();
+    let platform = {
+        let mut world = played.headless.sim().world_mut();
+        let place = Transform::from_translation(Vec3::new(-5.0, 0.5, 10.0));
+        let platform = world.spawn();
+        let scene = scene_of(played.player, |e| world.get::<Parent>(e).map(|p| p.get()));
+        world.insert(platform, Parent::new(scene));
+        world.insert(platform, place);
+        world.insert(platform, Collider { shape: ColliderShape::Box { size: Vec3::new(8.0, 0.4, 6.0) }, ..Default::default() });
+        world.insert(platform, KinematicBody { mass: f32::INFINITY, velocity: Vec3::X * 1.5, ..Default::default() });
+        platform
+    };
+    played.rounds(10); // (solid by then)
+    played.put(Vec3::new(-5.0, 0.75, 10.0));
+    played.rounds(60);
+    let stood = |played: &Played| balls(played).map(|ball| ball - played.place(platform).w_axis.truncate());
+    let (then, from) = (stood(&played), played.feet());
+    for _ in 0..90 {
+        played.rounds(1);
+        for (now, then) in stood(&played).into_iter().zip(then) {
+            assert!(now.distance(then) < 0.01, "a foot moved on it: {now} from {then}");
+        }
+    }
+    assert!((played.feet().x - from.x - 2.25).abs() < 0.05, "it was carried");
+
+    // Walking across it, the tree goes by how it walks, not by how it's carried as well.
+    played.held(Key::ShiftLeft, 1);
+    played.headless.key(Key::KeyW, true);
+    played.rounds(60);
+    let world = played.headless.sim().world();
+    let player = world.storage::<TreePlayer>().unwrap().iter().next().unwrap();
+    let velocity = player.1.tree.get().unwrap().tree.parameters.iter().position(|p| p.name == "velocity").unwrap();
+    let goes = world.get::<TreeState>(player.0).unwrap().place().values[velocity];
+    assert!(goes.as_slice()[0].abs() < 0.02 && (goes.as_slice()[1] - 1.5).abs() < 0.02, "{goes:?}");
 }

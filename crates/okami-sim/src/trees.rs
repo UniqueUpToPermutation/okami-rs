@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use okami_animation::tree::{Measured, Node, TreeState as Place};
 
-use crate::{COLLISION_WORLD, Collider, Collision, LAID, LaidOut, SIM_STEP, SceneCollision, SimStep, feet::{self, Down}, laid::Overlay};
+use crate::{COLLISION_WORLD, Collider, Collision, KinematicMotion, LAID, LaidOut, SIM_STEP, SceneCollision, SimStep, feet::{self, Down}, laid::Overlay};
 
 /// Poses the character it's on by an animation tree: every skinned mesh of
 /// this entity and under it.
@@ -366,6 +366,18 @@ fn body_of(world: &World, entity: Entity) -> QueryFilter {
     body.map_or(QueryFilter::default(), |(e, c)| QueryFilter { layers: c.layers.bits(), mask: c.hits().bits(), exclude: Some(e.to_bits()) })
 }
 
+/// How far what a character's body stands on (an elevator, a ferry) has carried it in this step:
+/// as [`MoveKinematicBodies`](crate::MoveKinematicBodies) does, by where that goes, not how it turns.
+fn carried(world: &World, entity: Entity, place_of: impl Fn(Entity) -> Option<Mat4>) -> Vec3 {
+    let mut up = std::iter::successors(Some(entity), |&e| world.get::<Parent>(e).map(|p| p.get()));
+    let by = up.find_map(|e| world.get::<KinematicMotion>(e)).and_then(|motion| {
+        let ground = motion.ground?;
+        let was = world.get::<WorldTransform>(ground)?.matrix();
+        Some((place_of(ground)?.w_axis - was.w_axis).truncate())
+    });
+    by.unwrap_or_default()
+}
+
 /// The ground in a character's scene.
 struct Under<'a, P> {
     scene: SceneCollision<'a>,
@@ -392,7 +404,8 @@ type Player = (TreePlayer, Option<TreeValues>, Option<TreeState>, Option<WorldTr
 /// step, and writes the [`Pose`] it says beside it.
 ///
 /// How a character moves is what its `WorldTransform` does:
-/// a track, the game or the collision solver may move it, the tree needn't know which.
+/// a track, the game or the collision solver may move it, the tree needn't know which. What carries
+/// it (the kinematic body it stands on) doesn't count: on a platform that goes, it stands.
 /// What animations lay on it ([`LAID`]) goes over the tree's pose, before its feet are held:
 /// not held while a clip has the legs. The tree goes on under it.
 ///
@@ -484,7 +497,9 @@ impl Block for PlayTrees {
             let stands = place_of(entity).unwrap_or(Mat4::IDENTITY);
             let (_, facing, at) = stands.to_scale_rotation_translation();
             let now = Seen { at, facing, dt: step.dt, jump: world.marked_by::<Jump>(entity).and_then(|e| world.get::<Jump>(e)).copied() };
-            let motion = state.and_then(|s| s.seen).map(|seen| seen.motion(&now)).unwrap_or_default();
+            // (What it stands on may carry it: that isn't walking.)
+            let walked = Seen { at: at - carried(world, entity, place_of), ..now };
+            let motion = state.and_then(|s| s.seen).map(|seen| seen.motion(&walked)).unwrap_or_default();
             // An animation's values win over the game's, and those over what's measured.
             let values_of = |values: &mut Vec<Value>, motion: Motion, keyed: &mut dyn FnMut(&str) -> Option<Value>| {
                 values.clear();
