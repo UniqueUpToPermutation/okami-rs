@@ -1043,7 +1043,7 @@ impl Block for Encode {
 }
 
 /// The sRGB encoding of a linear value, as the GPU decodes it back.
-fn linear_to_srgb(v: f32) -> f32 {
+pub(crate) fn linear_to_srgb(v: f32) -> f32 {
     let v = v.clamp(0.0, 1.0);
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }

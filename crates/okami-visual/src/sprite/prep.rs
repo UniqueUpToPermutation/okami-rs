@@ -3,13 +3,15 @@
 use okami_asset::{AssetKey, ShaderKind};
 use glam::Mat4;
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::Assets;
+use okami_ecs::{Assets, Query};
 
 use super::SpriteDraw;
 use crate::{
-    Fade, MaterialBackend, SortOffsetQuery, SpriteQuery,
+    MaterialBackend, SortOffsetQuery, SpriteQuery, VisibleRange,
+    backend::Look,
     draws::{DrawList, SPRITE_DRAWS},
     frame::{FRAME, FrameInfo},
+    levels::CARD_TINT,
     visibility::{VISIBLE, Visible},
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
@@ -45,7 +47,7 @@ impl SpriteRaw {
             uv_rect: d.uv_rect,
             size_anchor: [d.size.x, d.size.y, d.anchor.x, d.anchor.y],
             spin: d.spin,
-            billboard: d.billboard.index(),
+            billboard: d.billboard.index() | d.views.count() << 8,
             param_slot: 0, // assigned in upload
             entity,
         }
@@ -96,6 +98,8 @@ pub struct SpritePrep {
     /// What's moved in the transparent pass's order.
     #[input]
     pub offsets: In<SortOffsetQuery>,
+    #[input]
+    pub ranges: In<Query<(VisibleRange,)>>,
     #[output(provides = SPRITE_DRAWS)]
     pub list: Out<DrawList>,
     #[state]
@@ -119,6 +123,8 @@ impl Block for SpritePrep {
         let visible = io.read(self.visible);
         let offsets = io.read(self.offsets);
         let offsets = offsets.view();
+        let ranges = io.read(self.ranges);
+        let ranges = ranges.view();
         for (entity, (draw, transform, values)) in draws.view().iter() {
             // Sprites are drawn by the cameras' passes only.
             let seen = visible.any(entity) & frame.camera_frustums();
@@ -132,9 +138,15 @@ impl Block for SpritePrep {
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             let at = SortPoint { center: draw.world_bounds(world).center(), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
+            // (*Mesh levels*: a card in place of something nearer, in its own colour.)
+            let card = || ranges.get(entity).is_some_and(|(range,)| range.from > 0.0);
+            let tint = (frame.show_levels && material.pipelines.tints() && card()).then_some(CARD_TINT);
             visible.drawn(entity, seen, material.pipelines.fades(), |fade, seen| {
-                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, fading: fade != Fade::WHOLE, mesh: () };
-                let instance = SpriteRaw::new(&draw, world, crate::draws::faded_id(entity, fade));
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, look: Look::of(fade, tint.is_some()), mesh: () };
+                let mut instance = SpriteRaw::new(&draw, world, crate::draws::faded_id(entity, fade));
+                if let Some(tint) = tint {
+                    instance.color = tint.to_array();
+                }
                 instances.push(key, at, instance, seen, |out| material.pack_instance(values, out));
             });
         }
@@ -151,8 +163,8 @@ impl Block for SpritePrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| (c.material, c.fading) != (key.material, key.fading)) {
-                list.pipeline(material.pipelines.of(key.fading));
+            if current.is_none_or(|c| (c.material, c.look) != (key.material, key.look)) {
+                list.pipeline(material.pipelines.of(key.look));
                 list.bind_group(1, &material.bind_group);
             }
             current = Some(key);

@@ -1,0 +1,49 @@
+# What the prefabs are built of: shapes, and the materials they're drawn in.
+
+[generators.shapes.outputs]
+cube = { op = "cube", size = 1.0 }
+ball = { op = "sphere", radius = 1.0, segments = 24, rings = 14 }
+ground = { op = "quad", size = 400.0 }
+
+# ------------------------------------------------------------------------
+[generators.paint.nodes]
+# The draw's own colour, lit.
+lit = { op = "engine:functions/lambert", base_color = "vertex_color.rgb" }
+
+[generators.paint.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+# ------------------------------------------------------------------------
+[generators.leaves.nodes]
+# Leaves: the draw's colour, lighter and darker, with holes between them.
+spots = { op = "engine:functions/voronoi", p = { op = "mul", a = "uv", b = [26.0, 15.0] } }
+base  = { op = "mul", a = "vertex_color.rgb", b = { op = "mix", a = 1.35, b = 0.55, t = "spots.distance" } }
+lit   = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.leaves.outputs.material]
+op = "material"
+domain = "mesh"
+double_sided = true
+color = "lit.color"
+discard = { op = "gt", a = "spots.distance", b = 0.62 }
+
+# ------------------------------------------------------------------------
+[generators.glow.outputs.material]
+# A lit window: its colour, whatever the light.
+op = "material"
+domain = "mesh"
+color = "vertex_color.rgb"
+
+# ------------------------------------------------------------------------
+[generators.grass.nodes]
+at   = { op = "vec2", x = "world_position.x", y = "world_position.z" }
+n    = { op = "engine:functions/fbm", p = { op = "mul", a = "at", b = 0.25 } }
+base = { op = "mix", a = [0.11, 0.2, 0.06], b = [0.24, 0.33, 0.1], t = { op = "add", a = 0.5, b = "n.gradient" } }
+lit  = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.grass.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"

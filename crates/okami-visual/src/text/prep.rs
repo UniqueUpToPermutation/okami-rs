@@ -7,7 +7,8 @@ use okami_ecs::Assets;
 
 use super::font::PlacedGlyph;
 use crate::{
-    Fade, FontBackend, MaterialBackend, SortOffsetQuery, TextQuery,
+    FontBackend, MaterialBackend, SortOffsetQuery, TextQuery,
+    backend::Look,
     draws::{DrawList, TEXT_DRAWS},
     frame::{FRAME, FrameInfo},
     visibility::{VISIBLE, Visible},
@@ -134,7 +135,7 @@ impl Block for TextPrep {
             let middle = ((low + high) * 0.5 * draw.size).extend(0.0);
             let at = SortPoint { center: world.transform_point3(middle), towards_camera: offsets.get(entity).map_or(0.0, |(o,)| o.towards_camera) };
             visible.drawn(entity, seen, material.pipelines.fades(), |fade, seen| for glyph in &b.glyphs {
-                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, fading: fade != Fade::WHOLE, mesh: font_key };
+                let key = BatchKey { blended: material.blended(), shader: material.shader, material: material_key, look: Look::of(fade, false), mesh: font_key };
                 let instance = GlyphRaw {
                     model,
                     color: draw.color.to_array(),
@@ -162,8 +163,8 @@ impl Block for TextPrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, b.instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| (c.material, c.fading) != (key.material, key.fading)) {
-                list.pipeline(material.pipelines.of(key.fading));
+            if current.is_none_or(|c| (c.material, c.look) != (key.material, key.look)) {
+                list.pipeline(material.pipelines.of(key.look));
                 list.bind_group(1, &material.bind_group);
             }
             if current.is_none_or(|c| c.mesh != key.mesh) {

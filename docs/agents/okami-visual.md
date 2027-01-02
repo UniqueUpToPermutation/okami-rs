@@ -604,7 +604,8 @@ globals + parts length. Mapping them back to the user file is a known TODO.
 - `SpriteDraw` (placed by its object's `WorldTransform`): `size` (world units, times the transform's
   scale), `anchor` (0..1 pivot; (0.5, 0) for things standing on the
   ground), `spin` (in-plane radians), `uv_rect` (sprite-sheet frame), colour,
-  `billboard`.
+  `billboard`, `views` (an upright one's picture holds a cell a side: the one the camera is nearest to is
+  drawn, `sprite_view` in the prelude; the build's `with_billboard` makes them, design/lod.md §7).
 - It names a `material`, or only a `texture` (`SpriteFile`): shown by the
   engine's sprite material (okami-asset `engine::sprite_material`), alpha
   blended; neither: a plain square; both: refused. The component has a

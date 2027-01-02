@@ -335,8 +335,8 @@ leaves (those boxes enlarged) yellow, its branches tinted by height;
 culls, and has nothing about it in its config or Project Settings (owner,
 2026-12-26). `VisibilitySettings` (`cull`, `show_bounds`, `show_tree`) is for tests and
 examples, in Rust: culling off, the picture is the same.
-**Mesh levels** ([lod](lod.md)) draws the boxes too, tinted by the level the
-entity's mesh is drawn at.
+**Mesh levels** ([lod](lod.md) §5) isn't drawn by it: the meshes themselves are
+coloured by the level they're drawn at.
 Culled boxes aren't drawn apart: what the camera culls is off its screen.
 
 - **The `culling` example** (okami-visual): 24 × 24 pillars on a floor,

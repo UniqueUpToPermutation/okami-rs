@@ -59,7 +59,7 @@ pub(crate) struct MaterialFile {
     shader: String,
     /// By slot; `""`: none.
     #[serde(default)]
-    textures: Vec<String>,
+    pub(super) textures: Vec<String>,
     #[serde(default)]
     pub(crate) blend: BlendMode,
     #[serde(default)]
@@ -68,7 +68,7 @@ pub(crate) struct MaterialFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<TextureFilter>,
     #[serde(default)]
-    defaults: BTreeMap<String, toml::Value>,
+    pub(super) defaults: BTreeMap<String, toml::Value>,
     /// A graph material's: each parameter's slot (`tint` → `s1`,
     /// `albedo` → `texture0`, `sway` → `i0`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -97,7 +97,7 @@ struct LayerFile {
 }
 
 impl MaterialFile {
-    fn read(bytes: &[u8]) -> Result<Self, ContentError> {
+    pub(super) fn read(bytes: &[u8]) -> Result<Self, ContentError> {
         let text = std::str::from_utf8(bytes).map_err(|err| ContentError::Invalid(format!("not UTF-8: {err}")))?;
         let file: Self = toml::from_str(text).map_err(|err| ContentError::Invalid(err.message().to_owned()))?;
         check_path(&file.shader)?;

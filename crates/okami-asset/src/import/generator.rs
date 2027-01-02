@@ -60,7 +60,7 @@ pub const MESHES: &str = "@meshes";
 
 /// How deep generator files may read each other's textures (a file read
 /// through others back to itself would never end).
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 
 /// Generator files: see the [module docs](self).
 pub struct GeneratorImporter;
@@ -94,7 +94,7 @@ impl Importer for GeneratorImporter {
     const CONFIG: &'static str = "generators.toml";
     const EXTENSIONS: &'static [&'static str] = GeneratorFile::LIBRARIES;
     const OUTPUT: &'static str = "gen";
-    const VERSION: u32 = 17; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers; 14: meshes' levels of detail; 15: copies' names, scenes read; 16: `okami_fade`; 17: `okami_occluded`
+    const VERSION: u32 = 18; // 2: shaders with the coverage and ID variants (render-passes.md); 3: meshes with the OKAMIMSH header; 4: lights' attenuation with shadows; 5: materials' `at_once`; 6: the engine's functions in Rust and WGSL; 7: a file's only output by its path alone; 8: particles, and a file's main output by its path alone; 9: prefabs; 10: a sampler per texture slot; 11: particles' tracks; 12: their `okami_shown`; 13: `hash` of whole numbers; 14: meshes' levels of detail; 15: copies' names, scenes read; 16: `okami_fade`; 17: `okami_tint`; 18: `okami_occluded`
     const READS: &'static [&'static str] = &["function.toml", "wgsl", "rs"];
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
@@ -167,12 +167,14 @@ pub fn build(text: &str, cx: &CompileContext) -> Result<Vec<Built>, ContentError
 /// parameters), each with the textures it reads baked first. What's built
 /// is shared into its [`CompileContext`] ([`shared`](Self::shared)).
 pub struct GeneratorBuild {
-    cx: CompileContext,
+    pub(super) cx: CompileContext,
     text: String,
     values: Vec<(String, Constant)>,
     outputs: Vec<SplitOutput>,
-    baked: HashMap<Part, Baked>,
+    pub(super) baked: HashMap<Part, Baked>,
     others: RefCell<HashMap<String, Baked>>,
+    /// As [`Baker::depth`].
+    pub(super) depth: usize,
 }
 
 impl GeneratorBuild {
@@ -183,13 +185,18 @@ impl GeneratorBuild {
     pub fn new(text: &str, cx: CompileContext, values: Vec<(String, Constant)>) -> Result<Self, ContentError> {
         let file = GeneratorFile::parse(text).map_err(broken)?;
         let outputs = file.split(&Library::new(ContextFunctions(&cx))).map_err(broken)?;
-        Ok(Self { cx, text: text.to_owned(), values, outputs, baked: HashMap::new(), others: RefCell::default() })
+        Ok(Self { cx, text: text.to_owned(), values, outputs, baked: HashMap::new(), others: RefCell::default(), depth: 0 })
     }
 
     /// Every output and its kind (`texture`, `material`, `mesh`), in build
     /// order.
     pub fn outputs(&self) -> Vec<(Part, &'static str)> {
         self.outputs.iter().map(|o| (o.part.clone(), kind(&o.made))).collect()
+    }
+
+    /// The output the file's own path loads ([`GeneratorFile::main_output`]).
+    pub(super) fn main_output(&self) -> Option<Part> {
+        GeneratorFile::parse(&self.text).ok()?.main_output()
     }
 
     /// What makes the output `part` (this file's), as split; `None`: the
@@ -202,7 +209,7 @@ impl GeneratorBuild {
     pub fn build(&mut self, part: &Part) -> Result<Built, ContentError> {
         let output = self.prepare(part)?;
         let functions = Library::new(ContextFunctions(&self.cx));
-        let baker = Baker { cx: &self.cx, functions: &functions, depth: 0, others: &self.others, values: &self.values, text: &self.text };
+        let baker = Baker { cx: &self.cx, functions: &functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text };
         baker.make(output, &mut self.baked)
     }
 
@@ -241,6 +248,12 @@ impl GeneratorBuild {
         self.baker(&functions).mesh_plan(graph)
     }
 
+    /// The prefab graph `graph` (a prefab output's): its entities, the cards they ask for not drawn.
+    pub(super) fn entities(&self, graph: &MaterialGraph) -> Result<Entities, ContentError> {
+        let functions = Library::new(ContextFunctions(&self.cx));
+        self.baker(&functions).prefab_plan(graph)?.build_prefab().map_err(ContentError::Invalid)
+    }
+
     /// The shared outputs made so far: a path (`@textures/<key>.ktx2`) and
     /// its bytes.
     pub fn shared(&self) -> Vec<(String, Vec<u8>)> {
@@ -248,7 +261,7 @@ impl GeneratorBuild {
     }
 
     fn baker<'a>(&'a self, functions: &'a dyn FunctionGraphs) -> Baker<'a> {
-        Baker { cx: &self.cx, functions, depth: 0, others: &self.others, values: &self.values, text: &self.text }
+        Baker { cx: &self.cx, functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text }
     }
 
     /// `part`'s output, every texture of this file it reads (through
@@ -266,7 +279,7 @@ impl GeneratorBuild {
             }
         }
         let functions = Library::new(ContextFunctions(&self.cx));
-        let baker = Baker { cx: &self.cx, functions: &functions, depth: 0, others: &self.others, values: &self.values, text: &self.text };
+        let baker = Baker { cx: &self.cx, functions: &functions, depth: self.depth, others: &self.others, values: &self.values, text: &self.text };
         for output in &self.outputs[..at] {
             if let Split::Texture(graph) = &output.made
                 && needed.contains(&output.part)
@@ -304,24 +317,24 @@ fn broken(errors: Vec<GeneratorError>) -> ContentError {
 
 /// A texture output, baked: its key and its texels as a graph reads them.
 #[derive(Clone)]
-struct Baked {
-    key: String,
-    field: Field,
+pub(super) struct Baked {
+    pub(super) key: String,
+    pub(super) field: Field,
 }
 
 /// Builds outputs: what's baked is kept, so a texture is read by later
 /// outputs as its texels.
-struct Baker<'a> {
-    cx: &'a CompileContext,
+pub(super) struct Baker<'a> {
+    pub(super) cx: &'a CompileContext,
     functions: &'a dyn FunctionGraphs,
     /// How many generator files deep this is (reading another's texture).
-    depth: usize,
+    pub(super) depth: usize,
     /// Other files' textures already baked here.
     others: &'a RefCell<HashMap<String, Baked>>,
     /// Values for this file's parameters' defaults (a preview's).
-    values: &'a [(String, Constant)],
+    pub(super) values: &'a [(String, Constant)],
     /// This file's.
-    text: &'a str,
+    pub(super) text: &'a str,
 }
 
 impl Baker<'_> {
@@ -348,10 +361,9 @@ impl Baker<'_> {
                 Built { part, kind: "mesh", path }
             }
             Split::Prefab(graph) => {
-                let scene = self
-                    .prefab_plan(&graph)
-                    .map_err(at)?
-                    .build_prefab()
+                let entities = self.prefab_plan(&graph).map_err(at)?.build_prefab();
+                let scene = entities
+                    .and_then(|entities| super::billboard::draw_cards(entities, self, baked))
                     .and_then(|entities| match entities.places(&part.to_string()) {
                         true => Err("places itself: read only some of the scene it's in (its `scene` node's `entity`)".into()),
                         false => entities.to_scene(),
@@ -501,7 +513,7 @@ pub(crate) fn share_material(file: &MaterialFile, cx: &CompileContext) -> Result
 
 /// Baked 8-bit texels as a graph reads them: RGBA, decoded from sRGB to
 /// linear when they're colour (as a shader sampling them gets).
-fn texels_field(image: &RgbaImage, srgb: bool) -> Field {
+pub(super) fn texels_field(image: &RgbaImage, srgb: bool) -> Field {
     let (width, height) = image.dimensions();
     let data: Vec<f32> = image
         .pixels()

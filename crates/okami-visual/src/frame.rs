@@ -7,6 +7,7 @@ use okami_asset::AssetKey;
 use okami_block::{Block, In, Inbox, Io, Out, Ports, Tag};
 use okami_core::Instant;
 use okami_ecs::{Assets, WorldTransform};
+use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 use glam::Vec4;
 use wgpu::util::DeviceExt;
 
@@ -45,6 +46,8 @@ pub struct FrameInfo {
     /// The renderer's own clock, in seconds: what scenes marked
     /// [`TimeFrom::Renderer`] go by.
     pub(crate) clock: f64,
+    /// VS Code's *Mesh levels* is on: each mesh is drawn in its level's colour.
+    pub(crate) show_levels: bool,
 }
 
 /// What a project's stack of passes draws once the picture is tone mapped: a
@@ -278,6 +281,8 @@ pub struct Frame {
     /// is used from this step on.
     #[inbox(provides = RENDER_SETTINGS)]
     pub settings: Inbox<LiveRenderSettings>,
+    #[inbox(requests = VISUALIZERS)]
+    pub chosen: Inbox<Visualizers>,
     #[output(provides = FRAME)]
     pub frame: Out<Option<FrameInfo>>,
     /// The project's settings a scene is drawn with, and its profiles.
@@ -303,6 +308,8 @@ pub struct Frame {
     /// Wireframes were asked of a GPU that can't draw them, said once.
     #[state]
     said_no_wireframe: bool,
+    #[state]
+    show_levels: bool,
     /// How visibility works, given once.
     visibility: crate::VisibilitySettings,
     /// The renderer's own clock, and when it was last moved on.
@@ -551,6 +558,9 @@ impl Block for Frame {
         if targets.is_empty() {
             *io.write(self.frame) = None;
             return;
+        }
+        if let Some(chosen) = io.receive(self.chosen).last() {
+            self.show_levels = chosen.has(visualizers::MESH_LEVELS);
         }
         if let Some(settings) = io.receive(self.settings).last() {
             self.live = settings;
@@ -821,7 +831,7 @@ impl Block for Frame {
             }
         }
 
-        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), after_post: self.after_post, clock });
+        *io.write(self.frame) = Some(FrameInfo { context: context.clone(), visibility: self.visibility, views, frustums, layers: self.layers.clone(), after_post: self.after_post, clock, show_levels: self.show_levels });
     }
 }
 

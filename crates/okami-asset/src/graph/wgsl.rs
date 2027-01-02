@@ -529,6 +529,7 @@ fn fragment(compiled: &CompiledMaterial) -> String {
     if let Some(discard) = find("discard") {
         let _ = writeln!(out, "    if {} {{\n        discard;\n    }}", writer.operand(discard).0);
     }
+    let color = if fades(compiled) { format!("okami_tint({color}, in.color)") } else { color };
     let _ = writeln!(out, "    return {color};\n}}");
     without_unused_instance(out)
 }

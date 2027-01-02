@@ -187,3 +187,8 @@ fn tentacles() {
 fn text() {
     assert_golden("text", okami_examples::text::game);
 }
+
+#[test]
+fn wood() {
+    assert_golden("wood", okami_examples::wood::game);
+}
