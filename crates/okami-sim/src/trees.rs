@@ -2,7 +2,10 @@
 //! [`TreePlayer`] on an entity, [`TreeValues`] the game sets, [`PlayTrees`]
 //! writing its [`Pose`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use okami_block::{Block, In, Io, Out, Ports};
@@ -381,13 +384,14 @@ fn carried(world: &World, entity: Entity, place_of: impl Fn(Entity) -> Option<Ma
 /// The ground in a character's scene.
 struct Under<'a, P> {
     scene: SceneCollision<'a>,
-    filter: QueryFilter,
+    /// Whose character asks, and the block's stacks for it.
+    asking: RefCell<&'a mut QueryContext>,
     place_of: P,
 }
 
 impl<P: Fn(Entity) -> Option<Mat4>> feet::Footing for Under<'_, P> {
     fn under(&self, from: Vec3, reach: f32) -> Option<feet::Ground> {
-        let hit = self.scene.within().raycast(Ray::new(from, Vec3::NEG_Y), reach, &mut QueryContext::new(self.filter))?;
+        let hit = self.scene.within().raycast(Ray::new(from, Vec3::NEG_Y), reach, &mut self.asking.borrow_mut())?;
         // (Starting inside something, there's no telling.)
         (hit.t > 0.0).then(|| Some(feet::Ground { on: Entity::from_bits(hit.part.last()?), height: hit.point.y, normal: hit.normal }))?
     }
@@ -442,6 +446,9 @@ pub struct PlayTrees {
     values: Vec<Value>,
     #[state]
     overlay: Overlay,
+    /// The stacks of the rays under feet, kept: nothing allocates once they've grown.
+    #[state]
+    asking: QueryContext,
     /// What moves in this step.
     #[state]
     moved: HashMap<Entity, Mat4>,
@@ -559,7 +566,8 @@ impl Block for PlayTrees {
                 legs.stride(skeleton, &mut joints, &mut self.places, down);
                 let taken = self.overlay.lay(over, skeleton_file, &mut joints, Some(legs.feet()[0]));
                 let holds = asset.tree.holds_feet(&new.place) && taken < 0.5;
-                let footing = Under { scene: collision.in_scene(scene_of(entity, |e| world.get::<Parent>(e).map(|p| p.get()))), filter: body_of(world, entity), place_of };
+                self.asking.filter = body_of(world, entity);
+                let footing = Under { scene: collision.in_scene(scene_of(entity, |e| world.get::<Parent>(e).map(|p| p.get()))), asking: RefCell::new(&mut self.asking), place_of };
                 let held = feet::stand(legs, skeleton, &mut joints, &mut self.places, stands, was, (down, holds), step.dt, &footing);
                 new.feet = Some(held);
             } else {

@@ -455,9 +455,9 @@ const MOST_AIM: f32 = 85.0;
 
 /// How far a ball of `radius` goes from `from` by `motion` before it meets
 /// something, 0 to 1 of it.
-fn clear_way(scene: &SceneCollision<'_>, from: Vec3, motion: Vec3, radius: f32, filter: QueryFilter) -> f32 {
+fn clear_way(scene: &SceneCollision<'_>, from: Vec3, motion: Vec3, radius: f32, cx: &mut QueryContext) -> f32 {
     let Some(ball) = (Convex::Sphere { radius }).placed(Mat4::from_translation(from)) else { return 1.0 };
-    scene.within().shape_cast(&ball, motion, 1.0, &mut QueryContext::new(filter)).map_or(1.0, |hit| hit.t.clamp(0.0, 1.0))
+    scene.within().shape_cast(&ball, motion, 1.0, cx).map_or(1.0, |hit| hit.t.clamp(0.0, 1.0))
 }
 
 type Cameras = Query<(ThirdPersonCamera, Parent, Transform, Option<CameraRig>)>;
@@ -491,6 +491,9 @@ pub struct ThirdPersonLook {
     pub rigs: Out<Store<CameraRig>>,
     #[output]
     pub values: Out<Store<TreeValues>>,
+    /// The stacks of the cameras' casts, kept: nothing allocates once they've grown.
+    #[state]
+    asking: QueryContext,
 }
 
 /// What a tree is told: see [`ThirdPersonBody`].
@@ -547,8 +550,8 @@ impl Block for ThirdPersonLook {
             let (_, placed, at) = world.matrix().to_scale_rotation_translation();
             let at = at + motion.map_or(Vec3::ZERO, |m| m.moved);
             let scene = collision.in_scene(parents.scene_of(parent));
-            let filter = QueryFilter { layers: collider.layers.bits(), mask: collider.hits().bits(), exclude: Some(parent.to_bits()) };
-            let way = |from: Vec3, by: Vec3| clear_way(&scene, at + placed * from, placed * by, camera.radius, filter);
+            self.asking.filter = QueryFilter { layers: collider.layers.bits(), mask: collider.hits().bits(), exclude: Some(parent.to_bits()) };
+            let mut way = |from: Vec3, by: Vec3| clear_way(&scene, at + placed * from, placed * by, camera.radius, &mut self.asking);
             let middle = Vec3::Y * (camera.height + now.lag);
             let side = Quat::from_rotation_y(state.yaw) * Vec3::X * shoulder;
             let pivot = middle + side * way(middle, side);
