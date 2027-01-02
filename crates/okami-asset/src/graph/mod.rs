@@ -99,7 +99,7 @@ pub use particles::{CompiledParticles, ENGINE_PARTICLE_FUNCTIONS, ParticleCode, 
 pub use types::{Constant, Type};
 pub use variable::{NOT_REACHED, Variable};
 pub use view::{VARIABLE, inline_call, is_variable, view_node, view_variable};
-pub use wgsl::{LIGHT_HELPERS, has_vertex_stage, output_stage};
+pub use wgsl::{LIGHT_HELPERS, SHADER_VERSION, has_vertex_stage, output_stage};
 pub use wgsl_function::{OnCpu, WgslFunction};
 
 /// A problem with a graph: the node and input it's about, when it's about
