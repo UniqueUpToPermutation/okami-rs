@@ -120,7 +120,7 @@ pub struct TreeItem {
 enum TreeRequest<'a> {
     /// The file's text, as edited here.
     Edit { before: &'a str, after: &'a str },
-    Select { item: TreeItem },
+    Select { item: Box<TreeItem> },
     ShowProperties,
     PreviewCommand { command: PreviewCommand },
     PreviewStart,
@@ -474,7 +474,7 @@ impl AnimationTreeApp {
         let Some(file) = &self.file else { return };
         let model = file.clips.as_ref().and_then(|path| self.models.get(path)).cloned().unwrap_or_default();
         let item = TreeItem { path: self.path.clone(), selected: self.selected.clone(), file: file.clone(), model };
-        let text = json(&TreeRequest::Select { item });
+        let text = json(&TreeRequest::Select { item: Box::new(item) });
         if self.last_select.as_ref() != Some(&text) {
             self.last_select = Some(text.clone());
             self.outgoing.push(text);
@@ -1286,8 +1286,8 @@ impl Viewer<'_> {
         }
         if let Some((wanted, now)) = self.at(by) {
             let place = |v: &Value| match v.as_slice() {
-                &[x, y] => to(vec2(x, y)),
-                &[x, ..] => to(vec2(x, 0.0)),
+                [x, y] => to(vec2(*x, *y)),
+                [x, ..] => to(vec2(*x, 0.0)),
                 _ => zero,
             };
             let keep = |p: Pos2| p.clamp(rect.min + Vec2::splat(4.0), rect.max - Vec2::splat(4.0));

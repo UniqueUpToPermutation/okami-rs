@@ -171,8 +171,8 @@ fn write_array(array: &mut Array, was: &[toml::Value], new: &[toml::Value]) {
         None if array.is_empty() => String::new(),
         None => " ".to_owned(),
     };
-    for i in same + kept..same + come {
-        let mut value = inline(&new[i]);
+    for (i, value) in new.iter().enumerate().take(same + come).skip(same + kept) {
+        let mut value = inline(value);
         value.decor_mut().set_prefix(if i == 0 && !before.starts_with('\n') { "" } else { &before });
         array.insert_formatted(i, value);
     }
