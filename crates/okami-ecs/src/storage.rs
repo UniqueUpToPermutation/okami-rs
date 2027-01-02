@@ -214,6 +214,8 @@ pub(crate) trait AnyStorage: Send + Sync {
     fn stamp(&self, entity: Entity) -> Option<u64>;
     /// [`Component::made_from`].
     fn made_from(&self, entity: Entity) -> Option<(Entity, String)>;
+    /// [`Component::made_changes`].
+    fn made_changes(&self, entity: Entity) -> bool;
     /// Every entity [made](Component::made_from) from another's.
     fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String)));
     /// [`Component::MADE`].
@@ -249,6 +251,9 @@ impl<T: Component> AnyStorage for SparseSet<T> {
     }
     fn made_from(&self, entity: Entity) -> Option<(Entity, String)> {
         self.get(entity)?.made_from()
+    }
+    fn made_changes(&self, entity: Entity) -> bool {
+        self.get(entity).is_none_or(|value| value.made_changes())
     }
     fn each_made(&self, each: &mut dyn FnMut(Entity, (Entity, String))) {
         self.iter().for_each(|(e, value)| {

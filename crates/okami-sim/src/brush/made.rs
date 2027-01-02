@@ -240,11 +240,12 @@ impl Component for BrushMade {
     const MADE: bool = true;
 
     fn made_from(&self) -> Option<(Entity, String)> {
-        // (Not told apart: nothing changes or refers to an object's meshes.)
-        if matches!(self.key, MadeKey::AllFaces { .. }) {
-            return None;
-        }
         Some((self.grid, format!("{:?} {}", self.key, self.name)))
+    }
+
+    /// (An object's meshes and its collider are only ever made again. But a body touches the collider.)
+    fn made_changes(&self) -> bool {
+        !matches!(self.key, MadeKey::AllFaces { .. })
     }
 
     fn map_entities(&mut self, map: &mut dyn FnMut(Entity) -> Entity) {

@@ -423,20 +423,20 @@ fn made_value(types: &[SentType], name: &str, value: &dyn DynamicValue) -> Optio
     Some((i, bytes))
 }
 
-/// The shared entities of the scene on `root` that can be called by a name.
+/// The shared entities of the scene on `root` of which something may be said.
 fn shared(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
-    world.entities().filter(move |&e| !world.is_local(e) && world.scene_of(e) == root && has_name(world, e))
+    world.entities().filter(move |&e| !world.is_local(e) && world.scene_of(e) == root && is_told_of(world, e))
 }
 
-/// Not so what's made from another's components and not told apart (a CSG object's mesh): it's
-/// each program's own, and nobody changes it.
-fn has_name(world: &World, entity: Entity) -> bool {
-    !world.is_made(entity) || world.made_from(entity).is_some()
+/// Not so what's made from another's components and never changes by itself (a CSG object's mesh and
+/// collider): each program has its own. (It may be referred to all the same.)
+fn is_told_of(world: &World, entity: Entity) -> bool {
+    !world.is_made(entity) || (world.made_from(entity).is_some() && world.made_changes(entity))
 }
 
 /// What a client steps itself of the scene on `root`, or may ([`World::predict_players`]).
 fn may_be_predicted(world: &World, root: Entity) -> impl Iterator<Item = Entity> + '_ {
-    world.entities().filter(move |&e| world.may_be_predicted(e) && world.scene_of(e) == root && has_name(world, e))
+    world.entities().filter(move |&e| world.may_be_predicted(e) && world.scene_of(e) == root && is_told_of(world, e))
 }
 
 /// `entity`'s component as bytes: the names of the entities it refers to, then its value
@@ -961,6 +961,10 @@ mod tests {
         fn made_from(&self) -> Option<(Entity, String)> {
             Some((self.0, self.1.to_string()))
         }
+        // (Those below 0 are never more than what they're made from.)
+        fn made_changes(&self) -> bool {
+            self.1 >= 0
+        }
     }
 
     /// Of the game, and not registered.
@@ -1094,6 +1098,34 @@ mod tests {
         host.despawn(h_monster);
         assert!(reader.read(&mut guest, root, &whole(&mut writer, &host)).is_some());
         assert_eq!((guest.contains(monster), guest.contains(player)), (false, true));
+    }
+
+    /// The collider of a CSG object a player stands against: each program's own, and not sent, but
+    /// both mean the same by it.
+    #[test]
+    fn what_each_makes_itself_can_be_referred_to() {
+        let (mut host, [h_root, _, h_player, h_object]) = scene(0);
+        let (mut guest, [root, _, player, object]) = client(7);
+        let (mut writer, mut reader) = (StateWriter::default(), StateReader::default());
+        writer.follow(&host, h_root);
+        let made = |world: &mut World, object: Entity| {
+            let e = world.spawn();
+            world.insert(e, Parent::new(object));
+            world.insert(e, Tile(object, -1));
+            // (Were it shared, this still wouldn't be sent.)
+            world.insert(e, Server::default());
+            e
+        };
+        let (h_collider, collider) = (made(&mut host, h_object), made(&mut guest, object));
+        host.insert(h_collider, Health(1.0));
+        host.insert(h_player, Chases(h_collider));
+        let state = whole(&mut writer, &host);
+        assert_eq!(reader.read(&mut guest, root, &state).unwrap().components, 1);
+        assert_eq!(guest.get::<Chases>(player), Some(&Chases(collider)));
+        assert_eq!(guest.get::<Health>(collider), None);
+        // Had it guessed so itself, nothing would have been wrong.
+        guest.insert(player, Chases(collider));
+        assert_eq!(reader.read(&mut guest, root, &state), Some(Corrected::default()));
     }
 
     /// The timeline the host rolls a player by: predicted, as the player is.
