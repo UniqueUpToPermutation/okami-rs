@@ -46,7 +46,7 @@ pub(super) fn draw_cards(mut entities: Entities, baker: &Baker<'_>, baked: &Hash
     // By what it shows: a wood's trees share a card.
     let mut drawn: HashMap<String, Table> = HashMap::new();
     for (at, asked, shown) in cards {
-        let key = format!("{} {} {}", asked.views.name(), asked.size, shown.to_scene()?);
+        let key = format!("{} {} {} {}", asked.views.name(), asked.top, asked.size, shown.to_scene()?);
         let sprite = match drawn.get(&key) {
             Some(sprite) => sprite.clone(),
             None => {
@@ -55,9 +55,10 @@ pub(super) fn draw_cards(mut entities: Entities, baker: &Baker<'_>, baked: &Hash
                 if shapes.is_empty() {
                     return Err("a billboard of nothing: its prefab has no meshes (`MeshDraw`) to draw".into());
                 }
-                let picture = capture(&shapes, asked.views, asked.size).map_err(|err| format!("a billboard: {err}"))?;
+                let picture = capture(&shapes, asked.views, asked.top, asked.size).map_err(|err| format!("a billboard: {err}"))?;
                 let mut sprite = share(&picture, baker.cx).map_err(|err| format!("a billboard: {err}"))?;
                 sprite.insert("views".into(), Toml::String(asked.views.name().into()));
+                sprite.insert("top".into(), Toml::Boolean(asked.top));
                 drawn.entry(key).or_insert(sprite).clone()
             }
         };

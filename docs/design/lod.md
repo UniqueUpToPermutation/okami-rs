@@ -160,12 +160,13 @@ tree = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/tree.p
 ```
 
 - **What comes out** is a prefab of two halves with matching ranges: the one given up to `from` metres, a flat card from there on. It's placed as any other.
-- **`views`**: `front` (one picture, whichever way it's seen from: for a tree, round enough), `sides` (front, right, back and left; the default) or `sides_and_top` (and lying flat, for when it's looked down on by more than 45°).
+- **`views`**: `front` (one picture, whichever way it's seen from: for a tree, round enough), `four` (front, right, back and left; the default) or `eight` (and the corners between: the picture is at most 22.5° off instead of 45°, for twice the texture).
+- **`top = true`**, with any of them: from above too, lying flat, for when it's looked down on by more than 45° (the owner asked for eight views, and the top apart, 2027-01-02).
   The card always stands facing the camera; the picture is the side nearest to it, by how the thing is turned.
-- **`size`**: texels along a picture's longer side, 16 to 1024, 256 if left out.
+- **`size`**: texels along a view's longer side, 16 to 1024, 256 if left out. All of them side by side are at most 8192, what every GPU takes.
 - **It's lit by the scene**, not as it was when drawn: the pictures are of its colour and of which way its surface faces, in the thing's own space.
 - **How**: on the CPU, in the build, so nothing needs a GPU (`import/capture.rs`: orthographic, 2 × 2 samples a texel, each material's graph evaluated there as textures' are; `import/billboard.rs`: what a prefab
-  shows, and the card's textures, material and `SpriteDraw { billboard = "upright", views }`). The smaller sizes of the picture keep how much of it is covered, or a tree would thin out far away.
+  shows, and the card's textures, material and `SpriteDraw { billboard = "upright", views, top }`). The smaller sizes of the picture keep how much of it is covered, or a tree would thin out far away.
   Cards of the same prefab are drawn once: a wood of 900 trees has one.
 - **Of a material** it keeps the colour, normals and holes. A function in WGSL can't run there: a shading model (one with `base_color` and `normal` inputs) is understood, others are an error that names it.
 - **Not kept**: shine (a card is lit as `lambert` does), what moves (a picture is of the thing at rest), sprites, text and particles in the prefab, and what's blended by adding. A card casts no shadow (§6).

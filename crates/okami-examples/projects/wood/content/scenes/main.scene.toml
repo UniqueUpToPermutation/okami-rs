@@ -1,7 +1,7 @@
 # A wood whose trees and cabins are meshes near by, and flat cards far away.
 #
 # The cards are the content build's (`with_billboard`, docs/design/lod.md §7): it draws
-# each prefab from its four sides, or from one, and what's far shows the side it's seen
+# each prefab from four sides, or eight, and what's far shows the side it's seen
 # from. Change a prefab and its card changes with it.
 
 [[entity]]
@@ -44,7 +44,7 @@ prefab = "#wood.all"
 
 [generators.wood.nodes]
 tree  = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/tree.prefab.toml" }, from = 30.0 }
-cabin = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/cabin.prefab.toml" }, from = 45.0, views = "sides" }
+cabin = { op = "with_billboard", prefab = { op = "prefab", path = "prefabs/cabin.prefab.toml" }, from = 45.0, views = "eight" }
 trees = { op = "scatter", prefab = "tree", count = 900, area = [180.0, 0.0, 150.0], seed = 4.0 }
 cabins = { op = "scatter", prefab = "cabin", count = 26, area = [120.0, 0.0, 130.0], seed = 2.0 }
 

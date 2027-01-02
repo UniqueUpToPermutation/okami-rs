@@ -306,8 +306,8 @@ pub static OPS: &[Op] = &[
         &["prefab", "from", "size"],
         Rule::Prefab(&[Type::Prefab, Type::F32, Type::F32]),
         &[("size", 256.0)],
-        &["views"],
-        "prefab: as it is up to `from` metres away, and from there on a flat card of it, drawn when the content builds in its materials: from its `front`, its `sides` (all four; left out: these) or `sides_and_top`, each view `size` texels (256) along its longer side",
+        &["views", "top"],
+        "prefab: as it is up to `from` metres away, and from there on a flat card of it, drawn when the content builds in its materials: as many `views` round it as it says: its `front`, `four` (left out: these) or `eight`, and from above if `top`; each view `size` texels (256) along its longer side",
     ),
     // points and lines drawn in a scene (graph/lines.rs)
     op("lines", &["scene"], Rule::Lines(&[Type::Prefab]), "lines: the points and lines drawn in a scene (its `Points` and `EdgeTopology`), where they are in it"),

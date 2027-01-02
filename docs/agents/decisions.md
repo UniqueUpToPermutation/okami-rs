@@ -5721,3 +5721,8 @@ Owner: "make it possible for generators to call single function rust files in th
 
 - **Owner:** "Is it possible to color the meshes?" Boxes round them, the first version, hid each other in a crowd. Each mesh is now drawn in its level's colour, in pipelines of their own, so what isn't being
   looked at so costs nothing.
+
+## 2027-01-02: Billboards of eight views, the top apart
+
+- **Owner:** "Could we add an option for 8-way view? (I assume top view is a toggle?)" So `views` is `front`, `four` or `eight`, and `top` a switch beside it, for any of them ([lod](../design/lod.md) §7).
+- `sides` and `sides_and_top`, merged the same day, are gone: nothing but the example used them.

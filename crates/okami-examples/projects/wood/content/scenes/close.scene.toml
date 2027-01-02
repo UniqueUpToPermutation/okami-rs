@@ -59,4 +59,4 @@ prefab = "#cabin.card"
 
 [generators.cabin.outputs]
 model = { op = "prefab", path = "prefabs/cabin.prefab.toml" }
-card  = { op = "with_billboard", prefab = "model", from = 0.01, views = "sides_and_top", size = 256 }
+card  = { op = "with_billboard", prefab = "model", from = 0.01, views = "four", top = true, size = 256 }

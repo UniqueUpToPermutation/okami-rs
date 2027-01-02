@@ -234,7 +234,7 @@ noise = { value = "height", size = 128, srgb = false } # a number: a texture, wi
   prefab, glTF file or another output, placed as it is; `combine { a, b }`;
   `attach { prefab, to }`, as children of `to`'s first; `place { prefab, at,
   turn, scale }`; `repeat { prefab, count, step }`; `scatter { prefab, count,
-  area, seed }`; `with_billboard { prefab, from, views, size }` (a flat card of it from
+  area, seed }`; `with_billboard { prefab, from, views, top, size }` (a flat card of it from
   `from` metres on: lod.md §7). Counts and places are numbers, computed like a mesh's sizes.
 - **In an entity's components** a string starting `#` names an output:
   `#bulb` of this generator, `#other.mesh` of this file. That's how a brush
