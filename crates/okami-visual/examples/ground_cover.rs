@@ -84,7 +84,7 @@ impl Example for Cover {
         let sun = sim.spawn();
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.95, 0.85), 2.2).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(0.9) * Quat::from_rotation_x(-0.7)));
-        sim.set(sun, Ambient::new(Vec3::new(0.7, 0.8, 1.0), 0.5));
+        sim.set(sun, Ambient::new(Vec3::new(0.7, 0.8, 1.0), 0.5).with_occlusion(0.0));
         Self
     }
 
@@ -162,7 +162,7 @@ mod tests {
             sim.set(land, collection);
             sim.set(land, Terrain::new(ground, Vec2::splat(64.0), 10.0));
             sim.set(land, GroundCover { kinds: vec![CoverKind { color: Vec4::splat(9.0), ..CoverKind::new("pebbles", pebble, stone) }] });
-            sim.set(land, Ambient::new(Vec3::ONE, 1.0));
+            sim.set(land, Ambient::new(Vec3::ONE, 1.0).with_occlusion(0.0));
             Self { land }
         }
 

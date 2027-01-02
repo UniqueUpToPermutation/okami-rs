@@ -4,15 +4,15 @@ Status: **built** (2027-01-02). Not built: §6.
 
 The owner: "I would like to add SSAO to the engine", and, of light it should darken, "I actually quite like it over the whole picture".
 
-## 1. Asking for it
+## 1. Setting it
 
 ```toml
 # a scene
 [entity.Ambient]
 color = [0.7, 0.8, 1.0]
 intensity = 0.3
-occlusion_radius = 1.5      # how near things keep the light from each other, world units; 0 (left out): not at all
-occlusion_strength = 1.5    # 1 as left out: as dark as worked out; more: darker
+occlusion_radius = 1.5      # how near things keep the light from each other, world units (1.5 left out); 0: not at all
+occlusion_strength = 1.5    # 1: as dark as worked out; more: darker (1.5 left out)
 
 # config/render.toml, or a render profile
 [occlusion]
@@ -20,7 +20,10 @@ quality = "medium"          # "off", "low", "medium" (left out), "high"
 ```
 
 - **How it looks is the scene's** (a radius fits a chessboard or a street), **what it costs the project's**, or a [profile](profiles.md)'s.
-- **A scene that doesn't ask pays nothing** and looks as it did: no depth pass, no images, one texel bound.
+- **On in every scene with an `Ambient`**, whose radius may be 0. At first a scene had to ask, and the owner, setting only the quality, saw nothing:
+  "I turned on SSAO to medium in the demos, but I can't see anything in the editor".
+- **The radius left out fits a room or a street in metres.** A chessboard half a metre wide needs its own (`chess`).
+- **Where it's off it costs nothing**: no depth pass, no images, one texel bound.
 - No `Ambient`, no occlusion; one of `intensity = 0` will do.
 
 ## 2. What it darkens
@@ -67,7 +70,7 @@ picture, a mesh full of holes took its neighbours' depths for its own shape and 
 *Ambient occlusion* in the Debugging tab: how open each pixel is, white to black, in the picture's place. A wireframe view has none.
 
 The example `occlusion` (okami-visual) tests it against what it should be: beside a wall without end half the light is gone, a radius away none is; in each
-quality, with MSAA, in the sun, through an orthographic lens. The examples `csg`, `garden` and `chess` use it.
+quality, with MSAA, in the sun, through an orthographic lens. okami-visual's other examples have it off: each shows one thing. Nor do generators' previews have it: a mesh there is of any size.
 
 ## 6. Not built, not measured
 

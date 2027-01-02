@@ -82,7 +82,7 @@ impl Example for TerrainExample {
         let sun = sim.spawn();
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.93, 0.82), 1.5).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(1.0) * Quat::from_rotation_x(-0.6)));
-        sim.set(sun, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.35));
+        sim.set(sun, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.35).with_occlusion(0.0));
         Self { map, land, posts }
     }
 
@@ -141,7 +141,7 @@ mod tests {
             sim.set(land, Terrain::new(material, Vec2::new(1300.0, 1100.0), 60.0));
             // Turned: its edges and rows aren't the picture's.
             sim.set(land, Transform::from_rotation(Quat::from_rotation_y(0.4)));
-            sim.set(land, Ambient::new(Vec3::ONE, 1.0));
+            sim.set(land, Ambient::new(Vec3::ONE, 1.0).with_occlusion(0.0));
             Self
         }
 
@@ -216,7 +216,7 @@ mod tests {
             // It shines towards +Z, from behind the ridge.
             let turn = Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-(UP as f32).to_radians());
             sim.set(sun, Transform::from_rotation(turn));
-            sim.set(sun, Ambient::new(Vec3::ONE, 0.2));
+            sim.set(sun, Ambient::new(Vec3::ONE, 0.2).with_occlusion(0.0));
             Self
         }
 
@@ -261,7 +261,7 @@ mod tests {
             let sun = sim.spawn();
             sim.set(sun, Light::directional(Vec3::ONE, 1.5));
             sim.set(sun, Transform::from_rotation(Quat::from_rotation_x(-0.7)));
-            sim.set(sun, Ambient::new(Vec3::ONE, 0.3));
+            sim.set(sun, Ambient::new(Vec3::ONE, 0.3).with_occlusion(0.0));
             Self { land }
         }
 
@@ -324,7 +324,7 @@ mod tests {
             let sun = sim.spawn();
             sim.set(sun, Light::directional(Vec3::ONE, 1.5));
             sim.set(sun, Transform::from_rotation(Quat::from_rotation_x(-0.7)));
-            sim.set(sun, Ambient::new(Vec3::ONE, 0.3));
+            sim.set(sun, Ambient::new(Vec3::ONE, 0.3).with_occlusion(0.0));
             Self { land, file: map, stroke: None, changed: None }
         }
 

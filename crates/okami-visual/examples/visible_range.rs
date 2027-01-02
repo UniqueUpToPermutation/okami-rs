@@ -98,7 +98,7 @@ impl Kit {
         sim.set(sun, Light::directional(Vec3::new(1.0, 0.94, 0.85), 2.0).with_shadows());
         sim.set(sun, Transform::from_rotation(Quat::from_rotation_y(0.9) * Quat::from_rotation_x(-0.8)));
         let sky = sim.spawn();
-        sim.set(sky, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.5));
+        sim.set(sky, Ambient::new(Vec3::new(0.6, 0.75, 1.0), 0.5).with_occlusion(0.0));
         Self { card, plain, trunk, cones, tint }
     }
 
