@@ -454,3 +454,42 @@ fn many_are_made_over_several_steps_nearest_the_camera_first() {
     (0..3).for_each(|_| drop(g.step()));
     assert!(g.made(on).is_empty() && !okami_sim::brush::is_making(&g.ecs.world()));
 }
+
+/// A client goes back a few steps each tick and steps them again, ahead of its host: what it predicts
+/// goes back too. Each tick still makes one step's more, and all come.
+#[test]
+fn steps_stepped_again_make_no_more() {
+    const MANY: u32 = 9000;
+    let mut on = None;
+    let mut g = Game::new(|world| {
+        let e = world.spawn();
+        world.insert(e, Transform::default());
+        world.insert(e, okami_ecs::Server { predicted: true });
+        world.insert(e, numbered(&(0..MANY).map(|i| Vec3::X * i as f32).collect::<Vec<_>>(), &(1..=MANY).collect::<Vec<_>>()));
+        world.insert(e, points_set("palette.1 = { type = \"post\" }"));
+        on = Some(e);
+    });
+    let on = on.unwrap();
+    let mut kept = std::collections::VecDeque::new();
+    for _ in 0..3 {
+        kept.push_back(g.ecs.world().snapshot());
+        g.ws.step();
+    }
+    let mut before = g.made(on).len();
+    g.ran.lock().unwrap().clear();
+    for tick in 0..12 {
+        g.ecs.world_mut().load_snapshot(&kept[1]);
+        kept.truncate(2);
+        for again in [true, true, false] {
+            g.ws.step();
+            assert_eq!(g.ecs.world().is_again(), again);
+            kept.push_back(g.ecs.world().snapshot());
+        }
+        kept.pop_back();
+        kept.pop_front();
+        let (ran, now) = (std::mem::take(&mut *g.ran.lock().unwrap()).len(), g.made(on).len());
+        assert!(ran <= 2000 && now <= before.max(2000) + 2000, "tick {tick}: {ran} made, {before} to {now}");
+        before = now;
+    }
+    assert_eq!(before, MANY as usize);
+}

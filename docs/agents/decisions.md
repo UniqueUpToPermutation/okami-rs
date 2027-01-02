@@ -5762,7 +5762,9 @@ Built on a branch, for the owner to see before it's merged ([lod](../design/lod.
 
 - **Put off in the points' keeper**, not where prefabs become entities: there half a scene would be in the world with nothing saying so. Here an item simply has no brush yet, which edits, overrides and snapshots know already.
 - **By a count, not by the clock**, so the same steps make the same trees.
-- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them.
+- **Nearest the camera first**, measured once as the points come: what's behind a player is as solid as what's before them. **In a scene for several players, nearest any of them**, asked of the scene, not of who's playing:
+  a host loads its scene before the network tells it that it's one.
+- **Only a tick's first step makes any**, on a client that steps several: each was making as many, 8,000 entities in its first tick.
 - **The CSG composer said "no object" of every entity moved or parented**, which woke the points' keepers for each new tree. It says so now only of what was one.
 
 ## 2027-01-02: Animated models, towards a third person character

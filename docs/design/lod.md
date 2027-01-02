@@ -209,7 +209,10 @@ entity spawned in every frame.
 | 100,000 | 5 meshes and a card | 84 | 58 | 412 | 8.8 s |
 
   - **The ground and what's near are there from the first step**, colliders too; the wood fills in outwards. A game that mustn't show it covers it with a loading screen of its own.
-  - **What's put off is in the world** (in `Heard`), so a snapshot goes back to it, and a count of entities, not a clock, says how many a step: every machine makes the same ones in the same step, if its camera is in the same place.
+  - **What's put off is in the world** (in `Heard`), so a snapshot goes back to it, and a count of entities, not a clock, says how many a step.
+  - **Played with others**, each program makes its own trees, and nothing of them is sent. In a scene for several players (two `PlayedBy` or more) those nearest *any* of them come first, also round one nobody plays yet:
+    the host says what's run into, so it must have the trees round the others as soon as they do, and who joins has the same order. The programs don't begin at the same moment, so for a while one has trees the other hasn't,
+    but far from every player. A client steps several times a tick, and only the first of those makes any (test: `wood_together`, a host and a guest over the real network).
   - **Edited meanwhile** (a tree painted, moved, erased) the points are gone through again, and come out as if all had been made at once.
   - **A twentieth, not always 2,000**: a step in which something new comes costs by all there are, so a steady 2,000 would take 100,000 big trees several times as long in all. That's what the longest steps are, at the end.
 

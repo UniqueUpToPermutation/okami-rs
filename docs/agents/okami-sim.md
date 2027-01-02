@@ -571,7 +571,8 @@ of the entities that have one: in the world a step after the data.
 
 **Many new items are made over several steps** (`Later`, in the data `Heard` keeps; [lod](../design/lod.md) §8):
 until its turn an item's number is 0, as if it had no brush, so a diff makes it when it comes. Prefabs are
-counted by their entities once they've loaded: more than 50 points wait for that. `is_making(world)` says
+counted by their entities once they've loaded: more than 50 points wait for that. The order is by the
+nearest player in a scene for several, else the camera; of a tick's steps on a client only the first makes any. `is_making(world)` says
 whether any are to come (the editor goes on drawing frames till then).
 
 Tests: `tests/elements.rs`; the `fence` example, with a golden image.

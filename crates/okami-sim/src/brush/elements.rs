@@ -52,7 +52,8 @@
 //!
 //! **Many are made over several steps**, those nearest the camera first
 //! ([`Later`]): a wood of thousands of trees in one would stop the game
-//! while they're made.
+//! while they're made. In a scene for several players, those nearest any of
+//! them.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -63,7 +64,7 @@ use std::{
 
 use glam::{EulerRot, Mat4, Quat, Vec3, Vec3Swizzles};
 use okami_block::{Block, In, Io, Out, Ports, Registrar, Tag};
-use okami_ecs::{AssetView, Assets, Changed, Component, Entity, Hidden, EvenDisabled, Parent, Prefab, PrefabBackend, PrefabInstance, Query, Store, World};
+use okami_ecs::{AssetView, Assets, Changed, Component, Entity, Hidden, EvenDisabled, Parent, PlayedBy, Prefab, PrefabBackend, PrefabInstance, Query, Store, World};
 use okami_geometry::{ChannelValue, Channels, EdgeTopology, FaceTopology, Points};
 use okami_visual::{CameraQuery, TextureCollection, Transform, looked_through_entity, okami_asset::Resource, terrain::Terrain};
 use serde::{Deserialize, Serialize};
@@ -386,10 +387,11 @@ impl<E: Element> ElementData<E> {
     }
 
     /// Leave those of `new` its brushes needn't hear of in this step for later ones: nearest to
-    /// `eye` (in its entity's space) first, `left` entities for now.
-    fn put_off(&mut self, mut new: Vec<u32>, eye: Option<Vec3>, scenes: &AssetView<PrefabBackend>, left: &mut usize) {
-        if let Some(eye) = eye {
-            let mut far: Vec<(f32, u32)> = new.iter().map(|&item| (E::place(self, item).distance_squared(eye), item)).collect();
+    /// one of the `eyes` (in its entity's space) first, `left` entities for now.
+    fn put_off(&mut self, mut new: Vec<u32>, eyes: &[Vec3], scenes: &AssetView<PrefabBackend>, left: &mut usize) {
+        if !eyes.is_empty() {
+            let from = |at: Vec3| eyes.iter().map(|eye| at.distance_squared(*eye)).fold(f32::INFINITY, f32::min);
+            let mut far: Vec<(f32, u32)> = new.iter().map(|&item| (from(E::place(self, item)), item)).collect();
             far.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             new = far.into_iter().map(|(_, item)| item).collect();
         }
@@ -854,6 +856,9 @@ pub struct ElementKeeper<E: Element> {
     /// On ground that hasn't loaded, or many of prefabs that haven't.
     #[state]
     waiting: BTreeSet<Entity>,
+    /// The last step was one stepped again.
+    #[state]
+    was_again: bool,
     #[state]
     overridden: Overridden,
 }
@@ -880,6 +885,7 @@ impl<E: Element> ElementKeeper<E> {
             write_heard: Out::default(),
             keeping: Keeping::new(reaches, 0),
             waiting: BTreeSet::new(),
+            was_again: false,
             overridden: Overridden::default(),
         }
     }
@@ -908,8 +914,15 @@ impl<E: Element> Block for ElementKeeper<E> {
         let put_off: Vec<Entity> = heard.iter().filter(|(source, (Heard(data),))| data.later.is_some() && self.keeping.knows(*source) && !sources.contains(source)).map(|(source, _)| source).collect();
         let scenes = io.read(self.scenes);
         let scenes = scenes.view();
-        let mut left = MOST_A_STEP.max(heard.world().map_or(0, |world| world.len()) / PART_A_STEP);
+        // (A client steps several times a tick, from the host's state to ahead of it. Only the first of those
+        // steps makes any: the next tick goes back to after it, so what it made stays made.)
+        let again = heard.world().is_some_and(World::is_again);
+        let went_on = std::mem::replace(&mut self.was_again, again);
+        let mut left = if went_on { 0 } else { MOST_A_STEP.max(heard.world().map_or(0, World::len) / PART_A_STEP) };
         for &source in &put_off {
+            if left == 0 {
+                break;
+            }
             let Some((Heard(before),)) = heard.get(source) else { continue };
             let mut now = before.clone();
             now.go_on(&scenes, &mut left);
@@ -960,10 +973,8 @@ impl<E: Element> Block for ElementKeeper<E> {
                 if new.len() > FEW {
                     // (Those changed from another brush aren't new: what that made goes now.)
                     let new = new.into_iter().filter(|&item| before.is_none_or(|before| before.index(now.id(item)).is_none_or(|was| before.number(was) == 0))).collect();
-                    let eye = looked_through_entity(&io.read(self.cameras)).zip(sets.world()).map(|((camera, _), world)| {
-                        placed(world, source).inverse().transform_point3(placed(world, camera).w_axis.truncate())
-                    });
-                    now.put_off(new, eye, &scenes, &mut left);
+                    let eyes = sets.world().map(|world| eyes(world, source, &io.read(self.cameras))).unwrap_or_default();
+                    now.put_off(new, &eyes, &scenes, &mut left);
                     heard = DataChanges::default();
                     self.keeping.hear(source, &now, before, adopted, &mut heard);
                 }
@@ -978,6 +989,22 @@ impl<E: Element> Block for ElementKeeper<E> {
         self.keeping.finish(&mut out, !(sources.is_empty() && put_off.is_empty()));
         *io.write(self.changes) = out;
     }
+}
+
+/// Where what's made on `source` is first needed, in its space: round the camera; in a scene for several
+/// players, round each of those, also if nobody plays it yet: every program has the same order then, and the
+/// host, who says what's run into, has what's round the others as soon as they do. (Not asked of who's
+/// playing: a host may not know yet that it is one when its scene loads.)
+fn eyes(world: &World, source: Entity, cameras: &CameraQuery) -> Vec<Vec3> {
+    let scene = world.scene_of(source);
+    let players = world.storage::<PlayedBy>().into_iter().flat_map(|players| players.iter()).map(|(player, _)| player);
+    let mut eyes: Vec<Entity> = players.filter(|&player| world.scene_of(player) == scene).collect();
+    if eyes.len() < 2 {
+        eyes.clear();
+        eyes.extend(looked_through_entity(cameras).map(|(camera, _)| camera));
+    }
+    let to_source = placed(world, source).inverse();
+    eyes.into_iter().map(|eye| to_source.transform_point3(placed(world, eye).w_axis.truncate())).collect()
 }
 
 /// Where `entity` is, by its `Transform` and those above it: as its scene loads it has no `WorldTransform` yet.
