@@ -98,7 +98,7 @@ impl Importer for GltfImporter {
     const CONFIG: &'static str = "gltf.toml";
     const EXTENSIONS: &'static [&'static str] = &["glb", "gltf"];
     const OUTPUT: &'static str = "model";
-    const VERSION: u32 = 2; // 2: levels of detail
+    const VERSION: u32 = 3; // 2: levels of detail; 3: `okami_fade`, `okami_tint`
     /// Its compiled file is the redirect: loading it lists its parts.
     const REDIRECTS: bool = false;
 

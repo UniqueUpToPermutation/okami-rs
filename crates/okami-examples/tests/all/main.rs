@@ -6,6 +6,7 @@
 //! project's content answers for another's, and scenes never load.)
 
 mod between;
+mod billboards;
 mod editor;
 mod cutscene;
 mod first_person;

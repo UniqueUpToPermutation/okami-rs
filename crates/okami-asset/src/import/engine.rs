@@ -18,6 +18,7 @@ use crate::graph::{ENGINE, GeneratorFile, Part};
 pub static ENGINE_FILES: &[(&str, &str)] = &[
     ("materials/default.material.toml", include_str!("../../content/materials/default.material.toml")),
     ("materials/gltf.material.toml", include_str!("../../content/materials/gltf.material.toml")),
+    ("materials/billboard.material.toml", include_str!("../../content/materials/billboard.material.toml")),
     ("materials/sprite.material.toml", include_str!("../../content/materials/sprite.material.toml")),
     ("meshes/ball.mesh.toml", include_str!("../../content/meshes/ball.mesh.toml")),
     ("prefabs/first_person.prefab.toml", include_str!("../../content/prefabs/first_person.prefab.toml")),
@@ -35,6 +36,10 @@ pub const DEFAULT_MATERIAL: &str = "engine:materials/default.material.toml";
 /// tinted by its colour, see-through where the texture is
 /// ([`sprite_material`]); with no texture, a plain square.
 pub const SPRITE_MATERIAL: &str = "engine:materials/sprite.material.toml";
+
+/// What the cards `with_billboard` makes are drawn in: their picture, lit by the scene by their
+/// picture of normals.
+pub const BILLBOARD_MATERIAL: &str = "engine:materials/billboard.material.toml";
 
 /// Before a texture's path, that texture's [`sprite_material`].
 const SPRITE_OF: &str = "engine:sprite/";
@@ -91,7 +96,7 @@ pub fn load<I: Importer>(path: &str, cx: &LoadContext) -> Result<(I::Asset, <I::
 }
 
 /// The text of the engine's `file` (named by `path`, for the error).
-fn text_of(path: &str, file: &str) -> Result<&'static str, ContentError> {
+pub(super) fn text_of(path: &str, file: &str) -> Result<&'static str, ContentError> {
     let name = file.strip_prefix(ENGINE).unwrap_or(file);
     let found = ENGINE_FILES.iter().find(|(p, _)| *p == name).map(|(_, text)| *text);
     found.ok_or_else(|| ContentError::Invalid(format!("{path}: the engine has no file `{name}`")))

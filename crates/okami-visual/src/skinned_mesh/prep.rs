@@ -7,10 +7,11 @@ use glam::Mat4;
 
 use super::SkinnedVertex;
 use crate::{
-    Fade, Gpu, MaterialBackend, MeshBackend, SkeletonBackend, SkinnedQuery, SortOffsetQuery, VISIBLE, Visible,
+    Gpu, MaterialBackend, MeshBackend, SkeletonBackend, SkinnedQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, SKINNED_DRAWS},
     frame::{FRAME, FrameInfo},
-    levels::Lenses,
+    backend::Look,
+    levels::{LEVEL_TINTS, Lenses},
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
 };
 
@@ -210,15 +211,19 @@ impl Block for SkinnedPrep {
                 param_slot: 0, // assigned in upload
                 entity: crate::draws::entity_id(entity),
             };
+            // (*Mesh levels*: each in its level's colour.)
+            let tint = frame.show_levels && material.pipelines.tints();
             // Once for each fade and level of detail its frustums want: nearly always one.
             visible.drawn(entity, wanted, material.pipelines.fades(), |fade, seen| {
                 let instance = InstanceRaw { entity: crate::draws::faded_id(entity, fade), ..instance };
                 lenses.choose(mesh, world, seen, |level, frustums| {
+                    let color = if tint { LEVEL_TINTS[usize::from(level)].to_array() } else { instance.color };
+                    let instance = InstanceRaw { color, ..instance };
                     let key = BatchKey {
                         blended: material.blended(),
                         shader: material.shader,
                         material: material_key,
-                        fading: fade != Fade::WHOLE,
+                        look: Look::of(fade, tint),
                         mesh: (mesh_key, level),
                     };
                     b.instances.push(key, at, instance, frustums, |out| material.pack_instance(values, out));
@@ -241,8 +246,8 @@ impl Block for SkinnedPrep {
             if current.is_none_or(|c| c.shader != key.shader) {
                 list.bind_group(INSTANCE_PARAMS_GROUP, b.instances.segment(batch.segment));
             }
-            if current.is_none_or(|c| (c.material, c.fading) != (key.material, key.fading)) {
-                list.pipeline(material.pipelines.of(key.fading));
+            if current.is_none_or(|c| (c.material, c.look) != (key.material, key.look)) {
+                list.pipeline(material.pipelines.of(key.look));
                 list.bind_group(1, &material.bind_group);
             }
             if current.is_none_or(|c| c.mesh.0 != key.mesh.0) {

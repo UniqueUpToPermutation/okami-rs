@@ -223,7 +223,7 @@ const DRAW_DEFAULTS: &[(&str, &str)] = &[
     ("SkinnedDraw", "color = [1.0, 1.0, 1.0, 1.0]"),
     (
         "SpriteDraw",
-        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"",
+        "size = [1.0, 1.0]\nanchor = [0.5, 0.5]\nspin = 0.0\nuv_rect = [0.0, 0.0, 1.0, 1.0]\ncolor = [1.0, 1.0, 1.0, 1.0]\nbillboard = \"fixed\"\nviews = \"front\"",
     ),
     ("TextDraw", "color = [1.0, 1.0, 1.0, 1.0]\nsize = 1.0\nalign = \"left\""),
     ("Terrain", "size = [1000.0, 1000.0]\nheight = 100.0\ndetail = 1.0"),

@@ -31,7 +31,7 @@ pub(crate) fn entity_id(entity: Entity) -> u32 {
 }
 
 /// [`entity_id`], drawn only as much as `fade` says (by a material's
-/// [`fading`](Pipelines::fading) pipelines).
+/// [fading](Pipelines::of) pipelines).
 pub(crate) fn faded_id(entity: Entity, fade: Fade) -> u32 {
     entity_id(entity) | u32::from(fade.bits()) << 24
 }

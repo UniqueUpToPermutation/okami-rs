@@ -11,6 +11,7 @@ use wgpu::util::DeviceExt;
 use super::{LayerArrays, GroundTextures, Grounds, patches::{Ground, Patch, select}};
 use crate::{
     MaterialBackend, RenderContext, TerrainQuery, VISIBLE, Visible,
+    backend::Look,
     draws::{DrawList, TERRAIN_DRAWS},
     frame::{FRAME, FrameInfo},
     instancing::{BatchKey, InstanceBatches, InstanceData, SortPoint},
@@ -200,7 +201,7 @@ impl Block for TerrainPrep {
             let Some(textures) = grounds.get(entity) else { continue };
             let ground = terrain.ground(transform.map_or(Mat4::IDENTITY, |w| w.matrix()));
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
-            let key = BatchKey { blended: false, shader: material.shader, material: material_key, fading: false, mesh: entity };
+            let key = BatchKey { blended: false, shader: material.shader, material: material_key, look: Look::Plain, mesh: entity };
             for f in (0..frame.frustums.len()).filter(|f| seen & (1 << f) != 0) {
                 let camera = &frame.frustums[f];
                 // Its own place, whatever it's culled from; for a shadow map,

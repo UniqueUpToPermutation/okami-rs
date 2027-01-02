@@ -30,7 +30,7 @@ use glam::{Affine3A, Quat, Vec3};
 use toml::{Table, Value as Toml};
 
 use super::{Lines, Value, lines::{degrees, placement}};
-use crate::{Transform, import::{SCENE_EXTENSIONS, has_extension}};
+use crate::{Transform, import::{SCENE_EXTENSIONS, Views, has_extension}};
 
 /// The most copies an op makes.
 pub(super) const MAX_COPIES: f32 = 10_000.0;
@@ -39,6 +39,19 @@ pub(super) const MAX_COPIES: f32 = 10_000.0;
 /// components).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Entities(pub Vec<Table>);
+
+/// Under this key an entity asks for a card (no file can: not a name).
+const CARD: &str = "\0card";
+
+/// A `with_billboard`'s card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BillboardAsked {
+    pub views: Views,
+    /// From how far away it's seen, in metres.
+    pub from: f32,
+    /// Texels along a view's longer side.
+    pub size: u32,
+}
 
 /// Whether `value` can be `op`'s setting `name`, or why not.
 pub(super) fn check_setting(op: &str, name: &str, value: &Toml) -> Result<(), String> {
@@ -69,6 +82,10 @@ pub(super) fn check_setting(op: &str, name: &str, value: &Toml) -> Result<(), St
         ("scene", "entity") => match value.as_str() {
             Some(name) if !name.is_empty() => Ok(()),
             _ => Err("names one of the scene's entities: only it, and what's under it".into()),
+        },
+        ("with_billboard", "views") => match value.as_str().and_then(Views::named) {
+            Some(_) => Ok(()),
+            None => Err("the sides it shows: `\"front\"`, `\"sides\"` or `\"sides_and_top\"`".into()),
         },
         ("brush_set", "material") => match value.as_str() {
             Some(m) if super::is_identifier(m) || super::GeneratorFile::is_library(m) => Ok(()),
@@ -143,6 +160,17 @@ impl Entities {
                 let places = lines("lines")?.point_places(scalar(number("turn")?), scalar(number("scale")?))?;
                 entities("prefab")?.copies(places)
             }
+            "with_billboard" => {
+                let (from, size) = (scalar(number("from")?), scalar(number("size")?));
+                if !(from.is_finite() && from > 0.0) {
+                    return Err(format!("from: how many metres away the card starts, more than 0, not {from}"));
+                }
+                if !(16.0..=1024.0).contains(&size) || size.fract() != 0.0 {
+                    return Err(format!("size: a whole number of texels, 16 to 1024, not {size}"));
+                }
+                let views = settings.get("views").and_then(Toml::as_str).and_then(Views::named).unwrap_or(Views::Sides);
+                entities("prefab")?.with_card(BillboardAsked { views, from, size: size as u32 })
+            }
             "on_lines" => entities("prefab")?.copies(lines("lines")?.edge_places(scalar(number("length")?))?),
             other => return Err(format!("`{other}` makes no prefab")),
         })
@@ -163,6 +191,77 @@ impl Entities {
 
     fn name(entity: &Table) -> Option<&str> {
         entity.get("name")?.as_str()
+    }
+
+    /// These seen only nearer than a card of them starts, and that card beside them: asked for, and
+    /// drawn once the whole prefab is made (import/billboard.rs).
+    fn with_card(self, asked: BillboardAsked) -> Entities {
+        let name = self.0.first().and_then(Self::name).unwrap_or("prefab").to_owned();
+        let entity = |name: String, key: &str, value: Table| {
+            let components = [("name".to_owned(), Toml::String(name)), ("Transform".to_owned(), Toml::Table(Table::new())), (key.to_owned(), Toml::Table(value))];
+            Entities(vec![Table::from_iter(components)])
+        };
+        let range = |key: &str| Table::from_iter([(key.to_owned(), float(asked.from))]);
+        let model = entity(format!("{name} model"), "VisibleRange", range("to")).with_children(self);
+        let mut card = entity(format!("{name} card"), "VisibleRange", range("from"));
+        let wanted = [("views", Toml::String(asked.views.name().into())), ("from", float(asked.from)), ("size", Toml::Integer(asked.size.into()))];
+        card.0[0].insert(CARD.into(), Toml::Table(wanted.map(|(key, value)| (key.to_owned(), value)).into_iter().collect()));
+        entity(format!("{name} or card"), "Transform", Table::new()).with_children(model.and(card))
+    }
+
+    /// The cards asked for, each with the entities it's to show, as their parent has them.
+    pub(crate) fn cards(&self) -> Result<Vec<(usize, BillboardAsked, Entities)>, String> {
+        let asked: Vec<usize> = (0..self.0.len()).filter(|&i| self.0[i].contains_key(CARD)).collect();
+        if asked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let parents = self.parents()?;
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.0.len()];
+        for (i, parent) in parents.iter().enumerate() {
+            children[parent.unwrap_or(i)].extend(parent.map(|_| i));
+        }
+        let card = |at: usize| {
+            let wanted = self.0[at].get(CARD)?;
+            let asked = BillboardAsked {
+                views: Views::named(wanted.get("views")?.as_str()?)?,
+                from: wanted.get("from")?.as_float()? as f32,
+                size: wanted.get("size")?.as_integer()? as u32,
+            };
+            // What's beside it, and all under that, named by number: copies are the same card.
+            let mut shown: Vec<(usize, Option<usize>)> = children[parents[at]?].iter().filter(|&&i| i != at).map(|&i| (i, None)).collect();
+            let mut next = 0;
+            while let Some(&(i, _)) = shown.get(next) {
+                shown.extend(children[i].iter().map(|&child| (child, Some(next))));
+                next += 1;
+            }
+            let entities = shown.iter().enumerate().map(|(k, &(i, parent))| {
+                let mut entity = self.0[i].clone();
+                entity.insert("name".into(), Toml::String(k.to_string()));
+                entity.remove("parent");
+                entity.extend(parent.map(|p| ("parent".to_owned(), Toml::String(p.to_string()))));
+                entity
+            });
+            Some((at, asked, Entities(entities.collect())))
+        };
+        asked.into_iter().map(|at| card(at).ok_or_else(|| "a card with nothing beside it".to_owned())).collect()
+    }
+
+    /// Card `at` as it's drawn.
+    pub(crate) fn set_card(&mut self, at: usize, sprite: Table) {
+        self.0[at].remove(CARD);
+        self.0[at].insert("SpriteDraw".into(), Toml::Table(sprite));
+    }
+
+    /// What's to be seen close by: each entity that is, and where (not what's hidden, nor what's only
+    /// seen from further away: a card).
+    pub(crate) fn near(&self) -> Result<Vec<(&Table, Affine3A)>, String> {
+        let parents = self.parents()?;
+        let away = |e: &Table| {
+            let from = e.get("VisibleRange").and_then(|r| r.get("from")).and_then(|f| f.as_float().or(f.as_integer().map(|i| i as f64)));
+            e.contains_key(CARD) || e.contains_key("Hidden") || from.is_some_and(|from| from > 0.0)
+        };
+        let shown = |i: usize| !std::iter::successors(Some(i), |&p| parents[p]).take(self.0.len()).any(|i| away(&self.0[i]));
+        Ok(self.0.iter().zip(self.placements()?).enumerate().filter(|&(i, _)| shown(i)).map(|(_, seen)| seen).collect())
     }
 
     /// These, then `other`'s: one of a name taken here gets another

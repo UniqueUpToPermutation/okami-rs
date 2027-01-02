@@ -42,3 +42,17 @@ fn okami_fade_whole(entity: u32) {
         discard;
     }
 }
+
+// ---- drawn in a colour (VS Code's *Mesh levels*) ----
+
+// Set in the pipelines of what is: its instance's colour is the one.
+override okami_tinted: bool = false;
+
+// What a material gave, `color`; or `tint`, as bright as that was.
+fn okami_tint(color: vec4<f32>, tint: vec4<f32>) -> vec4<f32> {
+    if okami_tinted {
+        let light = saturate(dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        return vec4<f32>(tint.rgb * (0.25 + 0.75 * sqrt(light)), color.a);
+    }
+    return color;
+}

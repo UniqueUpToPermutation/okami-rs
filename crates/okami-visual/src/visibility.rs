@@ -737,28 +737,13 @@ fn drawn_entities(world: &okami_ecs::World) -> impl Iterator<Item = (Entity, Ent
     world.entities().filter(|&e| !world.is_hidden(e)).map(|e| (e, world.scene_of(e)))
 }
 
-/// *Mesh levels*' tints, by level: an eighth of a turn of hue each, from green.
-const LEVEL_TINTS: [glam::Vec4; okami_asset::mesh::MAX_LEVELS] = [
-    glam::Vec4::new(0.2, 1.0, 0.3, 1.0),
-    glam::Vec4::new(0.7, 1.0, 0.15, 1.0),
-    glam::Vec4::new(1.0, 0.85, 0.1, 1.0),
-    glam::Vec4::new(1.0, 0.5, 0.1, 1.0),
-    glam::Vec4::new(1.0, 0.15, 0.1, 1.0),
-    glam::Vec4::new(1.0, 0.1, 0.5, 1.0),
-    glam::Vec4::new(0.75, 0.15, 1.0, 1.0),
-    glam::Vec4::new(0.4, 0.3, 1.0, 1.0),
-];
-
 /// Draws what's culled by, while VS Code's Debugging tab has it on: *Culling
 /// bounds* (or [`VisibilitySettings::show_bounds`]), every entity's own box
 /// in green; *Culling bounds (TLAS)* (or [`VisibilitySettings::show_tree`]),
 /// the bounding volume tree: its leaves, those boxes enlarged, in yellow,
 /// and every branch tinted by its height (blue low, magenta high). And,
 /// whenever the scene has a [`CullCamera`](crate::CullCamera), the
-/// frustum it culls with, in orange. *Mesh levels*: a box round each mesh
-/// the first camera showing it draws, tinted by its level of detail
-/// (docs/design/lod.md): green as it is, through yellow to red and violet
-/// for the coarsest. As debug drawing (output tag
+/// frustum it culls with, in orange. As debug drawing (output tag
 /// [`BOUNDS_DRAW`], drawn with the sim's).
 #[derive(Ports, Default)]
 pub struct ShowBounds {
@@ -768,19 +753,8 @@ pub struct ShowBounds {
     pub bounds: In<SceneBounds>,
     #[inbox(requests = VISUALIZERS)]
     pub chosen: Inbox<Visualizers>,
-    #[input(requests = VISIBLE)]
-    pub visible: In<Visible>,
-    #[input]
-    pub draws: In<crate::MeshQuery>,
-    #[input]
-    pub skinned: In<crate::SkinnedQuery>,
-    #[input]
-    pub meshes: In<Assets<crate::MeshBackend>>,
     #[output(provides = BOUNDS_DRAW)]
     pub draw: Out<DebugDraw>,
-    /// Which scene each entity is in.
-    #[input]
-    pub parents: In<okami_ecs::ParentQuery>,
     #[state]
     shown: Visualizers,
 }
@@ -804,25 +778,6 @@ impl Block for ShowBounds {
         }
         let show_bounds = frame.visibility.show_bounds || self.shown.has(visualizers::BOUNDS);
         let show_tree = frame.visibility.show_tree || self.shown.has(visualizers::BOUNDS_TREE);
-        if self.shown.has(visualizers::MESH_LEVELS) {
-            let (meshes, draws, skinned) = (io.read(self.meshes), io.read(self.draws), io.read(self.skinned));
-            let (bounds, visible, parents) = (io.read(self.bounds), io.read(self.visible), io.read(self.parents));
-            let (meshes, parents) = (meshes.view(), parents.view());
-            let lenses = Lenses::new(frame);
-            let world = |w: Option<Cow<'_, WorldTransform>>| w.map_or(Mat4::IDENTITY, |w| w.matrix());
-            let fixed: Vec<_> = draws.view().iter().map(|(e, (draw, at, _))| (e, draw.mesh.key(), world(at))).collect();
-            let bending: Vec<_> = skinned.view().iter().map(|(e, (draw, at, _, _))| (e, draw.mesh.key(), world(at))).collect();
-            for (entity, mesh, world) in fixed.into_iter().chain(bending) {
-                // (A scene shown by several cameras has one drawing: the first's.)
-                let seen = visible.mask(entity) & frame.camera_frustums();
-                let (Some(mesh), Some(aabb)) = (meshes.get(mesh), bounds.aabb(entity)) else { continue };
-                if seen != 0 {
-                    lenses.choose(mesh, world, seen.isolate_lowest_one(), |level, _| {
-                        draw.scene(parents.scene_of(entity)).aabb(aabb.min, aabb.max, LEVEL_TINTS[usize::from(level)]);
-                    });
-                }
-            }
-        }
         if !show_bounds && !show_tree {
             return;
         }

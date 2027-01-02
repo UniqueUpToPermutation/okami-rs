@@ -58,6 +58,38 @@ impl Billboard {
     }
 }
 
+/// The sides of a thing a sprite's picture shows, in cells side by side
+/// across its `uv_rect`; the one the camera is nearest to is drawn, by which
+/// way the object is turned. The content build makes such pictures of
+/// prefabs (`with_billboard`, docs/design/lod.md §7). Only an
+/// [upright](Billboard::Upright) sprite has more than the front.
+///
+/// With several, `world_normal` is the object's front whichever is seen:
+/// what its pictures of normals are relative to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpriteViews {
+    /// One picture, however it's looked at.
+    #[default]
+    Front,
+    /// Front (seen from +Z), right (from +X), back and left.
+    Sides,
+    /// Those, then from above (its top -Z): lying flat, half way up, drawn
+    /// when it's looked down on by more than 45°.
+    SidesAndTop,
+}
+
+impl SpriteViews {
+    /// Cells across the picture.
+    fn count(self) -> u32 {
+        match self {
+            Self::Front => 1,
+            Self::Sides => 4,
+            Self::SidesAndTop => 5,
+        }
+    }
+}
+
 /// An object's sprite (a component of the scene), drawn once its material
 /// has a backend.
 /// Placed by the object's transform: its position and scale (and, for
@@ -87,6 +119,7 @@ pub struct SpriteDraw {
     pub uv_rect: [f32; 4],
     pub color: Vec4,
     pub billboard: Billboard,
+    pub views: SpriteViews,
 }
 
 /// [`SpriteDraw`] as a scene file has it: unset fields as `new` sets them.
@@ -103,6 +136,7 @@ struct SpriteFile {
     uv_rect: Option<[f32; 4]>,
     color: Option<Vec4>,
     billboard: Option<Billboard>,
+    views: Option<SpriteViews>,
 }
 
 impl TryFrom<SpriteFile> for SpriteDraw {
@@ -131,6 +165,7 @@ impl TryFrom<SpriteFile> for SpriteDraw {
             uv_rect: file.uv_rect.unwrap_or(new.uv_rect),
             color: file.color.unwrap_or(new.color),
             billboard: file.billboard.unwrap_or(new.billboard),
+            views: file.views.unwrap_or(new.views),
             material: new.material,
         })
     }
@@ -151,6 +186,7 @@ impl From<SpriteDraw> for SpriteFile {
             uv_rect: Some(sprite.uv_rect),
             color: Some(sprite.color),
             billboard: Some(sprite.billboard),
+            views: Some(sprite.views),
         }
     }
 }
@@ -166,7 +202,16 @@ impl SpriteDraw {
     /// height is exact, its width a circle), a camera-facing one every way
     /// (a sphere through its farthest corner).
     pub fn world_bounds(&self, world: Mat4) -> Aabb {
-        quad_bounds(self.size, self.anchor, self.spin, self.billboard, world)
+        let upright = quad_bounds(self.size, self.anchor, self.spin, self.billboard, world);
+        if self.views != SpriteViews::SidesAndTop || self.billboard != Billboard::Upright {
+            return upright;
+        }
+        // Flat, turned any way: a circle through its corners.
+        let across = Vec2::new(world.x_axis.truncate().length(), world.z_axis.truncate().length()) * self.size.x * 0.5;
+        let (center, reach) = (world.w_axis.truncate(), across.length());
+        let flat = Vec3::new(reach, 0.0, reach);
+        let middle = center.with_y((upright.min.y + upright.max.y) * 0.5);
+        upright.union(Aabb::new(middle - flat, middle + flat))
     }
 
     /// A sprite showing the texture at `texture` (a path, as a file names
@@ -189,6 +234,7 @@ impl SpriteDraw {
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             color: Vec4::ONE,
             billboard: Billboard::Fixed,
+            views: SpriteViews::Front,
         }
     }
     pub fn with_size(mut self, size: Vec2) -> Self {
@@ -209,6 +255,10 @@ impl SpriteDraw {
     }
     pub fn with_color(mut self, color: Vec4) -> Self {
         self.color = color;
+        self
+    }
+    pub fn with_views(mut self, views: SpriteViews) -> Self {
+        self.views = views;
         self
     }
     pub fn with_billboard(mut self, billboard: Billboard) -> Self {

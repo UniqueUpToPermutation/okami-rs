@@ -92,7 +92,7 @@ pub use lines::{LineEdge, LinePoint, Lines};
 pub use prefab::Entities;
 use prefab::check_setting;
 pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, PlannedTexture, plan_bake};
-pub(crate) use bake::srgb_to_linear;
+pub(crate) use bake::{linear_to_srgb, srgb_to_linear};
 pub(crate) use compile::fnv1a;
 pub use domain::{Domain, Resolution, TextureOverride, TextureSettings};
 pub use particles::{CompiledParticles, ENGINE_PARTICLE_FUNCTIONS, ParticleCode, ParticleTrack, SEEN_RANGE, particle_function, see_particles, ParticleValue, ParticlesOutput, compile_particles, particle_tracks};
