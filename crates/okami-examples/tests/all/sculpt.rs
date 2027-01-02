@@ -531,7 +531,8 @@ fn strokes_on_a_terrain_go_on_until_let_go() {
     s.command(pointer(PointerKind::Up, middle, true));
     frames(&mut s, |s, _| strokes(s) == 2);
     s.step(false);
-    assert!(sum(&heights(&s, 0)) > sum(&second));
+    // The second stroke lowers it by one dab, which can be all the first added since `second`.
+    assert!(sum(&heights(&s, 0)) > sum(&first));
     s.command(SceneCommand::Undo);
     s.command(SceneCommand::Undo);
     s.step(false);
