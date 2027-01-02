@@ -198,6 +198,9 @@ material = "prefabs/rock.gen.toml#rock.material"     # another file's output (G8
 - **Editing stays per table:** the graph editor writes a generator's
   `[layout]` and `[comments]` into its own table (`toml_edit`, as
   today), so the rest of the file keeps its formatting.
+- **`[generators.<name>.preview]`** says what colour a mesh output is drawn
+  in in the inspector and its thumbnail (`tuft = [0.24, 0.44, 0.08]`, linear), as its
+  material is whatever it's drawn with; without one, clay.
 
 ### 2.1 Outputs are values (G15)
 

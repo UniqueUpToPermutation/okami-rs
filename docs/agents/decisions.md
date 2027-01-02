@@ -5708,3 +5708,14 @@ Owner: "make it possible for generators to call single function rust files in th
 - **`fade` is a part of the distance**, not metres: one default fits a cup at 5 m and a wood at 600, and the two sides of a swap agree without thinking.
 - **In `entity`'s high byte**, not a new field of each kind's instances: five layouts and two compute shaders stay as they are. It costs IDs past 16.7 million entities.
 - **CI's golden images let a few hundred pixels by** (`OKAMI_CI`), so a wood's fading trees passed as they were before. `visible_range.fading` is close up for that.
+
+## 2027-01-02: The terrain editor, used
+
+**Owner**, after using it: two circles for softness, painting while held still, strokes that "just stop randomly", an erosion tool, more
+strength, plants that replace each other, readable previews of small plants, and dark prefabs lit ([terrain-brushes](../design/terrain-brushes.md) §4).
+
+- **Erosion is a brush**, not a filter over the land: rain under the tip only, by the same compute shaders, seen as it's dragged and undone as a stroke.
+- **Water on a grid, not single drops**: each round is the same for every sample, so a GPU does it at once and there are no lucky drops to see.
+- **Groups of plants, not "one plant a place"**: poppies stand in grass; tall grass and short grass don't. So a kind says its `group`.
+- **A plant's preview colour is its generator's** (`[preview]`), as the mesh has no material of its own there.
+- **Light for scenes without any is the renderer's, by a flag**, not entities the editor adds: nothing to hide from the tree, picks, dumps and saves.
