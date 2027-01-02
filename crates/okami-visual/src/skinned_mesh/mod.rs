@@ -22,7 +22,7 @@ use glam::Vec4;
 pub use okami_asset::mesh::{SkinnedMeshData, SkinnedVertex};
 pub(crate) use prep::VERTEX_BUFFERS;
 pub use prep::SkinnedPrep;
-pub use renderer::{SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedRenderer, SkinnedShadow, SKINNED_TRANSPARENT, SkinnedTransparent};
+pub use renderer::{SKINNED_COLOR, SKINNED_ID, SKINNED_OCCLUSION, SKINNED_SHADOW, SkinnedOcclusion, SkinnedColorPass, SkinnedIdPass, SkinnedRenderer, SkinnedShadow, SKINNED_TRANSPARENT, SkinnedTransparent};
 pub(crate) use skeleton::Skeleton;
 
 /// The WGSL contract prepended to every `skinned` shader (after the

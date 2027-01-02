@@ -24,7 +24,9 @@
 //! The ambient light (docs/design/ambient.md) is `okami_ambient() ->
 //! vec3<f32>`, and the environment BRDF table
 //! `okami_env_brdf(n_dot_v: f32, roughness: f32) -> vec2<f32>`
-//! ([`crate::env_brdf`]), declared there too.
+//! ([`crate::env_brdf`]), declared there too. What a lit graph returns goes
+//! through `okami_occluded(color, pixel) -> vec4<f32>`: darker in corners and
+//! creases, when the scene asks for it (docs/design/ssao.md).
 //!
 //! **The picture so far** (docs/design/render-stack.md §5), in a `post`
 //! material only: `okami_picture(uv) -> vec4<f32>`,
@@ -243,7 +245,10 @@ pub fn generate(compiled: &CompiledMaterial) -> String {
         out.push_str(&vs_out(compiled));
         out.push_str(&vertex(compiled, graph));
     }
-    out.push_str(&fragment(compiled));
+    let fragment = fragment(compiled);
+    // (Lit in a function it calls, or by itself.)
+    let lit = ["okami_ambient(", "okami_light"].iter().any(|light| out.contains(light) || fragment.contains(light));
+    out.push_str(&if lit && !kind(compiled).fullscreen() { occluded(&fragment) } else { fragment });
     if !kind(compiled).fullscreen() {
         out.push_str(&variants(compiled));
     }
@@ -478,6 +483,15 @@ fn fragment_input(compiled: &CompiledMaterial) -> String {
 /// (okami-visual's `fade.wgsl`): not the ground, nor what covers the picture.
 fn fades(compiled: &CompiledMaterial) -> bool {
     !kind(compiled).fullscreen() && kind(compiled) != ShaderKind::Terrain
+}
+
+/// `fragment`, its colour darkened where what's near keeps the light out
+/// (okami-visual's `okami_occluded`): what's lit, not what only glows.
+fn occluded(fragment: &str) -> String {
+    match fragment.rsplit_once("    return ").and_then(|(before, color)| Some((before, color.strip_suffix(";\n}\n")?))) {
+        Some((before, color)) => format!("{before}    return okami_occluded({color}, in.clip);\n}}\n"),
+        None => fragment.to_owned(),
+    }
 }
 
 /// The first line of what's drawn in part: leave out the pixels that aren't there.

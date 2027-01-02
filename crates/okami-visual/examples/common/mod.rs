@@ -78,6 +78,8 @@ pub trait Example: 'static {
     const MESHES: okami_visual::MeshSettings = okami_visual::MeshSettings { detail: 1.0, smallest: 1.0 };
     /// How it smooths edges: a project's `[antialiasing]` there.
     const ANTIALIASING: okami_visual::AntialiasingSettings = okami_visual::AntialiasingSettings::new(okami_visual::Antialiasing::None);
+    /// How ambient occlusion is worked out: a project's `[occlusion]` there.
+    const OCCLUSION: okami_visual::OcclusionSettings = okami_visual::OcclusionSettings { quality: okami_visual::OcclusionQuality::Medium };
     /// The profiles its scene can ask for: a project's `config/profiles/render/`.
     fn profiles() -> okami_visual::Profiles {
         okami_visual::Profiles::default()
@@ -459,7 +461,7 @@ impl<E: Example> Simulation<E> {
     fn new(target: Target) -> Self {
         let mut engine = Engine::new();
         let settings =
-            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, meshes: E::MESHES, antialiasing: E::ANTIALIASING, profiles: E::profiles(), visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
+            okami_visual::runtime::RenderSettings { shadows: E::SHADOWS, meshes: E::MESHES, antialiasing: E::ANTIALIASING, occlusion: E::OCCLUSION, profiles: E::profiles(), visibility: E::VISIBILITY, stack: E::stack(), ..Default::default() };
         let root = okami_visual::runtime::root(&Ecs::new(), target, E::PASSES, &settings);
         let render = engine.add("render", Workstream::build(root).expect("the render workstream builds"));
         let frames = engine.sender_tag(FRAME_DELTA).unwrap();

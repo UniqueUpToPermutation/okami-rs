@@ -81,3 +81,9 @@ gives `Surface<'static>`.
 pointer acceleration in it. The mouse's own movement is in the same event's
 `CGEvent`, fields 170 and 171 (`EventUnacceleratedPointerMovementX/Y`); okami-ui's
 `raw_mouse.rs` reads them in a local event monitor, called within winit's `sendEvent:`.
+
+## Mesa's software renderer (lavapipe)
+
+- It crashes (a segfault, no message) in a fragment shader that samples a texture after a `discard` at a place worked out from what it's handed on: a mesh
+  fading (`VisibleRange`) with `cook_torrance`, which samples the environment BRDF table. Seen with Ubuntu's Mesa, 2027-01-02, and before ambient occlusion
+  too. Tests of what fades use a material that doesn't sample (`matte`, `lights`).

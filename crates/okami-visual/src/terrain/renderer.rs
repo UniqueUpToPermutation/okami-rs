@@ -4,11 +4,12 @@
 use okami_block::{Block, Child, LinkError, Linker, Ports};
 
 use super::{CoverColorPass, CoverPrep, TerrainBrush, TerrainPrep};
-use crate::kind_pass::{color_pass, id_pass, shadow_pass};
+use crate::kind_pass::{color_pass, id_pass, occlusion_depth, shadow_pass};
 
 color_pass!(TerrainColorPass, TERRAIN_COLOR, "terrain", "the ground");
 id_pass!(TerrainIdPass, TERRAIN_ID, "terrain", "the ground");
 shadow_pass!(TerrainShadow, TERRAIN_SHADOW, "terrain", "the ground");
+occlusion_depth!(TerrainOcclusion, TERRAIN_OCCLUSION, "terrain", "the ground's hills");
 
 /// Draws the scene's ground (terrain), once a frame, into every pass it takes part in.
 ///
@@ -33,6 +34,8 @@ pub struct TerrainRenderer {
     pub id: Child<TerrainIdPass>,
     #[child(name = "terrain shadow pass", init = TerrainShadow::default())]
     pub shadow: Child<TerrainShadow>,
+    #[child(name = "terrain occlusion depth", init = TerrainOcclusion::default())]
+    pub occlusion: Child<TerrainOcclusion>,
 }
 
 #[okami_block::block]
@@ -43,6 +46,7 @@ impl Block for TerrainRenderer {
         l.connect(l[self.cover].list, l[self.cover_color].list)?;
         l.connect(l[self.prep].list, l[self.color].list)?;
         l.connect(l[self.prep].list, l[self.id].list)?;
-        l.connect(l[self.prep].list, l[self.shadow].list)
+        l.connect(l[self.prep].list, l[self.shadow].list)?;
+        l.connect(l[self.prep].list, l[self.occlusion].list)
     }
 }

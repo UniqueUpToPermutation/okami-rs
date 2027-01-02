@@ -202,14 +202,14 @@ again without bringing it in front of the Timeline.
   (items under the project in the **Projects** view, or selecting its
   `config/engine.toml`, `config/render.toml` or `config/audio.toml`), in
   **Properties**: the default scene, multiplayer and collision layers;
-  shadows, antialiasing and render layers; the output device, and the buses with their
+  shadows, antialiasing, ambient occlusion and render layers; the output device, and the buses with their
   filters. The last two are there only if the project has a `render` or
   `audio` module; a module of your own has one too, once it describes its
   settings and you've opened a scene. In each module's settings is a
   **Profiles** folder: right-click it and choose **Add New...** to make a set
   of changes to those settings (`config/profiles/render/low.toml`), click one
   to edit it, right-click it to delete it. Edits are written into the file (with Undo/Redo). The
-  scene editor redraws with new shadows and antialiasing straight away; the rest is used
+  scene editor redraws with new shadows, antialiasing and ambient occlusion straight away; the rest is used
   when the game starts again.
 - **Undo / Redo** (toolbar, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) is one
   history shared by all of okami's panels: settings changes, new folders,

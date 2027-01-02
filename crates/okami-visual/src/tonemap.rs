@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use okami_block::{Block, In, Io, Out, Ports};
+use okami_block::{Block, In, Inbox, Io, Out, Ports};
+use okami_engine::visualizers::{self, VISUALIZERS, Visualizers};
 
 use crate::{
     frame::{FRAME, FrameInfo},
@@ -21,7 +22,7 @@ const SHADER: &str = include_str!("tonemap.wgsl");
 struct Settings {
     /// 2^exposure, worked out once here.
     scale: f32,
-    /// [`Tonemap::index`](crate::Tonemap).
+    /// [`Tonemap::index`](crate::Tonemap), or [`OPENNESS`].
     curve: u32,
     /// 1 / the camera's gamma (worked out here: never 0).
     inv_gamma: f32,
@@ -29,6 +30,10 @@ struct Settings {
     /// ([`Fullscreen::draw`] sees to that: here, whether it may).
     encode: u32,
 }
+
+/// In [`Settings::curve`]'s place: the image is a view's ambient occlusion,
+/// shown in grey (`scale` of its texels a pixel).
+const OPENNESS: u32 = 5;
 
 /// Draws an image over a target through the tone mapping shader: the
 /// pipeline, made for the target's format, and what it binds.
@@ -69,6 +74,9 @@ fn made<'a>(gpu: &'a mut Option<Fullscreen>, device: &wgpu::Device, format: wgpu
 /// own instead, for them to draw over: output `image`, with the depth of the
 /// passes before, linked to the effects
 /// after tone mapping.
+///
+/// While VS Code's Debugging tab has *Ambient occlusion* on, how open each pixel is
+/// in its place, white to black, in the views that have it (docs/design/ssao.md).
 #[derive(Ports, Default)]
 pub struct TonemapPass {
     #[input(requests = FRAME)]
@@ -81,6 +89,10 @@ pub struct TonemapPass {
     /// By view: `None`, its picture is in the target.
     #[output]
     pub image: Out<Vec<Option<HdrImage>>>,
+    #[inbox(requests = VISUALIZERS)]
+    pub chosen: Inbox<Visualizers>,
+    #[state]
+    shown: Visualizers,
     #[state]
     direct: Option<Fullscreen>,
     #[state]
@@ -228,6 +240,10 @@ impl TargetGpu {
 #[okami_block::block]
 impl Block for TonemapPass {
     fn process(&mut self, io: &Io) {
+        if let Some(newest) = io.receive(self.chosen).last() {
+            self.shown = newest;
+        }
+        let openness = self.shown.has(visualizers::OCCLUSION);
         let (frame, targets, hdr) = (io.read(self.frame), io.read(self.target), io.read(self.hdr));
         let mut out = io.write(self.image);
         out.clear();
@@ -248,6 +264,15 @@ impl Block for TonemapPass {
                 inv_gamma: 1.0 / gamma,
                 encode: u32::from(!view.display),
             };
+            let (image, settings) = match view.occlusion.as_ref().filter(|_| openness) {
+                Some(occlusion) => {
+                    let scale = occlusion.size().0 as f32 / target.width.max(1) as f32;
+                    let grey = HdrImage { view: occlusion.result().clone(), depth: image.depth.clone(), generation: occlusion.generation() };
+                    (grey, Settings { scale, curve: OPENNESS, ..settings })
+                }
+                None => (image.clone(), settings),
+            };
+            let image = &image;
             if view.display {
                 let over = self.images.of(frame, &view.target, (target.width, target.height), Some(&image.depth));
                 let screen = made(&mut self.display, &gpu.device, frame.context.color_format);

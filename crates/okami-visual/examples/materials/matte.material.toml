@@ -1,0 +1,7 @@
+[generators.matte]
+# The draw's colour under the scene's ambient light, and nothing else.
+
+[generators.matte.outputs.material]
+op = "material"
+domain = "mesh"
+color = { op = "mul", a = "vertex_color.rgb", b = "ambient" }

@@ -102,23 +102,45 @@ impl Light {
 /// In a scene file: `[entity.Ambient]` with any of `color` (linear RGB) and
 /// `intensity`. An intensity of 1 lights a white diffuse surface as
 /// brightly as a directional light of intensity 1 meeting it head-on.
+///
+/// With an `occlusion_radius`, corners, creases and what's under things are
+/// darker (docs/design/ssao.md): what's that near, in world units, is in the
+/// light's way. All of a lit surface's light, the lights' too.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize, okami_ecs::Component)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
     pub color: Vec3,
     pub intensity: f32,
+    /// How near things keep the light from each other, in world units: about
+    /// as far as a dark corner should reach. 0: they don't.
+    pub occlusion_radius: f32,
+    /// How dark that makes them: 1 as it would be, 2 darker still, 0 not at all.
+    pub occlusion_strength: f32,
 }
 
 impl Default for Ambient {
     /// A faint white: enough that what no light reaches isn't black.
     fn default() -> Self {
-        Self { color: Vec3::ONE, intensity: 0.2 }
+        Self { color: Vec3::ONE, intensity: 0.2, occlusion_radius: 0.0, occlusion_strength: 1.0 }
     }
 }
 
 impl Ambient {
     pub fn new(color: Vec3, intensity: f32) -> Self {
-        Self { color, intensity }
+        Self { color, intensity, ..Self::default() }
+    }
+
+    /// Kept from corners by what's within `radius`.
+    pub fn with_occlusion(self, radius: f32) -> Self {
+        Self { occlusion_radius: radius, ..self }
+    }
+
+    /// The occlusion it asks for, if any, worked out at `quality`.
+    pub(crate) fn occlusion(&self, quality: crate::OcclusionQuality) -> Option<crate::occlusion::Wanted> {
+        let Self { occlusion_radius: radius, occlusion_strength: strength, .. } = *self;
+        // (Not a number: none.)
+        let any = quality != crate::OcclusionQuality::Off && radius > 0.0 && strength > 0.0;
+        (any && radius.is_finite() && strength.is_finite()).then_some(crate::occlusion::Wanted { radius, strength, quality })
     }
 
     /// What shaders get (`okami_ambient()`): colour times intensity.
@@ -239,7 +261,7 @@ mod tests {
     #[test]
     fn ambient_reads_from_a_scene_file() {
         let ambient: Ambient = toml::from_str("color = [1.0, 0.5, 0.0]").unwrap();
-        assert_eq!(ambient, Ambient { color: Vec3::new(1.0, 0.5, 0.0), intensity: 0.2 });
+        assert_eq!(ambient, Ambient { color: Vec3::new(1.0, 0.5, 0.0), ..Ambient::default() });
         assert_eq!(ambient.radiance(), Vec3::new(0.2, 0.1, 0.0));
     }
 

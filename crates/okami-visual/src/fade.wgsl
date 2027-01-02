@@ -7,6 +7,9 @@
 
 // Set in the pipelines of what's fading: the others have no `discard`.
 override okami_fading: bool = false;
+// And where it's there or not, by which there's more of: the depth ambient occlusion
+// is worked out from, where a surface full of holes would shade itself.
+override okami_fade_at_once: bool = false;
 
 // Which entity that is: what the ID pass writes.
 fn okami_entity(entity: u32) -> u32 {
@@ -30,7 +33,8 @@ fn okami_step_drawn(entity: u32, step: u32) -> bool {
 fn okami_fade(position: vec4<f32>, entity: u32) {
     if okami_fading {
         let noise = fract(52.9829189 * fract(dot(floor(position.xy), vec2<f32>(0.06711056, 0.00583715))));
-        if !okami_step_drawn(entity, min(u32(noise * 128.0), 127u)) {
+        let step = select(min(u32(noise * 128.0), 127u), 63u, okami_fade_at_once);
+        if !okami_step_drawn(entity, step) {
             discard;
         }
     }

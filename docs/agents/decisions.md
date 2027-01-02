@@ -5708,3 +5708,11 @@ Owner: "make it possible for generators to call single function rust files in th
 - **`fade` is a part of the distance**, not metres: one default fits a cup at 5 m and a wood at 600, and the two sides of a swap agree without thinking.
 - **In `entity`'s high byte**, not a new field of each kind's instances: five layouts and two compute shaders stay as they are. It costs IDs past 16.7 million entities.
 - **CI's golden images let a few hundred pixels by** (`OKAMI_CI`), so a wood's fading trees passed as they were before. `visible_range.fading` is close up for that.
+
+## 2027-01-02: Ambient occlusion
+
+- **Owner** chose it on the ambient light alone first, then over the whole picture ([ssao](../design/ssao.md) §2): in the sun the first hardly showed.
+- **In the lit surfaces' shaders, not over the finished picture**: glass, weapon layers and MSAA come out right, and what glows isn't dimmed.
+- **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
+- **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
+- **What's fading is in its depth whole or not at all**: dithered, it shaded itself.

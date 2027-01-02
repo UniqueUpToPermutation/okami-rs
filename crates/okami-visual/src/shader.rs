@@ -33,7 +33,8 @@ pub enum Variant {
     /// `fs_main`: the picture.
     Main,
     /// `fs_coverage`: depth only, the fragments the material leaves out
-    /// left out (its `discard`, and a blended one's opacity below 0.5).
+    /// left out (its `discard`, and a blended one's opacity below 0.5); what's
+    /// fading there while more than half of it is. Ambient occlusion's depth.
     Coverage,
     /// `fs_id`: coverage, writing the drawing entity's index + 1 into an
     /// [`ID_FORMAT`] target.
@@ -101,6 +102,55 @@ fn okami_light(i: u32) -> OkamiLight {
 // The scene's ambient light: from every direction alike (black without one).
 fn okami_ambient() -> vec3<f32> {
     return okami_lights.ambient;
+}
+
+// How much of the light round it reaches what's drawn there
+// (docs/design/ssao.md): (how open, 0 to 1; how far in front of the camera).
+// One texel: this view has none.
+@group(0) @binding(7) var okami_occlusion_map: texture_2d<f32>;
+
+// A lit surface's colour, darker in corners and creases: the material compiler
+// writes it round what a fragment at `pixel` (`@builtin(position)`) returns.
+fn okami_occluded(color: vec4<f32>, pixel: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(color.rgb * okami_occlusion(pixel), color.a);
+}
+
+// How much of it reaches the fragment at `pixel`. What was measured counts only
+// where it's of something as far away: not behind glass, nor beside an edge.
+fn okami_occlusion(pixel: vec4<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(okami_occlusion_map));
+    if size.x <= 1 {
+        return 1.0;
+    }
+    let uv = pixel.xy / globals.resolution;
+    let world = globals.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, pixel.z, 1.0);
+    let distance = -(globals.view * vec4<f32>(world.xyz / world.w, 1.0)).z;
+    let at = uv * vec2<f32>(size) - 0.5;
+    let first = floor(at + 0.001);
+    let part = clamp(at - first, vec2<f32>(0.0), vec2<f32>(1.0));
+    // Nearly always: the pixel itself, measured at the picture's own size.
+    let itself = textureLoad(okami_occlusion_map, clamp(vec2<i32>(round(at)), vec2<i32>(0), size - 1), 0).xy;
+    if f32(size.x) >= globals.resolution.x && abs(itself.y - distance) < 0.02 * distance {
+        return itself.x;
+    }
+    var open = 0.0;
+    var weights = 0.0;
+    // The four round it; those it isn't between, hardly, for where the
+    // nearest is of something else.
+    for (var i = -1; i <= 1; i += 1) {
+        for (var j = -1; j <= 1; j += 1) {
+            let side = vec2<f32>(f32(i), f32(j));
+            let near = max(vec2<f32>(1.0) - abs(side - part), vec2<f32>(0.0));
+            let texel = clamp(vec2<i32>(first) + vec2<i32>(i, j), vec2<i32>(0), size - 1);
+            let there = textureLoad(okami_occlusion_map, texel, 0).xy;
+            let same = saturate(2.0 - abs(there.y - distance) / (0.02 * distance));
+            let weight = (near.x * near.y + 0.001) * same;
+            open += there.x * weight;
+            weights += weight;
+        }
+    }
+    // (As much less as less is known: no seam where it ends.)
+    return mix(1.0, open / max(weights, 1e-6), saturate(weights * 1000.0));
 }
 
 // The environment BRDF table: how much a GGX surface reflects of light from
@@ -457,6 +507,9 @@ pub(crate) fn pipeline(
     // (A wireframe's module is its own: all of its edges.)
     if shader.fading && !wire {
         constants.push(("okami_fading", 1.0));
+        if variant == Variant::Coverage {
+            constants.push(("okami_fade_at_once", 1.0));
+        }
     }
     let fragment_options = wgpu::PipelineCompilationOptions {
         constants: &constants,

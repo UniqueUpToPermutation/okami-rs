@@ -19,6 +19,7 @@ const ALL = [
   { name: "bounds", label: "Culling bounds", doc: "The box round each thing drawn: what the renderer decides by whether it's in view." },
   { name: "bounds_tree", label: "Culling bounds (TLAS)", doc: "Each scene's tree of boxes the renderer finds what's in view with: leaves yellow (each thing's box, a little bigger, so small moves leave the tree alone), branches by height." },
   { name: "mesh_levels", label: "Mesh levels", doc: "A box round each mesh, tinted by which of its simpler versions is drawn: green the mesh as it is, then yellow, red and violet for coarser ones." },
+  { name: "occlusion", label: "Ambient occlusion", doc: "How open each pixel is, white to black, in place of the picture: how dark corners and creases are made. Only in scenes that ask for it (an Ambient's occlusion_radius)." },
 ];
 
 /** Which are on: remembered, and told to each session. */

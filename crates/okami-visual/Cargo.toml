@@ -141,6 +141,11 @@ test = true
 name = "lod"
 test = true
 
+# Corners and creases darker under ambient light (ssao.md).
+[[example]]
+name = "occlusion"
+test = true
+
 # Trees swapped for cards far away (lod.md §6).
 [[example]]
 name = "visible_range"

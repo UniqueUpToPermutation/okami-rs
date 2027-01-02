@@ -85,6 +85,7 @@ mod hdr_passes;
 mod merge_depth;
 mod stack;
 mod profile;
+mod occlusion;
 mod params;
 pub mod particles;
 pub mod post;
@@ -136,6 +137,7 @@ pub use color_pass::{ColorPass, PassDraws, TransparentPass};
 pub use hdr_passes::{HDR, HdrImage, HdrPasses, DisplayPasses};
 pub use stack::{Below, Clears, DrawnPass, Draws, LayerPass, RenderStack, StackPass};
 pub use profile::{Profiles, RenderOptions, RenderProfile, TerrainSettings};
+pub use occlusion::{OCCLUSION, OcclusionPass, OcclusionQuality, OcclusionSettings, OcclusionTarget};
 pub use shadow::{MAX_CASCADES, SHADOW_MAP_SIZES, ShadowSettings, ShadowTarget};
 pub use ticks::{TICKS, Tick};
 pub use post::{PostEffect, PostEffects, PostProcess, PostQuery, ViewEffect};
@@ -153,17 +155,17 @@ pub use scene::{
 };
 pub use shader::{GLOBALS_WGSL, ID_FORMAT, Variant, compose_shader};
 pub use skinned_mesh::{
-    SKINNED_COLOR, SKINNED_ID, SKINNED_SHADOW, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedTransparent, SKINNED_TRANSPARENT, SkinnedShadow,
+    SKINNED_COLOR, SKINNED_ID, SKINNED_OCCLUSION, SKINNED_SHADOW, SkinnedOcclusion, SkinnedColorPass, SkinnedIdPass, SkinnedPrep, SkinnedRenderer, SkinnedTransparent, SKINNED_TRANSPARENT, SkinnedShadow,
 };
 pub use sky::{SKY_COLOR, SkyColorPass, SkyPrep, SkyRenderer};
 pub use particles::{
     PARTICLE_COLOR, PARTICLE_ID, ParticleBackend, ParticleColorPass, ParticleEmitter, ParticleIdPass, ParticlePrep, ParticleRenderer, ParticleTransparent, PARTICLE_TRANSPARENT,
 };
 pub use sprite::{SPRITE_COLOR, SPRITE_ID, SpriteColorPass, SpriteIdPass, SpritePrep, SpriteRenderer, SpriteTransparent, SPRITE_TRANSPARENT};
-pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_SHADOW, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
+pub use static_mesh::{MESH_COLOR, MESH_ID, MESH_OCCLUSION, MESH_SHADOW, MeshOcclusion, MeshColorPass, MeshIdPass, MeshPrep, MeshRenderer, MeshTransparent, MESH_TRANSPARENT, MeshShadow};
 pub use target::{AwaitDisplay, CONTEXT, FrameTarget, FrameTargets, OffscreenTarget, SURFACE, TARGET, TARGETS, Target, TargetMail, WINDOW_IMAGE, Wanted, WindowImage, WindowSurface};
 pub use terrain::{
-    COVER_COLOR, CoverColorPass, CoverKind, CoverPrep, GroundCover, Grounds, TERRAIN_COLOR, TERRAIN_ID, TERRAIN_SHADOW, Terrain, TerrainBrush, TerrainColorPass, TerrainIdPass, TerrainPrep, TerrainRenderer, TerrainShadow,
+    COVER_COLOR, CoverColorPass, CoverKind, CoverPrep, GroundCover, Grounds, TERRAIN_COLOR, TERRAIN_ID, TERRAIN_OCCLUSION, TERRAIN_SHADOW, TerrainOcclusion, Terrain, TerrainBrush, TerrainColorPass, TerrainIdPass, TerrainPrep, TerrainRenderer, TerrainShadow,
 };
 pub use textures::{CollectionTexture, DensityTexture, HeightTexture, TextureCollection, WeightTexture};
 pub use transparent::{TRANSPARENT, TransparentDraws, TransparentSort};

@@ -5,7 +5,8 @@
 struct Settings {
     // 2^exposure.
     scale: f32,
-    // 0 none (clipped), 1 Reinhard, 2 ACES (fitted), 3 AgX, 4 Uncharted 2.
+    // 0 none (clipped), 1 Reinhard, 2 ACES (fitted), 3 AgX, 4 Uncharted 2,
+    // 5: not a picture but how open each pixel is, in grey.
     curve: u32,
     // 1 / the camera's gamma: 1 leaves the picture as tone mapped.
     inv_gamma: f32,
@@ -85,6 +86,11 @@ fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    if settings.curve == 5u {
+        // (`scale` texels a pixel: it may be smaller.)
+        let open = textureLoad(hdr, vec2<i32>(position.xy * settings.scale), 0).r;
+        return vec4<f32>(select(vec3<f32>(open), srgb_encode(vec3<f32>(open)), settings.encode == 1u), 1.0);
+    }
     let texel = textureLoad(hdr, vec2<i32>(position.xy), 0);
     var rgb = max(texel.rgb * settings.scale, vec3<f32>(0.0));
     switch settings.curve {
