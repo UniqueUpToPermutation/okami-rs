@@ -56,6 +56,7 @@ pub mod tileset;
 mod effect;
 mod effect_tracks;
 pub mod timeline;
+pub mod tree_text;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

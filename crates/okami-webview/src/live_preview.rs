@@ -86,6 +86,8 @@ pub enum PreviewCommand {
     Home,
     /// Draw frames of this many pixels a side: the window's.
     Size { side: u32 },
+    /// An animation tree's character, as it's posed there.
+    Pose { state: okami_animation::tree::TreeState },
     /// What to show: output `output` (none: the one shown), and in it node
     /// `node`'s value (a material drawn with it as its colour; a texture's
     /// node's textures); no node: the output.
@@ -328,6 +330,13 @@ impl LivePreview {
     /// The commands to send since the last call.
     pub fn take_commands(&mut self) -> Vec<PreviewCommand> {
         std::mem::take(&mut self.commands)
+    }
+
+    /// Pose the character shown, if anyone looks.
+    pub fn pose(&mut self, state: &okami_animation::tree::TreeState) {
+        if self.open && self.status == Status::Running {
+            self.commands.push(PreviewCommand::Pose { state: state.clone() });
+        }
     }
 
     /// The value set for parameter `name`, if one is.

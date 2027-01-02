@@ -56,6 +56,7 @@ pub mod edit;
 pub mod machine;
 mod sound;
 pub mod tree;
+pub mod tree_edit;
 pub use sound::{BUS, FASTEST, SLOWEST, SoundCue, SoundCurves, SoundPart, pan_gains};
 pub use machine::{Layer, Machine, MachinePlayer, Machines, Running, blend_rotations, blend_values};
 

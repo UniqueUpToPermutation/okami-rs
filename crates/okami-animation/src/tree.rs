@@ -83,6 +83,14 @@ pub struct TreeFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parameters: BTreeMap<String, ParameterTable>,
     pub nodes: BTreeMap<String, NodeTable>,
+    /// Where each node is in the editor's graph; a state's, and any state's, by [`state_place`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layout: BTreeMap<String, [f32; 2]>,
+}
+
+/// Node `node`'s state `state` (or [`ANY`]) in [`TreeFile::layout`].
+pub fn state_place(node: &str, state: &str) -> String {
+    format!("{node}/{state}")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -373,7 +381,7 @@ fn all_hold(when: &[(usize, Test)], values: &[Value]) -> bool {
 }
 
 /// Where a character is in its tree: all that's kept from step to step.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TreeState {
     /// Seconds since it started.
     pub time: f64,
@@ -386,7 +394,7 @@ pub struct TreeState {
 }
 
 /// A state of a machine that shows.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Active {
     pub machine: usize,
     pub state: usize,
@@ -782,6 +790,51 @@ impl Tree {
         }
     }
 
+    /// How much of what's shown each node has a part in, 0 to 1, by its place in [`Self::nodes`]:
+    /// what an editor draws.
+    pub fn weights(&self, state: &TreeState) -> Vec<f32> {
+        fn walk(tree: &Tree, node: usize, share: f32, state: &TreeState, out: &mut [f32]) {
+            if share <= 0.0 {
+                return;
+            }
+            out[node] += share;
+            match &tree.nodes[node] {
+                Node::Clip(_) => {}
+                Node::Line { .. } | Node::Plane { .. } => {
+                    tree.shares(node, state).into_iter().for_each(|(part, its)| walk(tree, part, share * its, state, out));
+                }
+                Node::States(machine) => {
+                    let mut left = share;
+                    for active in state.active.iter().rev().filter(|a| a.machine == *machine) {
+                        let its = left * active.covers();
+                        left -= its;
+                        walk(tree, tree.machines[*machine].states[active.state].1, its, state, out);
+                    }
+                }
+                Node::Layer { base, over, weight, .. } => {
+                    walk(tree, *base, share, state, out);
+                    walk(tree, *over, share * tree.amount(*weight, state), state, out);
+                }
+                Node::Look { base, .. } => walk(tree, *base, share, state, out),
+            }
+        }
+        let mut out = vec![0.0; self.nodes.len()];
+        walk(self, self.root, 1.0, state, &mut out);
+        out
+    }
+
+    /// Whether `state` is one of this tree's (not of the tree as it was before an edit).
+    pub fn fits(&self, state: &TreeState) -> bool {
+        let values = state.values.len() == self.parameters.len()
+            && state.values.iter().zip(&self.parameters).all(|(v, p)| v.same_shape(&p.value) && v.as_slice().iter().all(|x| x.is_finite()));
+        let active = |a: &Active| self.machines.get(a.machine).is_some_and(|m| a.state < m.states.len()) && a.time.is_finite();
+        values
+            && state.active.iter().all(active)
+            && (0..self.machines.len()).all(|m| state.active.iter().any(|a| a.machine == m))
+            && state.time.is_finite()
+            && state.stride.is_finite()
+    }
+
     /// Which nodes blend `node` shows, and how much of each (together 1).
     /// Only the first, of another kind of node.
     pub fn shares(&self, node: usize, state: &TreeState) -> Shares {
@@ -858,6 +911,15 @@ impl Plane {
             return Err("its points: at least three, not all on one line (`blend` is for a line of them)".into());
         }
         Ok(Self { points, triangles })
+    }
+
+    pub fn points(&self) -> &[Vec2] {
+        &self.points
+    }
+
+    /// Each by its points' places in [`Self::points`].
+    pub fn triangles(&self) -> &[[usize; 3]] {
+        &self.triangles
     }
 
     /// Up to three points, each its share, together 1: those round `at`, or
@@ -1067,5 +1129,21 @@ transitions = [
             assert!(back.distance(at) < 1e-4, "{back}");
         }
         assert!(Plane::new(vec![Vec2::ZERO, Vec2::X, Vec2::X * 2.0]).is_err());
+    }
+
+    #[test]
+    fn weights_are_how_much_of_each_node_shows() {
+        let tree = tree(FILE).unwrap();
+        let mut values: Vec<Value> = tree.parameters.iter().map(|p| p.value).collect();
+        let velocity = tree.parameters.iter().position(|p| p.name == "velocity").unwrap();
+        values[velocity] = Value::vector(&[0.0, 2.0]).unwrap();
+        let state = tree.start(&values);
+        assert!(tree.fits(&state));
+        let weights = tree.weights(&state);
+        let of = |clip: &str| weights[tree.nodes.iter().position(|n| matches!(n, Node::Clip(c) if tree.clips[*c].path.ends_with(clip))).unwrap()];
+        assert_eq!(weights[tree.root], 1.0);
+        assert!((of("Walk") - 0.75).abs() < 1e-5 && (of("Run") - 0.25).abs() < 1e-5, "{weights:?}");
+        assert_eq!(of("Jump"), 0.0);
+        assert!(!tree.fits(&TreeState { active: Vec::new(), ..state.clone() }) && !tree.fits(&TreeState { values: Vec::new(), ..state }));
     }
 }
