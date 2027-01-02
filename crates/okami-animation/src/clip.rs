@@ -192,7 +192,8 @@ mod tests {
                 shown.push(w);
             }
             shown.push(under);
-            shown
+            // (A third is rounded.)
+            shown.into_iter().map(|s| (s * 1e5).round() / 1e5).collect::<Vec<f32>>()
         };
         assert_eq!(shown(vec![0.5, 0.5]), [0.5, 0.5, 0.0]);
         assert_eq!(shown(vec![0.25, 0.25]), [0.25, 0.25, 0.5]);
@@ -213,7 +214,7 @@ mod tests {
         "#;
         let file: Tracks = toml::from_str(text).unwrap();
         let cue = ClipCue { joints: vec!["chest".into()], ..ClipCue::new(MAIN, "player", "a.glb#anim.Wave", 1.0, 2.5) };
-        assert_eq!(file.poses, [cue.clone()]);
+        assert_eq!(file.poses, std::slice::from_ref(&cue));
         assert_eq!(toml::from_str::<ClipCue>(&toml::to_string(&cue).unwrap()).unwrap(), cue);
         // An animation only a clip names is there, as long as the clip needs.
         let clips = file.clips();

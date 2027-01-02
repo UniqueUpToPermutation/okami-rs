@@ -431,7 +431,7 @@ impl TimelineApp {
             let Ok(cue) = &row.cue else { continue };
             let shown = self.as_held(*i, cue);
             if shown.lane.min(lanes - 1) == lane {
-                self.clip_block(ui, *i, cue, &shown, area, lanes, &visuals);
+                self.clip_block(ui, *i, cue, &shown, area, lanes);
             }
         }
     }
@@ -445,7 +445,8 @@ impl TimelineApp {
     }
 
     /// Clip `i`, drawn on its lane as `shown`, and held.
-    fn clip_block(&mut self, ui: &mut Ui, i: usize, cue: &ClipCue, shown: &ClipCue, area: Rect, lanes: u32, visuals: &egui::Visuals) {
+    fn clip_block(&mut self, ui: &mut Ui, i: usize, cue: &ClipCue, shown: &ClipCue, area: Rect, lanes: u32) {
+        let visuals = ui.visuals().clone();
         let on = self.poses.selected.contains(&i);
         let (x, right) = (self.window.x(area, shown.time), self.window.x(area, shown.end()));
         let block = Rect::from_min_max(pos2(x, area.top() + 2.0), pos2(right.max(x + 4.0), area.bottom() - 3.0));
