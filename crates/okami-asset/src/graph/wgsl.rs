@@ -178,7 +178,7 @@ pub(super) fn wgsl_type(ty: Type) -> &'static str {
         Type::Lights => "u32",
         // Never in a shader: checking refuses a mesh anywhere but a mesh
         // output's graph.
-        Type::Mesh | Type::Tileset | Type::Brushes | Type::Prefab => "f32",
+        Type::Mesh | Type::Tileset | Type::Brushes | Type::Prefab | Type::Lines => "f32",
     }
 }
 

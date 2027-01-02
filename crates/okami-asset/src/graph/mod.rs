@@ -52,6 +52,7 @@ mod eval;
 mod file;
 mod generator;
 mod library;
+mod lines;
 pub mod ops;
 mod particles;
 mod prefab;
@@ -86,7 +87,8 @@ pub use library::{
     ENGINE, ENGINE_FUNCTIONS, EXTENSION, engine_functions, EngineOnly, Folder, FunctionGraphs, FunctionSource, FunctionText,
     FunctionKind, Library, function_files,
 };
-pub use build::{Made, MeshGraph, MeshNode, MeshPlan, plan_mesh, plan_prefab};
+pub use build::{Made, MeshGraph, MeshNode, MeshPlan, no_scenes, plan_mesh, plan_prefab};
+pub use lines::{LineEdge, LinePoint, Lines};
 pub use prefab::Entities;
 use prefab::check_setting;
 pub use bake::{BakeGraph, BakeNode, BakePlan, BakedNode, Encode, Field, Fields, PlannedTexture, plan_bake};

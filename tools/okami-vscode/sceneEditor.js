@@ -1257,8 +1257,10 @@ const ELEMENT_TOOLS = [
   ["subdivide", "Subdivide (D): cut the selected edges in their middles, and the face between two of them; or a selected face into four. Then drag one of the pieces to extrude it", "Subdivide", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z"/><path d="M8 2.5v11" stroke-width="2"/><g fill="currentColor"><circle cx="8" cy="2.5" r="1.3"/><circle cx="8" cy="13.5" r="1.3"/></g></svg>`],
   // A box, cut all the way round.
   ["loop_cut", "Loop cut (L): cut the selected edge, and every edge across a four-sided face from it, all the way round", "Loop cut", `<svg viewBox="0 0 16 16"><path d="M2.5 5.5l5-2.5 5 2.5v5l-5 2.5-5-2.5zM2.5 5.5l5 2.5 5-2.5M7.5 8v5" opacity=".5"/><path d="M2.5 8l5 2.5 5-2.5" stroke-width="2"/></svg>`],
+  // A line, and its next point.
+  ["extend", "Extend (P): a new point past the selected one, joined to it by a line. Drag it where it goes, then P again", "Extend", `<svg viewBox="0 0 16 16"><path d="M2.5 12.5l5-4"/><path d="M7.5 8.5l5-4" stroke-dasharray="1.6 1.6"/><g fill="currentColor"><circle cx="2.5" cy="12.5" r="1.3"/><circle cx="7.5" cy="8.5" r="1.3"/></g><circle cx="12.8" cy="4.2" r="1.7"/></svg>`],
   // A face cut from corner to corner.
-  ["connect", "Connect (J): cut the face between the selected points, from one to the other", "Connect", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z" opacity=".55"/><path d="M2.5 13.5l11-11" stroke-width="2"/><g fill="currentColor"><circle cx="2.5" cy="13.5" r="1.5"/><circle cx="13.5" cy="2.5" r="1.5"/></g></svg>`],
+  ["connect", "Connect (J): cut the face between the selected points, from one to the other; or join two points of a line", "Connect", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11z" opacity=".55"/><path d="M2.5 13.5l11-11" stroke-width="2"/><g fill="currentColor"><circle cx="2.5" cy="13.5" r="1.5"/><circle cx="13.5" cy="2.5" r="1.5"/></g></svg>`],
   // A face inside a face.
   ["inset", "Inset (I): a smaller face inside the selected one. Drag it to extrude it; S scales it", "Inset", `<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v11h-11zM2.5 2.5l3 3M13.5 2.5l-3 3M2.5 13.5l3-3M13.5 13.5l-3-3" opacity=".6"/><path d="M5.5 5.5h5v5h-5z" fill="currentColor" fill-opacity=".6"/></svg>`],
   // Two points brought together.

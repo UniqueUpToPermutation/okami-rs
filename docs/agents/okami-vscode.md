@@ -1545,7 +1545,7 @@ Design: [design/scene-editor.md](../design/scene-editor.md); the helper:
   `sceneEditor.js` → `sceneMenu.js`, `sceneEdits.addAt`): a right click
   that doesn't drag (4 px: a right drag turns or pans the view), not while
   playing, posts `context_menu`; the editor answers `context-menu` with
-  `sceneMenu.menu`: **Add Entity ▸** Particles (▸ the content folder's
+  `sceneMenu.menu`: **Add Entity ▸** Line (two points and a line, for a generator to read; P in point mode draws on), Particles (▸ the content folder's
   effects, at most 24: `effectItems`), Light (▸ Directional, Point: `kind` set, a
   directional one turned to slant down, `rotation_degrees = [-50, 30, 0]`), Camera, Voxel Grid, Pixel
   Grid, then prefabs (the ones placed lately first, `okami.recentPrefabs`

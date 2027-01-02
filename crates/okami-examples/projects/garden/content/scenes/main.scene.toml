@@ -1,0 +1,167 @@
+# A garden made from points and lines (docs/design/scene-generators.md §2.2).
+#
+# What's drawn is under `drawn`: points and the lines between them, no
+# meshes. The generator `garden`, below, reads them (`scene`, `lines`) and
+# makes a scene from them: a stone path, lamps along it, a fence with posts
+# as far apart as it likes, and a tree on each spot. `made` places that
+# scene. Move a point in the scene editor and it's made again.
+
+[[entity]]
+name = "camera"
+[entity.Transform]
+translation = [0, 8.2, 11]
+rotation_degrees = [-37, 0, 0]
+[entity.Camera]
+tonemap = "aces"
+
+[[entity]]
+name = "sun"
+[entity.Transform]
+rotation_degrees = [-32.0, -50.0, 0.0]
+[entity.Light]
+kind = "directional"
+color = [1.0, 0.74, 0.5]
+intensity = 1.5
+shadows = true
+[entity.Ambient]
+color = [0.55, 0.66, 1.0]
+intensity = 0.45
+
+[[entity]]
+name = "ground"
+[entity.Transform]
+rotation_degrees = [-90.0, 0.0, 0.0]
+[entity.MeshDraw]
+mesh = "#ground.mesh"
+material = "#ground.material"
+
+[[entity]]
+name = "drawn"
+[entity.Transform]
+
+# The path: in from the gate, round and out of the back.
+[[entity]]
+name = "path"
+parent = "drawn"
+[entity.Transform]
+[entity.Points]
+positions = [[0.5, 0, 7.5], [0.2, 0, 4.6], [-3, 0, 2.4], [-2.6, 0, -0.6], [1.6, 0, -1.2], [3.4, 0, -3.6], [1.6, 0, -7]]
+[entity.EdgeTopology]
+edges = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
+
+# The fence: round the garden, a way through at the front and the back.
+[[entity]]
+name = "fence"
+parent = "drawn"
+[entity.Transform]
+[entity.Points]
+positions = [[-0.9, 0, 5.4], [-5.2, 0, 5.2], [-7, 0, 2], [-6.4, 0, -3.4], [-3, 0, -5.8], [0.9, 0, -5.9], [3.6, 0, -5.6], [6.6, 0, -3], [7, 0, 2], [5, 0, 5], [1.5, 0, 5.4]]
+[entity.EdgeTopology]
+edges = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [6, 7], [7, 8], [8, 9], [9, 10]]
+
+# Where a tree stands, as big as its `scale`.
+[[entity]]
+name = "trees"
+parent = "drawn"
+[entity.Transform]
+[entity.Points]
+positions = [[-5.2, 0, 3.4], [-5, 0, -1.6], [-1.4, 0, -3.8], [4.8, 0, 2.6], [5.2, 0, -1.8], [1.8, 0, 2]]
+channels.scale = { type = "vec3", values = [[1, 1, 1], [1.3, 1.5, 1.3], [0.9, 0.9, 0.9], [1.3, 1.3, 1.3], [1, 1.1, 1], [0.7, 0.7, 0.7]] }
+
+[[entity]]
+name = "made"
+[entity.Transform]
+[entity.PrefabInstance]
+prefab = "#garden.all"
+
+# ------------------------------------------------------------------------
+[generators.garden]
+# The garden, from what's drawn in this scene.
+
+[generators.garden.nodes]
+path  = { op = "curve", lines = { op = "lines", scene = { op = "scene", entity = "path" } }, steps = 8 }
+fence = { op = "resample", lines = { op = "lines", scene = { op = "scene", entity = "fence" } }, spacing = 1.1 }
+spots = { op = "lines", scene = { op = "scene", entity = "trees" } }
+
+# One of each, standing on the origin: a line goes along its +x.
+post      = { op = "entity", name = "post", components = { Transform = { translation = [0, 0.45, 0], scale = [0.11, 0.9, 0.11] }, MeshDraw = { mesh = "#parts.cube", material = "#wood.material" } } }
+low_rail  = { op = "entity", name = "rail", components = { Transform = { translation = [0, 0.35, 0], scale = [1, 0.09, 0.05] }, MeshDraw = { mesh = "#parts.cube", material = "#wood.material" } } }
+high_rail = { op = "entity", name = "rail", components = { Transform = { translation = [0, 0.7, 0], scale = [1, 0.09, 0.05] }, MeshDraw = { mesh = "#parts.cube", material = "#wood.material" } } }
+pole      = { op = "entity", name = "lamp", components = { Transform = { translation = [0, 0.5, 0], scale = [0.05, 1, 0.05] }, MeshDraw = { mesh = "#parts.cube", material = "#wood.material" } } }
+bulb      = { op = "entity", name = "bulb", components = { Transform = { translation = [0, 1.08, 0], scale = 0.11 }, MeshDraw = { mesh = "#parts.ball", material = "#bulb.material", color = [1.0, 0.72, 0.35, 1] }, Light = { kind = "point", color = [1.0, 0.6, 0.25], intensity = 1.6, range = 3.5 } } }
+trunk     = { op = "entity", name = "trunk", components = { Transform = { translation = [0, 0.5, 0], scale = [0.16, 1, 0.16] }, MeshDraw = { mesh = "#parts.cube", material = "#wood.material" } } }
+crown     = { op = "entity", name = "crown", components = { Transform = { translation = [0, 1.6, 0], scale = [0.8, 0.95, 0.8] }, MeshDraw = { mesh = "#parts.ball", material = "#leaves.material" } } }
+walk      = { op = "entity", name = "paving", components = { Transform = { translation = [0, 0.02, 0] }, MeshDraw = { mesh = "#garden.paving", material = "#stone.material" } } }
+
+lamp   = { op = "place", prefab = { op = "combine", a = "pole", b = "bulb" }, at = [0, 0, 0.95] }
+rails  = { op = "combine", a = "low_rail", b = "high_rail" }
+lamps  = { op = "on_points", prefab = "lamp", lines = { op = "resample", lines = "path", spacing = 2.6 } }
+posts  = { op = "on_points", prefab = "post", lines = "fence" }
+railed = { op = "on_lines", prefab = "rails", lines = "fence" }
+trees  = { op = "on_points", prefab = { op = "combine", a = "trunk", b = "crown" }, lines = "spots" }
+
+[generators.garden.outputs]
+paving = { op = "ribbon", lines = "path", width = 1.3 }
+all = { op = "combine", a = { op = "combine", a = "walk", b = "lamps" }, b = { op = "combine", a = { op = "combine", a = "posts", b = "railed" }, b = "trees" } }
+
+# ------------------------------------------------------------------------
+[generators.parts.outputs]
+cube = { op = "cube", size = 1.0 }
+ball = { op = "sphere", radius = 1.0 }
+
+# ------------------------------------------------------------------------
+[generators.stone]
+# Paving, laid along the path.
+
+[generators.stone.nodes]
+slabs = { op = "engine:functions/bricks", count = [1.0, 2.0], mortar = 0.03 }
+base  = { op = "mix", a = [0.2, 0.19, 0.17], b = [0.62, 0.58, 0.52], t = "slabs.brick" }
+lit   = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.stone.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+# ------------------------------------------------------------------------
+[generators.wood.nodes]
+lit = { op = "engine:functions/lambert", base_color = [0.42, 0.26, 0.15] }
+
+[generators.wood.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+# ------------------------------------------------------------------------
+[generators.leaves.nodes]
+base = { op = "mix", a = [0.06, 0.16, 0.05], b = [0.3, 0.46, 0.14], t = { op = "smoothstep", low = -0.6, high = 1.0, x = "world_normal.y" } }
+lit  = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.leaves.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+# ------------------------------------------------------------------------
+[generators.ground.nodes]
+at   = { op = "vec2", x = "world_position.x", y = "world_position.z" }
+n    = { op = "engine:functions/fbm", p = { op = "mul", a = "at", b = 0.9 } }
+base = { op = "mix", a = [0.13, 0.25, 0.08], b = [0.24, 0.38, 0.13], t = { op = "add", a = 0.5, b = "n.gradient" } }
+lit  = { op = "engine:functions/lambert", base_color = "base" }
+
+[generators.ground.outputs.material]
+op = "material"
+domain = "mesh"
+color = "lit.color"
+
+[generators.ground.outputs.mesh]
+value = { op = "quad", size = 120.0 }
+
+# ------------------------------------------------------------------------
+[generators.bulb]
+# A lamp's bulb: its draw colour, unlit (it is the light).
+
+[generators.bulb.outputs.material]
+op = "material"
+domain = "mesh"
+color = "vertex_color.rgb"

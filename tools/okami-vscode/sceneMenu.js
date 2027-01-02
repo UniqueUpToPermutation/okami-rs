@@ -1,6 +1,6 @@
 // @ts-check
 // The scene editor's viewport menu (a right click that doesn't drag,
-// media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Trigger Box, Voxel Grid, Pixel Grid,
+// media/sceneView.js): Add Entity ▸ Light (▸ Directional, Point), Camera, Trigger Box, Line, Voxel Grid, Pixel Grid,
 // Particles (▸ the project's effects), CSG (▸ Object, Box, Wedge),
 // and prefabs, the ones placed lately first (this window's project:
 // workspaceState), then the content folder's others. What's picked is
@@ -41,6 +41,8 @@ const KINDS = [
   },
   { what: "camera", label: "Camera", icon: "device-camera-video" },
   { what: "trigger_box", label: "Trigger Box", icon: "symbol-event" },
+  // Points and lines, for a generator or brushes to make things from.
+  { what: "line", label: "Line", icon: "line" },
   { what: "voxel_grid", label: "Voxel Grid", icon: "symbol-method" },
   { what: "pixel_grid", label: "Pixel Grid", icon: "table" },
   {

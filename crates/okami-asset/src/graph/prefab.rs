@@ -1,6 +1,6 @@
 //! Prefabs made by a graph (docs/design/scene-generators.md): what the
-//! prefab ops (`entity`, `prefab`, `combine`, `attach`, `place`, `repeat`,
-//! `scatter`) make of what they read, entities as a scene file has them.
+//! prefab ops (`entity`, `prefab`, `scene`, `combine`, `attach`, `place`, `repeat`,
+//! `scatter`, `on_points`, `on_lines`) make of what they read, entities as a scene file has them.
 //! [`build`](super::build) runs them, a block per node; a prefab output's
 //! entities are saved as a scene.
 //!
@@ -23,15 +23,17 @@
 //! What a component holds is the game's to know: it's checked when the
 //! scene loads, as a scene file's is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Affine3A, Quat, Vec3};
 use toml::{Table, Value as Toml};
 
-use super::Value;
+use super::{Lines, Value, lines::{degrees, placement}};
+use crate::{Transform, import::{SCENE_EXTENSIONS, has_extension}};
 
-/// The most copies `repeat` or `scatter` makes.
-const MAX_COPIES: f32 = 10_000.0;
+/// The most copies an op makes.
+pub(super) const MAX_COPIES: f32 = 10_000.0;
 
 /// Entities, each as its `[[entity]]` table (`name`, `parent` by name, its
 /// components).
@@ -60,6 +62,14 @@ pub(super) fn check_setting(op: &str, name: &str, value: &Toml) -> Result<(), St
             Some(path) if !path.is_empty() => Ok(()),
             _ => Err("a scene's path (`\"prefabs/rock.prefab.toml\"`), or an output (`\"#rock.prefab\"`)".into()),
         },
+        ("scene", "path") => match value.as_str() {
+            Some(path) if has_extension(path, SCENE_EXTENSIONS) => Ok(()),
+            _ => Err("a scene's path (`\"scenes/paths.scene.toml\"`); left out, the scene this is in".into()),
+        },
+        ("scene", "entity") => match value.as_str() {
+            Some(name) if !name.is_empty() => Ok(()),
+            _ => Err("names one of the scene's entities: only it, and what's under it".into()),
+        },
         ("brush_set", "material") => match value.as_str() {
             Some(m) if super::is_identifier(m) || super::GeneratorFile::is_library(m) => Ok(()),
             Some(m) => super::Part::parse(m).map(drop),
@@ -87,6 +97,7 @@ impl Entities {
         settings: &Table,
         number: &dyn Fn(&str) -> Result<Value, String>,
         entities: &dyn Fn(&str) -> Result<Entities, String>,
+        lines: &dyn Fn(&str) -> Result<Arc<Lines>, String>,
     ) -> Result<Entities, String> {
         let count = || -> Result<u32, String> {
             let n = scalar(number("count")?);
@@ -113,21 +124,26 @@ impl Entities {
             "combine" => entities("a")?.and(entities("b")?),
             "attach" => entities("to")?.with_children(entities("prefab")?),
             "place" => {
-                let at = vector(number("at")?);
-                entities("prefab")?.placed(at, scalar(number("turn")?), scalar(number("scale")?))
+                let (at, turn, scale) = (vector(number("at")?), scalar(number("turn")?), scalar(number("scale")?));
+                entities("prefab")?.copies([turned(at, turn).with_uniform_scale(scale)])
             }
             "repeat" => {
-                let (one, step) = (entities("prefab")?, vector(number("step")?));
-                (0..count()?).fold(Self::default(), |all, i| all.and(one.clone().placed(step * i as f32, 0.0, 1.0)))
+                let step = vector(number("step")?);
+                entities("prefab")?.copies((0..count()?).map(|i| Transform::from_translation(step * i as f32)))
             }
             "scatter" => {
-                let (one, area) = (entities("prefab")?, vector(number("area")?));
+                let area = vector(number("area")?);
                 let mut random = Random(u64::from(scalar(number("seed")?).to_bits()));
-                (0..count()?).fold(Self::default(), |all, _| {
+                entities("prefab")?.copies((0..count()?).map(|_| {
                     let at = Vec3::from_array(std::array::from_fn(|_| random.next() - 0.5)) * area;
-                    all.and(one.clone().placed(at, random.next() * 360.0, 1.0))
-                })
+                    turned(at, random.next() * 360.0)
+                }))
             }
+            "on_points" => {
+                let places = lines("lines")?.point_places(scalar(number("turn")?), scalar(number("scale")?))?;
+                entities("prefab")?.copies(places)
+            }
+            "on_lines" => entities("prefab")?.copies(lines("lines")?.edge_places(scalar(number("length")?))?),
             other => return Err(format!("`{other}` makes no prefab")),
         })
     }
@@ -151,34 +167,11 @@ impl Entities {
 
     /// These, then `other`'s: one of a name taken here gets another
     /// (`lamp 2`), its children's `parent` with it.
-    fn and(mut self, mut other: Entities) -> Entities {
-        let mut taken: BTreeSet<String> = self.0.iter().filter_map(Self::name).map(str::to_owned).collect();
-        let own: BTreeSet<String> = other.0.iter().filter_map(Self::name).map(str::to_owned).collect();
-        let mut renamed = Vec::new();
-        for name in &own {
-            let mut free = name.clone();
-            if taken.contains(name) {
-                // (`lamp 2` counts on from `lamp`, not `lamp 2 2`.)
-                let base = name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(name.as_str(), |(base, _)| base);
-                let mut n = 2;
-                while { free = format!("{base} {n}"); taken.contains(&free) || own.contains(&free) } {
-                    n += 1;
-                }
-                renamed.push((name.clone(), free.clone()));
-            }
-            taken.insert(free);
-        }
-        for entity in &mut other.0 {
-            for key in ["name", "parent"] {
-                if let Some(Toml::String(name)) = entity.get_mut(key)
-                    && let Some((_, to)) = renamed.iter().find(|(from, _)| from == name)
-                {
-                    name.clone_from(to);
-                }
-            }
-        }
-        self.0.append(&mut other.0);
-        self
+    fn and(self, other: Entities) -> Entities {
+        let mut all = Gathered::default();
+        all.add(self);
+        all.add(other);
+        all.entities
     }
 
     /// These, with `children`'s top entities made children of the first.
@@ -200,17 +193,26 @@ impl Entities {
         all
     }
 
+    /// These once per place, each copy moved: children of an entity there.
+    fn copies(self, places: impl IntoIterator<Item = Transform>) -> Entities {
+        let mut all = Gathered::default();
+        places.into_iter().for_each(|place| all.add(self.clone().placed(place)));
+        all.entities
+    }
+
     /// These, moved: children of an entity there.
-    fn placed(self, at: Vec3, turn: f32, scale: f32) -> Entities {
+    fn placed(self, at: Transform) -> Entities {
         let mut transform = Table::new();
-        if at != Vec3::ZERO {
-            transform.insert("translation".into(), triple(at));
+        if at.translation != Vec3::ZERO {
+            transform.insert("translation".into(), triple(at.translation));
         }
-        if turn != 0.0 {
-            transform.insert("rotation_degrees".into(), triple(Vec3::new(0.0, turn, 0.0)));
+        let turn = degrees(at.rotation);
+        if turn != Vec3::ZERO {
+            transform.insert("rotation_degrees".into(), triple(turn));
         }
-        if scale != 1.0 {
-            transform.insert("scale".into(), float(scale));
+        if at.scale != Vec3::ONE {
+            let even = at.scale == Vec3::splat(at.scale.x);
+            transform.insert("scale".into(), if even { float(at.scale.x) } else { triple(at.scale) });
         }
         let name = self.0.first().and_then(Self::name).unwrap_or("prefab");
         let place = Table::from_iter([
@@ -220,11 +222,137 @@ impl Entities {
         Entities(vec![place]).with_children(self)
     }
 
+    /// The `[[entity]]` tables of the scene file `text`, as written: its
+    /// placed prefabs not gone into. `path`: its own, for what it names of
+    /// itself (`#rock.mesh`) to be named from elsewhere (`None`: the file
+    /// the graph is in, whose names say the same there).
+    pub fn of_scene(text: &str, path: Option<&str>) -> Result<Entities, String> {
+        let mut table: Table = toml::from_str(text).map_err(|err| err.message().to_owned())?;
+        let list = match table.remove("entity") {
+            None => Vec::new(),
+            Some(Toml::Array(list)) => list,
+            Some(_) => return Err("`entity`: write each as [[entity]]".into()),
+        };
+        let mut entities = Vec::new();
+        for (i, entity) in list.into_iter().enumerate() {
+            let Toml::Table(mut entity) = entity else { return Err(format!("entity {}: not a table", i + 1)) };
+            if let Some(path) = path {
+                let components = entity.iter_mut().filter(|(key, _)| !matches!(key.as_str(), "name" | "parent"));
+                for (_, value) in components {
+                    strings_mut(value, &mut |s| {
+                        if s.starts_with('#') && super::Part::parse(s).is_ok() {
+                            s.insert_str(0, path);
+                        }
+                    });
+                }
+            }
+            entities.push(entity);
+        }
+        Ok(Entities(entities))
+    }
+
+    /// The place of each one's parent here, or why it has none.
+    fn parents(&self) -> Result<Vec<Option<usize>>, String> {
+        let names: HashMap<&str, usize> = self.0.iter().enumerate().filter_map(|(i, e)| Some((Self::name(e)?, i))).collect();
+        let parent = |entity: &Table| match entity.get("parent").and_then(Toml::as_str) {
+            Some(parent) => names.get(parent).copied().map(Some).ok_or_else(|| format!("no entity is named `{parent}`")),
+            None => Ok(None),
+        };
+        self.0.iter().map(parent).collect()
+    }
+
+    /// Only the entity named `name` and those under it, where they are:
+    /// under its parents, which keep nothing but their places.
+    pub(super) fn only(&self, name: &str) -> Result<Entities, String> {
+        let parents = self.parents()?;
+        let at = self.0.iter().position(|e| Self::name(e) == Some(name)).ok_or_else(|| format!("no entity is named `{name}`"))?;
+        // (Parents that go round would never end.)
+        let above = |from: usize| std::iter::successors(parents[from], |&p| parents[p]).take(self.0.len());
+        let over: Vec<usize> = above(at).collect();
+        let mut out = Vec::new();
+        for (i, entity) in self.0.iter().enumerate() {
+            if i == at || above(i).any(|p| p == at) {
+                out.push(entity.clone());
+            } else if over.contains(&i) {
+                let mut bare = entity.clone();
+                bare.retain(|key, _| matches!(key, "name" | "parent" | "Transform"));
+                out.push(bare);
+            }
+        }
+        Ok(Entities(out))
+    }
+
+    /// Where each is, in their scene.
+    pub(super) fn placements(&self) -> Result<Vec<Affine3A>, String> {
+        let parents = self.parents()?;
+        let own = self.0.iter().map(placement).collect::<Result<Vec<_>, _>>()?;
+        let world = |i: usize| {
+            let above = std::iter::successors(parents[i], |&p| parents[p]).take(own.len());
+            above.fold(own[i], |at, p| own[p] * at)
+        };
+        Ok((0..own.len()).map(world).collect())
+    }
+
+    /// Whether one of them places `part` (an output, as its own file names it).
+    pub(crate) fn places(&self, part: &str) -> bool {
+        let placed = |entity: &Table| entity.get("PrefabInstance")?.get("prefab")?.as_str().map(|path| path == part);
+        self.0.iter().any(|entity| placed(entity) == Some(true))
+    }
+
     /// As a scene's file.
     pub fn to_scene(&self) -> Result<String, String> {
+        // (Only a `scene` node's can have one: see `check_setting`.)
+        if let Some(entity) = self.0.iter().find(|e| e.contains_key("Behaviour")) {
+            let who = Self::name(entity).unwrap_or("an entity without a name");
+            return Err(format!("`{who}` runs a behaviour of its own scene's, which a copy hasn't: place that scene whole, with `prefab`"));
+        }
         let list = self.0.iter().cloned().map(Toml::Table).collect();
         toml::to_string(&Table::from_iter([("entity".to_owned(), Toml::Array(list))])).map_err(|err| err.to_string())
     }
+}
+
+/// Entities put together, each name once.
+#[derive(Default)]
+struct Gathered {
+    entities: Entities,
+    taken: HashSet<String>,
+    /// Per name numbered (`lamp`), the number to try next.
+    next: HashMap<String, u32>,
+}
+
+impl Gathered {
+    fn add(&mut self, mut more: Entities) {
+        let own: BTreeSet<String> = more.0.iter().filter_map(Entities::name).map(str::to_owned).collect();
+        let mut renamed: HashMap<String, String> = HashMap::new();
+        for name in &own {
+            let mut free = name.clone();
+            if self.taken.contains(name) {
+                // (`lamp 2` counts on from `lamp`, not `lamp 2 2`.)
+                let base = name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(name.as_str(), |(base, _)| base);
+                let n = self.next.entry(base.to_owned()).or_insert(2);
+                while { free = format!("{base} {n}"); self.taken.contains(&free) || own.contains(&free) } {
+                    *n += 1;
+                }
+                renamed.insert(name.clone(), free.clone());
+            }
+            self.taken.insert(free);
+        }
+        for entity in &mut more.0 {
+            for key in ["name", "parent"] {
+                if let Some(Toml::String(name)) = entity.get_mut(key)
+                    && let Some(to) = renamed.get(name)
+                {
+                    name.clone_from(to);
+                }
+            }
+        }
+        self.entities.0.append(&mut more.0);
+    }
+}
+
+/// At `at`, turned `turn` degrees about +y.
+fn turned(at: Vec3, turn: f32) -> Transform {
+    Transform::from_translation(at).with_rotation(Quat::from_rotation_y(turn.to_radians()))
 }
 
 fn scalar(value: Value) -> f32 {
@@ -286,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_place_moves_what_is_under_it() {
-        let moved = one("rock").placed(Vec3::new(0.1, 0.0, 2.0), 90.0, 1.0);
+        let moved = one("rock").placed(turned(Vec3::new(0.1, 0.0, 2.0), 90.0));
         assert_eq!(named(&moved), [("rock place", None), ("rock", Some("rock place"))]);
         let text = moved.to_scene().unwrap();
         assert!(text.contains("translation = [0.1, 0.0, 2.0]") && text.contains("rotation_degrees") && !text.contains("scale"), "{text}");

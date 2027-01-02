@@ -53,7 +53,7 @@ test("a light, camera or grid is added where the click was, with its component",
   const flat = KINDS.flatMap((k) => k.items || [k]).filter((k) => !k.what.startsWith("csg_") && k.what !== "trigger_box");
   for (const { what } of flat) {
     const own = components(added(ground(), { what, point: [1.23456, 0, -2] }));
-    const component = { directional_light: "Light", point_light: "Light", camera: "Camera", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
+    const component = { directional_light: "Light", point_light: "Light", camera: "Camera", line: "Points", voxel_grid: "VoxelGrid", pixel_grid: "PixelGrid" }[what];
     assert.ok(component in own, what);
     assert.strictEqual("BrushSets" in own, component.endsWith("Grid"), what);
     assert.match(own.Transform, /^translation = \[1\.235, 0, -2\]/);

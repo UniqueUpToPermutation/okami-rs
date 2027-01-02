@@ -5643,6 +5643,20 @@ Owner: "make it possible for generators to call single function rust files in th
   off its plane than a face may be, and the next edit split it into triangles.
 - **Shift+D, not Ctrl+X, dissolves**, and D subdivides: Ctrl/Cmd keys are VS Code's.
 
+## 2027-01-01: Generators read scenes
+
+- **Owner:** "draw points and lines in the editor and then have those points and lines feed into a generator that will produce a new
+  scene". Points and lines are `Points` and `EdgeTopology`, as the editor's point mode and the `fence` example have them: nothing new to draw.
+- **A `lines` type and ops on it**, not one big "fence" op: curving, spacing, and placing are apart, so a path, its lamps and its paving
+  come from one line.
+- **Point brushes stay**: they're the game's Rust, run in the sim. A generator is made ahead, with no code, and can make meshes.
+- **Edits are followed by a workstream of its own**, through the same build as content's with the unsaved texts on top: one way of
+  making an asset, and a slow one holds up no frame.
+- **An asset made again replaces the one at its path**, under a new generation: names in scenes stay, and the renderer, which goes by
+  generation, needs nothing new.
+- **`resample` keeps corners**: evenly spaced posts alone cut them, and the fence left what was drawn.
+- **Extend (P)** rather than a pen clicking on the ground: it works in any plane, by the gizmo, with the tools there are.
+
 ## 2027-01-01: The content browser's files as cards, folders as rows
 
 - **Owner** picked it from a picture of six changes ([settings-look](../design/settings-look.md), "The content browser"). Folders filled the view with black

@@ -199,7 +199,8 @@ impl OutputKind {
             (_, Some(Type::Mesh)) => Self::Mesh,
             // (A tileset alone is refused, saying what it needs.)
             (_, Some(Type::Brushes | Type::Tileset)) => Self::Brushes,
-            (_, Some(Type::Prefab)) => Self::Prefab,
+            // (Lines alone are refused, saying what an output can be.)
+            (_, Some(Type::Prefab | Type::Lines)) => Self::Prefab,
             _ => Self::Texture(TextureOverride::default()),
         }
     }
@@ -433,12 +434,14 @@ impl GeneratorFile {
     pub const SCENE_KEYS: [&str; 9] = ["entity", "animation", "track", "sound", "timeline", "machine", "state", "transition", "behaviours"];
 
     /// What of a scene's (or library's) text is its generators: the file
-    /// without its own tables ([`Self::SCENE_KEYS`]), as TOML (`None`: no generators or
+    /// without its own tables ([`Self::SCENE_KEYS`]), but for the entities if
+    /// one reads them (a `scene` node without a `path`), as TOML (`None`: no generators or
     /// parameters in it, or it doesn't parse). What a build checks to know
     /// whether a scene's generators changed.
     pub fn section(text: &str) -> Option<String> {
         let mut table = text.parse::<toml::Table>().ok()?;
-        for key in Self::SCENE_KEYS {
+        let reads_own = table.get("generators").is_some_and(reads_its_scene);
+        for key in Self::SCENE_KEYS.into_iter().filter(|key| *key != "entity" || !reads_own) {
             table.remove(key);
         }
         if !table.contains_key("generators") && !table.contains_key("parameters") {
@@ -620,6 +623,18 @@ fn read_generator(name: &str, table: &toml::Table, errors: &mut Vec<GraphError>)
         }
     }
     errors.is_empty().then_some(generator)
+}
+
+/// Whether a `scene` node without a `path` is written anywhere in `value`.
+fn reads_its_scene(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Table(t) => {
+            let op = t.get("op").and_then(|op| op.as_str());
+            (op == Some("scene") && !t.contains_key("path")) || t.values().any(reads_its_scene)
+        }
+        toml::Value::Array(list) => list.iter().any(reads_its_scene),
+        _ => false,
+    }
 }
 
 /// `[[layers]]`, in order.
@@ -1082,8 +1097,9 @@ impl GeneratorFile {
         for node in &graph.nodes {
             let made = super::ops::builtin(&node.op).and_then(|o| o.makes());
             let fits = match output.kind {
-                OutputKind::Mesh => matches!(made, None | Some(Type::Mesh)),
-                OutputKind::Prefab => matches!(made, None | Some(Type::Prefab)),
+                // (From what's drawn in a scene: read, never saved with it.)
+                OutputKind::Mesh => matches!(made, None | Some(Type::Mesh | Type::Prefab | Type::Lines)),
+                OutputKind::Prefab => matches!(made, None | Some(Type::Prefab | Type::Lines)),
                 OutputKind::Brushes => {
                     if made.is_none() {
                         // Its tiles are read as written: nothing computes them.

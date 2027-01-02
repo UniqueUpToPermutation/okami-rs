@@ -27,7 +27,7 @@ use okami_asset::{
         Input, InputDefault, Instr, InstrKind, Library, MaterialGraph, Node, OUT, Operand, ParamDefault, Per, Ref,
         Stage, StageGraph, Type, Typed, Variable, check_function_partly, check_material_partly, operand_text, ops, output_stage,
     },
-    import::{material::SHADERS, texture::picture_field},
+    import::{CompileContext, material::SHADERS, texture::picture_field},
 };
 use okami_protocol::material::{
     CompiledInspection, InspectedComment, InspectedEffect, InspectedFunction, InspectedGeneratorOutput, InspectedGraph, InspectedNode, InspectedOutput, InspectedVariable,
@@ -310,7 +310,11 @@ fn describe_graph(
         // A mesh or prefab isn't compiled: it's planned, and its blocks are the
         // build's (a block per node), or the checking ones when it doesn't
         // plan.
-        match graph::plan_mesh(material, library, &[]) {
+        let scenes = |path: Option<&str>| {
+            let bytes = CompileContext::new(content).read(path.unwrap_or(&inspection.path)).map_err(|err| err.to_string())?;
+            graph::Entities::of_scene(&String::from_utf8_lossy(&bytes), path)
+        };
+        match graph::plan_mesh(material, library, &[], &scenes) {
             Ok(plan) => {
                 inspection.blocks = blocks(plan.workstream(), name, &mut authored, &mut inspection.errors, BUILD_NODES);
             }

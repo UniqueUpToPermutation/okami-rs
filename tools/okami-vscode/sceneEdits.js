@@ -43,6 +43,11 @@ const ADDED = {
     base: "trigger", component: "Collider", body: "shape = { box = { size = [2, 2, 2] } }\ntrigger = true", lift: 1,
     beside: { name: "EditorIcon", text: 'icon = "symbol-event"\ncolor = [1, 0.75, 0.2, 1]' },
   },
+  // Drawn on from its ends in brush mode (a generator's `lines`, or point and edge brushes).
+  line: {
+    base: "line", component: "Points", body: "positions = [[-1, 0, 0], [1, 0, 0]]",
+    beside: { name: "EdgeTopology", text: "edges = [[0, 1]]" },
+  },
   voxel_grid: { base: "voxel grid", component: "VoxelGrid", also: "BrushSets" },
   pixel_grid: { base: "pixel grid", component: "PixelGrid", also: "BrushSets" },
 };

@@ -1,0 +1,18 @@
+# A garden made from points and lines: a scene read by a generator
+# (docs/design/scene-generators.md §2.2).
+# cargo run -p okami-examples -- garden
+
+[engine]
+modules = ["winit", "content", "render", "sim"]
+
+[modules.winit]
+title = "garden"
+width = 1280
+height = 720
+
+[modules.content]
+out = "target/content"
+
+[modules.sim]
+clear_color = [0.16, 0.2, 0.34]
+scene = "scenes/main.scene.toml"

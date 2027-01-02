@@ -39,6 +39,7 @@ blocks?"):
  editor       an ECS workstream of blocks (blocks/, below), on the play's world
  render       the renderer (offscreen), its End Readback: the frame ──▶ await editor (okami_preview::viewport)
  preview      the inspectors' live previews, on the same renderer, each tab its own target ([okami-preview](okami-preview.md))
+ generate     what generators make from the open scenes, made again as they're edited (`blocks/generate.rs`) ──MadeAgain──▶ await editor
  encode       send frame's frames as JPEG ──▶ vscode-link; unsent ──▶ await editor (okami-preview's)
  play         the sim's Play (okami-sim.md): the game's blocks, on the same world, while playing
  content      the project's
@@ -140,6 +141,15 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   - `describe scene` (`DescribeScene`): `scene_opened`, then `scene_changed` with only what did, compared with what it last told.
   - `scene { text }` (thumbnails, tests) goes the same way: the text's entities
     recognized (`recognize`), what differs applied, the ids then renumbered to places. Nothing is told, `loaded` aside.
+- `ask generators` (`AskGenerators`): mails the tabs' scenes to `generate`
+  when one changed (scene-generators.md §2.2). Its answer, `MadeAgain`, is
+  taken by `await editor` (kept there while Play has the world) and goes by
+  the tag `MADE_AGAIN` to `apply edits`, which gives the prefabs' entities
+  to the world and sets the components naming what was made again
+  (`EditedSceneState::stale`: in the next diff as if they'd changed).
+  `generate` compares with what content built, so opening a scene makes
+  nothing again. Tested by okami-examples `tests/all/scene_generators.rs`
+  (`OKAMI_PICTURES=<folder>` saves pictures).
 - `tool edits` (`ToolEdits`): what the gizmo, painting and CSG tools said (`TOOLS_DID`), kept on the tab for `apply edits`, which runs
   before them: it takes them at the next step (`scene/tools.rs`), as one undo step. The world has their values already, so `placed` gets
   them too. An animated `Transform` dragged is keyed at the playhead (the whole of it); a brush's entity gets an override,

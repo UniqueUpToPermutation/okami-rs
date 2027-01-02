@@ -236,10 +236,10 @@ test("Ctrl or Cmd pressed and let go with the pointer still: the pointer said ag
   assert.deepStrictEqual(disabled(), ["edge", "face"], "points alone");
   // The tools on what's selected: those the mode has something for, by their
   // button or key; why one did nothing, said.
-  const ALL = ["subdivide", "loop_cut", "connect", "inset", "merge", "dissolve"];
+  const ALL = ["subdivide", "loop_cut", "extend", "connect", "inset", "merge", "dissolve"];
   const shown = () => (page.byId("element-tools").classList.contains("on") ? ALL.filter((t) => !page.byId(`tool-${t}`).classList.contains("none")) : []);
   const used = () => page.sent.splice(0).filter((m) => m.command && m.command.type === "mesh_tool").map((m) => m.command.tool);
-  assert.deepStrictEqual(shown(), ["connect", "merge", "dissolve"], "points");
+  assert.deepStrictEqual(shown(), ["extend", "connect", "merge", "dissolve"], "points");
   mesh("object", "point", "edge", "face");
   page.fire("window", "keydown", { ...tab, key: "3" });
   assert.deepStrictEqual(shown(), ["subdivide", "inset"], "faces");

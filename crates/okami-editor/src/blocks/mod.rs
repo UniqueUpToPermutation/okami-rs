@@ -16,6 +16,7 @@
 //!             scene files     `load_file`, `reload`: a scene's file read
 //!             apply edits     the only one that changes what the scene is: edits, undo,
 //!                             redo → what differs, on the entities there are
+//!             ask generators  the scenes as they are ──▶ generate, if changed
 //!             save scene      `save`, `backup`: into the file, its comments kept
 //!             describe scene  tells VS Code what the scene is, then what changed
 //!             gizmo           W/E/T, G/R/S, snapping, the pointer on the gizmo → Transforms;
@@ -49,6 +50,8 @@
 //!             send frame     the frame drawn (its panes put together) ──▶ encode
 //!  render (its own thread) … Readback ──Image──▶ await editor;  AwaitDeltas ──DRAWN──▶ publish frame;
 //!             IdPass ──PICKED──▶ pick
+//!  generate (its own thread): outputs of generators that read an open scene, made
+//!             again from it ──MadeAgain──▶ await editor
 //!  play (the sim's) ──PLAYED──▶ await editor, on the editor's own world
 //! ```
 //!
@@ -73,6 +76,7 @@ use std::collections::HashMap;
 mod await_editor;
 mod elements;
 mod focus;
+mod generate;
 mod gizmo;
 mod hear_timeline;
 mod hello;
@@ -114,6 +118,7 @@ use okami_visual::{DebugDraw, PickRequest, glam::{Vec2, Vec3}, okami_asset::impo
 
 pub use await_editor::{AwaitEditor, Pace, TabPace};
 pub use elements::{Elements, ElementsState};
+pub use generate::{AskGenerators, GenerateHandles, MadeAgain, OpenScenes, add_generators};
 pub use gizmo::{GizmoBlock, GizmoState};
 pub use hear_timeline::HearTimeline;
 pub use hello::Hello;
@@ -153,6 +158,9 @@ pub const FRAME_DUE: Tag<bool> = Tag::named("okami_editor::frame_due");
 pub const FRAME_TABS: Tag<Vec<String>> = Tag::named("okami_editor::frame_tabs");
 /// The tabs' frames that came back, to be sent (each naming its target).
 pub const DRAWN_FRAME: Tag<Vec<Image>> = Tag::named("okami_editor::drawn_frame");
+/// What generators made again from the scenes being edited ([`MadeAgain`]),
+/// from [`AwaitEditor`] to `apply edits`.
+pub const MADE_AGAIN: Tag<Vec<MadeAgain>> = Tag::named("okami_editor::made_again");
 /// Where Play is, and which tab plays ([`Play`]).
 pub const PLAY_PHASE: Tag<Play> = Tag::named("okami_editor::play_phase");
 /// The play's steps that came back since the last step, for the next frame.
@@ -533,6 +541,7 @@ pub struct EditorParallel {
     pub scene_uploader: Child<PrefabUploader>,
     pub scene_files: Child<SceneFiles>,
     pub apply_edits: Child<ApplyEdits>,
+    pub ask_generators: Child<AskGenerators>,
     pub save_scene: Child<SaveScene>,
     pub describe_scene: Child<DescribeScene>,
     pub gizmo: Child<GizmoBlock>,
@@ -566,6 +575,7 @@ impl EditorParallel {
             scene_uploader: Child::default(),
             scene_files: Child::default(),
             apply_edits: Child::default(),
+            ask_generators: Child::default(),
             save_scene: Child::default(),
             describe_scene: Child::default(),
             gizmo: Child::default(),
@@ -611,6 +621,7 @@ impl Block for EditorParallel {
         self.scene_uploader = r.child("scene uploader", PrefabUploader::default());
         self.scene_files = r.child("scene files", SceneFiles::new(parts.content.clone()));
         self.apply_edits = r.child("apply edits", ApplyEdits::new(parts.load.clone(), parts.clear_color));
+        self.ask_generators = r.child("ask generators", AskGenerators::default());
         self.save_scene = r.child("save scene", SaveScene::new(parts.content.clone()));
         self.describe_scene = r.child("describe scene", DescribeScene::default());
         self.gizmo = r.child("gizmo", GizmoBlock::new(parts.layers.clone()));

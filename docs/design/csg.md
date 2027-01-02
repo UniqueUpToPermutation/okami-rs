@@ -657,7 +657,8 @@ is never written.
   |---|---|---|---|
   | Subdivide | D | edges, a face | A point in the middle of each edge; a face with two of them is cut between them, one with all four (or more) from its middle. A face: as if all its sides were selected |
   | Loop cut | L | an edge | It and every edge across a four-sided face from it cut, all the way round or until a face has other than four sides |
-  | Connect | J | points | The faces between them cut, from one to the other |
+  | Connect | J | points | The faces between them cut, from one to the other; two points of a mesh without faces: a line between them |
+  | Extend | P | a point | The next point of a line, a line to it from the one selected, on the way the line went; not for a CSG piece. Drawing a line: *Add Entity ▸ Line*, then P and the gizmo, again and again |
   | Inset | I | a face | A smaller one inside it, as far in all round |
   | Merge | M | points, edges | One point, in their middle |
   | Dissolve | Shift+D | edges, points | Edges between faces in one plane gone, the faces one; points left on a straight side gone |

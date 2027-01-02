@@ -22,7 +22,7 @@ use okami_visual::okami_asset::{ContentPort, Resource, import::LoadContext};
 use okami_visual::{RenderSceneGlobals, TimeFrom, Transform, terrain::Terrain};
 
 use super::{
-    COMMANDS, EDITED, Edited, EditorTab, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
+    COMMANDS, EDITED, Edited, EditorTab, MADE_AGAIN, MadeAgain, PLAY_PHASE, PerTab, Play, PlayPhase, PlayheadState, SCENE_READ, SCENE_SAID, SceneRead, SceneSaid,
     SculptState, StrokeDone, ToolEditsState, commands_for, component_texts, made_entity, SHOWN, TEXTURES_SET,
 };
 use crate::scene::{Authored, Change, EditHistory, NewEntity, SceneDiff, SceneId, SceneModel, csg, file, points, tools, unique_name, wire};
@@ -66,6 +66,8 @@ pub struct EditedSceneState {
     aside: Option<u64>,
     /// The scene changed while the world was the play's: it's to follow.
     behind: bool,
+    /// The components naming what a generator made again since: to be set again.
+    stale: BTreeMap<SceneId, BTreeSet<String>>,
     edited: Edited,
     /// The tools' edits done ([`ToolEditsState::count`]).
     tools: u64,
@@ -81,6 +83,11 @@ impl EditedSceneState {
     /// The edited scene, as the last step left it.
     pub fn edited(&self) -> Edited {
         self.edited
+    }
+
+    /// Its path in the content folder and what it is, if it has both.
+    pub(super) fn open(&self) -> Option<(&String, &Arc<SceneModel>)> {
+        self.path.as_ref().filter(|_| self.open).map(|path| (path, &self.scene))
     }
 
     /// What it is, as its file would say it.
@@ -137,6 +144,9 @@ pub struct ApplyEdits {
     /// Scenes read from their files this step.
     #[input(requests = SCENE_READ)]
     pub read: In<PerTab<SceneRead>>,
+    /// Assets made again by generators that read a scene being edited.
+    #[input(requests = MADE_AGAIN)]
+    pub made_again: In<Vec<MadeAgain>>,
     #[input(requests = PLAY_PHASE)]
     pub phase: In<Play>,
     #[input]
@@ -211,6 +221,7 @@ impl ApplyEdits {
             played: VecDeque::new(),
             commands: In::default(),
             read: In::default(),
+            made_again: In::default(),
             phase: In::default(),
             tabs: In::default(),
             roots: In::default(),
@@ -397,7 +408,12 @@ impl ApplyEdits {
             }
         };
         let placed = state.placed.clone();
-        let diff = SceneDiff::between(&placed, &scene);
+        let mut diff = SceneDiff::between(&placed, &scene);
+        for (id, components) in std::mem::take(&mut state.stale) {
+            if placed.entities.contains_key(&id) && scene.entities.contains_key(&id) {
+                diff.components.entry(id).or_default().extend(components);
+            }
+        }
 
         // Gone: the entities deleted, and those made again; each with what's
         // under it in the world. Of them, those the scene has are made anew.
@@ -551,6 +567,23 @@ impl ApplyEdits {
     }
 }
 
+/// The components of `scene` (at `path`) that name what was made again.
+fn naming(path: &str, scene: &SceneModel, made: &[MadeAgain]) -> BTreeMap<SceneId, BTreeSet<String>> {
+    let again = |name: &str| {
+        let full = if name.starts_with('#') { format!("{path}{name}") } else { name.to_owned() };
+        made.iter().any(|made| made.names.contains(&full))
+    };
+    let mut out: BTreeMap<SceneId, BTreeSet<String>> = BTreeMap::new();
+    for (&id, entity) in &scene.entities {
+        for (component, table) in &entity.components {
+            if table.values().any(|value| super::generate::names_in(value, &again)) {
+                out.entry(id).or_default().insert(component.clone());
+            }
+        }
+    }
+    out
+}
+
 /// `entity` was made at the point `point` of the scene's `id`, and moved:
 /// the point, moved with it.
 fn point_moved(world: &okami_ecs::World, scene: &SceneModel, id: SceneId, point: u32, entity: Entity) -> Option<Change> {
@@ -611,6 +644,10 @@ impl Block for ApplyEdits {
         let play = io.read(self.phase).clone();
         let (commands, tabs, roots, read) = (io.read(self.commands), io.read(self.tabs), io.read(self.roots), io.read(self.read));
         let roots = roots.view();
+        let made_again = io.read(self.made_again);
+        for (prefab, data) in made_again.iter().flat_map(|made| &made.prefabs) {
+            io.write(self.backends).set(prefab.key(), PrefabBackend::Loaded(data.clone()));
+        }
         let mut edited_out = PerTab::new();
         io.write(self.shows).clear();
         io.write(self.textures).clear();
@@ -776,6 +813,13 @@ impl Block for ApplyEdits {
             }
 
             state.behind |= checked.is_some();
+            if let Some((path, scene)) = state.open().filter(|_| !made_again.is_empty()) {
+                let stale = naming(path, scene, &made_again);
+                state.behind |= !stale.is_empty();
+                for (id, components) in stale {
+                    state.stale.entry(id).or_default().extend(components);
+                }
+            }
             let start = phase == PlayPhase::Starting && state.open;
             if !playing && (state.behind || start) {
                 let loaded = checked.take().map_or_else(|| self.check(state.path.as_deref(), &state.scene), Ok);

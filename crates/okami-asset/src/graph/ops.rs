@@ -20,6 +20,16 @@ pub struct Op {
     pub settings: &'static [&'static str],
 }
 
+/// What's wrong with a `got` where a `want` goes.
+fn wanted(want: Type, got: Type) -> String {
+    match (want, got) {
+        (Type::Lines, Type::Prefab) => "lines (a `lines` node's, which takes them from a scene), not a prefab".into(),
+        (Type::Lines, _) => format!("lines (a `lines` node's), not a {got}"),
+        (_, Type::Lines) => format!("a {want}, not lines"),
+        _ => format!("a {want}, not a {got}"),
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Rule {
     /// Numeric inputs of one width (an `f32` widens): that type.
@@ -65,6 +75,11 @@ enum Rule {
     /// Inputs of these types: entities (a prefab output's, made when the
     /// content builds).
     Prefab(&'static [Type]),
+    /// Inputs of these types: points and lines (read from a scene when the
+    /// content builds).
+    Lines(&'static [Type]),
+    /// Points and lines, then `f32`s: a mesh along them.
+    Along,
 }
 
 const fn op(name: &'static str, inputs: &'static [&'static str], rule: Rule, doc: &'static str) -> Op {
@@ -233,6 +248,14 @@ pub static OPS: &[Op] = &[
         &["path"],
         "prefab: the scene, prefab or glTF file at `path` (or another output, `#generator.output`), placed as it is",
     ),
+    made(
+        "scene",
+        &[],
+        Rule::Prefab(&[]),
+        &[],
+        &["path", "entity"],
+        "prefab: the entities written in the scene at `path` (left out: the scene this is in), read here to work from (`prefab` places it whole); only `entity` and what's under it, if named",
+    ),
     op("combine", AB, Rule::Prefab(&[Type::Prefab, Type::Prefab]), "prefab: the entities of both"),
     op(
         "attach",
@@ -262,6 +285,43 @@ pub static OPS: &[Op] = &[
         &[],
         "prefab: `count` copies in a box `area` big about the origin, each somewhere and turned some way of its own; another `seed`, another scatter",
     ),
+    made(
+        "on_points",
+        &["prefab", "lines", "turn", "scale"],
+        Rule::Prefab(&[Type::Prefab, Type::Lines, Type::F32, Type::F32]),
+        &[("turn", 0.0), ("scale", 1.0)],
+        &[],
+        "prefab: a copy on each point, upright, its +x the way the lines go there, `turn` degrees from it (0), scaled (1); by the points' channels `rotation` and `scale` too",
+    ),
+    made(
+        "on_lines",
+        &["prefab", "lines", "length"],
+        Rule::Prefab(&[Type::Prefab, Type::Lines, Type::F32]),
+        &[("length", 1.0)],
+        &[],
+        "prefab: a copy on each line, in its middle, its +x along it and stretched from `length` long (1) to the line's",
+    ),
+    // points and lines drawn in a scene (graph/lines.rs)
+    op("lines", &["scene"], Rule::Lines(&[Type::Prefab]), "lines: the points and lines drawn in a scene (its `Points` and `EdgeTopology`), where they are in it"),
+    op("numbered", &["lines", "number"], Rule::Lines(&[Type::Lines, Type::F32]), "lines: only the points and lines with that brush number"),
+    op("curve", &["lines", "steps"], Rule::Lines(&[Type::Lines, Type::F32]), "lines: a smooth curve through the same points, each line in `steps` parts"),
+    made(
+        "resample",
+        &["lines", "spacing", "corner"],
+        Rule::Lines(&[Type::Lines, Type::F32, Type::F32]),
+        &[("corner", 30.0)],
+        &[],
+        "lines: points about `spacing` apart along the lines, evenly from one corner to the next: turns of `corner` degrees (30) or more, which stay",
+    ),
+    made(
+        "pipe",
+        &["lines", "radius", "around"],
+        Rule::Along,
+        &[("around", 12.0)],
+        &[],
+        "mesh: a round pipe along the lines, with around (12) corners",
+    ),
+    op("ribbon", &["lines", "width"], Rule::Along, "mesh: a flat strip along the lines, facing up (a path, a road); uv.y 1 every `width`"),
     mesh("quad", &["size"], &[], "mesh: a square in the xy plane facing +z, size across, centred"),
     mesh(
         "sphere",
@@ -330,8 +390,12 @@ pub(crate) fn no_picture(op: &str) -> String {
 /// The ops making a mesh (a mesh output's primitives).
 pub const MESH_PRIMITIVES: [&str; 5] = ["cube", "quad", "sphere", "tube", "tuft"];
 
+/// The ops making a mesh along lines.
+pub const MESHES_ALONG: [&str; 2] = ["pipe", "ribbon"];
+
 /// The ops making a prefab.
-pub const PREFAB_OPS: [&str; 7] = ["entity", "prefab", "combine", "attach", "place", "repeat", "scatter"];
+pub const PREFAB_OPS: [&str; 10] =
+    ["entity", "prefab", "scene", "combine", "attach", "place", "repeat", "scatter", "on_points", "on_lines"];
 
 /// The built-in op named `name`.
 pub fn builtin(name: &str) -> Option<&'static Op> {
@@ -372,7 +436,17 @@ impl Op {
 
     /// It makes a mesh (a mesh output's own nodes only).
     pub fn makes_mesh(&self) -> bool {
-        matches!(self.rule, Rule::Mesh)
+        matches!(self.rule, Rule::Mesh | Rule::Along)
+    }
+
+    /// It makes its mesh along lines.
+    pub fn makes_mesh_along(&self) -> bool {
+        matches!(self.rule, Rule::Along)
+    }
+
+    /// It makes points and lines.
+    pub fn makes_lines(&self) -> bool {
+        matches!(self.rule, Rule::Lines(_))
     }
 
     /// It makes entities (a prefab output's own nodes only).
@@ -384,7 +458,8 @@ impl Op {
     /// graph making that: a mesh, a tileset, a brush set, a prefab.
     pub fn makes(&self) -> Option<Type> {
         match self.rule {
-            Rule::Mesh => Some(Type::Mesh),
+            Rule::Mesh | Rule::Along => Some(Type::Mesh),
+            Rule::Lines(_) => Some(Type::Lines),
             Rule::Tileset => Some(Type::Tileset),
             Rule::Brushes => Some(Type::Brushes),
             Rule::Prefab(_) => Some(Type::Prefab),
@@ -424,13 +499,20 @@ impl Op {
                 Type::Tileset => Ok(Type::Brushes),
                 other => Err((Some(self.inputs[0]), format!("a tileset (a `tileset` node), not a {other}"))),
             },
-            Rule::Prefab(types) => {
+            Rule::Prefab(types) | Rule::Lines(types) => {
                 for ((name, ty), want) in named().zip(types) {
                     if ty != *want {
-                        return Err((Some(name), format!("a {want}, not a {ty}")));
+                        return Err((Some(name), wanted(*want, ty)));
                     }
                 }
-                Ok(Type::Prefab)
+                Ok(if matches!(self.rule, Rule::Lines(_)) { Type::Lines } else { Type::Prefab })
+            }
+            Rule::Along => {
+                if inputs[0] != Type::Lines {
+                    return Err((Some(self.inputs[0]), wanted(Type::Lines, inputs[0])));
+                }
+                expect_all(named().skip(1), Type::F32)?;
+                Ok(Type::Mesh)
             }
             Rule::Texture { first, rest, result } => {
                 let x = inputs[0];

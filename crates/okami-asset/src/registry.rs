@@ -71,6 +71,27 @@ impl State {
             .downcast_mut::<Kind<T>>()
             .expect("kinds are keyed by their own TypeId")
     }
+
+    /// The number of `path` (its first: a new one), and the path as kept.
+    fn path(&mut self, path: &str) -> (u32, Arc<str>) {
+        if let Some((path, entry)) = self.paths.get_key_value(path) {
+            return (entry.id, path.clone());
+        }
+        let (path, id): (Arc<str>, u32) = (path.into(), self.next_id);
+        self.next_id += 1;
+        self.paths.insert(path.clone(), PathEntry { id, next_generation: 0 });
+        (id, path)
+    }
+
+    /// The next generation of the path numbered `id`, live.
+    fn make<T: Asset>(&mut self, id: u32, path: Arc<str>, shared: &Arc<Shared>) -> Arc<Inner<T>> {
+        let entry = self.paths.get_mut(&path).expect("numbered already");
+        let key = AssetKey { id, generation: entry.next_generation };
+        entry.next_generation = entry.next_generation.wrapping_add(1);
+        let inner = Arc::new(Inner::new(key, path, shared.clone()));
+        self.kind::<T>().live.insert(id, (key.generation, Arc::downgrade(&inner)));
+        inner
+    }
 }
 
 impl Shared {
@@ -125,6 +146,16 @@ impl Registry {
         resource
     }
 
+    /// Another asset made in code at `path`, whatever is live there: loads of
+    /// `path` give this one from now on. Who holds the one before keeps it
+    /// (it's released once nobody does).
+    pub fn replace<T: Asset>(&self, port: &ContentPort<T>, path: &str, front: T, data: T::Data) -> Resource<T> {
+        let resource = self.another::<T>(path);
+        resource.fulfil(front);
+        port.send(LoadRequest::Insert(resource.downgrade(), Arc::new(data)));
+        resource
+    }
+
     /// The live resource at `path`, if any (requests nothing).
     pub fn get<T: Asset>(&self, path: &str) -> Option<Resource<T>> {
         let mut state = self.shared.lock();
@@ -155,27 +186,18 @@ impl Registry {
     /// `Resource` while holding the lock: that drop might be the last, and
     /// take the lock itself.
     fn resolve<T: Asset>(&self, path: &str) -> (Resource<T>, bool) {
-        let mut guard = self.shared.lock();
-        let state = &mut *guard;
-        let (path, entry) = match state.paths.get_key_value(path) {
-            Some((path, entry)) => (path.clone(), entry),
-            None => {
-                let path: Arc<str> = path.into();
-                let id = state.next_id;
-                state.next_id += 1;
-                state.paths.insert(path.clone(), PathEntry { id, next_generation: 0 });
-                (path.clone(), &state.paths[&path])
-            }
-        };
-        let id = entry.id;
+        let mut state = self.shared.lock();
+        let (id, path) = state.path(path);
         if let Some(live) = state.kind::<T>().live.get(&id).and_then(|(_, weak)| weak.upgrade()) {
             return (Resource(live), false);
         }
-        let entry = state.paths.get_mut(&path).expect("inserted above");
-        let key = AssetKey { id, generation: entry.next_generation };
-        entry.next_generation = entry.next_generation.wrapping_add(1);
-        let inner = Arc::new(Inner::new(key, path, self.shared.clone()));
-        state.kind::<T>().live.insert(id, (key.generation, Arc::downgrade(&inner)));
-        (Resource(inner), true)
+        (Resource(state.make(id, path, &self.shared)), true)
+    }
+
+    /// A new resource at `path`, the live one from now on.
+    fn another<T: Asset>(&self, path: &str) -> Resource<T> {
+        let mut state = self.shared.lock();
+        let (id, path) = state.path(path);
+        Resource(state.make(id, path, &self.shared))
     }
 }

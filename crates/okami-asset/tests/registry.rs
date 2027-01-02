@@ -244,3 +244,22 @@ fn messages_are_tagged_per_kind() {
     assert_ne!(Texture::RELEASE.id(), Font::RELEASE.id());
     assert_ne!(Texture::LOAD.id(), Font::LOAD.id());
 }
+
+#[test]
+fn what_replaces_an_asset_is_live_and_the_old_one_released_by_its_last_holder() {
+    let registry = Registry::new();
+    let mut content = Content::new();
+    let (front, data) = small();
+    let old = registry.replace(&content.port, "gen:white", front.clone(), data.clone());
+    let new = registry.replace(&content.port, "gen:white", Texture::d2(TextureFormat::Rgba8Unorm, 2, 2, 1), data);
+    assert_eq!(old.get(), Some(&front), "who holds it keeps it");
+    assert_ne!(old.key(), new.key());
+    assert_eq!(registry.load(&content.port, "gen:white"), new);
+    assert_eq!(content.requests().len(), 2);
+    assert!(registry.take_released::<Texture>().is_empty());
+    let key = old.key();
+    drop(old);
+    drop(content); // (its requests hold nothing)
+    assert_eq!(registry.take_released::<Texture>().iter().map(|r| r.key).collect::<Vec<_>>(), [key]);
+    assert_eq!(registry.get::<Texture>("gen:white"), Some(new));
+}

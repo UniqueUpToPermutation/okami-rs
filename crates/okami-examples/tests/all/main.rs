@@ -12,6 +12,7 @@ mod first_person;
 mod editor_helper;
 mod golden;
 mod players;
+mod scene_generators;
 mod scene_session;
 mod sculpt;
 mod turns;
