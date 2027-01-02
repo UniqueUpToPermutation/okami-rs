@@ -149,6 +149,11 @@ fn lights() {
 }
 
 #[test]
+fn mannequin() {
+    assert_golden("mannequin", okami_examples::mannequin::game);
+}
+
+#[test]
 fn notes() {
     assert_golden("notes", okami_examples::notes::game);
 }

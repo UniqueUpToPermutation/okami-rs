@@ -1,0 +1,150 @@
+# Third person character and animation trees
+
+Agreed with the owner, 2027-01-02. **Step 1 is built** (§1); the rest is a
+plan. A third person character that ships with the engine beside the
+[first person](first-person.md) one: a prefab to place, a camera behind it.
+Its motion comes from an **animation tree**: a kind of content that blends
+clips by how fast and which way the character goes.
+
+| | |
+|---|---|
+| Which way it faces (**owner**) | Where it's going; while the right mouse button is held, where the camera looks, and it strafes |
+| Walking and running | It runs; a tap of Shift switches to walking and back |
+| What moves the body | The controller, at once; the animation keeps pace. Not the clips (root motion): it answers quickly, the collision solver has the last word, and a client can step again from the host's state |
+| Trees and timelines (**owner**) | The tree always runs; a timeline's clips fade in over its pose (§4) |
+| Cutscenes (**owner**) | Position keys move the character, not its clips |
+| Keying bones by hand in okami | Not now: clips are made in Blender. Still open |
+
+## 1. Animated models (step 1, built)
+
+A glTF file's skins and animations are read by the content build
+(okami-asset `import/gltf/skin.rs`). Dropped into a scene, a character is
+placed by a `PrefabInstance` and posed by a `ClipPlayer` beside it:
+
+```toml
+[[entity]]
+name = "walker"
+[entity.PrefabInstance]
+prefab = "models/mannequin.glb"
+[entity.ClipPlayer]
+clip = "models/mannequin.glb#anim.Walk_Loop"   # also `speed`, `start`, `looping`
+```
+
+- **Parts:** `#skin.<i>` a `Skeleton`, `#anim.<name>` a `PoseClip`,
+  `#mesh.<m>.<p>` of a mesh with a skin has skinned vertices, and
+  `#material.<i>.skinned` is its material for them (a shader is for one kind
+  of vertices).
+- **One list of joints a file:** every skin has all of them, and the nodes
+  above them (an armature, which may be turned or scaled). So one `Pose` fits
+  the body, its clothes and its hair.
+- **A `Pose` is for everything under it.** A skinned mesh wears its own or
+  the nearest above it, so the character's entity has one `Pose` however many
+  meshes and materials it's made of. Its joint matrices are uploaded once.
+- **Clips go by joints' names**, so a file with only animations can move
+  another file's model, if it was made for the same skeleton. A joint
+  the clip doesn't name rests. Curved keys are made straight at 60 a second.
+- **Vertices are in metres in the rest pose**, whatever units the file keeps
+  them in: level of detail and sorting go by that.
+- **The pose depends on the scene's time alone** (`ClipPlayer`,
+  okami-sim `PlayClips`): nothing to keep for a step gone back to. In the scene
+  editor the character stands at `start`.
+- **Culled by its pose:** each joint has a box round the vertices it holds,
+  moved as the joint is. (Before, the rest pose's box and a margin, which a
+  long jump leaves.)
+- **Joints aren't entities.** A mesh without a skin that hangs from one (a
+  hat, a sword) is drawn where the rest pose has it, and doesn't follow yet.
+
+Example: `mannequin`. Quaternius' mannequin and 20 clips of his Universal
+Animation Library (CC0): jogs in 8 directions (5.4 m/s ahead, 3.2 sideways and
+back), leans, walking ahead (1 m/s), sprint, 90° turns, a jump. **Walking
+sideways and backwards is missing:** first the jogs played slower.
+
+## 2. Animation trees (step 2)
+
+A content file, so characters can share one. A scene's
+[state machines](state-machines.md) play tracks on entities' fields; a tree
+poses a skeleton, with the same rules for states and the same graph canvas.
+
+```toml
+# characters/person.animation.toml (a sketch)
+skeleton = "models/person.glb#skin.0"
+
+[parameters]          # set by the game each step
+velocity = [0, 0]     # m/s: right, ahead
+turn = 0.0            # degrees still to turn, standing
+grounded = true
+
+[nodes.move]
+op = "blend_2d"       # by speed and direction, steps matched
+by = "velocity"
+clips = [
+  { clip = "Idle",      at = [0, 0] },
+  { clip = "Walk",      at = [0, 1.0] },
+  { clip = "Run",       at = [0, 5.4] },
+  { clip = "Run_Right", at = [3.2, 0] },
+]
+```
+
+- **Nodes at first:** a clip, a blend along one number, a blend over two,
+  states with transitions, a layer over some of the joints.
+- **Steps matched:** every clip at the same point of its stride, paced so the
+  feet keep up with the ground. Tried outside the engine on motion capture:
+  running 1.5 m diagonally the lower foot slid 0.7 m, and 1.5 m with plain cross-fades.
+  The rest is for step 4.
+- **Transitions** may wait for a parameter, which state machines' can't.
+- **Kept as state:** only where the tree is (states, times, stride). The pose is
+  worked out from it, so snapshots and multiplayer stay small.
+
+## 3. The character (step 3)
+
+In okami-character, as the first person one: a capsule moved by the collision
+solver, a `ThirdPerson` component of settings, signals from a controller.
+
+- **Speeds** to start from: walk 1.6 m/s, run 5, strafing 4, backwards 3; about
+  0.25 s to a full run, so the body seems to have weight.
+- **Turning while moving:** round at a limited rate, leaning into it. **On the
+  spot**, strafing: head and chest first, and past about 60° the feet step round.
+- **Camera:** circles with the mouse, over a shoulder while strafing, closer
+  when a wall is in the way (a ball swept through the collision world).
+- **Jump, fall, land.** Crouching later.
+
+## 4. Trees and timelines (after step 3)
+
+The tree doesn't know of the timeline's clips: they're blended over its result,
+joint by joint, by a weight that fades in and out. The tree runs on underneath,
+so there's nothing to switch off and nothing jumps when the clip ends.
+
+```text
+position → tree → tree's pose ─┐
+                               ├→ blended by weight → feet held (step 4) → Pose
+timeline → clip → clip's pose ─┘
+```
+
+```toml
+[[clip]]                # beside [[track]] and [[sound]]; a sketch
+animation = "opening"
+entity = "player"
+clip = "models/person.glb#anim.Interact"
+time = 3.0
+fade_in = 0.4
+fade_out = 0.5
+joints = "all"          # or a named part: "upper body"
+```
+
+- **Keys on its `Transform`** move the character; the tree walks or turns its feet
+  to the speed it really goes. The controller lets go meanwhile.
+- **Keys on a tree's value** (`tired`) count while the timeline plays.
+- **Behaviours** fire a tree's trigger, set a value, play one clip and go on `then`.
+- **Scrubbing** runs the tree quickly from the animation's start to the playhead.
+- A slot *inside* a tree for outside clips (so that a node after it, a turned
+  head, adds to them) can come later.
+
+## 5. Order
+
+1. Animated models (built). 2. Animation trees. 3. The character, with an example
+to play, `third_person`. 4. Feet on the ground: inverse kinematics that holds
+planted feet and sets them on slopes and stairs. 5. An Animation Tree tab in
+VS Code. Each is shown to the owner, then merged.
+
+Left out for now: motion matching, clips between different skeletons
+(retargeting), root motion, climbing, ragdolls.

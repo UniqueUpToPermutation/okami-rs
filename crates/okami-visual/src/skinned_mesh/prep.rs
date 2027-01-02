@@ -2,12 +2,13 @@
 
 use okami_asset::{AssetKey, ShaderKind};
 use okami_block::{Block, In, Io, Out, Ports};
-use okami_ecs::Assets;
+use okami_ecs::{Assets, Entity};
 use glam::Mat4;
+use std::collections::HashMap;
 
 use super::SkinnedVertex;
 use crate::{
-    Gpu, MaterialBackend, MeshBackend, SkeletonBackend, SkinnedQuery, SortOffsetQuery, VISIBLE, Visible,
+    Gpu, MaterialBackend, MeshBackend, Pose, PoseQuery, SkeletonBackend, SkinnedQuery, SortOffsetQuery, VISIBLE, Visible,
     draws::{DrawList, SKINNED_DRAWS},
     frame::{FRAME, FrameInfo},
     backend::Look,
@@ -121,6 +122,9 @@ struct Buffers {
     joints: JointBuffer,
     joint_matrices: Vec<Mat4>,
     model_space: Vec<Mat4>,
+    /// Where the matrices of a skeleton in an entity's pose begin: meshes worn
+    /// together share them.
+    offsets: HashMap<(Option<Entity>, AssetKey), u32>,
 }
 
 /// Gets the scene's bending 3D objects (meshes with a skeleton, posed by
@@ -128,8 +132,9 @@ struct Buffers {
 /// pass that draws them.
 ///
 /// The scene's [`SkinnedDraw`](super::SkinnedDraw)s in their
-/// [`Pose`](crate::Pose)s: each draw's skinning matrices computed here
-/// (one per joint) and uploaded together, then instanced and batched like
+/// [`Pose`](crate::Pose)s (their own, or the nearest above them): the skinning
+/// matrices computed here (one per joint; once for the meshes sharing a pose
+/// and a skeleton) and uploaded together, then instanced and batched like
 /// [`MeshPrep`](crate::MeshPrep). Output `list` (tag [`SKINNED_DRAWS`]).
 /// Draws missing a backend, or whose material isn't of kind `skinned`, are
 /// skipped, and so are those no view sees ([`Visible`](crate::Visible):
@@ -140,6 +145,8 @@ pub struct SkinnedPrep {
     pub frame: In<Option<FrameInfo>>,
     #[input]
     pub draws: In<SkinnedQuery>,
+    #[input]
+    pub poses: In<PoseQuery>,
     #[input]
     pub meshes: In<Assets<MeshBackend>>,
     #[input]
@@ -172,10 +179,12 @@ impl Block for SkinnedPrep {
                 joints: JointBuffer::new(device, context.joints_layout.clone()),
                 joint_matrices: Vec::new(),
                 model_space: Vec::new(),
+                offsets: HashMap::new(),
             }
         });
         b.instances.clear();
         b.joint_matrices.clear();
+        b.offsets.clear();
 
         let (draws, meshes, skeletons, materials) =
             (io.read(self.draws), io.read(self.meshes), io.read(self.skeletons), io.read(self.materials));
@@ -185,7 +194,10 @@ impl Block for SkinnedPrep {
         let offsets = offsets.view();
         let wanted = frame.all_frustums();
         let lenses = Lenses::new(frame);
-        for (entity, (draw, transform, pose, values)) in draws.view().iter() {
+        let poses = io.read(self.poses);
+        let poses = poses.view();
+        let draws = draws.view();
+        for (entity, (draw, transform, values)) in draws.iter() {
             let seen = visible.any(entity) & wanted;
             if seen == 0 {
                 continue;
@@ -197,9 +209,14 @@ impl Block for SkinnedPrep {
             let Some(skeleton) = skeletons.get(draw.skeleton.key()) else { continue };
             let Some(mesh) = meshes.get(mesh_key).filter(|m| m.skinned) else { continue };
 
-            let joint_offset = b.joint_matrices.len() as u32;
-            let pose = pose.as_deref().map_or(&[][..], |p| p.joints());
-            skeleton.skeleton.skinning_matrices(pose, &mut b.model_space, &mut b.joint_matrices);
+            let posed = draws.world().and_then(|w| w.marked_by::<Pose>(entity));
+            let joint_offset = *b.offsets.entry((posed, draw.skeleton.key())).or_insert_with(|| {
+                let offset = b.joint_matrices.len() as u32;
+                let pose = posed.and_then(|e| poses.get(e));
+                let pose = pose.as_ref().map_or(&[][..], |(p,)| p.joints());
+                skeleton.skeleton.skinning_matrices(pose, &mut b.model_space, &mut b.joint_matrices);
+                offset
+            });
             let values = values.as_ref().map_or(&[][..], |v| &v.0[..]);
             let world = transform.map_or(Mat4::IDENTITY, |w| w.matrix());
             // (Its rest pose's middle, as its culling box.)

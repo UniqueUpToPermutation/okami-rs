@@ -39,7 +39,8 @@ use crate::{
 
 
 /// A skinned mesh's pose: the *local* transform of each joint, in skeleton
-/// order (start from the skeleton's
+/// order, of every [`SkinnedDraw`] on the entity and under it, but for those
+/// with a pose nearer to them (start from the skeleton's
 /// [`rest_pose`](crate::skinned_mesh::SkeletonDesc::rest_pose) and change
 /// what moves). Missing trailing joints use the rest pose; without a pose,
 /// the rest pose is drawn.
@@ -501,9 +502,10 @@ pub type LightQuery = Query<EvenDisabled<(Light, Option<Shown<WorldTransform>>)>
 pub type MeshQuery = Query<EvenDisabled<(Shown<MeshDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What's moved in the transparent pass's order.
 pub type SortOffsetQuery = Query<EvenDisabled<(SortOffset,)>>;
-/// Skinned meshes.
-pub type SkinnedQuery =
-    Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<Pose>>, Option<Shown<InstanceValues>>)>>;
+/// Skinned meshes. Which [`Pose`] is theirs: `world.marked_by::<Pose>(entity)`.
+pub type SkinnedQuery = Query<EvenDisabled<(Shown<SkinnedDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
+/// Poses, for the skinned meshes on their entities and under them.
+pub type PoseQuery = Query<EvenDisabled<(Shown<Pose>,)>>;
 /// Sprites.
 pub type SpriteQuery = Query<EvenDisabled<(Shown<SpriteDraw>, Option<Shown<WorldTransform>>, Option<Shown<InstanceValues>>)>>;
 /// What gives off particles.

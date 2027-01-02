@@ -30,7 +30,7 @@ use okami_geometry::{Aabb, DynamicTree, Frustum, ProxyId, QueryStack};
 use rayon::prelude::*;
 
 use crate::{
-    DebugDraw, Fade, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
+    DebugDraw, Fade, FontBackend, HeightmapBackend, MeshBackend, MeshQuery, Pose, PoseQuery, SkeletonBackend, SkinnedQuery, SpriteQuery, Terrain, TerrainQuery, TextQuery, TextureCollection, TextString,
     frame::{FRAME, FrameInfo},
     levels::Lenses,
     skinned_mesh::SkinnedDraw,
@@ -76,9 +76,10 @@ impl Default for VisibilitySettings {
     }
 }
 
-/// How much bigger than its rest pose a skinned mesh's box is taken to be,
-/// on every side: this fraction of the rest box's longest side. A pose can
-/// reach outside the rest box; a box too big only draws a little more.
+/// How much bigger than its rest pose a skinned mesh is taken to be when its
+/// level of detail is chosen, on every side: this fraction of the rest box's
+/// longest side. A pose can reach outside the rest box. (Culling goes by the
+/// pose itself: [`BoundsTree`].)
 pub const SKINNED_MARGIN: f32 = 0.5;
 
 // ---- the tree --------------------------------------------------------------------
@@ -323,11 +324,17 @@ impl SceneBounds {
 }
 
 /// A mesh's world box: its `local` bounds placed by `world`; a skinned
-/// one's grown by [`SKINNED_MARGIN`] first (a pose can reach outside its
-/// rest box).
+/// one's, which [pose](crate::Pose) it's in not known, grown by [`SKINNED_MARGIN`] first.
 pub fn mesh_bounds(local: Aabb, world: Mat4, skinned: bool) -> Aabb {
     let local = if skinned { local.expanded(Vec3::splat(local.size().max_element() * SKINNED_MARGIN)) } else { local };
     local.transformed(world)
+}
+
+/// A skinned mesh's world box: each joint's own (`held`), moved by its skinning
+/// matrix, all placed by `world`.
+fn posed_bounds(held: &[(u16, Aabb)], matrices: &[Mat4], world: Mat4) -> Aabb {
+    let moved = held.iter().filter_map(|(joint, round)| Some(round.transformed(world * *matrices.get(usize::from(*joint))?)));
+    moved.fold(Aabb::EMPTY, Aabb::union)
 }
 
 /// A mesh's fingerprint: its bounds' bits (a mesh whose box doesn't change
@@ -345,7 +352,8 @@ fn mesh_fingerprint(bounds: Aabb) -> u64 {
 /// volume tree, around all it draws:
 ///
 /// - a [`MeshDraw`]: its mesh's bounds through its [`WorldTransform`]; a
-///   [`SkinnedDraw`] likewise, grown by [`SKINNED_MARGIN`];
+///   [`SkinnedDraw`]: the box of what each joint holds, moved as its
+///   [`Pose`] moves the joint;
 /// - a [`SpriteDraw`]: its quad ([`SpriteDraw::world_bounds`], whichever
 ///   way a billboard turns);
 /// - a [`TextDraw`] with its [`TextString`]: the string's glyphs laid out
@@ -353,7 +361,7 @@ fn mesh_fingerprint(bounds: Aabb) -> u64 {
 /// - a [`Terrain`]: the whole of it, from its lowest to its highest (its
 ///   patches are culled one by one as they're picked, by `TerrainPrep`).
 ///
-/// Each step it touches only the entities whose draws or world transform
+/// Each step it touches only the entities whose draws, pose or world transform
 /// changed since the last one (`Changed<T>`, from database load), and those
 /// whose mesh or font came or changed.
 #[derive(Ports, Default)]
@@ -379,6 +387,12 @@ pub struct BoundsTree {
     #[input]
     pub skinned: In<SkinnedQuery>,
     #[input]
+    pub pose_changes: In<Changed<Pose>>,
+    #[input]
+    pub poses: In<PoseQuery>,
+    #[input]
+    pub skeletons: In<Assets<SkeletonBackend>>,
+    #[input]
     pub sprites: In<SpriteQuery>,
     #[input]
     pub texts: In<TextQuery>,
@@ -398,6 +412,19 @@ pub struct BoundsTree {
     /// The tree, kept here from step to step (not copied: readers borrow it).
     #[output(provides = BOUNDS)]
     pub bounds: Out<SceneBounds>,
+    #[state]
+    posing: Posing,
+}
+
+/// [`BoundsTree`]'s lists for posed meshes, reused each step.
+#[derive(Default)]
+struct Posing {
+    /// The entities whose poses changed, in order; the skinned meshes those move.
+    poses: Vec<Entity>,
+    moved: Vec<Entity>,
+    /// One skeleton's: where its joints are, and its skinning matrices.
+    places: Vec<Mat4>,
+    matrices: Vec<Mat4>,
 }
 
 #[okami_block::block]
@@ -410,6 +437,8 @@ impl Block for BoundsTree {
         let (draws, skinned, sprites, texts) =
             (io.read(self.draws), io.read(self.skinned), io.read(self.sprites), io.read(self.texts));
         let (draws, skinned, sprites, texts) = (draws.view(), skinned.view(), sprites.view(), texts.view());
+        let parents = io.read(self.parents);
+        let parents = parents.view();
         let (meshes, fonts) = (io.read(self.meshes), io.read(self.fonts));
         let (meshes, fonts) = (meshes.view(), fonts.view());
         let (terrain_changes, terrains, heightmaps) = (io.read(self.terrain_changes), io.read(self.terrains), io.read(self.heightmaps));
@@ -418,27 +447,48 @@ impl Block for BoundsTree {
         let texture_changes = io.read(self.texture_changes);
         let changed = both(&moved).chain(both(&mesh_draws)).chain(both(&skinned_draws));
         let changed = changed.chain(both(&sprite_draws)).chain(both(&text_draws)).chain(both(&strings)).chain(both(&terrain_changes)).chain(both(&texture_changes));
+        // A pose moves the meshes on its entity and under it.
+        let Posing { poses: posing, moved: posed, places, matrices } = &mut self.posing;
+        posing.clear();
+        posing.extend(both(&io.read(self.pose_changes)));
+        posing.sort_unstable();
+        posed.clear();
+        if !posing.is_empty() {
+            let up = |e: Entity| std::iter::successors(Some(e), |&e| parents.get(e).map(|(p,)| p.get())).take(64);
+            posed.extend(skinned.iter().map(|(e, _)| e).filter(|&e| up(e).any(|e| posing.binary_search(&e).is_ok())));
+        }
+        let changed = changed.chain(posed.iter().copied());
+        let (poses, skeletons) = (io.read(self.poses), io.read(self.skeletons));
+        let (poses, skeletons) = (poses.view(), skeletons.view());
+
         let assets = (meshes.iter().map(|(key, mesh)| (Source::Mesh(key), mesh_fingerprint(mesh.bounds))))
             // A font's layout is shared (an `Arc`): a new one, a new font.
             .chain(fonts.iter().map(|(key, font)| (Source::Font(key), Arc::as_ptr(&font.layout) as u64)))
             .chain(heightmaps.iter().map(|(key, map)| (Source::Heightmap(key), Arc::as_ptr(&map.pyramid) as u64)));
         let world = |t: Option<Cow<'_, WorldTransform>>| t.map_or(Mat4::IDENTITY, |w| w.matrix());
 
-        let parents = io.read(self.parents);
-        let parents = parents.view();
         let rescope = !io.read(self.reparented).set().is_empty() || !io.read(self.reparented).removed().is_empty();
         let scene_of = |e: Entity| parents.scene_of(e);
         io.write(self.bounds).update_in(changed, assets, |entity| {
             let mut drawn = Drawn::NOTHING;
-            let mut mesh = |key: AssetKey, transform, skinned| match meshes.get(key) {
-                Some(mesh) => drawn.add(mesh_bounds(mesh.bounds, world(transform), skinned), Some(Source::Mesh(key))),
-                None => drawn.wait(Source::Mesh(key)),
-            };
             if let Some((draw, transform, _)) = draws.get(entity) {
-                mesh(draw.mesh.key(), transform, false);
+                let key = draw.mesh.key();
+                match meshes.get(key) {
+                    Some(mesh) => drawn.add(mesh_bounds(mesh.bounds, world(transform), false), Some(Source::Mesh(key))),
+                    None => drawn.wait(Source::Mesh(key)),
+                }
             }
-            if let Some((draw, transform, _, _)) = skinned.get(entity) {
-                mesh(draw.mesh.key(), transform, true);
+            if let Some((draw, transform, _)) = skinned.get(entity) {
+                let key = draw.mesh.key();
+                match (meshes.get(key), skeletons.get(draw.skeleton.key())) {
+                    (Some(mesh), Some(skeleton)) => {
+                        let pose = skinned.world().and_then(|w| w.marked_by::<Pose>(entity)).and_then(|e| poses.get(e));
+                        matrices.clear();
+                        skeleton.skeleton.skinning_matrices(pose.as_ref().map_or(&[], |(p,)| p.joints()), places, matrices);
+                        drawn.add(posed_bounds(&mesh.held, matrices, world(transform)), Some(Source::Mesh(key)));
+                    }
+                    _ => drawn.wait(Source::Mesh(key)),
+                }
             }
             if let Some((draw, transform, _)) = sprites.get(entity) {
                 drawn.add(draw.world_bounds(world(transform)), None);
@@ -946,6 +996,16 @@ mod tests {
         let grown = mesh_bounds(unit(), Mat4::IDENTITY, true);
         assert!(grown.contains(Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0))));
         assert_eq!(mesh_bounds(unit(), Mat4::IDENTITY, false), unit());
+    }
+
+    #[test]
+    fn a_posed_box_holds_what_its_joints_hold() {
+        let far = Aabb::new(Vec3::splat(2.0), Vec3::splat(3.0));
+        let held = [(0, unit()), (2, far)];
+        let matrices = [at(1.0), at(99.0), at(5.0)];
+        let posed = posed_bounds(&held, &matrices, at(10.0));
+        assert_eq!((posed.min, posed.max), (Vec3::new(10.5, -0.5, -0.5), Vec3::new(18.0, 3.0, 3.0)));
+        assert!(!posed_bounds(&[], &matrices, at(0.0)).is_valid());
     }
 
     #[test]

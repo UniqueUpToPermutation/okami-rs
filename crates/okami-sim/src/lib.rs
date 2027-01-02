@@ -67,6 +67,7 @@ mod behaviour_blocks;
 mod behaviours;
 mod blocks;
 pub mod clicks;
+mod clips;
 pub mod collision;
 pub mod collisions;
 pub mod csg;
@@ -116,6 +117,7 @@ pub use blocks::{
     workstream_with_parallel,
 };
 pub use clicks::{CLICKS, Click, Clicks, MOUSE_MOVE, MOUSE_RAY, SEEN_THROUGH, MouseMove};
+pub use clips::{ClipPlayer, PlayClips};
 pub use collision::{
     ALL_LAYERS, COLLIDER_CHANGES, COLLISION_WORLD, Collider, Collider2D, ColliderChanges, ColliderShape, ColliderShape2D,
     Collision, CollisionWorldKeeper, DEPTH_2D, RayHit, SceneCollision, effective_collider, flattened,
@@ -409,6 +411,7 @@ pub fn register_components() {
     if let Err(err) = registry.add_with_defaults::<Csg>("Csg") {
         log::warn!("Csg: {err}");
     }
+    register_clips(&mut registry).unwrap_or_else(|err| log::warn!("clips: {err}"));
     register_sound(&mut registry).unwrap_or_else(|err| log::warn!("sounds: {err}"));
     register_mesh_data(&mut registry).unwrap_or_else(|err| log::warn!("mesh data: {err}"));
     if let Err(err) = registry.add::<brush::BrushOverride>("BrushOverride") {
@@ -433,6 +436,7 @@ pub fn register_components() {
         ("PointBvh", "list-tree"),
         ("FaceBvh", "type-hierarchy-sub"),
         ("BrushOverride", "replace"),
+        ("ClipPlayer", "play-circle"),
         ("Sound", "unmute"), // a loudspeaker
         ("Listener2D", "mic"),
         ("Listener3D", "mic-filled"),
@@ -457,6 +461,15 @@ pub fn register_components() {
             log::warn!("{grid}: {err}");
         }
     }
+}
+
+/// What plays a clip on a character.
+fn register_clips(registry: &mut okami_ecs::ComponentRegistry) -> Result<(), okami_ecs::ComponentError> {
+    registry.add::<ClipPlayer>("ClipPlayer")?;
+    if let Ok(defaults) = clips::DEFAULTS.parse::<toml::Table>() {
+        registry.set_defaults("ClipPlayer", defaults)?;
+    }
+    Ok(())
 }
 
 /// What plays sounds, and who hears them.

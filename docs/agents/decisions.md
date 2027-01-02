@@ -5745,3 +5745,16 @@ strength, plants that replace each other, readable previews of small plants, and
 - **The radius is the scene's (`Ambient`), the quality the project's**: one is how it looks, the other what it costs.
 - **Nothing kept between frames**, for the same reasons as levels of detail: a picture depends on its frame alone.
 - **What's fading is in its depth whole or not at all**: dithered, it shaded itself.
+
+## 2027-01-02: Animated models, towards a third person character
+
+**Owner** wants a third person character with animation trees, and chose: it faces where it goes, and strafes while the right mouse button is
+held; a timeline's clips go over the tree's pose, not into the tree; in cutscenes position keys move it ([third-person](../design/third-person.md)). Step 1:
+
+- **A `Pose` is for everything under its entity**: a glTF mesh is one draw a material, and clothes are meshes of their own. One `Pose` each would be
+  copies to keep alike, and a game would have to find them.
+- **All a file's skins share one list of joints**, with the nodes above them: that's what lets one pose fit them all.
+- **Clips by joints' names, not numbers**: animation libraries come as files of their own.
+- **`ClipPlayer`'s pose is the scene's time alone**, no state: enough to show a model. What starts and stops is the tree's (step 2).
+- **Its box is its joints' boxes, moved**, instead of the rest pose's and half as much again: exact enough, and right when a clip leaves the spot.
+- **The model is in the repository**: 20 of 120 clips, needless keys left out, 0.9 MB (the original 21). CC0.

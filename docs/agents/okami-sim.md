@@ -689,3 +689,11 @@ chunk build call the grid `now` (was `voxels`). `Scene2D`
   gone), the unit tests in `grid.rs` (binary form, re-chunking, diffs,
   file form), and okami-examples' editor test
   `voxels_in_the_editor_and_play`.
+
+## Characters posed by clips
+
+`PlayClips` (`clips.rs`, "play clips", in the Parallel phase and the editor's
+blocks): each `ClipPlayer { clip, speed, start, looping }` becomes the `Pose` of its
+entity, by the scene's time alone ([third-person](../design/third-person.md) §1). A clip is bound
+to the skeleton of the first `SkinnedDraw` under the entity by joints' names; nothing is written
+until both are loaded, nor while the pose stays the same. In the scene editor it stands at `start`.

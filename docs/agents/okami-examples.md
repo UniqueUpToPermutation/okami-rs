@@ -20,7 +20,8 @@ room of combined pieces, face brushes), `cutscene` (walking into a
 trigger shows the game through a camera flown by an animation as a gate opens:
 `on_collision`, `set_camera`; `tests/all/cutscene.rs` plays it), `garden` (scene-generators.md §2.2: a path, a fence and trees a generator makes
 from points and lines drawn in the scene), `wood` (design/lod.md §7: 900 trees and some cabins, far away the flat cards the content build
-draws of them; `tests/all/billboards.rs` compares cards with meshes, and turns on *Mesh levels*), and `fence` (data-and-brushes.md: a fence of
+draws of them; `tests/all/billboards.rs` compares cards with meshes, and turns on *Mesh levels*), `mannequin` (design/third-person.md §1: a CC0 character from a glTF file, five times, each posed by a clip, `ClipPlayer`;
+`tests/all/mannequin.rs` watches its feet; credits in `LICENSE-mannequin.md`), and `fence` (data-and-brushes.md: a fence of
 points and edges, posts and rails made by point and edge brushes, `src/fence.rs`; a
 CSG gate with a beam along each edge its cutting leaves). Each is a project folder (content: a scene file, materials,
 meshes, skeletons, textures, fonts, material functions) plus a module of

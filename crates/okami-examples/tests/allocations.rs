@@ -50,6 +50,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("first_person", 87),
     ("garden", 60),
     ("lights", 80),
+    ("mannequin", 70),
     ("notes", 125),
     ("post", 60),
     ("signals", 83),

@@ -41,7 +41,7 @@ use okami_protocol::scene::TabCommand;
 use okami_visual::{
 
     glam::Vec4,
-    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
+    okami_asset::{Asset, ContentPort, Font, Heightmap, Material, Mesh, ParticleSystem, PoseClip, Shader, Skeleton, SoundClip, Texture, import::{BrushLibrary, LoadContext}},
 };
 
 use crate::{
@@ -123,6 +123,7 @@ pub fn add_editor(
     port::<Weights>(engine, &load);
     port::<Density>(engine, &load);
     port::<SoundClip>(engine, &load);
+    port::<PoseClip>(engine, &load);
 
     let sounds = engine.workstreams().any(|(_, label)| *label == *okami_audio::scene::WORKSTREAM);
     let generate = add_generators(engine, run.content.clone(), load.clone())?;
