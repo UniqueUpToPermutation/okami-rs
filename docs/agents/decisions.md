@@ -5804,3 +5804,10 @@ held; a timeline's clips go over the tree's pose, not into the tree; in cutscene
 - **It lands ahead by half of what it last fell behind**: starting from the clip's place, both legs trailed to one side, strafing.
 - **Kinematic bodies step up however slow they are**, and stand though a ledge's rim is beside their foot: walking up to a stair
   stopped there, its foot never far enough over the rim in one step for it to hold.
+
+## 2027-01-02: The code behind a built-in node
+
+The owner asked to see the source of a node such as `tuft` ([materials](../design/materials.md) §2.8):
+
+- **The code comes with the inspection**, cut from the text okami was compiled with, rather than read from `.okami`: it can't differ from what ran.
+- **Opening the file goes to the project's own okami**, which may have been edited since: that's the one to edit.

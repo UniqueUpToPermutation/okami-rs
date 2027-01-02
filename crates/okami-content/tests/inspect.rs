@@ -358,6 +358,11 @@ radius = 0.5
     let paths: Vec<_> = ws.blocks.iter().map(|b| b.path.as_str()).collect();
     assert!(paths.contains(&"build/ball") && paths.contains(&"build/output mesh"), "{paths:?}");
     assert!(!ball.block.is_empty(), "the node knows its block");
+    // The Rust that builds it, and where that is.
+    let sphere = mesh.functions.iter().find(|f| f.path == "sphere").expect("the op's code");
+    assert!(sphere.code.as_ref().unwrap().contains("pub fn uv_sphere("), "{:?}", sphere.code);
+    let source = sphere.source.as_ref().expect("okami's source is here");
+    assert!(source.file.ends_with("src/mesh/geometry.rs") && source.line > 1, "{source:?}");
     let shaded = material.graph.as_ref().unwrap().comments.iter().find(|c| c.id == "shaded").expect("the material's");
     assert_eq!(shaded.node.as_deref(), Some("output"), "on its output, as the graph names it");
 

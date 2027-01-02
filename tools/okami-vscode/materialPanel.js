@@ -565,6 +565,20 @@ function attach(context, panel, document, dir, rel, file, log) {
         }
         return;
       }
+      case "open_source": {
+        // okami's own code, in the okami this project uses.
+        const okami = path.join(dir, path.dirname(projects.cargoManifest(dir)));
+        const target = content.resolveInside(okami, message.file);
+        if (!target || !Number.isInteger(message.line)) return;
+        const at = new vscode.Position(Math.max(0, message.line - 1), 0);
+        try {
+          await vscode.window.showTextDocument(vscode.Uri.file(target), { selection: new vscode.Range(at, at), viewColumn: vscode.ViewColumn.Beside });
+        } catch (err) {
+          log.appendLine(`inspector: couldn't open ${target}: ${err}`);
+          vscode.window.showWarningMessage(`okami: couldn't open ${message.file} in ${okami}.`);
+        }
+        return;
+      }
       case "open_file": {
         // (The engine's own are in the project's okami.)
         const engine = typeof message.path === "string" && message.path.startsWith("engine:") ? message.path.slice("engine:".length) : null;
