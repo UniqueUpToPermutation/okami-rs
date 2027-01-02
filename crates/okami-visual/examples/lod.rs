@@ -33,7 +33,7 @@ struct LodExample<const LEVELS: bool = true>;
 impl<const LEVELS: bool> Example for LodExample<LEVELS> {
     const TITLE: &'static str = "levels of detail";
     const PASSES: Passes = Passes { meshes: true, debug: true, ..Passes::NONE };
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 90.0, cascades: 4, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 90.0, cascades: 4, map_size: 2048, ..ShadowSettings::DEFAULT };
     const MESHES: MeshSettings = if LEVELS { MeshSettings { detail: 1.0, smallest: 1.0 } } else { MeshSettings::EVERYTHING };
 
     fn init(setup: &mut Setup<'_>) -> Self {

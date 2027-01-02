@@ -15,6 +15,7 @@ queued_frames = 1    # with vsync, pictures on their way to the display (1 to 3)
 distance = 30.0      # how far from the camera shadows reach
 cascades = 4         # shadow maps sharing that distance (1 to 4): near ones sharp, far ones coarse
 map_size = 1024      # each map's size, in texels each way: 512, 1024, 1536 or 2048
+blend = 0.2          # how much of each map's part of the view turns gradually into the next one's (0: none, a line may show)
 # layers = ["scene"] # which layers cast them; left out, the first
 
 [antialiasing]   # the staircases along edges

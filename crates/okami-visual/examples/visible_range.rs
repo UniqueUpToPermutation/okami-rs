@@ -47,7 +47,7 @@ struct Tree {
 impl<const TINTED: bool> Example for VisibleRangeExample<TINTED> {
     const TITLE: &'static str = "visible ranges";
     const PASSES: Passes = Passes { meshes: true, sprites: true, ..Passes::NONE };
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 60.0, cascades: 3, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 60.0, cascades: 3, map_size: 2048, ..ShadowSettings::DEFAULT };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let kit = Kit::new(setup, if TINTED { RED } else { Vec4::ONE });
@@ -160,7 +160,7 @@ struct Fading<const TINTED: bool>;
 impl<const TINTED: bool> Example for Fading<TINTED> {
     const TITLE: &'static str = "fading";
     const PASSES: Passes = VisibleRangeExample::<TINTED>::PASSES;
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 30.0, cascades: 1, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 30.0, cascades: 1, map_size: 2048, ..ShadowSettings::DEFAULT };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let kit = Kit::new(setup, if TINTED { RED } else { Vec4::ONE });

@@ -54,7 +54,7 @@ struct TerrainExample {
 impl Example for TerrainExample {
     const TITLE: &'static str = "terrain";
     // Far enough for the hills' own.
-    const SHADOWS: ShadowSettings = ShadowSettings { distance: 900.0, cascades: 4, map_size: 2048, layers: None };
+    const SHADOWS: ShadowSettings = ShadowSettings { distance: 900.0, cascades: 4, map_size: 2048, ..ShadowSettings::DEFAULT };
 
     fn init(setup: &mut Setup<'_>) -> Self {
         let map = hills(1025);
@@ -183,7 +183,7 @@ mod tests {
 
     impl<const UP: i32, const CASTS: bool, const RIDGE: bool> Example for Sunlit<UP, CASTS, RIDGE> {
         const TITLE: &'static str = "sunlit";
-        const SHADOWS: ShadowSettings = ShadowSettings { distance: 500.0, cascades: 4, map_size: 2048, layers: None };
+        const SHADOWS: ShadowSettings = ShadowSettings { distance: 500.0, cascades: 4, map_size: 2048, ..ShadowSettings::DEFAULT };
 
         fn init(setup: &mut Setup<'_>) -> Self {
             let shape = |at: Vec2| {
