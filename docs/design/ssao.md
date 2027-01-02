@@ -24,6 +24,7 @@ quality = "medium"          # "off", "low", "medium" (left out), "high"
   "I turned on SSAO to medium in the demos, but I can't see anything in the editor".
 - **The radius left out fits a room or a street in metres.** A chessboard half a metre wide needs its own (`chess`).
 - **Where it's off it costs nothing**: no depth pass, no images, one texel bound.
+- **Nor does a scene with no mesh or ground in it**, as a 2D one of sprites: there's nothing to darken.
 - No `Ambient`, no occlusion; one of `intensity = 0` will do.
 
 ## 2. What it darkens
