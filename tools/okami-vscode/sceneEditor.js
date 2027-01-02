@@ -40,6 +40,7 @@ const recentScenes = require("./recentScenes");
 const content = require("./content");
 const assetDrag = require("./assetDrag");
 const assetListing = require("./assetListing");
+const { clipFiles } = require("./gltfClips");
 const projectSettings = require("./projectSettings");
 const palette = require("./palette");
 const brushTypes = require("./brushTypes");
@@ -96,6 +97,7 @@ const PLAYING = "The scene is playing: stop it (■ in the scene editor's toolba
  *   setTime: (seconds: number, animation?: string, playing?: boolean) => void,
  *   waveforms: Record<string, { seconds: number, peaks: string }>,
  *   sounds: { config: string, listing: any },
+ *   clipFiles: import("./gltfClips").ClipFile[],
  *   looking: number | null,
  *   lookThrough: (name: string, on: boolean) => boolean,
  *   showLayers: (layers: { animation: string, time: number, weight: number }[]) => void,
@@ -194,7 +196,7 @@ function validElements(list) {
 const AUDIO_CONFIG = "config/audio.toml";
 
 /** What says how the scene's values are animated. */
-const TRACK_PARTS = ["timeline", "animation", "track", "sound"];
+const TRACK_PARTS = ["timeline", "animation", "track", "sound", "clip"];
 
 /** The scene's own tables `names` (none said: all of them) as text (sceneCopy.js). @param {sceneDocument.SceneDocument} document @param {string[]} [names] */
 function partsOf(document, names) {
@@ -479,6 +481,8 @@ function attach(context, panel, document, dir, rel, file, log) {
     // buses) and the content folder's sound files.
     waveforms: {},
     sounds: { config: "", listing: {} },
+    // The content folder's glTF files with animations.
+    clipFiles: [],
     // `playing`: it moves by itself (the sounds it gets to play on).
     setTime(seconds, animation = editor.animation, playing = false) {
       if (!Number.isFinite(seconds) || seconds < 0 || typeof animation !== "string" || animation === "") return;
@@ -608,6 +612,11 @@ function attach(context, panel, document, dir, rel, file, log) {
   const sendAssets = () => {
     const assets = assetListing.assets(contentRoot, out, { file, text: partsOf(document) });
     properties.setContext(source, assets);
+    const clips = clipFiles(contentRoot, assets.listing.files);
+    if (JSON.stringify(clips) !== JSON.stringify(editor.clipFiles)) {
+      editor.clipFiles = clips;
+      if (current === editor) changed.fire(undefined);
+    }
     const listing = assetListing.sounds(assets.listing);
     if (JSON.stringify(listing) !== JSON.stringify(editor.sounds.listing)) {
       editor.sounds = { ...editor.sounds, listing };

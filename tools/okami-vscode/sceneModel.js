@@ -111,6 +111,9 @@ function isAnimated(model) {
   return model.components.some((c) => (c.fields || []).some((f) => f.animated));
 }
 
+/** What a character has. */
+const PEOPLE = ["TreePlayer", "ClipPlayer", "ThirdPerson", "FirstPerson"];
+
 /**
  * An entity's icon (a Codicon), in the scene tree and Properties.
  * @param {string[]} components their names @param {boolean} children whether it has any
@@ -118,6 +121,7 @@ function isAnimated(model) {
 function entityIcon(components, children) {
   if (components.includes("Camera")) return "device-camera";
   if (components.includes("Light")) return "lightbulb";
+  if (PEOPLE.some((name) => components.includes(name))) return "person";
   return children ? "symbol-namespace" : "symbol-misc";
 }
 
@@ -138,6 +142,24 @@ function entityIcons(copy) {
  */
 function cameraNames(copy) {
   return [...copy.entities.values()].filter((e) => e.name && e.components.some((c) => c.name === "Camera")).map((e) => /** @type {string} */ (e.name));
+}
+
+/**
+ * The named entities an animation tree or clips pose, each with the named
+ * entities it's under, nearest first: whom the Timeline adds clips for.
+ * @param {SceneCopy} copy @returns {{ name: string, above: string[] }[]}
+ */
+function characters(copy) {
+  const posed = [...copy.entities.values()].filter((e) => e.name && e.components.some((c) => c.name === "TreePlayer" || c.name === "ClipPlayer"));
+  return posed.map((e) => {
+    const above = [];
+    const seen = new Set([e.id]);
+    for (let up = copy.entities.get(e.parent ?? -1); up && !seen.has(up.id); up = copy.entities.get(up.parent ?? -1)) {
+      seen.add(up.id);
+      if (up.name) above.push(up.name);
+    }
+    return { name: /** @type {string} */ (e.name), above };
+  });
 }
 
 /**
@@ -743,6 +765,7 @@ module.exports = {
   entityIcon,
   entityIcons,
   cameraNames,
+  characters,
   withoutToolFields,
   withMarks,
   withNotes,

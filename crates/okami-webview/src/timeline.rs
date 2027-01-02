@@ -67,12 +67,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use okami_animation::{Animation, Clip, DEFAULT_FPS, Interpolation, Key, MAIN, Part, Sample, SoundCue, TimelineSettings, Track, Tracks, Value as TrackValue, clip_named, degrees_near,
-    edit::{AnimationEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
+    edit::{AnimationEdit, ClipEdit, KeyEdit, SoundEdit, TrackEdit, TrackEditKind},
 };
 use okami_protocol::{material::InspectedTrack, scene::{FieldMark, FieldMarks, Waveform}};
 use okami_ui::{humanize, icons, spaced};
 use serde::{Deserialize, Serialize};
 
+mod poses;
 mod sounds;
 
 use crate::assets::Listing;
@@ -127,6 +128,9 @@ pub enum TimelineMessage {
         cameras: BTreeSet<String>,
         #[serde(default)]
         looking: Option<String>,
+        /// The entities clips are for.
+        #[serde(default)]
+        characters: Vec<poses::Character>,
     },
     /// How the scene's sounds look, by path: all those known.
     Waveforms { clips: BTreeMap<String, Waveform> },
@@ -138,6 +142,8 @@ pub enum TimelineMessage {
         #[serde(default)]
         listing: Listing,
     },
+    /// The project's glTF files with animations, and those.
+    Clips { files: Vec<poses::ClipFile> },
     /// No scene editor is open.
     Clear,
     /// Show this animation (the content browser asked).
@@ -164,6 +170,8 @@ pub enum TimelineRequest {
     Key { edit: KeyEdit },
     /// Likewise, sounds.
     SoundEdits { edits: Vec<SoundEdit> },
+    /// Likewise, characters' clips.
+    ClipEdits { edits: Vec<ClipEdit> },
     AnimationEdit { edit: AnimationEdit },
     /// The scene's frame rate (`[timeline] fps`).
     Fps { fps: f32 },
@@ -209,7 +217,8 @@ impl Row {
 pub(crate) struct Read {
     rows: Vec<Row>,
     sounds: Vec<sounds::SoundRow>,
-    /// Every animation with its rows and sounds (indices) and length.
+    poses: Vec<poses::PoseRow>,
+    /// Every animation with its rows, sounds and clips (indices) and length.
     pub(crate) clips: Vec<Clip>,
     fps: f32,
 }
@@ -246,6 +255,7 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
         Some(value) => Some(value.clone().try_into::<TimelineSettings>().map_err(|e| format!("[timeline]: {}", e.message()))?),
     };
     let sounds = sounds::read(&table)?;
+    let poses = poses::read(&table)?;
     let tracks = Tracks { timeline, animations, tracks: Vec::new(), ..Tracks::default() };
     tracks.check()?;
     // As `Tracks::clips`, but over every row (a broken track's animation
@@ -258,13 +268,17 @@ pub(crate) fn read(text: &str) -> Result<Read, String> {
     for (i, sound) in sounds.iter().enumerate() {
         clip_named(&mut clips, &sound.animation).sounds.push(i);
     }
+    for (i, pose) in poses.iter().enumerate() {
+        clip_named(&mut clips, &pose.animation).poses.push(i);
+    }
     for clip in &mut clips {
         let keyed = clip.tracks.iter().filter_map(|&i| rows[i].track.as_ref().ok()).map(Track::end);
         let started = clip.sounds.iter().filter_map(|&i| Some(sounds[i].cue.as_ref().ok()?.time));
-        let end = keyed.chain(started).fold(0.0, f32::max);
+        let posed = clip.poses.iter().filter_map(|&i| Some(poses[i].cue.as_ref().ok()?.end()));
+        let end = keyed.chain(started).chain(posed).fold(0.0, f32::max);
         clip.length = clip.animation.length.unwrap_or(end);
     }
-    Ok(Read { rows, sounds, clips, fps: tracks.fps() })
+    Ok(Read { rows, sounds, poses, clips, fps: tracks.fps() })
 }
 
 /// Track `track`'s value at `time`, as its animation (of `clips`) plays it.
@@ -334,6 +348,8 @@ enum Line {
     /// An entity's or a component's, over its tracks (rows).
     Group { group: Group, tracks: Vec<usize> },
     Track(usize),
+    /// One of the lanes of an entity's clips, and how many they are.
+    Clips { entity: String, lane: u32, lanes: u32 },
 }
 
 /// The component a track's field is of, and the field; none: the component
@@ -628,6 +644,8 @@ pub struct TimelineApp {
     effect: Option<Effect>,
     rows: Vec<Row>,
     sounds: sounds::Sounds,
+    /// Characters' clips.
+    poses: poses::Poses,
     /// The scene's animations, each with its rows and length.
     clips: Vec<Clip>,
     /// The scene's frame rate: what keys and the playhead snap to.
@@ -682,6 +700,7 @@ impl Default for TimelineApp {
             effect: None,
             rows: Vec::new(),
             sounds: sounds::Sounds::default(),
+            poses: poses::Poses::default(),
             clips: Vec::new(),
             fps: DEFAULT_FPS,
             error: None,
@@ -723,7 +742,7 @@ impl TimelineApp {
     pub fn receive(&mut self, json: &str) {
         let Ok(message) = serde_json::from_str::<TimelineMessage>(json) else { return };
         match message {
-            TimelineMessage::Scene { file, text, time, animation, marks, entity_icons, component_icons, cameras, looking } => {
+            TimelineMessage::Scene { file, text, time, animation, marks, entity_icons, component_icons, cameras, looking, characters } => {
                 self.marks = marks;
                 self.entity_icons = entity_icons;
                 self.component_icons = component_icons;
@@ -732,6 +751,7 @@ impl TimelineApp {
                 if new_file {
                     self.new_file();
                 }
+                self.poses.characters = characters;
                 if !self.playing && time.is_finite() {
                     self.time = time.max(0.0);
                 }
@@ -741,6 +761,7 @@ impl TimelineApp {
                     Ok(read) => {
                         self.rows = read.rows;
                         self.sounds.set_rows(read.sounds);
+                        self.poses.set_rows(read.poses);
                         self.clips = read.clips;
                         self.fps = read.fps;
                         self.error = None;
@@ -760,6 +781,7 @@ impl TimelineApp {
             }
             TimelineMessage::Waveforms { clips } => self.sounds.set_looks(&clips),
             TimelineMessage::Audio { config, listing } => self.sounds.set_project(&config, listing),
+            TimelineMessage::Clips { files } => self.poses.set_files(files),
             TimelineMessage::Clear => {
                 *self = Self { window: self.window, names_width: self.names_width, snap: self.snap, ..Self::default() }
             }
@@ -777,6 +799,7 @@ impl TimelineApp {
         self.track = None;
         self.keys.clear();
         self.sounds.new_file();
+        self.poses.new_file();
         self.drag = None;
         self.boxed = None;
         self.closed.clear();
@@ -890,7 +913,7 @@ impl TimelineApp {
         self.name_edit = None;
         self.length_edit = None;
         self.fit = true;
-        self.sounds.deselect();
+        self.deselect_cues();
         self.tell_time();
     }
 
@@ -978,7 +1001,7 @@ impl TimelineApp {
             self.value_edit = None;
         }
         if !keys.is_empty() {
-            self.sounds.deselect();
+            self.deselect_cues();
         }
         self.keys = keys;
     }
@@ -1102,6 +1125,7 @@ impl TimelineApp {
             ui.weak("Open a scene (a .scene.toml) to see its animations.");
             return;
         }
+        self.begin_clips();
         self.play(ui);
         self.keys_pressed(ui);
         match self.effect.is_some() {
@@ -1117,7 +1141,7 @@ impl TimelineApp {
             ui.weak("No tracks yet: add one the effect's functions take.");
             return;
         }
-        if !self.rows.iter().any(|r| r.animation == self.animation) && !self.sounds.any(&self.animation) {
+        if !self.rows.iter().any(|r| r.animation == self.animation) && !self.sounds.any(&self.animation) && !self.poses.any(&self.animation) {
             ui.weak(format!(
                 "No tracks in `{}`. Select an entity and press the diamond beside a value in the Properties view to key it at the playhead, or add a sound there.",
                 self.animation
@@ -1200,6 +1224,7 @@ impl TimelineApp {
         if delete {
             self.delete_keys();
             self.delete_sounds();
+            self.delete_clips();
         }
     }
 
@@ -1294,6 +1319,7 @@ impl TimelineApp {
                 self.key_at(track, self.time);
             }
             self.add_sound_button(ui);
+            self.add_clip_button(ui);
         });
     }
 
@@ -1395,6 +1421,9 @@ impl TimelineApp {
         // A whole Transform's key is wide: on to a second line when it must.
         let width = ui.available_width();
         let bar = ui.horizontal_wrapped(|ui| {
+            if !self.poses.selected.is_empty() {
+                return self.clip_bar(ui);
+            }
             match (self.sounds.keys.is_empty(), self.sounds.selected.is_empty()) {
                 (false, _) => self.sound_key_bar(ui),
                 (true, false) => self.sound_bar(ui),
@@ -1600,6 +1629,7 @@ impl TimelineApp {
             for line in &lines {
                 match line {
                     Line::Group { group, tracks } => self.group_row(ui, group, tracks, width, lanes_left, lanes_width),
+                    Line::Clips { entity, lane, lanes } => self.clip_lane(ui, entity, (*lane, *lanes), width, lanes_left, lanes_width),
                     Line::Track(i) => self.row(ui, *i, &rows[*i], width, lanes_left, lanes_width),
                 }
             }
@@ -1640,7 +1670,7 @@ impl TimelineApp {
         let adding = ui.input(|i| i.modifiers.command);
         if ground.clicked() && !adding {
             self.keys.clear();
-            self.sounds.deselect();
+            self.deselect_cues();
         }
         // From where it was pressed: the drag is told some pixels later.
         if ground.drag_started()
@@ -1665,7 +1695,7 @@ impl TimelineApp {
             } else {
                 let mut keys = boxed.base.clone();
                 keys.extend(self.centers.iter().filter(|(_, center)| area.contains(*center)).map(|(key, _)| *key));
-                self.sounds.deselect();
+                self.deselect_cues();
                 self.select(keys);
             }
             let color = ui.visuals().selection.stroke.color;
@@ -1687,8 +1717,8 @@ impl TimelineApp {
         let component = |i: usize| parts_of(&self.rows[i].field).0;
         let mut lines = Vec::new();
         let mut entities: Vec<&str> = Vec::new();
-        for &i in &shown {
-            let entity = self.rows[i].entity.as_str();
+        let posed = self.poses.rows.iter().filter(|r| r.animation == self.animation).map(|r| r.entity.as_str());
+        for entity in shown.iter().map(|&i| self.rows[i].entity.as_str()).chain(posed) {
             if entities.contains(&entity) {
                 continue;
             }
@@ -1700,6 +1730,8 @@ impl TimelineApp {
             if closed {
                 continue;
             }
+            let lanes = self.poses.lanes(&self.animation, entity);
+            lines.extend((0..lanes).map(|lane| Line::Clips { entity: entity.to_owned(), lane, lanes }));
             let mut components: Vec<&str> = Vec::new();
             for &t in &its {
                 let name = component(t);
@@ -1735,6 +1767,9 @@ impl TimelineApp {
             && !self.lines().contains(&Line::Track(track))
         {
             self.track = None;
+        }
+        if self.closed.contains(group) {
+            self.poses.selected.clear();
         }
         let lines = self.lines();
         self.keys.retain(|&(track, _)| lines.contains(&Line::Track(track)));
@@ -1772,16 +1807,18 @@ impl TimelineApp {
             self.shade_past_end(&painter, lane, &visuals);
             let keys = tracks.iter().filter_map(|&t| self.rows[t].track.as_ref().ok()).flat_map(|t| t.keys.iter().map(|k| k.time));
             let mut times: Vec<f32> = keys.collect();
+            if component.is_none() {
+                times.extend(self.poses.starts(&self.animation, entity));
+            }
             times.sort_by(f32::total_cmp);
             times.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
             for time in times {
                 mark(&painter, pos2(self.window.x(lane, time), y), visuals.weak_text_color(), visuals.extreme_bg_color);
             }
         }
-        let count = match tracks.len() {
-            1 => "1 track".to_owned(),
-            n => format!("{n} tracks"),
-        };
+        let counted = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
+        let clips = if component.is_none() { self.poses.count(&self.animation, entity) } else { 0 };
+        let count = [counted(tracks.len(), "track"), counted(clips, "clip")].into_iter().flatten().collect::<Vec<_>>().join(", ");
         if response.on_hover_text(format!("{count}: click to {}", if closed { "open" } else { "close" })).clicked() {
             self.toggle(group);
         }
@@ -1917,7 +1954,7 @@ impl TimelineApp {
         if pick.clicked() || pick.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
-            self.sounds.deselect();
+            self.deselect_cues();
         }
         self.track_menu(&pick, i, None);
         let error = row.track.as_ref().err().cloned();
@@ -2026,7 +2063,7 @@ impl TimelineApp {
         if background.clicked() || background.secondary_clicked() {
             self.track = Some(i);
             self.keys.clear();
-            self.sounds.deselect();
+            self.deselect_cues();
         }
         self.track_menu(&background, i, None);
         if background.double_clicked()

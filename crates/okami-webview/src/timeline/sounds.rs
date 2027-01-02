@@ -253,7 +253,7 @@ impl TimelineApp {
             self.track = None;
             self.value_edit = None;
         }
-        self.sounds.keys.clear();
+        self.deselect_cues();
         self.sounds.selected = sounds;
     }
 

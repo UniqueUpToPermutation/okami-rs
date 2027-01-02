@@ -347,3 +347,14 @@ pan_keys = [{ time = 0, value = -1 }, { time = 2, value = 1 }]         # instead
 
 **Not yet**: a sound placed in the world (an entity's, heard from where it is: use a `Sound`
 and a track on `playing`); trimmed or looping; its speed keyed.
+
+## 10. Clips on characters (built, 2027-01-02)
+
+A scene's `[[clip]]`s: recorded movements (a glTF file's animations) laid over what a character's animation tree does, fading in
+and out. The file's format and how they're blended: [third-person](third-person.md) §4.
+
+- **Lanes of their own** under the character's line (two at once go on two), a block as long as the clip shows, filled as high as it
+  counts. Dragged along or to another lane; its ends trim it, what's seen at a time staying the same; its fades by the dots at the top.
+- **+ Clip** lists the animations of the content folder's `.glb` files (`gltfClips.js` reads only their JSON), and is there only
+  in scenes with a character (a named entity with a `TreePlayer` or `ClipPlayer`).
+- An animation with no `length` lasts until its last clip's end too.

@@ -199,6 +199,7 @@ blocks, port marks, order edges and `MergeMode::Drain`
   `GeneratorFile::SCENE_KEYS`.
   **Sounds** (`[[sound]]`, design/timeline.md §9): `TimedSound`s (the cue, its clip loaded), `sounds()`;
   `advance_through(dt, started)` tells which were gotten to. An animator with only sounds moves nothing.
+  **Clips** (`[[clip]]`, §10 there): `TimedClip`s; `laid(..)` tells which lie on whom, how far in and how much.
   **State machines** (design/state-machines.md): `AnimatorData` also holds
   the scene's built `machines` (okami-animation `Machine`s, from
   `[[machine]]`/`[[state]]`/`[[transition]]`, checked in `read_tracks` with

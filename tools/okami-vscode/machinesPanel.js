@@ -26,7 +26,7 @@ const sceneParts = require("./sceneParts");
 const properties = require("./propertiesView");
 
 /** The scene's own tables it shows. */
-const PARTS = ["machine", "state", "transition", "timeline", "animation", "track", "sound"];
+const PARTS = ["machine", "state", "transition", "timeline", "animation", "track", "sound", "clip"];
 
 /**
  * Register the State Machines view (at activation).

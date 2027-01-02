@@ -709,4 +709,7 @@ parameters the game sets, by name), `TreeState` (made and kept by the block: whe
 to measure how it moves). A tree is worked out on a skeleton once (`Bound`: joints by name, where each clip's stride starts, layers' joints).
 With `[feet]` in the tree, `feet.rs` (`stand`) then bends the legs (§5): a foot down stays where it was put, on the ground a ray finds; where
 each is held is kept in `TreeState`. The block runs after `propagate transforms` (`PLACED`), so it knows where things end this step.
-`examples`: `locomotion`; `tests/all/locomotion.rs` measures how far the feet slide (`cargo test --workspace --test all locomotion -- --nocapture`).
+**A timeline's clips** (§4): `Animate` says by `LAID` (`laid.rs`, `LaidOut`) which clips lie over whom and how much, and whose
+`Transform` has keys; `PlayTrees` and `PlayClips` blend them over their pose before the feet are held, kinematic bodies are put where
+the keys say, and `ThirdPersonWalk` lets go of a player who's led.
+`examples`: `locomotion`, `doorway`; `tests/all/locomotion.rs` measures how far the feet slide (`cargo test --workspace --test all locomotion -- --nocapture`).

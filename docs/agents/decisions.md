@@ -5853,3 +5853,13 @@ Phil said the run looked too slow. The jog clip was played at its own speed; it 
   brought nearer the hips along the way it goes (two-bone IK), so they don't slide. One number in the file, no new clips.
 - **Between 0.3 and 1.6 of a clip's own steps**: outside of that legs look wrong, and the feet slide a little instead.
 - **Walking backwards is the walk played backwards** (a negative `speed`): the slowed jog backwards hopped, 1.3 steps a second.
+
+## 2027-01-02: Clips of a timeline are laid over the tree's pose
+
+Agreed with the owner ([third-person](../design/third-person.md) §4):
+
+- **Over the tree, not inside it**: a cutscene can play any clip without the tree knowing it, and the tree, which runs on, has the
+  right pose when the clip has faded out. A slot inside a tree can come later.
+- **Keys move the character**, not movement recorded in the clip: a path one sees and edits. A clip that travels needs keys to match.
+- **An editor scrubbing runs the tree from the animation's start**: a tree depends on what came before, so a pose worked out from the
+  playhead alone wouldn't be the one the game shows.

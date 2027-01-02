@@ -1911,6 +1911,9 @@ entity, on }`, `sceneEditor.lookThrough` sends `through { on, entity }`, and the
   (config/audio.toml, whose buses it offers, and the content folder's sound files): `timelinePanel.js` sends each only
   when it changes or another editor is shown (waveforms are large). `time` carries `playing: true` as it plays; pausing says `time`
   once more without it, so `setTime` mustn't drop one with the same time.
+- **Clips on characters** (`timeline/poses.rs`, design/timeline.md §10): `Line::Clips`, a line per lane under the character's. Asks
+  `clip_edits { edits: [{ kind: add | set | delete, … }] }`, as sounds' are. Told `clips { files }` (`gltfClips.js`: the `.glb` files'
+  animations, lengths and joints, read from their JSON, again only when a file changes) and, with the scene, `characters` (`sceneModel.js`).
 - **A sound's volume and pan** (`part_row`, `part_of`, `sound_key`): two rows under each open lane (`Sounds::open`), of all its
   sounds; their keys are selected on their own (`Sounds::keys`: sound, which, place), never with sounds or tracks' keys. Times are
   from the sound's start; a drag shows `as_dragged`, by the same `drag_keys` that makes the edit. Every change is a `set` of the whole sound.

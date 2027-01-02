@@ -336,7 +336,7 @@ block. Blocks talk by tags (`COMMANDS`, `FRAME_DUE`, `PLAY_PHASE`, `SIZE`,
   at all, or the same again: quiet.
 - `waveforms` (`Waveforms`): every clip the scene's sounds name, once loaded, said to the Timeline as
   `waveforms { clips }`: its length and up to 200 peaks a second (lowest and highest, a byte each, base64).
-- `playhead` (`Playhead`, timeline.md §4): `time { seconds, animation }`
+- `playhead` (`Playhead`, timeline.md §4; a character with a tree is run from the animation's start to it, third-person.md §4): `time { seconds, animation }`
   applies every `Animator` at it (`values_at`: that animation's tracks,
   wrapped when it loops, the others' fields at the file's values; none
   named: every animation), nested scenes' too, only when due (a new time, a

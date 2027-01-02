@@ -189,7 +189,7 @@ tree = "person.animation.toml"
 Example: `third_person`. Crouching later. Not yet: turning on the spot while *not* strafing uses no
 turning clip (it's over in a third of a second); the head doesn't look up and down; other characters push the camera closer as walls do.
 
-## 4. Trees and timelines (after step 3)
+## 4. Trees and timelines (built)
 
 The tree doesn't know of the timeline's clips: they're blended over its result,
 joint by joint, by a weight that fades in and out. The tree runs on underneath,
@@ -202,23 +202,31 @@ timeline → clip → clip's pose ─┘
 ```
 
 ```toml
-[[clip]]                # beside [[track]] and [[sound]]; a sketch
-animation = "opening"
-entity = "player"
+[[clip]]                # beside [[track]] and [[sound]]
+animation = "opening"   # main
+entity = "player"       # the character, or an entity it's under
 clip = "models/person.glb#anim.Interact"
-time = 3.0
-fade_in = 0.4
-fade_out = 0.5
-joints = "all"          # or a named part: "upper body"
+time = 3.9              # when it starts in the animation, in seconds
+length = 1.9            # how long it's there, its fades too
+start = 0.0             # the rest is optional: how far into the clip it begins
+speed = 1.0
+looping = false         # over and over; else it stays as it ends
+fade_in = 0.3           # 0.2
+fade_out = 0.4
+joints = ["spine_01"]   # only these and what hangs from them; none: the whole body
+lane = 0                # where the Timeline draws it, nothing else
 ```
 
-- **Keys on its `Transform`** move the character; the tree walks or turns its feet
-  to the speed it really goes. The controller lets go meanwhile.
-- **Keys on a tree's value** (`tired`) count while the timeline plays.
-- **Behaviours** fire a tree's trigger, set a value, play one clip and go on `then`.
-- **Scrubbing** runs the tree quickly from the animation's start to the playhead.
-- A slot *inside* a tree for outside clips (so that a node after it, a turned
-  head, adds to them) can come later.
+- **Keys on its `Transform`** move the character (`laid.rs`'s `LAID`, from `Animate`): its body is put where the keys say, the
+  tree walks or turns its feet to the speed it really goes, and the controller lets go meanwhile. Where the animation ends,
+  the player goes on from there.
+- **Scrubbing** in the editor runs the tree from the animation's start to the playhead (`playhead.rs`), so the same moment looks
+  the same whichever way one came to it.
+- **In the Timeline**: lanes under the character's line, *+ Clip* at the playhead, blocks moved, trimmed at their ends and faded by
+  the dots at their top; the rest in the bar at the top.
+- **Example**: `doorway`: the player walks to a button, presses it, goes through the door that opens, and is then played.
+- Not built: keys on a tree's value (`tired`), behaviours playing one clip, a slot *inside* a tree for outside clips (so that a node
+  after it, a turned head, adds to them), keying joints by hand.
 
 ## 5. Feet on the ground (step 4, built)
 

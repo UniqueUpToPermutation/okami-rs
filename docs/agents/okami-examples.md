@@ -22,7 +22,7 @@ trigger shows the game through a camera flown by an animation as a gate opens:
 from points and lines drawn in the scene), `wood` (design/lod.md §7: 900 trees and some cabins, far away the flat cards the content build
 draws of them; `tests/all/billboards.rs` compares cards with meshes, and turns on *Mesh levels*), `mannequin` (design/third-person.md §1: a CC0 character from a glTF file, five times, each posed by a clip, `ClipPlayer`;
 `tests/all/mannequin.rs` watches its feet; credits in `LICENSE-mannequin.md`), `locomotion` (§2 there: one of them on an animation tree, `person.animation.toml`, taken round a
-course by the game, `src/locomotion.rs`), `third_person` (§3 there: the same one played, in the first person course with a gateway; `tests/all/third_person.rs` plays it by keys and the mouse), and `fence` (data-and-brushes.md: a fence of
+course by the game, `src/locomotion.rs`), `third_person` (§3 there: the same one played, in the first person course with a gateway; `tests/all/third_person.rs` plays it by keys and the mouse), `doorway` (§4 there: a cutscene, its player walked by keys, pressing a button by a `[[clip]]`, then played; `tests/all/doorway.rs`), and `fence` (data-and-brushes.md: a fence of
 points and edges, posts and rails made by point and edge brushes, `src/fence.rs`; a
 CSG gate with a beam along each edge its cutting leaves). Each is a project folder (content: a scene file, materials,
 meshes, skeletons, textures, fonts, material functions) plus a module of
